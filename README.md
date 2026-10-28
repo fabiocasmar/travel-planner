@@ -1,0 +1,17 @@
+# Travel Planner · Reconstructed development history
+
+**Simulation.** These commits illustrate the planner’s development from October to December 2026. The sequence was reconstructed on December 13, 2026 from surviving code, local artifacts, and the first product plan.
+
+Build labels indicate work on a feature. File modification dates are approximate. The author and committer timestamps use the illustrated dates at noon (UTC−05:00). They do not establish the original commit times or release dates.
+
+The English examples adapt selected parts of the original logic and use synthetic tests. They omit accounts, personal trip data, credentials, documents, deployment settings, and live services. Exact historical snapshots were unavailable.
+
+## Run the examples
+
+With Node.js 22 or later, run `node --test replay/*.test.mjs` from the repository root. No package installation, network connection, or service credentials are required.
+
+## Reconstructed sequence
+
+| Date | Development step | Evidence |
+| --- | --- | --- |
+| 2026-10-28 | Build map links for individual route legs | Approximate · routing script modification dates |
