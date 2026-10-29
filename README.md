@@ -15,3 +15,4 @@ With Node.js 22 or later, run `node --test replay/*.test.mjs` from the repositor
 | Date | Development step | Evidence |
 | --- | --- | --- |
 | 2026-10-28 | Build map links for individual route legs | Approximate · routing script modification dates |
+| 2026-10-29 | Group repeat visits and link to the full day | Build label · full route UI |
