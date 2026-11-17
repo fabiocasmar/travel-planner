@@ -18,3 +18,4 @@ With Node.js 22 or later, run `node --test replay/*.test.mjs` from the repositor
 | 2026-10-29 | Group repeat visits and link to the full day | Build label · full route UI |
 | 2026-11-02 | Distinguish connectivity failures from access denials | Approximate · access test modification date |
 | 2026-11-11 | Turn weather and exposure into a clothing checklist | Build label · clothing checklist |
+| 2026-11-17 | Use apparent temperatures during the outing | Build label · weather and clothing review |
