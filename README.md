@@ -20,3 +20,4 @@ With Node.js 22 or later, run `node --test replay/*.test.mjs` from the repositor
 | 2026-11-11 | Turn weather and exposure into a clothing checklist | Build label · clothing checklist |
 | 2026-11-17 | Use apparent temperatures during the outing | Build label · weather and clothing review |
 | 2026-11-20 | Preview itinerary edits before applying them | Build label · editorial panel |
+| 2026-12-01 | Separate the payer from the personal spending allowance | Build label · purchase tracking |
