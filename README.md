@@ -22,3 +22,4 @@ With Node.js 22 or later, run `node --test replay/*.test.mjs` from the repositor
 | 2026-11-20 | Preview itinerary edits before applying them | Build label · editorial panel |
 | 2026-12-01 | Separate the payer from the personal spending allowance | Build label · purchase tracking |
 | 2026-12-04 | Exclude archived visits from active map stops | Approximate · archive test modification date |
+| 2026-12-07 | Close the trip budget and group unvisited places | Build label · trip wrap-up |
