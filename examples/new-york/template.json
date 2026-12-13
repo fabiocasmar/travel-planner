@@ -1,0 +1,77 @@
+{
+  "schemaVersion": 1,
+  "kind": "itinerary-template",
+  "title": "New York in Three Days",
+  "currency": "USD",
+  "exampleOnly": true,
+  "days": [
+    {
+      "offset": 0,
+      "area": "Midtown",
+      "stops": [
+        {
+          "kind": "visit",
+          "name": "Grand Central Terminal",
+          "estimateMinor": 0
+        },
+        {
+          "kind": "meal",
+          "name": "Lunch near Bryant Park",
+          "estimateMinor": 2400
+        },
+        {
+          "kind": "visit",
+          "name": "Bryant Park",
+          "estimateMinor": 0
+        },
+        {
+          "kind": "visit",
+          "name": "SUMMIT One Vanderbilt",
+          "estimateMinor": 6800
+        }
+      ]
+    },
+    {
+      "offset": 1,
+      "area": "Brooklyn",
+      "stops": [
+        {
+          "kind": "visit",
+          "name": "Brooklyn Bridge",
+          "estimateMinor": 0
+        },
+        {
+          "kind": "visit",
+          "name": "DUMBO and Pebble Beach",
+          "estimateMinor": 0
+        },
+        {
+          "kind": "meal",
+          "name": "Dinner in DUMBO",
+          "estimateMinor": 3800
+        }
+      ]
+    },
+    {
+      "offset": 2,
+      "area": "Upper East Side",
+      "stops": [
+        {
+          "kind": "visit",
+          "name": "The Met",
+          "estimateMinor": 3000
+        },
+        {
+          "kind": "meal",
+          "name": "Lunch in the neighborhood",
+          "estimateMinor": 2200
+        },
+        {
+          "kind": "visit",
+          "name": "Central Park",
+          "estimateMinor": 0
+        }
+      ]
+    }
+  ]
+}
