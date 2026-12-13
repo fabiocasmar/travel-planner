@@ -1,0 +1,822 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Travel Planner · Design and development</title>
+<style>
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:#f7f6ef;color:#173638;font:16px/1.52 -apple-system,BlinkMacSystemFont,Segoe UI,Arial,sans-serif;--green:#135c51;--rule:#d5ded6;--dark:#122f32;--muted:#536461}
+button,input,textarea{font:inherit;color:inherit}button{cursor:pointer}button:focus-visible,summary:focus-visible,input:focus-visible{outline:3px solid #c06e30;outline-offset:4px}main,header,.wrap{max-width:1120px;margin:auto;padding:0 32px}header{display:flex;gap:14px;align-items:center;justify-content:space-between;padding-block:22px}header a,.tag,.label,small,h4{font-size:12px;text-transform:uppercase;letter-spacing:1.6px;font-weight:700}header a{color:var(--green);text-decoration:none;letter-spacing:.6px}header b{display:flex;align-items:center;gap:12px}header svg{width:32px;height:32px}
+h1,h2,h3,p{margin:0}h1,h2{font:500 clamp(35px,5.5vw,66px)/1.02 Georgia,'Times New Roman',serif;letter-spacing:-.035em}h2{font-size:clamp(29px,3.5vw,42px);margin:5px 0 14px}h3{font-size:18px;line-height:1.25}h4{margin:18px 0 6px;color:var(--green)}.hero{color:#fffefa;background:var(--dark);padding:44px;border-radius:22px;position:relative;overflow:hidden;isolation:isolate}.hero .label{color:#f4c385;display:flex;align-items:center;gap:8px;margin-bottom:24px}.hero p{max-width:625px;color:#dbece5;font-size:18px;margin-top:22px}.hero svg{width:42%;height:100%;right:-6%;top:0;position:absolute;z-index:-1}.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;padding:26px 0;border-bottom:1px solid var(--rule)}.stats div{display:grid;gap:2px;padding:0 16px;border-left:1px solid var(--rule)}.stats div:first-child{border:none;padding:0}.stats b{font:34px Georgia,serif}.stats span,.notice,footer{font-size:14px;color:var(--muted)}
+.block{margin:42px 0}.label,small{color:var(--green)}.lead{max-width:790px;color:#365452;font-size:17px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:20px 0 16px}.card{background:#fff;border:1px solid var(--rule);border-radius:15px;padding:23px}.card p{margin:8px 0 10px;color:#425855;font-size:15px}.source{color:#516661;font:12px/1.5 ui-monospace,monospace;overflow-wrap:anywhere}.callout{padding:21px 24px;background:#e4efe7;border-left:4px solid var(--green);border-radius:0 14px 14px 0}.callout p{margin-top:5px}.callout a,footer a{color:var(--green);text-underline-offset:3px}
+.phases{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:22px 0 14px}.phase{border:1px solid #bccdc4;border-radius:14px;background:transparent;padding:17px;text-align:left;display:flex;flex-direction:column;gap:7px}.phase b{font-size:17px;line-height:1.3}.phase .desc{font-size:14px;color:var(--muted);flex:1}.tag,.cost{color:var(--green);font-size:12px;letter-spacing:.7px}.cost{font-weight:bold;letter-spacing:0;padding-top:6px}.phase:hover,.row:hover{border-color:#57897d}.phase[aria-pressed=true]{background:var(--green);color:white}.phase[aria-pressed=true] span{color:#f1f9f4}.controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:23px 0 13px}.controls input{flex:1;min-width:155px}.controls input,.controls button,.copy{border-radius:10px;border:1px solid #bdcec5;padding:9px 13px;font-size:14px;background:#fff}.controls button,.copy{font-weight:bold}.controls button[aria-pressed=true],.copy{background:var(--green);color:#fff}.count{font-size:14px;color:var(--muted);margin-bottom:12px}.row{border:1px solid var(--rule);border-radius:12px;background:#fff;margin:8px 0;overflow:hidden}.row[open]{border-color:#6e9689}.row summary{cursor:pointer;list-style:none;display:grid;grid-template-columns:46px 1fr 110px 24px;gap:12px;padding:16px 20px;align-items:center}.row summary::-webkit-details-marker{display:none}.num{color:var(--green);font:bold 15px ui-monospace,monospace}.name{display:grid;gap:3px;line-height:1.35}.name small{font-size:10px;letter-spacing:1.1px}.size{color:var(--muted);font-size:14px;text-align:right}.plus{text-align:center;font-size:21px;color:var(--green)}.plus:after{content:"+"}[open] .plus:after{content:"−"}.detail{padding:0 52px 20px 78px;max-width:945px;color:#3b5350}.detail p{margin:0 0 8px}.why{color:var(--green);font-weight:600}.detail ul{padding-left:19px;margin:6px 0 16px}.detail li{margin-bottom:5px}.evidence{border-top:1px solid var(--rule);padding-top:12px;font-size:13px;color:var(--muted);overflow-wrap:anywhere}.evidence b{color:var(--dark);margin-right:5px}.action{margin-top:15px;font-size:14px}.msg{padding:5px}textarea{width:100%;min-height:210px;font:13px monospace;margin-top:12px}.footgrid{display:grid;grid-template-columns:1fr 1fr;gap:20px}.footgrid p{color:var(--muted);margin:10px 0 0}.footgrid h3{margin-top:12px}footer{border-top:1px solid var(--rule);padding:24px 0 34px}footer a{display:inline-block;margin:6px 14px 8px 0}footer p{margin-bottom:5px}#tasks{scroll-margin-top:18px}
+@media(max-width:850px){.phases{grid-template-columns:1fr 1fr}.hero svg{opacity:.3}.stats{grid-template-columns:repeat(2,1fr)}.stats div:nth-child(3){border:none;padding:0}.hero{padding:28px}.grid,.footgrid{grid-template-columns:1fr}.block{margin:30px 0}}
+@media(max-width:580px){main,header{padding-inline:16px}header{font-size:14px;padding-block:14px}header a{font-size:10px}header b{gap:6px}header svg{width:25px}.hero{padding:24px 19px}.hero .label{font-size:10px;letter-spacing:1.2px;margin-bottom:16px}.hero p,.lead{font-size:15px}.hero svg{opacity:.15}.card{padding:17px}.phase{padding:12px;gap:6px}.phase b{font-size:15px}.phase .desc{font-size:13px}.tag,.cost{font-size:11px}.controls input{flex-basis:100%}.row summary{grid-template-columns:34px 1fr 17px;gap:4px 8px;padding:12px}.name{font-size:15px}.name small{font-size:10px}.size{grid-area:2/2;text-align:left;font-size:12px}.plus{grid-area:1/3}.detail{padding:3px 14px 15px;font-size:14px}.stats b{font-size:27px}.callout{padding:16px;font-size:15px}.stats span{font-size:13px}}
+@media print{.controls,.action,header a,textarea,.plus,.hero svg{display:none}body{background:white;font-size:11pt}.hero,.hero .label,.hero p{color:#122f32;background:white;padding:0}.hero h1{font-size:32pt}main{padding:0}.row,.card,.phase,.callout{break-inside:avoid}.detail{padding:0 14px 12px}.phases{grid-template-columns:1fr 1fr}.block{margin:21px 0}}
+.draft{background:#fff;border-radius:18px;border:1px solid #cddbd3;margin-top:20px;padding:22px}.draft button{font-weight:600;color:var(--green);border:1px solid #aac6bb;background:#fff;padding:10px 16px;border-radius:11px}.draft button:hover{background:#e7f5ed}.draft .newTrip,.draft .primary{color:#fff;background:var(--green)}.draft .newTrip:hover,.draft .primary:hover{background:#104a41}.sampleBar,.buttons,.fieldrow{display:flex;flex-wrap:wrap;align-items:end;gap:10px}.draft label{font-size:14px;display:grid;gap:4px;font-weight:600;flex:1 1 130px;min-width:0}.draft input,.draft select{background:#fff;border:1px solid #bbcfc4;border-radius:9px;padding:10px;font:inherit;font-weight:400;font-size:16px;max-width:100%;min-width:0;color:#173638}.draft .dest{flex-basis:100%}.draft .buttons{margin-top:15px}.draft h3{margin:0 0 10px;overflow-wrap:anywhere}.draft #state{margin:16px 0;padding:16px 0;border-block:1px solid #dae5df;overflow-wrap:anywhere}.draft .sampleday{padding:10px 0}.draft .sampleday p{font-size:15px;color:#425855}.draft .slot{margin-top:10px}.draft .back{border:none;font-size:14px;padding:8px 12px}.saved{display:flex;gap:9px;flex-wrap:wrap}.draft .saved button{text-align:left;max-width:100%;overflow-wrap:anywhere}.draft #state .notice{margin-bottom:10px}
+@media(max-width:580px){.draft{padding:16px}.sampleBar button{width:100%}.draft label{flex-basis:100%}.draft input,.draft select{width:100%}}
+@media print{.draft{display:none}}
+</style>
+<header><b><svg viewBox="0 0 40 40" fill="none" aria-hidden="true"><rect width="40" height="40" rx="12" fill="#135c51"/><path d="M10 28h11a4 4 0 0 0 0-8h-3a4 4 0 0 1 0-8h11" stroke="white" stroke-width="2.3"/><circle cx="10" cy="28" r="3" fill="#F5C181"/><circle cx="29" cy="12" r="3" fill="#F5C181"/></svg>Product plan</b><a href="#tasks">View all 25 tasks ↓</a></header>
+<main>
+<section class="hero"><div class="label">Product plan &nbsp; / &nbsp; Prototype</div>
+<h1>One planner for<br>any trip</h1>
+<p>Choose your destinations, plan each day, and track your budget. When plans change, your itinerary and routes update together. Start from scratch or get ideas from an example.</p>
+<svg viewBox="0 0 390 320" fill="none" aria-hidden="true"><g transform="rotate(-12 200 200)"><path d="M40 360V190Q40 162 68 162H230a40 40 0 0 0 0-80H122Q90 82 90 50V-55M-50 248H263Q300 248 300 207V-20" stroke="#275353" stroke-width="20"/><path d="M80 373V223Q80 196 110 196H250Q328 196 328 115T249 34H47" stroke="#94c2af" stroke-width="4" stroke-dasharray="9 8"/><g stroke="#143639" stroke-width="6" fill="#F5C181"><circle cx="80" cy="270" r="12"/><circle cx="224" cy="196" r="12"/><circle cx="328" cy="115" r="12"/><circle cx="124" cy="34" r="12"/></g></g></svg></section>
+<div class="block" id="preview">
+<div class="label">01 &nbsp; Proposed start screen</div><h2>My trips</h2>
+<p class="lead">Start with your own plans. Try creating a trip or explore a three-day New York template.</p>
+<div class="draft">
+<div class="sampleBar"><button type="button" class="newTrip">+ Create my trip</button><button type="button" id="ny">View New York example</button></div>
+<div id="state" aria-live="polite"></div>
+<p class="notice">This start screen is a prototype. Your sample data stays in this tab and disappears when you reload or close it.</p>
+</div>
+<div class="grid"><div class="card"><h3>The planner</h3><p>Plan a solo trip, a getaway for two, or a trip with family or friends. Each trip has its own destinations, dates, travelers, currency, and budget. Leave days open and add activities, meals, routes, and expenses at your own pace.</p></div>
+<div class="card"><h3>Templates</h3><p>The New York example shows how an itinerary fits together. Preview a template and copy it to new dates. You keep the ideas in their original order. Payments, traveler details, private notes, and confirmations stay out of the copy.</p></div></div>
+<div class="callout"><strong>Test the planner without templates</strong><p>Remove all examples and plan a three-day solo trip to Lisbon in euros. Then create a 21-day group trip to Japan. Switch between the trips and check that their dates, routes, and balances stay separate.</p></div>
+</div>
+<div class="block">
+<div class="label">02 &nbsp; Product requirements</div>
+<h2>A plan that fits the traveler</h2>
+<div class="grid">
+<div class="card"><h3>Any destination</h3><p>Travelers choose dates, cities, currency, and participants. The map fits the selected stops. The forecast stays hidden until a location is available.</p></div>
+<div class="card"><h3>Control over your data</h3><p>The local planner supports backups. Cloud collaboration will be optional. Reusable templates exclude names, receipts, payments, and real reservations.</p></div>
+<div class="card"><h3>One itinerary across all views</h3><p>Moving a visit to another day preserves its notes and updates maps and meals. A linked reservation keeps its confirmed time and flags scheduling conflicts.</p></div>
+<div class="card"><h3>A budget you can trace</h3><p>Separate planned spending, payments, and outstanding costs. A group can split a purchase and pay from a shared fund without counting it twice.</p></div>
+</div></div>
+<div id="tasks" class="block"><div class="label">03 &nbsp; Development plan</div><h2>25 GitHub issues</h2>
+<p class="lead">Tasks keep their original IDs and appear in the revised development order. Choose a phase to filter the list. Open a task to see its scope, dependencies, test criteria, and initial estimate.</p>
+<div class="phases"><button class="phase" data-p="0" aria-pressed="false"><span class="tag">P0 · v0.1</span><b>Local trip planner</b><span class="desc">Create, edit, and save your own trips from start to finish.</span><span class="cost">11 tasks &nbsp; / &nbsp; 22–38 days</span></button><button class="phase" data-p="1" aria-pressed="false"><span class="tag">P1 · v0.2</span><b>On the road</b><span class="desc">Manage reservations, weather, spending forecasts, and trip wrap-up.</span><span class="cost">5 tasks &nbsp; / &nbsp; 10–16 days</span></button><button class="phase" data-p="2" aria-pressed="false"><span class="tag">P2 · v0.3</span><b>Private collaboration</b><span class="desc">Invite others and sync changes.</span><span class="cost">5 tasks &nbsp; / &nbsp; 13–22 days</span></button><button class="phase" data-p="3" aria-pressed="false"><span class="tag">P3 · Later</span><b>Optional enhancements</b><span class="desc">Evaluate integrations and AI with users.</span><span class="cost">4 tasks &nbsp; / &nbsp; To be assessed</span></button></div>
+<p class="notice">Estimates assume one person familiar with the project and include testing. Cumulative estimates are 22–38 working days for the local planner, 32–54 with advanced features, and 45–76 including private collaboration. These preliminary estimates exclude running a service for third parties and optional enhancements.</p>
+<div class="controls"><input type="search" id="search" placeholder="Search by task, topic, or ID" aria-label="Search tasks"><button id="all" aria-pressed="true">All</button><button id="expand">Expand</button><button id="print">Print selection</button></div>
+<div id="count" role="status" class="count">25 tasks</div>
+<div id="items"><details class="row" data-p="0" id="T01">
+ <summary><span class="num">T01</span><span class="name"><small>P0 &nbsp;·&nbsp; Privacy</small><b>Extract a clean copy without traveler data</b></span><span class="size">1–2 days</span><span class="plus" aria-hidden="true"></span></summary>
+ <section class="detail"><p class="why">Share a standalone planner while keeping private trips on their owners’ systems.</p><p>Start a new repository and keep it private during preparation. Copy only the source files the planner needs, after reviewing them. Replace any identifying text and assets. Exclude exports, working files, receipts, actual configurations, private tests, generated copies, and logs.</p>
+ <h4>Acceptance criteria</h4><ul><li>A fresh clone contains no personal documents, private paths, or references to the original project.</li><li>A review of the history, files, and package catches a fictitious email address or reservation added for testing.</li><li>The family guide and its deployment remain separate.</li></ul>
+ <div class="evidence"><b>Depends on</b> None</div>
+ <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/1" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #1</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
+ <textarea readonly hidden aria-label="Issue text in Markdown"># T01 · Extract a clean copy without traveler data
+
+**Milestone** v0.1 · Local trip planner  
+**Labels** `P0` `Privacy`  
+**Dependencies** None  
+**Initial estimate** 1–2 days
+
+## User need
+
+Share a standalone planner while keeping private trips on their owners’ systems.
+
+## Proposed scope
+
+Start a new repository and keep it private during preparation. Copy only the source files the planner needs, after reviewing them. Replace any identifying text and assets. Exclude exports, working files, receipts, actual configurations, private tests, generated copies, and logs.
+
+## Acceptance criteria
+
+- [ ] A fresh clone contains no personal documents, private paths, or references to the original project.
+- [ ] A review of the history, files, and package catches a fictitious email address or reservation added for testing.
+- [ ] The family guide and its deployment remain separate.
+</textarea></section></details>
+<details class="row" data-p="0" id="T02">
+ <summary><span class="num">T02</span><span class="name"><small>P0 &nbsp;·&nbsp; Architecture</small><b>Define a single source of truth and a reproducible public package</b></span><span class="size">1–2 days</span><span class="plus" aria-hidden="true"></span></summary>
+ <section class="detail"><p class="why">Anyone can rebuild the product without the author’s computer or scripts.</p><p>Separate the app, storage adapters, and optional templates. Build the client without preinstalled itineraries or dependencies on the legacy generator. Use explicit lists of allowed files and fields. The default name, icon, paths, and text must work for any city.</p>
+ <h4>Acceptance criteria</h4><ul><li>The client opens to an empty list in My trips even if the examples folder is removed.</li><li>The app starts locally without keys or a connection to the original project. The example loads only on request.</li><li>An unsupported configuration produces a visible error. Tests catch hardcoded destination data, accounts, or dates in the engine.</li></ul>
+ <div class="evidence"><b>Depends on</b> T01</div>
+ <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/2" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #2</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
+ <textarea readonly hidden aria-label="Issue text in Markdown"># T02 · Define a single source of truth and a reproducible public package
+
+**Milestone** v0.1 · Local trip planner  
+**Labels** `P0` `Architecture`  
+**Dependencies** T01  
+**Initial estimate** 1–2 days
+
+## User need
+
+Anyone can rebuild the product without the author’s computer or scripts.
+
+## Proposed scope
+
+Separate the app, storage adapters, and optional templates. Build the client without preinstalled itineraries or dependencies on the legacy generator. Use explicit lists of allowed files and fields. The default name, icon, paths, and text must work for any city.
+
+## Acceptance criteria
+
+- [ ] The client opens to an empty list in My trips even if the examples folder is removed.
+- [ ] The app starts locally without keys or a connection to the original project. The example loads only on request.
+- [ ] An unsupported configuration produces a visible error. Tests catch hardcoded destination data, accounts, or dates in the engine.
+</textarea></section></details>
+<details class="row" data-p="0" id="T08">
+ <summary><span class="num">T08</span><span class="name"><small>P0 &nbsp;·&nbsp; My trips</small><b>Create, save, and restore trips to any destination</b></span><span class="size">4–7 days</span><span class="plus" aria-hidden="true"></span></summary>
+ <section class="detail"><p class="why">Each person can start with a blank itinerary for their destination and plan multiple trips independently.</p><p>Open My trips. Ask for a trip name or destination and travel dates. Create empty days based on local dates. Support multiple cities, a time zone for each stop, a base currency, participants with optional names, and a budget. Save each trip by ID on the device. Include versioned local backups and validate them on restore.</p>
+ <h4>Acceptance criteria</h4><ul><li>Without an account, the main flow is Create my trip → choose a destination and dates → add the first activity. Templates are optional.</li><li>Users can create, reopen, rename, and delete trips lasting 1, 3, or 21 days. They can record an expense on day 16. Shortening a trip triggers a warning if it affects any items.</li><li>A solo weekend trip and a multi-city itinerary remain independent after a reload. The system supports groups without children and days with no plans.</li><li>When a location is missing, the app never assumes another trip’s weather, map, transportation, passengers, or currency apply. Modules that lack the necessary context stay hidden.</li><li>A valid backup restores the itinerary and expenses without overwriting other trips. An invalid backup leaves the data unchanged.</li></ul>
+ <div class="evidence"><b>Depends on</b> T02</div>
+ <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/3" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #3</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
+ <textarea readonly hidden aria-label="Issue text in Markdown"># T08 · Create, save, and restore trips to any destination
+
+**Milestone** v0.1 · Local trip planner  
+**Labels** `P0` `My trips`  
+**Dependencies** T02  
+**Initial estimate** 4–7 days
+
+## User need
+
+Each person can start with a blank itinerary for their destination and plan multiple trips independently.
+
+## Proposed scope
+
+Open My trips. Ask for a trip name or destination and travel dates. Create empty days based on local dates. Support multiple cities, a time zone for each stop, a base currency, participants with optional names, and a budget. Save each trip by ID on the device. Include versioned local backups and validate them on restore.
+
+## Acceptance criteria
+
+- [ ] Without an account, the main flow is Create my trip → choose a destination and dates → add the first activity. Templates are optional.
+- [ ] Users can create, reopen, rename, and delete trips lasting 1, 3, or 21 days. They can record an expense on day 16. Shortening a trip triggers a warning if it affects any items.
+- [ ] A solo weekend trip and a multi-city itinerary remain independent after a reload. The system supports groups without children and days with no plans.
+- [ ] When a location is missing, the app never assumes another trip’s weather, map, transportation, passengers, or currency apply. Modules that lack the necessary context stay hidden.
+- [ ] A valid backup restores the itinerary and expenses without overwriting other trips. An invalid backup leaves the data unchanged.
+</textarea></section></details>
+<details class="row" data-p="0" id="T09">
+ <summary><span class="num">T09</span><span class="name"><small>P0 &nbsp;·&nbsp; Itinerary</small><b>Edit and move activities directly from a phone</b></span><span class="size">3–5 days</span><span class="plus" aria-hidden="true"></span></summary>
+ <section class="detail"><p class="why">Adjust plans on the go when it rains, travelers get tired, or lines get long.</p><p>Let users create, reorder, edit, move, complete, and postpone visits on their phones. Make the time, location, note, and cost optional. Track the planned and actual visit dates separately. Preserve IDs and links. Let users undo changes and leave days open.</p>
+ <h4>Acceptance criteria</h4><ul><li>Moving a visit from Thursday to Friday preserves its note and removes it from Thursday. Undo reverses the change.</li><li>A visit that takes place early is marked as complete on the actual date. A skipped visit can be saved for later.</li><li>Users can make a change without editing JSON, asking for outside help, or redeploying the app.</li></ul>
+ <div class="evidence"><b>Depends on</b> T08</div>
+ <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/4" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #4</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
+ <textarea readonly hidden aria-label="Issue text in Markdown"># T09 · Edit and move activities directly from a phone
+
+**Milestone** v0.1 · Local trip planner  
+**Labels** `P0` `Itinerary`  
+**Dependencies** T08  
+**Initial estimate** 3–5 days
+
+## User need
+
+Adjust plans on the go when it rains, travelers get tired, or lines get long.
+
+## Proposed scope
+
+Let users create, reorder, edit, move, complete, and postpone visits on their phones. Make the time, location, note, and cost optional. Track the planned and actual visit dates separately. Preserve IDs and links. Let users undo changes and leave days open.
+
+## Acceptance criteria
+
+- [ ] Moving a visit from Thursday to Friday preserves its note and removes it from Thursday. Undo reverses the change.
+- [ ] A visit that takes place early is marked as complete on the actual date. A skipped visit can be saved for later.
+- [ ] Users can make a change without editing JSON, asking for outside help, or redeploying the app.
+</textarea></section></details>
+<details class="row" data-p="0" id="T12">
+ <summary><span class="num">T12</span><span class="name"><small>P0 &nbsp;·&nbsp; Expenses</small><b>Track payments, budgets, and expense splits without double-counting</b></span><span class="size">3–5 days</span><span class="plus" aria-hidden="true"></span></summary>
+ <section class="detail"><p class="why">Distinguish who paid, which budget covers the expense, and whether anyone owes money.</p><p>Record amounts in the base currency’s minor units, along with the fund or person paying, the beneficiaries, the actual date, and the planned budget item. Support optional overall and per-person budgets. Show total spending and the remaining balance. Allow corrections and exact splits. Link deposits by ID.</p>
+ <h4>Acceptance criteria</h4><ul><li>Splitting a purchase of 85.30 equally deducts 42.65 from each budget. The total increases by 85.30 exactly once.</li><li>The shared fund can cover a personal purchase without creating a debt between participants.</li><li>Retrying a save or reconciling a prepayment never duplicates the expense. Users can keep two legitimate charges for the same amount.</li><li>A split among three travelers accounts for every minor unit of the currency. A solo traveler can skip the split.</li></ul>
+ <div class="evidence"><b>Depends on</b> T08</div>
+ <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/5" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #5</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
+ <textarea readonly hidden aria-label="Issue text in Markdown"># T12 · Track payments, budgets, and expense splits without double-counting
+
+**Milestone** v0.1 · Local trip planner  
+**Labels** `P0` `Expenses`  
+**Dependencies** T08  
+**Initial estimate** 3–5 days
+
+## User need
+
+Distinguish who paid, which budget covers the expense, and whether anyone owes money.
+
+## Proposed scope
+
+Record amounts in the base currency’s minor units, along with the fund or person paying, the beneficiaries, the actual date, and the planned budget item. Support optional overall and per-person budgets. Show total spending and the remaining balance. Allow corrections and exact splits. Link deposits by ID.
+
+## Acceptance criteria
+
+- [ ] Splitting a purchase of 85.30 equally deducts 42.65 from each budget. The total increases by 85.30 exactly once.
+- [ ] The shared fund can cover a personal purchase without creating a debt between participants.
+- [ ] Retrying a save or reconciling a prepayment never duplicates the expense. Users can keep two legitimate charges for the same amount.
+- [ ] A split among three travelers accounts for every minor unit of the currency. A solo traveler can skip the split.
+</textarea></section></details>
+<details class="row" data-p="0" id="T05">
+ <summary><span class="num">T05</span><span class="name"><small>P0 &nbsp;·&nbsp; Routes</small><b>Fix vehicle mode and incomplete links</b></span><span class="size">1 day</span><span class="plus" aria-hidden="true"></span></summary>
+ <section class="detail"><p class="why">A driving leg should open the correct directions and have the same name on the map and in the list.</p><p>Define canonical transportation modes and convert aliases on import. Generate links based on the selected mode and location. Configure local services by destination and show a warning if information needed for directions is missing.</p>
+ <h4>Acceptance criteria</h4><ul><li>A leg imported as driving is converted to vehicle mode and opens the driving directions link.</li><li>An unknown mode stays visible for correction and never defaults to the subway.</li><li>Train, ferry, and cable car links for a new destination never lead to operators in another city.</li></ul>
+ <div class="evidence"><b>Depends on</b> T02</div>
+ <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/6" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #6</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
+ <textarea readonly hidden aria-label="Issue text in Markdown"># T05 · Fix vehicle mode and incomplete links
+
+**Milestone** v0.1 · Local trip planner  
+**Labels** `P0` `Routes`  
+**Dependencies** T02  
+**Initial estimate** 1 day
+
+## User need
+
+A driving leg should open the correct directions and have the same name on the map and in the list.
+
+## Proposed scope
+
+Define canonical transportation modes and convert aliases on import. Generate links based on the selected mode and location. Configure local services by destination and show a warning if information needed for directions is missing.
+
+## Acceptance criteria
+
+- [ ] A leg imported as driving is converted to vehicle mode and opens the driving directions link.
+- [ ] An unknown mode stays visible for correction and never defaults to the subway.
+- [ ] Train, ferry, and cable car links for a new destination never lead to operators in another city.
+</textarea></section></details>
+<details class="row" data-p="0" id="T10">
+ <summary><span class="num">T10</span><span class="name"><small>P0 &nbsp;·&nbsp; Routes</small><b>Build the map, meal plan, and route from the same itinerary</b></span><span class="size">3–5 days</span><span class="plus" aria-hidden="true"></span></summary>
+ <section class="detail"><p class="why">Removing a stop should remove it from every screen.</p><p>Use the activity ID as a shared reference across the itinerary, meals, and route. Center each map on its stops. Let users choose the venue and transportation mode. Generate markers and links for each leg in the selected order. Support days without a route and valid return visits to the same place.</p>
+ <h4>Acceptance criteria</h4><ul><li>Changing restaurants updates the stop and estimated cost exactly once.</li><li>On a phone, the full map and links for individual legs preserve the order of a long route.</li><li>A rest day shows a helpful empty state without a fictitious route.</li></ul>
+ <div class="evidence"><b>Depends on</b> T05, T08, T09, T12</div>
+ <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/7" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #7</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
+ <textarea readonly hidden aria-label="Issue text in Markdown"># T10 · Build the map, meal plan, and route from the same itinerary
+
+**Milestone** v0.1 · Local trip planner  
+**Labels** `P0` `Routes`  
+**Dependencies** T05, T08, T09, T12  
+**Initial estimate** 3–5 days
+
+## User need
+
+Removing a stop should remove it from every screen.
+
+## Proposed scope
+
+Use the activity ID as a shared reference across the itinerary, meals, and route. Center each map on its stops. Let users choose the venue and transportation mode. Generate markers and links for each leg in the selected order. Support days without a route and valid return visits to the same place.
+
+## Acceptance criteria
+
+- [ ] Changing restaurants updates the stop and estimated cost exactly once.
+- [ ] On a phone, the full map and links for individual legs preserve the order of a long route.
+- [ ] A rest day shows a helpful empty state without a fictitious route.
+</textarea></section></details>
+<details class="row" data-p="0" id="T03">
+ <summary><span class="num">T03</span><span class="name"><small>P0 &nbsp;·&nbsp; Templates</small><b>Offer a three-day New York example that users can copy</b></span><span class="size">2–3 days</span><span class="plus" aria-hidden="true"></span></summary>
+ <section class="detail"><p class="why">Show what an organized trip looks like and let each person decide whether to use the example.</p><p>Show “View New York example” as a secondary option. Use the shared format for a selection of outings open to the public, with sample data and no personal information. Let users preview the template, copy it with their own dates and travelers, and return to My trips. Generate new IDs for the copy. Suggest checking hours and prices.</p>
+ <h4>Acceptance criteria</h4><ul><li>The template is optional. Removing it leaves the trip creation flow and engine tests intact.</li><li>The example shows three days of visits and meals with fictitious cost estimates in USD. No visit is marked as complete.</li><li>Copying preserves the order and ideas for each day. The copy excludes passengers, payments, private notes, confirmations, documents, and contact information.</li><li>Editing or deleting a copy leaves the template and the user’s other trips intact. Adding a template for another city requires no changes to the engine.</li></ul>
+ <div class="evidence"><b>Depends on</b> T08, T09, T10, T12</div>
+ <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/8" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #8</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
+ <textarea readonly hidden aria-label="Issue text in Markdown"># T03 · Offer a three-day New York example that users can copy
+
+**Milestone** v0.1 · Local trip planner  
+**Labels** `P0` `Templates`  
+**Dependencies** T08, T09, T10, T12  
+**Initial estimate** 2–3 days
+
+## User need
+
+Show what an organized trip looks like and let each person decide whether to use the example.
+
+## Proposed scope
+
+Show “View New York example” as a secondary option. Use the shared format for a selection of outings open to the public, with sample data and no personal information. Let users preview the template, copy it with their own dates and travelers, and return to My trips. Generate new IDs for the copy. Suggest checking hours and prices.
+
+## Acceptance criteria
+
+- [ ] The template is optional. Removing it leaves the trip creation flow and engine tests intact.
+- [ ] The example shows three days of visits and meals with fictitious cost estimates in USD. No visit is marked as complete.
+- [ ] Copying preserves the order and ideas for each day. The copy excludes passengers, payments, private notes, confirmations, documents, and contact information.
+- [ ] Editing or deleting a copy leaves the template and the user’s other trips intact. Adding a template for another city requires no changes to the engine.
+</textarea></section></details>
+<details class="row" data-p="0" id="T04">
+ <summary><span class="num">T04</span><span class="name"><small>P0 &nbsp;·&nbsp; Quality</small><b>Separate product tests from tests for the original trip</b></span><span class="size">2–4 days</span><span class="plus" aria-hidden="true"></span></summary>
+ <section class="detail"><p class="why">Changing dinner plans or the number of stops shouldn’t break the engine.</p><p>Use minimal synthetic examples for finances, routes, reservations, and changes. Review each failing test before classifying it. Keep checks on historical content private. Retain tests that verify behavior.</p>
+ <h4>Acceptance criteria</h4><ul><li>The product test suite and trip creation flow pass without private files or the examples folder. The example has its own integration test.</li><li>A solo trip in euros and a trip for four in yen keep their dates, maps, and balances separate.</li><li>A valid change in the number of activities passes. A duplicate ID or an incorrect total fails.</li><li>Each previous failure is classified as a historical data issue, a rule that needs to change, or a defect covered by a test.</li></ul>
+ <div class="evidence"><b>Depends on</b> T08, T09, T10, T12</div>
+ <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/9" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #9</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
+ <textarea readonly hidden aria-label="Issue text in Markdown"># T04 · Separate product tests from tests for the original trip
+
+**Milestone** v0.1 · Local trip planner  
+**Labels** `P0` `Quality`  
+**Dependencies** T08, T09, T10, T12  
+**Initial estimate** 2–4 days
+
+## User need
+
+Changing dinner plans or the number of stops shouldn’t break the engine.
+
+## Proposed scope
+
+Use minimal synthetic examples for finances, routes, reservations, and changes. Review each failing test before classifying it. Keep checks on historical content private. Retain tests that verify behavior.
+
+## Acceptance criteria
+
+- [ ] The product test suite and trip creation flow pass without private files or the examples folder. The example has its own integration test.
+- [ ] A solo trip in euros and a trip for four in yen keep their dates, maps, and balances separate.
+- [ ] A valid change in the number of activities passes. A duplicate ID or an incorrect total fails.
+- [ ] Each previous failure is classified as a historical data issue, a rule that needs to change, or a defect covered by a test.
+</textarea></section></details>
+<details class="row" data-p="0" id="T06">
+ <summary><span class="num">T06</span><span class="name"><small>P0 &nbsp;·&nbsp; Quality</small><b>Automate checks for every pull request</b></span><span class="size">1–2 days</span><span class="plus" aria-hidden="true"></span></summary>
+ <section class="detail"><p class="why">Contributors can verify the same results as the maintainer.</p><p>Pin a tested version of Node.js and commit the lockfile. Use GitHub Actions to run a clean install, tests, the build, privacy checks, and mobile tests with and without templates. Keep test and release permissions separate.</p>
+ <h4>Acceptance criteria</h4><ul><li>Checks for an external pull request run without secrets or deployment permissions.</li><li>With no examples installed, users can create a trip, add and move a visit, record an expense, reload the app, and restore a backup.</li><li>With templates available, verify that copying and deleting the example leaves an existing trip unchanged. A private test file blocks the release.</li><li>When the cloud module is included, its tests must run against an emulator with no skipped tests.</li></ul>
+ <div class="evidence"><b>Depends on</b> T03, T04, T05</div>
+ <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/10" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #10</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
+ <textarea readonly hidden aria-label="Issue text in Markdown"># T06 · Automate checks for every pull request
+
+**Milestone** v0.1 · Local trip planner  
+**Labels** `P0` `Quality`  
+**Dependencies** T03, T04, T05  
+**Initial estimate** 1–2 days
+
+## User need
+
+Contributors can verify the same results as the maintainer.
+
+## Proposed scope
+
+Pin a tested version of Node.js and commit the lockfile. Use GitHub Actions to run a clean install, tests, the build, privacy checks, and mobile tests with and without templates. Keep test and release permissions separate.
+
+## Acceptance criteria
+
+- [ ] Checks for an external pull request run without secrets or deployment permissions.
+- [ ] With no examples installed, users can create a trip, add and move a visit, record an expense, reload the app, and restore a backup.
+- [ ] With templates available, verify that copying and deleting the example leaves an existing trip unchanged. A private test file blocks the release.
+- [ ] When the cloud module is included, its tests must run against an emulator with no skipped tests.
+</textarea></section></details>
+<details class="row" data-p="0" id="T07">
+ <summary><span class="num">T07</span><span class="name"><small>P0 &nbsp;·&nbsp; Release</small><b>Prepare the project overview, license, and first release</b></span><span class="size">1–2 days</span><span class="plus" aria-hidden="true"></span></summary>
+ <section class="detail"><p class="why">Visitors to the GitHub repository should understand what they can try, how to use it, and where their data is stored.</p><p>Write a README with screenshots using synthetic data, installation instructions, limitations, privacy information, and support options. Review attribution and license requirements for dependencies, maps, and weather data. Agree on a code license and add SECURITY, CONTRIBUTING, templates, and release notes. Publish only after approval.</p>
+ <h4>Acceptance criteria</h4><ul><li>Someone outside the project can start the planner and create a trip to a destination of their choice in under ten minutes without an account or assistance.</li><li>The README starts with Create my trip. The New York template appears in the examples section. The app and its branding work independently of any destination.</li><li>The privacy review, license, release scope, and steps for backing up and deleting local data are documented.</li></ul>
+ <div class="evidence"><b>Depends on</b> T01, T03, T06</div>
+ <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/11" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #11</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
+ <textarea readonly hidden aria-label="Issue text in Markdown"># T07 · Prepare the project overview, license, and first release
+
+**Milestone** v0.1 · Local trip planner  
+**Labels** `P0` `Release`  
+**Dependencies** T01, T03, T06  
+**Initial estimate** 1–2 days
+
+## User need
+
+Visitors to the GitHub repository should understand what they can try, how to use it, and where their data is stored.
+
+## Proposed scope
+
+Write a README with screenshots using synthetic data, installation instructions, limitations, privacy information, and support options. Review attribution and license requirements for dependencies, maps, and weather data. Agree on a code license and add SECURITY, CONTRIBUTING, templates, and release notes. Publish only after approval.
+
+## Acceptance criteria
+
+- [ ] Someone outside the project can start the planner and create a trip to a destination of their choice in under ten minutes without an account or assistance.
+- [ ] The README starts with Create my trip. The New York template appears in the examples section. The app and its branding work independently of any destination.
+- [ ] The privacy review, license, release scope, and steps for backing up and deleting local data are documented.
+</textarea></section></details>
+<details class="row" data-p="1" id="T11">
+ <summary><span class="num">T11</span><span class="name"><small>P1 &nbsp;·&nbsp; Reservations</small><b>Link reservations, cancellation policies, and payments</b></span><span class="size">2–3 days</span><span class="plus" aria-hidden="true"></span></summary>
+ <section class="detail"><p class="why">Avoid losing a table or mistaking a note for an actual cancellation.</p><p>Save the local time, attendees, deposit, deadline, potential penalty, and provider confirmation. Track visit, reservation, and payment statuses separately. Let users manually record a confirmed change.</p>
+ <h4>Acceptance criteria</h4><ul><li>Moving a linked activity flags the conflict and preserves the confirmed time.</li><li>Removing an activity leaves a warning if the reservation is still active with the provider.</li><li>Canceling a reservation at no charge frees up the budgeted amount. Payments and refunds remain separate.</li></ul>
+ <div class="evidence"><b>Depends on</b> T08, T09</div>
+ <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/12" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #12</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
+ <textarea readonly hidden aria-label="Issue text in Markdown"># T11 · Link reservations, cancellation policies, and payments
+
+**Milestone** v0.2 · On the road  
+**Labels** `P1` `Reservations`  
+**Dependencies** T08, T09  
+**Initial estimate** 2–3 days
+
+## User need
+
+Avoid losing a table or mistaking a note for an actual cancellation.
+
+## Proposed scope
+
+Save the local time, attendees, deposit, deadline, potential penalty, and provider confirmation. Track visit, reservation, and payment statuses separately. Let users manually record a confirmed change.
+
+## Acceptance criteria
+
+- [ ] Moving a linked activity flags the conflict and preserves the confirmed time.
+- [ ] Removing an activity leaves a warning if the reservation is still active with the provider.
+- [ ] Canceling a reservation at no charge frees up the budgeted amount. Payments and refunds remain separate.
+</textarea></section></details>
+<details class="row" data-p="1" id="T13">
+ <summary><span class="num">T13</span><span class="name"><small>P1 &nbsp;·&nbsp; Expenses</small><b>Show the current balance, forecast, and final totals separately</b></span><span class="size">2–4 days</span><span class="plus" aria-hidden="true"></span></summary>
+ <section class="detail"><p class="why">See how much is left today, how much more is needed until the next payment comes in, and how much the trip cost.</p><p>Calculate totals from the plan and transactions. Support user-selected cutoff dates, closing days with zero spending, a buffer, later adjustments, and exports. Keep the initial budget, current plan, and actual spending distinct.</p>
+ <h4>Acceptance criteria</h4><ul><li>With 100 planned, 40 paid, and 20 still committed, the forecast is 60 if the remaining funds have been released.</li><li>Users can explicitly close a day with no expenses. A purchase made on a flight after midnight can be linked to the return trip.</li><li>The final total matches the daily breakdown, allocations, and export to the cent.</li></ul>
+ <div class="evidence"><b>Depends on</b> T11, T12</div>
+ <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/13" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #13</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
+ <textarea readonly hidden aria-label="Issue text in Markdown"># T13 · Show the current balance, forecast, and final totals separately
+
+**Milestone** v0.2 · On the road  
+**Labels** `P1` `Expenses`  
+**Dependencies** T11, T12  
+**Initial estimate** 2–4 days
+
+## User need
+
+See how much is left today, how much more is needed until the next payment comes in, and how much the trip cost.
+
+## Proposed scope
+
+Calculate totals from the plan and transactions. Support user-selected cutoff dates, closing days with zero spending, a buffer, later adjustments, and exports. Keep the initial budget, current plan, and actual spending distinct.
+
+## Acceptance criteria
+
+- [ ] With 100 planned, 40 paid, and 20 still committed, the forecast is 60 if the remaining funds have been released.
+- [ ] Users can explicitly close a day with no expenses. A purchase made on a flight after midnight can be linked to the return trip.
+- [ ] The final total matches the daily breakdown, allocations, and export to the cent.
+</textarea></section></details>
+<details class="row" data-p="1" id="T14">
+ <summary><span class="num">T14</span><span class="name"><small>P1 &nbsp;·&nbsp; Context</small><b>Tailor weather information, clothing advice, and pacing to each destination</b></span><span class="size">2–3 days</span><span class="plus" aria-hidden="true"></span></summary>
+ <section class="detail"><p class="why">Travelers need recommendations that reflect their location, the time of day, and the clothes they have with them.</p><p>Use coordinates, time of day, wind, precipitation, and the feels-like temperature. Let users configure clothing, breaks, accessibility needs, and traveler profiles. Distinguish the current forecast from the last saved weather data. Disable recommendations when required data is missing.</p>
+ <h4>Acceptance criteria</h4><ul><li>Two destinations in different time zones each show the correct local day. If the location is missing, the app never shows another city’s weather.</li><li>A change in the forecast updates clothing recommendations without rescheduling visits.</li><li>If everyone in the group is an adult, the app omits recommendations for children.</li></ul>
+ <div class="evidence"><b>Depends on</b> T08, T10</div>
+ <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/14" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #14</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
+ <textarea readonly hidden aria-label="Issue text in Markdown"># T14 · Tailor weather information, clothing advice, and pacing to each destination
+
+**Milestone** v0.2 · On the road  
+**Labels** `P1` `Context`  
+**Dependencies** T08, T10  
+**Initial estimate** 2–3 days
+
+## User need
+
+Travelers need recommendations that reflect their location, the time of day, and the clothes they have with them.
+
+## Proposed scope
+
+Use coordinates, time of day, wind, precipitation, and the feels-like temperature. Let users configure clothing, breaks, accessibility needs, and traveler profiles. Distinguish the current forecast from the last saved weather data. Disable recommendations when required data is missing.
+
+## Acceptance criteria
+
+- [ ] Two destinations in different time zones each show the correct local day. If the location is missing, the app never shows another city’s weather.
+- [ ] A change in the forecast updates clothing recommendations without rescheduling visits.
+- [ ] If everyone in the group is an adult, the app omits recommendations for children.
+</textarea></section></details>
+<details class="row" data-p="1" id="T15">
+ <summary><span class="num">T15</span><span class="name"><small>P1 &nbsp;·&nbsp; Trip wrap-up</small><b>Wrap up a trip and save unvisited places for later</b></span><span class="size">2–3 days</span><span class="plus" aria-hidden="true"></span></summary>
+ <section class="detail"><p class="why">Travelers want to keep a record of their trip and start planning the next one without rebuilding their list of places to visit.</p><p>Include reservations, notes, and trip wrap-up data in the local backup. Keep the full backup separate from the reusable template, which preserves places and their order. Offer a trip summary that lists completed activities and any places the user chooses to save for another trip.</p>
+ <h4>Acceptance criteria</h4><ul><li>Restoring a backup in a fresh browser preserves expenses, statuses, reservations, and notes. An invalid file leaves existing data intact.</li><li>Users can add a saved idea to another trip without carrying over payments, reservations, or travel companions.</li><li>The trip summary remains available after a user adds a late expense and shows the updated total.</li></ul>
+ <div class="evidence"><b>Depends on</b> T09, T13</div>
+ <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/15" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #15</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
+ <textarea readonly hidden aria-label="Issue text in Markdown"># T15 · Wrap up a trip and save unvisited places for later
+
+**Milestone** v0.2 · On the road  
+**Labels** `P1` `Trip wrap-up`  
+**Dependencies** T09, T13  
+**Initial estimate** 2–3 days
+
+## User need
+
+Travelers want to keep a record of their trip and start planning the next one without rebuilding their list of places to visit.
+
+## Proposed scope
+
+Include reservations, notes, and trip wrap-up data in the local backup. Keep the full backup separate from the reusable template, which preserves places and their order. Offer a trip summary that lists completed activities and any places the user chooses to save for another trip.
+
+## Acceptance criteria
+
+- [ ] Restoring a backup in a fresh browser preserves expenses, statuses, reservations, and notes. An invalid file leaves existing data intact.
+- [ ] Users can add a saved idea to another trip without carrying over payments, reservations, or travel companions.
+- [ ] The trip summary remains available after a user adds a late expense and shows the updated total.
+</textarea></section></details>
+<details class="row" data-p="1" id="T16">
+ <summary><span class="num">T16</span><span class="name"><small>P1 &nbsp;·&nbsp; Mobile experience</small><b>Test the workflow with solo travelers, couples, and groups</b></span><span class="size">2–3 days</span><span class="plus" aria-hidden="true"></span></summary>
+ <section class="detail"><p class="why">Travelers need to be able to plan a trip and use the itinerary without help from the app’s author.</p><p>Test in Safari and Chrome on mobile devices with small screens, a keyboard, a screen reader, and brief network outages. Use fictional data and record task times, errors, and requests for help.</p>
+ <h4>Acceptance criteria</h4><ul><li>A first-time user can create a trip, change a stop, record an expense, and wrap up the day without help.</li><li>The pilot targets are under a minute to move an activity and under 30 seconds to record a simple purchase.</li><li>Users can recover from errors. The app only confirms a save after the data has been written to storage.</li><li>A solo traveler, a couple, and a group each complete the tests. The wording and available actions reflect who is actually traveling.</li></ul>
+ <div class="evidence"><b>Depends on</b> T07, T10, T11, T13, T14, T15</div>
+ <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/16" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #16</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
+ <textarea readonly hidden aria-label="Issue text in Markdown"># T16 · Test the workflow with solo travelers, couples, and groups
+
+**Milestone** v0.2 · On the road  
+**Labels** `P1` `Mobile experience`  
+**Dependencies** T07, T10, T11, T13, T14, T15  
+**Initial estimate** 2–3 days
+
+## User need
+
+Travelers need to be able to plan a trip and use the itinerary without help from the app’s author.
+
+## Proposed scope
+
+Test in Safari and Chrome on mobile devices with small screens, a keyboard, a screen reader, and brief network outages. Use fictional data and record task times, errors, and requests for help.
+
+## Acceptance criteria
+
+- [ ] A first-time user can create a trip, change a stop, record an expense, and wrap up the day without help.
+- [ ] The pilot targets are under a minute to move an activity and under 30 seconds to record a simple purchase.
+- [ ] Users can recover from errors. The app only confirms a save after the data has been written to storage.
+- [ ] A solo traveler, a couple, and a group each complete the tests. The wording and available actions reflect who is actually traveling.
+</textarea></section></details>
+<details class="row" data-p="2" id="T17">
+ <summary><span class="num">T17</span><span class="name"><small>P2 &nbsp;·&nbsp; Access</small><b>Set up a dedicated Firebase project and trip-level permissions</b></span><span class="size">3–5 days</span><span class="plus" aria-hidden="true"></span></summary>
+ <section class="detail"><p class="why">Users need to share the guide only with people they choose, without using the author’s account.</p><p>Offer an optional adapter that connects to the user’s own Firebase project. Define owner, editor, and viewer roles. Restrict access by trip and verified user. Handle invitations and access revocation through a trusted channel. Keep administrative secrets out of the client.</p>
+ <h4>Acceptance criteria</h4><ul><li>A guest on trip A cannot read, list, or modify data for trip B.</li><li>Once a member is removed, the system denies their subsequent requests. Viewers cannot promote themselves to editors.</li><li>Cloud features stay disabled in a cloned project until its owner configures them.</li></ul>
+ <div class="evidence"><b>Depends on</b> T06, T08</div>
+ <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/17" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #17</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
+ <textarea readonly hidden aria-label="Issue text in Markdown"># T17 · Set up a dedicated Firebase project and trip-level permissions
+
+**Milestone** v0.3 · Private collaboration  
+**Labels** `P2` `Access`  
+**Dependencies** T06, T08  
+**Initial estimate** 3–5 days
+
+## User need
+
+Users need to share the guide only with people they choose, without using the author’s account.
+
+## Proposed scope
+
+Offer an optional adapter that connects to the user’s own Firebase project. Define owner, editor, and viewer roles. Restrict access by trip and verified user. Handle invitations and access revocation through a trusted channel. Keep administrative secrets out of the client.
+
+## Acceptance criteria
+
+- [ ] A guest on trip A cannot read, list, or modify data for trip B.
+- [ ] Once a member is removed, the system denies their subsequent requests. Viewers cannot promote themselves to editors.
+- [ ] Cloud features stay disabled in a cloned project until its owner configures them.
+</textarea></section></details>
+<details class="row" data-p="2" id="T18">
+ <summary><span class="num">T18</span><span class="name"><small>P2 &nbsp;·&nbsp; Data</small><b>Split the itinerary into documents and validate every write</b></span><span class="size">3–5 days</span><span class="plus" aria-hidden="true"></span></summary>
+ <section class="detail"><p class="why">Travelers need to manage longer itineraries and make simultaneous updates without rewriting the entire guide.</p><p>Split the plan by day or entity and use fields that can be validated. Enforce critical constraints in security rules or on the server. Apply related moves atomically. Test the migration on a copy with fictional data and define a rollback procedure.</p>
+ <h4>Acceptance criteria</h4><ul><li>The app saves a 30-day trip without storing the entire itinerary in a single document that grows with the trip.</li><li>Security rules or the server reject unauthorized writes, invalid relationships, and incorrect data types.</li><li>Rerunning the migration preserves IDs, references, and counts without creating duplicates.</li></ul>
+ <div class="evidence"><b>Depends on</b> T08, T12, T17</div>
+ <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/18" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #18</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
+ <textarea readonly hidden aria-label="Issue text in Markdown"># T18 · Split the itinerary into documents and validate every write
+
+**Milestone** v0.3 · Private collaboration  
+**Labels** `P2` `Data`  
+**Dependencies** T08, T12, T17  
+**Initial estimate** 3–5 days
+
+## User need
+
+Travelers need to manage longer itineraries and make simultaneous updates without rewriting the entire guide.
+
+## Proposed scope
+
+Split the plan by day or entity and use fields that can be validated. Enforce critical constraints in security rules or on the server. Apply related moves atomically. Test the migration on a copy with fictional data and define a rollback procedure.
+
+## Acceptance criteria
+
+- [ ] The app saves a 30-day trip without storing the entire itinerary in a single document that grows with the trip.
+- [ ] Security rules or the server reject unauthorized writes, invalid relationships, and incorrect data types.
+- [ ] Rerunning the migration preserves IDs, references, and counts without creating duplicates.
+</textarea></section></details>
+<details class="row" data-p="2" id="T19">
+ <summary><span class="num">T19</span><span class="name"><small>P2 &nbsp;·&nbsp; Sync</small><b>Keep itineraries in sync across two phones</b></span><span class="size">3–5 days</span><span class="plus" aria-hidden="true"></span></summary>
+ <section class="detail"><p class="why">Both partners need to see the latest route as soon as their expenses are in sync.</p><p>Listen for changes to the itinerary and trip records. Alert users if the plan changes while they are editing it. Distinguish stale, pending, and confirmed data. Retry safely and clear in-memory state on exit.</p>
+ <h4>Acceptance criteria</h4><ul><li>When someone edits a day’s plan on one phone, the other shows the latest version without a refresh.</li><li>If two edits conflict, the app shows the conflict and preserves the local draft.</li><li>After a network outage and reconnection, the app neither duplicates expenses nor marks a lost change as saved.</li></ul>
+ <div class="evidence"><b>Depends on</b> T09, T17, T18</div>
+ <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/19" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #19</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
+ <textarea readonly hidden aria-label="Issue text in Markdown"># T19 · Keep itineraries in sync across two phones
+
+**Milestone** v0.3 · Private collaboration  
+**Labels** `P2` `Sync`  
+**Dependencies** T09, T17, T18  
+**Initial estimate** 3–5 days
+
+## User need
+
+Both partners need to see the latest route as soon as their expenses are in sync.
+
+## Proposed scope
+
+Listen for changes to the itinerary and trip records. Alert users if the plan changes while they are editing it. Distinguish stale, pending, and confirmed data. Retry safely and clear in-memory state on exit.
+
+## Acceptance criteria
+
+- [ ] When someone edits a day’s plan on one phone, the other shows the latest version without a refresh.
+- [ ] If two edits conflict, the app shows the conflict and preserves the local draft.
+- [ ] After a network outage and reconnection, the app neither duplicates expenses nor marks a lost change as saved.
+</textarea></section></details>
+<details class="row" data-p="2" id="T20">
+ <summary><span class="num">T20</span><span class="name"><small>P2 &nbsp;·&nbsp; Privacy</small><b>Isolate documents and test data recovery</b></span><span class="size">2–4 days</span><span class="plus" aria-hidden="true"></span></summary>
+ <section class="detail"><p class="why">Travelers need to share their plans without exposing a ticket, a confirmation, or a private backup.</p><p>Disable attachments by default. When enabled, enforce access controls, check file type, size, and integrity, and manage deletion and expiration. Keep shareable exports separate from private backups. Exclude identifying information from error reports.</p>
+ <h4>Acceptance criteria</h4><ul><li>The public package, demo, and shareable exports exclude attachments and reservation codes.</li><li>The system rejects corrupt files and denies file access to anonymous users and members whose access has been revoked.</li><li>A test covers restoring and deleting a trip using files with fictional data.</li></ul>
+ <div class="evidence"><b>Depends on</b> T15, T17, T18</div>
+ <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/20" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #20</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
+ <textarea readonly hidden aria-label="Issue text in Markdown"># T20 · Isolate documents and test data recovery
+
+**Milestone** v0.3 · Private collaboration  
+**Labels** `P2` `Privacy`  
+**Dependencies** T15, T17, T18  
+**Initial estimate** 2–4 days
+
+## User need
+
+Travelers need to share their plans without exposing a ticket, a confirmation, or a private backup.
+
+## Proposed scope
+
+Disable attachments by default. When enabled, enforce access controls, check file type, size, and integrity, and manage deletion and expiration. Keep shareable exports separate from private backups. Exclude identifying information from error reports.
+
+## Acceptance criteria
+
+- [ ] The public package, demo, and shareable exports exclude attachments and reservation codes.
+- [ ] The system rejects corrupt files and denies file access to anonymous users and members whose access has been revoked.
+- [ ] A test covers restoring and deleting a trip using files with fictional data.
+</textarea></section></details>
+<details class="row" data-p="2" id="T21">
+ <summary><span class="num">T21</span><span class="name"><small>P2 &nbsp;·&nbsp; Release</small><b>Test a private installation from scratch</b></span><span class="size">2–3 days</span><span class="plus" aria-hidden="true"></span></summary>
+ <section class="detail"><p class="why">A second family needs to be able to run its own installation and understand its limitations.</p><p>Document requirements, potential costs, sign-in configuration, deployment, verification, and rollback. Use a disposable project separate from the original to test two devices with access and a third without access.</p>
+ <h4>Acceptance criteria</h4><ul><li>A new maintainer can complete the installation using the guide and their own credentials.</li><li>Emulator tests verify isolation, access revocation, and permissions for every proposed change.</li><li>The maintainer verifies that no private files are publicly accessible and practices rolling back to the previous version.</li></ul>
+ <div class="evidence"><b>Depends on</b> T16, T17, T18, T19, T20</div>
+ <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/21" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #21</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
+ <textarea readonly hidden aria-label="Issue text in Markdown"># T21 · Test a private installation from scratch
+
+**Milestone** v0.3 · Private collaboration  
+**Labels** `P2` `Release`  
+**Dependencies** T16, T17, T18, T19, T20  
+**Initial estimate** 2–3 days
+
+## User need
+
+A second family needs to be able to run its own installation and understand its limitations.
+
+## Proposed scope
+
+Document requirements, potential costs, sign-in configuration, deployment, verification, and rollback. Use a disposable project separate from the original to test two devices with access and a third without access.
+
+## Acceptance criteria
+
+- [ ] A new maintainer can complete the installation using the guide and their own credentials.
+- [ ] Emulator tests verify isolation, access revocation, and permissions for every proposed change.
+- [ ] The maintainer verifies that no private files are publicly accessible and practices rolling back to the previous version.
+</textarea></section></details>
+<details class="row" data-p="3" id="T22">
+ <summary><span class="num">T22</span><span class="name"><small>P3 &nbsp;·&nbsp; Connectivity</small><b>Keep essential trip details available offline</b></span><span class="size">To be assessed</span><span class="plus" aria-hidden="true"></span></summary>
+ <section class="detail"><p class="why">Travelers need to look up their next stop even on the subway.</p><p>Test an optional local copy of the day’s plan, how it expires, the risks on shared devices, and a queue for pending changes. Keep sensitive documents out of the default cache.</p>
+ <h4>Acceptance criteria</h4><ul><li>After closing and reopening the app offline, users can see which version was saved and how old it is.</li><li>The app reconciles changes when connectivity returns and deletes the local copy when the user signs out.</li></ul>
+ <div class="evidence"><b>Depends on</b> T19, T20</div>
+ <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/22" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #22</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
+ <textarea readonly hidden aria-label="Issue text in Markdown"># T22 · Keep essential trip details available offline
+
+**Milestone** Later · Optional enhancements  
+**Labels** `P3` `Connectivity`  
+**Dependencies** T19, T20  
+**Initial estimate** To be assessed
+
+## User need
+
+Travelers need to look up their next stop even on the subway.
+
+## Proposed scope
+
+Test an optional local copy of the day’s plan, how it expires, the risks on shared devices, and a queue for pending changes. Keep sensitive documents out of the default cache.
+
+## Acceptance criteria
+
+- [ ] After closing and reopening the app offline, users can see which version was saved and how old it is.
+- [ ] The app reconciles changes when connectivity returns and deletes the local copy when the user signs out.
+</textarea></section></details>
+<details class="row" data-p="3" id="T23">
+ <summary><span class="num">T23</span><span class="name"><small>P3 &nbsp;·&nbsp; Expenses</small><b>Reconcile receipts, tips, and charges in different currencies</b></span><span class="size">To be assessed</span><span class="plus" aria-hidden="true"></span></summary>
+ <section class="detail"><p class="why">Travelers want to spend less time copying details from screenshots and avoid counting both an authorization and the final charge.</p><p>Validate manual reconciliation first. Record the amount, currency, exchange rate, and the date that rate applied. Explore extracting data from images only with user consent, data minimization, and human review.</p>
+ <h4>Acceptance criteria</h4><ul><li>When the final amount including the tip replaces an authorization, the charge counts only once.</li><li>Users can approve two items for the same amount separately. Each conversion retains the exchange rate used.</li></ul>
+ <div class="evidence"><b>Depends on</b> T12, T13, T20</div>
+ <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/23" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #23</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
+ <textarea readonly hidden aria-label="Issue text in Markdown"># T23 · Reconcile receipts, tips, and charges in different currencies
+
+**Milestone** Later · Optional enhancements  
+**Labels** `P3` `Expenses`  
+**Dependencies** T12, T13, T20  
+**Initial estimate** To be assessed
+
+## User need
+
+Travelers want to spend less time copying details from screenshots and avoid counting both an authorization and the final charge.
+
+## Proposed scope
+
+Validate manual reconciliation first. Record the amount, currency, exchange rate, and the date that rate applied. Explore extracting data from images only with user consent, data minimization, and human review.
+
+## Acceptance criteria
+
+- [ ] When the final amount including the tip replaces an authorization, the charge counts only once.
+- [ ] Users can approve two items for the same amount separately. Each conversion retains the exchange rate used.
+</textarea></section></details>
+<details class="row" data-p="3" id="T24">
+ <summary><span class="num">T24</span><span class="name"><small>P3 &nbsp;·&nbsp; Assistant</small><b>Let users review changes proposed in chat</b></span><span class="size">To be assessed</span><span class="plus" aria-hidden="true"></span></summary>
+ <section class="detail"><p class="why">Travelers want to ask for a rainy-day plan and see how it would affect the route, reservations, and cost before deciding.</p><p>Define a limited set of operations that use only the minimum required data after filtering. Show the changes, validate them against the latest version, and ask for approval. Keep the manual editor available as an alternative.</p>
+ <h4>Acceptance criteria</h4><ul><li>Rejecting a suggestion leaves the data unchanged. A later edit invalidates any proposal it conflicts with.</li><li>The proposal shares no tickets, banking details, or traveler identities. It never cancels a reservation or makes a purchase with a provider.</li></ul>
+ <div class="evidence"><b>Depends on</b> T09, T10, T13, T19, T20</div>
+ <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/24" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #24</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
+ <textarea readonly hidden aria-label="Issue text in Markdown"># T24 · Let users review changes proposed in chat
+
+**Milestone** Later · Optional enhancements  
+**Labels** `P3` `Assistant`  
+**Dependencies** T09, T10, T13, T19, T20  
+**Initial estimate** To be assessed
+
+## User need
+
+Travelers want to ask for a rainy-day plan and see how it would affect the route, reservations, and cost before deciding.
+
+## Proposed scope
+
+Define a limited set of operations that use only the minimum required data after filtering. Show the changes, validate them against the latest version, and ask for approval. Keep the manual editor available as an alternative.
+
+## Acceptance criteria
+
+- [ ] Rejecting a suggestion leaves the data unchanged. A later edit invalidates any proposal it conflicts with.
+- [ ] The proposal shares no tickets, banking details, or traveler identities. It never cancels a reservation or makes a purchase with a provider.
+</textarea></section></details>
+<details class="row" data-p="3" id="T25">
+ <summary><span class="num">T25</span><span class="name"><small>P3 &nbsp;·&nbsp; Reservations</small><b>Explore reservation imports and reminders from travel providers</b></span><span class="size">To be assessed</span><span class="plus" aria-hidden="true"></span></summary>
+ <section class="detail"><p class="why">Travelers want to remember cancellation deadlines without checking every email during the trip.</p><p>Start by testing manually pasted confirmations and optional reminders. Then evaluate connectors, including the minimum permissions they need, costs, access revocation, and separate confirmation of external actions.</p>
+ <h4>Acceptance criteria</h4><ul><li>Before saving, the user reviews the date, time zone, attendees, and any potential charge.</li><li>Marking a reservation as canceled in the app never counts as confirmation from the provider. Turning off notifications removes future reminders.</li></ul>
+ <div class="evidence"><b>Depends on</b> T11, T19, T20</div>
+ <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/25" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #25</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
+ <textarea readonly hidden aria-label="Issue text in Markdown"># T25 · Explore reservation imports and reminders from travel providers
+
+**Milestone** Later · Optional enhancements  
+**Labels** `P3` `Reservations`  
+**Dependencies** T11, T19, T20  
+**Initial estimate** To be assessed
+
+## User need
+
+Travelers want to remember cancellation deadlines without checking every email during the trip.
+
+## Proposed scope
+
+Start by testing manually pasted confirmations and optional reminders. Then evaluate connectors, including the minimum permissions they need, costs, access revocation, and separate confirmation of external actions.
+
+## Acceptance criteria
+
+- [ ] Before saving, the user reviews the date, time zone, attendees, and any potential charge.
+- [ ] Marking a reservation as canceled in the app never counts as confirmation from the provider. Turning off notifications removes future reminders.
+</textarea></section></details></div></div>
+<div class="block"><div class="label">04 &nbsp; Technical design</div><h2>One record for each change</h2>
+<div class="footgrid"><div><h3>Itinerary and context</h3><p>Give each activity a permanent ID. Use its date, status, and place reference to build the schedule, maps, and meal plan. Link reservations separately to preserve confirmed times when visits move.</p></div>
+<div><h3>Budget and transactions</h3><p>Keep estimates separate from recorded payments. A transaction can be split across travelers even when someone else pays. Calculate the final cost from charges and refunds. Show holds and outstanding estimates separately.</p></div>
+<div><h3>Application and storage</h3><p>Separate itinerary and expense operations from the UI. Keep JavaScript and a common storage interface. Store each trip separately. Examples use the same file format and require no special handling in the planner. Add Firebase without changing the business rules.</p></div>
+<div><h3>Access and size limits</h3><p>Firestore limits each document to 1 MiB. Split data by day or entity before supporting collaborative editing on longer trips. Use permissions and rules for access control, and keep each installation’s configuration separate.</p></div></div></div>
+<div class="block callout"><strong>Proposed first release</strong><p>After isolating private data, build My trips, itinerary editing, expenses, and routes first. Test the flow with someone outside the project using a destination they choose. Add the New York demonstration template last. The first public release requires all 11 P0 tasks.</p></div>
+<footer><p><strong>Technical references</strong></p><p>This prototype shows how to start a trip. Follow development in GitHub Issues.</p>
+<a href="https://firebase.google.com/docs/projects/api-keys">Firebase web configuration</a>
+<a href="https://firebase.google.com/docs/rules/unit-tests">Emulator tests</a>
+<a href="https://firebase.google.com/docs/firestore/quotas">Firestore limits</a>
+<a href="https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/licensing-a-repository">Licensing on GitHub</a>
+</footer></main>
+<script>
+(()=>{
+const example={"schemaVersion": 1, "kind": "itinerary-template", "title": "New York in Three Days", "currency": "USD", "exampleOnly": true, "days": [{"offset": 0, "area": "Midtown", "stops": [{"kind": "visit", "name": "Grand Central Terminal", "estimateMinor": 0}, {"kind": "meal", "name": "Lunch near Bryant Park", "estimateMinor": 2400}, {"kind": "visit", "name": "Bryant Park", "estimateMinor": 0}, {"kind": "visit", "name": "SUMMIT One Vanderbilt", "estimateMinor": 6800}]}, {"offset": 1, "area": "Brooklyn", "stops": [{"kind": "visit", "name": "Brooklyn Bridge", "estimateMinor": 0}, {"kind": "visit", "name": "DUMBO and Pebble Beach", "estimateMinor": 0}, {"kind": "meal", "name": "Dinner in DUMBO", "estimateMinor": 3800}]}, {"offset": 2, "area": "Upper East Side", "stops": [{"kind": "visit", "name": "The Met", "estimateMinor": 3000}, {"kind": "meal", "name": "Lunch in the neighborhood", "estimateMinor": 2200}, {"kind": "visit", "name": "Central Park", "estimateMinor": 0}]}]};
+const places=[];
+const target=document.getElementById('state');
+const esc=s=>String(s).replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+const back='<button type="button" class="back" data-do="back">Back to My trips</button>';
+const dateLabel=(s,n)=>{const d=new Date(s+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+n);return new Intl.DateTimeFormat('en-US',{day:'numeric',month:'short',timeZone:'UTC'}).format(d)};
+const money=(n,code)=>new Intl.NumberFormat('en-US',{style:'currency',currency:code,currencyDisplay:'code',maximumFractionDigits:0}).format(n/100);
+function home(){
+ target.innerHTML=places.length?'<div class="saved">'+places.map((t,i)=>'<button type="button" data-open="'+i+'">'+esc(t.dest)+' · '+t.len+(t.len===1?' day · ':' days · ')+t.unit+'</button>').join('')+'</div>':'<b>No trips yet.</b><p>Start with a destination and dates. Add activities later.</p>'
+}
+function showSample(){
+ target.innerHTML='<h3>'+example.title+'</h3><p class="notice">This sample itinerary uses fictional prices.</p>'+
+ example.days.map((day,i)=>'<div class="sampleday"><b>Day '+(i+1)+' · '+day.area+' · '+money(day.stops.reduce((a,s)=>a+s.estimateMinor,0),example.currency)+'</b><p>'+day.stops.map(x=>x.name).join(' → ')+'</p></div>').join('')+
+ '<div class="buttons"><button type="button" data-do="use" class="primary">Use this template</button>'+back+'</div>';
+}
+function start(copy){
+ target.innerHTML='<form id="plan"><h3>'+(copy?'Copy of New York · 3 days':'New trip')+'</h3><div class="fieldrow">'+
+ (copy?'':'<label class="dest">Destination or cities<input name="dest" placeholder="e.g. Lisbon and Porto" maxlength="100" required pattern=".*\\S.*"></label>')+
+ '<label>Start date<input type="date" name="start" min="1900-01-01" max="9998-01-01" required></label>'+
+ (copy?'':'<label>Return date<input type="date" name="end" min="1900-01-01" max="9998-12-31" required></label>')+
+ '<label>Travelers<input type="number" min="1" step="1" name="people" value="1" required></label>'+
+ (copy?'':'<label>Currency<input name="currency" required placeholder="e.g. EUR" maxlength="3" pattern="[A-Za-z]{3}" title="Three-letter code"></label>')+
+ '</div><div class="buttons"><button class="primary" type="submit">Create itinerary</button>'+back+'</div></form>';
+ const f=target.querySelector('form');
+ f.onsubmit=ev=>{
+  ev.preventDefault();const data=Object.fromEntries(new FormData(f));const d=copy?example.days.length:1+(Date.parse(data.end)-Date.parse(data.start))/86400000;
+  if(d<1){const end=f.elements.end;end.setCustomValidity('The return date must be on or after the start date.');end.oninput=()=>end.setCustomValidity('');end.reportValidity();return}
+  const agenda=copy?example.days.map(day=>day.stops.map(s=>s.name)):[];
+  places.push({dest:copy?'New York':data.dest.trim(),unit:copy?example.currency:data.currency.toUpperCase(),start:data.start,len:d,people:Number(data.people),agenda});
+  showTrip(places.length-1,0)
+ }
+}
+function showTrip(i,k){
+ const t=places[i],items=t.agenda[k]||[];
+ target.innerHTML='<h3>'+esc(t.dest)+'</h3><p>'+t.len+(t.len===1?' day':' days')+' · '+t.people+(t.people===1?' traveler':' travelers')+' · '+t.unit+'</p>'+
+ '<div class="fieldrow slot"><label>Trip day<input id="di" type="number" step="1" min="1" max="'+t.len+'" value="'+(k+1)+'" required></label><button type="button" data-do="jump">Go to day</button></div>'+
+ '<div class="sampleday"><b>Day '+(k+1)+' · '+dateLabel(t.start,k)+'</b>'+(items.length?'<ol>'+items.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ol>':'<p>Free day. Add an idea whenever you like.</p>')+'</div>'+
+ '<form class="fieldrow"><label>Activity<input name="activity" maxlength="180" placeholder="e.g. Walk downtown" required pattern=".*\\S.*"></label><button type="submit" class="primary">Add</button></form><div class="buttons">'+back+'</div>';
+ target.querySelector('[data-do="jump"]').onclick=()=>{const it=target.querySelector('#di');if(it.reportValidity()) showTrip(i,Number(it.value)-1)};
+ target.querySelector('form').onsubmit=e=>{e.preventDefault();t.agenda[k]=[...items,e.target.elements.activity.value.trim()];showTrip(i,k)}
+}
+target.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.do==='back')home();if(b.dataset.do==='use')start(true);if(b.hasAttribute('data-open'))showTrip(Number(b.dataset.open),0)});
+document.querySelector('.newTrip').onclick=()=>start(false);
+document.querySelector('#ny').onclick=showSample;
+home()
+})();
+
+
+const $=s=>document.querySelector(s), rows=[...document.querySelectorAll('details.row')],phases=[...document.querySelectorAll('.phase')];
+let chosen=-1;
+const strip=t=>t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+function visible(){return rows.filter(r=>!r.hidden)}
+function label(){const rr=visible();$('#expand').textContent=rr.length&&rr.every(r=>r.open)?'Collapse':'Expand';$('#print').disabled=$('#expand').disabled=!rr.length}
+function filter(){
+ const q=strip($('#search').value.trim());
+ rows.forEach(r=>{r.hidden=!(chosen===-1||Number(r.dataset.p)===chosen)||!strip(r.textContent+' '+r.id).includes(q)});
+ phases.forEach(b=>b.setAttribute('aria-pressed',String(Number(b.dataset.p)===chosen)));
+ $('#all').setAttribute('aria-pressed',String(chosen===-1&&!q));
+ const n=visible().length;
+ $('#count').textContent=n?n+' of '+rows.length+' tasks shown':'No matches. Try another search or select All.';
+ label()
+}
+phases.forEach(b=>b.onclick=()=>{chosen=chosen===Number(b.dataset.p)?-1:Number(b.dataset.p);filter()});
+$('#search').oninput=filter;
+$('#all').onclick=()=>{chosen=-1;$('#search').value='';filter()};
+$('#expand').onclick=()=>{const next=visible().some(r=>!r.open);visible().forEach(r=>r.open=next);label()};
+let opened=[];
+window.addEventListener('beforeprint',()=>{opened=visible().filter(r=>!r.open);opened.forEach(r=>r.open=true)});
+window.addEventListener('afterprint',()=>{opened.forEach(r=>r.open=false);opened=[]});
+$('#print').onclick=()=>window.print();
+for(const r of rows){
+ r.ontoggle=label;
+ const btn=r.querySelector('.copy'), msg=r.querySelector('.msg'), field=r.querySelector('textarea');
+ btn.onclick=async()=>{
+ try{await navigator.clipboard.writeText(field.value);msg.textContent='Copied';field.hidden=true}
+ catch{field.hidden=false;field.focus();field.select();msg.textContent='Text selected for copying.'}
+ }
+}
+filter();
+</script></html>

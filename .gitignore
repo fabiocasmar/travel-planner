@@ -1,0 +1,17 @@
+.DS_Store
+node_modules/
+.env
+.env.*
+!.env.example
+.private/
+.firebase/
+firebase-debug.log*
+firestore-debug.log*
+*.pem
+*.key
+*.p12
+*serviceAccount*.json
+*service-account*.json
+dist/
+backups/
+exports/
