@@ -1,0 +1,50 @@
+# Planning in your own chat
+
+**Proposed integration.** The interactive prototype includes a scripted review with fictional data. It does not send messages or connect to a model. The server and live client integrations are still planned.
+
+## A trip can start as a question
+
+> We have about two weeks in September. We like local food, need rest stops, and want to stay under USD 6,000 for the group. We haven’t decided where to go.
+
+Save a title-only idea. The traveler chooses which preferences to use and grants a compatible client access to that idea only. If a departure city would materially change the estimate, the assistant can ask for it. Dates, passenger identities, and booking documents are unnecessary at this point.
+
+If the traveler chooses a region, the assistant can sketch relative days, surface constraints, and separate known estimates from unknown costs. Without a destination it can help refine the brief. Comparing multiple destinations on the same assumptions comes in the next phase.
+
+> Keep the museum at 2 pm and move the outdoor walk to another day. What would we save?
+
+The planner computes the impact from the current trip revision. It shows both affected days, the fixed visit, changed route legs, and the difference in estimated costs. An incomplete price stays unknown. Approving the change preserves actual charges and fixed commitments. The traveler can also decline it or ask for a revision.
+
+## Proposed connection model
+
+| Phase | Connection | Test before claiming support |
+| --- | --- | --- |
+| v0.1 | Optional local Model Context Protocol (MCP) server | Try one compatible Codex client and one compatible Claude client. Keep planner cloud sync off. Verify each client independently. |
+| v0.2 | Optional remote MCP server in the owner’s cloud deployment | With the host computer off, submit a proposal from a supported phone client. Verify approval and synchronization on a second device. |
+
+Manual planning remains available without an assistant. Travelers authenticate in their chosen client. A connection must never require pasting a chat password, session cookie, or model API key into the planner. Provider access, subscription coverage, external hosting costs, and mobile support require separate verification.
+
+## Proposed tool boundaries
+
+| Tool | Input | Result |
+| --- | --- | --- |
+| `get_trip_context` | Authorized trip, selected fields, optional day | Filtered brief, local dates or relative days, revision, constraints and spending envelopes |
+| `preview_trip_changes` | An operation list and base revision | Validated differences, conflicts, changed costs, missing information and warnings |
+| `submit_trip_proposal` | A scoped proposal, revision and idempotency key | A pending change for the traveler to review in the planner |
+
+A read grant allows the selected context only. Preview and submission require proposal access. The planner owns approval, application, and undo. The assistant has no direct write access to the itinerary or ledger. Booking, canceling, paying, and messaging providers are outside these tools.
+
+## Trust and recovery
+
+1. Authorize one client, one trip, selected fields, and an access level. Show the outbound context before sharing. Exclude attachments, credentials, personal identifiers, exact bank records, and private notes.
+2. Validate proposed operations against the schema and selected trip. Treat external notes and links as data. Reject unknown actions, foreign IDs, and stale revisions.
+3. Show the change in local time and base currency. When recording a purchase, require a distinct expense confirmation showing the payer, budget, and any duplicate candidates.
+4. Recheck permissions and the revision at approval. Apply all changes together or preserve the original plan. A repeated request must have the same result.
+5. Allow undo for an accepted revision. Do not overwrite later independent edits. Revoke the connection immediately on request and invalidate its pending proposals. Revocation cannot retract data already sent to an external client.
+
+## Evidence for a release
+
+Record client name, version, connection type, test date, granted scopes, observed result, and any limitations. Use fictional trips and sanitized logs. Test a denied request, a stale proposal, a duplicate retry, and a revoked grant as well as a successful change. Leave unsupported clients explicitly marked as unverified.
+
+## Related issues
+
+[T24](https://github.com/fabiocasmar/travel-planner/issues/24), [T26](https://github.com/fabiocasmar/travel-planner/issues/26), [T27](https://github.com/fabiocasmar/travel-planner/issues/27), [T28](https://github.com/fabiocasmar/travel-planner/issues/28), [T29](https://github.com/fabiocasmar/travel-planner/issues/29), [T36](https://github.com/fabiocasmar/travel-planner/issues/36).

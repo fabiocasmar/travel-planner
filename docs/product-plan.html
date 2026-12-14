@@ -14,41 +14,66 @@ h1,h2,h3,p{margin:0}h1,h2{font:500 clamp(35px,5.5vw,66px)/1.02 Georgia,'Times Ne
 .draft{background:#fff;border-radius:18px;border:1px solid #cddbd3;margin-top:20px;padding:22px}.draft button{font-weight:600;color:var(--green);border:1px solid #aac6bb;background:#fff;padding:10px 16px;border-radius:11px}.draft button:hover{background:#e7f5ed}.draft .newTrip,.draft .primary{color:#fff;background:var(--green)}.draft .newTrip:hover,.draft .primary:hover{background:#104a41}.sampleBar,.buttons,.fieldrow{display:flex;flex-wrap:wrap;align-items:end;gap:10px}.draft label{font-size:14px;display:grid;gap:4px;font-weight:600;flex:1 1 130px;min-width:0}.draft input,.draft select{background:#fff;border:1px solid #bbcfc4;border-radius:9px;padding:10px;font:inherit;font-weight:400;font-size:16px;max-width:100%;min-width:0;color:#173638}.draft .dest{flex-basis:100%}.draft .buttons{margin-top:15px}.draft h3{margin:0 0 10px;overflow-wrap:anywhere}.draft #state{margin:16px 0;padding:16px 0;border-block:1px solid #dae5df;overflow-wrap:anywhere}.draft .sampleday{padding:10px 0}.draft .sampleday p{font-size:15px;color:#425855}.draft .slot{margin-top:10px}.draft .back{border:none;font-size:14px;padding:8px 12px}.saved{display:flex;gap:9px;flex-wrap:wrap}.draft .saved button{text-align:left;max-width:100%;overflow-wrap:anywhere}.draft #state .notice{margin-bottom:10px}
 @media(max-width:580px){.draft{padding:16px}.sampleBar button{width:100%}.draft label{flex-basis:100%}.draft input,.draft select{width:100%}}
 @media print{.draft{display:none}}
+.draft .options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:14px}
+.draft .option{background:#f2f7f3;border:1px solid var(--rule);border-radius:12px;padding:14px;min-width:0}
+.draft .options>.option:only-child{grid-column:1/-1}
+.draft .option h4,.draft .option h3{margin:0 0 8px}
+.draft .option button,.draft .saved+h3,.draft .ideaNotes{margin-top:12px}
+.draft .ideaNotes{white-space:pre-wrap;overflow-wrap:anywhere}
+.draft textarea{min-height:76px;margin:0;border:1px solid #bbcfc4;border-radius:9px;padding:10px;font:inherit;font-size:16px;font-weight:400;resize:vertical}
+.draft :is(select,textarea):focus-visible{outline:3px solid #c06e30;outline-offset:4px}
+@media(max-width:720px){.draft .options{grid-template-columns:minmax(0,1fr)}}
+#review .request{font:23px/1.35 Georgia,serif;color:var(--green);max-width:755px}
+#review .card{padding:16px;background:#f7f9f5}
+#review [hidden]{display:none}
+#review #response{font-size:15px;margin-top:12px;color:#375b50}
+#epic{background:white;color:var(--dark);max-width:100%;border:1px solid #bdcec5;border-radius:10px;font:inherit;font-size:14px;padding:10px 8px;flex:1 1 235px;min-width:0}
+#epic:focus-visible{outline:3px solid #c06e30;outline-offset:4px}
+@media(max-width:630px){#epic{flex-basis:100%}.controls input{min-width:0}.phase b{overflow-wrap:anywhere}}
 </style>
-<header><b><svg viewBox="0 0 40 40" fill="none" aria-hidden="true"><rect width="40" height="40" rx="12" fill="#135c51"/><path d="M10 28h11a4 4 0 0 0 0-8h-3a4 4 0 0 1 0-8h11" stroke="white" stroke-width="2.3"/><circle cx="10" cy="28" r="3" fill="#F5C181"/><circle cx="29" cy="12" r="3" fill="#F5C181"/></svg>Product plan</b><a href="#tasks">View all 25 tasks ↓</a></header>
+<header><b><svg viewBox="0 0 40 40" fill="none" aria-hidden="true"><rect width="40" height="40" rx="12" fill="#135c51"/><path d="M10 28h11a4 4 0 0 0 0-8h-3a4 4 0 0 1 0-8h11" stroke="white" stroke-width="2.3"/><circle cx="10" cy="28" r="3" fill="#F5C181"/><circle cx="29" cy="12" r="3" fill="#F5C181"/></svg>Product plan</b><a href="#tasks">View all 36 tasks ↓</a></header>
 <main>
 <section class="hero"><div class="label">Product plan &nbsp; / &nbsp; Prototype</div>
 <h1>One planner for<br>any trip</h1>
-<p>Choose your destinations, plan each day, and track your budget. When plans change, your itinerary and routes update together. Start from scratch or get ideas from an example.</p>
+<p>From your first idea to your next adventure. Save a trip before you have dates, compare two destinations, and try a sample change request.</p>
 <svg viewBox="0 0 390 320" fill="none" aria-hidden="true"><g transform="rotate(-12 200 200)"><path d="M40 360V190Q40 162 68 162H230a40 40 0 0 0 0-80H122Q90 82 90 50V-55M-50 248H263Q300 248 300 207V-20" stroke="#275353" stroke-width="20"/><path d="M80 373V223Q80 196 110 196H250Q328 196 328 115T249 34H47" stroke="#94c2af" stroke-width="4" stroke-dasharray="9 8"/><g stroke="#143639" stroke-width="6" fill="#F5C181"><circle cx="80" cy="270" r="12"/><circle cx="224" cy="196" r="12"/><circle cx="328" cy="115" r="12"/><circle cx="124" cy="34" r="12"/></g></g></svg></section>
 <div class="block" id="preview">
 <div class="label">01 &nbsp; Proposed start screen</div><h2>My trips</h2>
-<p class="lead">Start with your own plans. Try creating a trip or explore a three-day New York template.</p>
+<p class="lead">Have dates? Create a trip. Still deciding? Save an idea with just a name, then compare options and add dates when you’re ready.</p>
 <div class="draft">
-<div class="sampleBar"><button type="button" class="newTrip">+ Create my trip</button><button type="button" id="ny">View New York example</button></div>
+<div class="sampleBar"><button type="button" class="newTrip">+ Create my trip</button><button type="button" id="newIdea">Save a trip idea</button><button type="button" id="ny">View New York example</button></div>
 <div id="state" aria-live="polite"></div>
-<p class="notice">This start screen is a prototype. Your sample data stays in this tab and disappears when you reload or close it.</p>
+<p class="notice">In-memory prototype. Use sample data only. Reloading or closing this tab clears all trips and ideas.</p>
 </div>
 <div class="grid"><div class="card"><h3>The planner</h3><p>Plan a solo trip, a getaway for two, or a trip with family or friends. Each trip has its own destinations, dates, travelers, currency, and budget. Leave days open and add activities, meals, routes, and expenses at your own pace.</p></div>
 <div class="card"><h3>Templates</h3><p>The New York example shows how an itinerary fits together. Preview a template and copy it to new dates. You keep the ideas in their original order. Payments, traveler details, private notes, and confirmations stay out of the copy.</p></div></div>
 <div class="callout"><strong>Test the planner without templates</strong><p>Remove all examples and plan a three-day solo trip to Lisbon in euros. Then create a 21-day group trip to Japan. Switch between the trips and check that their dates, routes, and balances stay separate.</p></div>
 </div>
 <div class="block">
-<div class="label">02 &nbsp; Product requirements</div>
+<div class="label">02 &nbsp; Planning with your own chat</div>
+<h2>Review a proposed change</h2>
+<p class="lead">The plan is to connect your preferred Codex or Claude client through MCP. This scripted example uses fictional costs. No AI service is connected and your trips above stay untouched.</p>
+<div class="draft" id="review">
+<p class="request">“It’s going to rain. Move the waterfront walk to tomorrow and keep the museum at 2 pm.”</p>
+<div class="grid"><section class="card"><h3 id="planTitle">Current plan</h3><p id="first">Day 1 · Waterfront walk, then museum at 2 pm</p><p id="second">Day 2 · Free morning, then lunch</p><b id="cost">Estimated total · USD 140</b></section>
+<section class="card"><h3>Proposed change</h3><p>Day 1 · Take the subway to the museum at 2 pm.</p><p>Day 2 · Walk along the waterfront before lunch.</p><b>USD 146 · add USD 6 for transit</b></section></div>
+<div class="buttons"><button class="primary" id="approve" type="button">Approve change</button><button id="reject" type="button">Decline</button><button hidden id="undo" type="button">Undo change</button><button hidden id="retry" type="button">Review again</button></div>
+<p id="response" aria-live="polite" role="status">Waiting for your decision. No additional charge has been recorded.</p></div>
+<div class="label" style="margin-top:32px">Product requirements</div>
 <h2>A plan that fits the traveler</h2>
 <div class="grid">
 <div class="card"><h3>Any destination</h3><p>Travelers choose dates, cities, currency, and participants. The map fits the selected stops. The forecast stays hidden until a location is available.</p></div>
-<div class="card"><h3>Control over your data</h3><p>The local planner supports backups. Cloud collaboration will be optional. Reusable templates exclude names, receipts, payments, and real reservations.</p></div>
+<div class="card"><h3>Control over your data</h3><p>The first release will support local backups and optional chat access. Sharing will be opt-in. Reusable templates exclude names, receipts, payments, and real reservations.</p></div>
 <div class="card"><h3>One itinerary across all views</h3><p>Moving a visit to another day preserves its notes and updates maps and meals. A linked reservation keeps its confirmed time and flags scheduling conflicts.</p></div>
 <div class="card"><h3>A budget you can trace</h3><p>Separate planned spending, payments, and outstanding costs. A group can split a purchase and pay from a shared fund without counting it twice.</p></div>
 </div></div>
-<div id="tasks" class="block"><div class="label">03 &nbsp; Development plan</div><h2>25 GitHub issues</h2>
-<p class="lead">Tasks keep their original IDs and appear in the revised development order. Choose a phase to filter the list. Open a task to see its scope, dependencies, test criteria, and initial estimate.</p>
-<div class="phases"><button class="phase" data-p="0" aria-pressed="false"><span class="tag">P0 · v0.1</span><b>Local trip planner</b><span class="desc">Create, edit, and save your own trips from start to finish.</span><span class="cost">11 tasks &nbsp; / &nbsp; 22–38 days</span></button><button class="phase" data-p="1" aria-pressed="false"><span class="tag">P1 · v0.2</span><b>On the road</b><span class="desc">Manage reservations, weather, spending forecasts, and trip wrap-up.</span><span class="cost">5 tasks &nbsp; / &nbsp; 10–16 days</span></button><button class="phase" data-p="2" aria-pressed="false"><span class="tag">P2 · v0.3</span><b>Private collaboration</b><span class="desc">Invite others and sync changes.</span><span class="cost">5 tasks &nbsp; / &nbsp; 13–22 days</span></button><button class="phase" data-p="3" aria-pressed="false"><span class="tag">P3 · Later</span><b>Optional enhancements</b><span class="desc">Evaluate integrations and AI with users.</span><span class="cost">4 tasks &nbsp; / &nbsp; To be assessed</span></button></div>
-<p class="notice">Estimates assume one person familiar with the project and include testing. Cumulative estimates are 22–38 working days for the local planner, 32–54 with advanced features, and 45–76 including private collaboration. These preliminary estimates exclude running a service for third parties and optional enhancements.</p>
-<div class="controls"><input type="search" id="search" placeholder="Search by task, topic, or ID" aria-label="Search tasks"><button id="all" aria-pressed="true">All</button><button id="expand">Expand</button><button id="print">Print selection</button></div>
-<div id="count" role="status" class="count">25 tasks</div>
-<div id="items"><details class="row" data-p="0" id="T01">
+<div id="tasks" class="block"><div class="label">03 &nbsp; Development plan</div><h2>36 GitHub issues</h2>
+<p class="lead">Filter by phase or one of 16 product epics. Open a task for its scope, dependencies, and acceptance criteria. Tasks are in suggested development order.</p>
+<div class="phases"><button class="phase" data-p="0" aria-pressed="false"><span class="tag">P0 · v0.1</span><b>Future trip planning with AI</b><span class="desc">Start with an idea and refine it manually or in your own chat.</span><span class="cost">17 tasks &nbsp; / &nbsp; 41–70 days</span></button><button class="phase" data-p="1" aria-pressed="false"><span class="tag">P1 · v0.2</span><b>Shared planning and travel</b><span class="desc">Compare options, prepare, collaborate, and travel.</span><span class="cost">13 tasks &nbsp; / &nbsp; 34–56 days</span></button><button class="phase" data-p="2" aria-pressed="false"><span class="tag">P2 · v0.3</span><b>Personalization and price tracking</b><span class="desc">Reuse selected history and track prices.</span><span class="cost">3 tasks &nbsp; / &nbsp; 9–15 days</span></button><button class="phase" data-p="3" aria-pressed="false"><span class="tag">P3 · Later</span><b>Optional enhancements</b><span class="desc">Explore offline access, receipts, and imports.</span><span class="cost">3 tasks &nbsp; / &nbsp; To be assessed</span></button></div>
+<p class="notice">These preliminary estimates assume one developer familiar with the project. The first three phases total 84–141 working days, including testing. Optional work and running a hosted service are excluded.</p>
+<div class="controls"><input type="search" id="search" placeholder="Search by task, topic, or ID" aria-label="Search tasks"><select aria-label="Filter by epic" id="epic"><option value="">All epics</option><option value="1">E01 · Traveler Profiles &amp; Preferences</option><option value="2">E02 · Multi-Trip Management</option><option value="3">E03 · Future Trip Planning</option><option value="4">E04 · AI-Assisted Trip Creation</option><option value="5">E05 · Conversational Trip Management</option><option value="6">E06 · MCP Server &amp; External AI Integration</option><option value="7">E07 · Itinerary Generation &amp; Optimization</option><option value="8">E08 · Budget Planning &amp; Forecasting</option><option value="9">E09 · Destination Discovery</option><option value="10">E10 · Trip Scenarios &amp; Comparison</option><option value="11">E11 · Saved Places &amp; Travel Wishlist</option><option value="12">E12 · Collaborative Trip Planning</option><option value="13">E13 · Pre-Travel Checklist</option><option value="14">E14 · Travel History &amp; Insights</option><option value="15">E15 · Personalized Recommendations from Past Trips</option><option value="16">E16 · Flight &amp; Accommodation Price Tracking</option></select><button id="all" aria-pressed="true">All</button><button id="expand">Expand</button><button id="print">Print selection</button></div>
+<div id="count" role="status" class="count">36 tasks</div>
+<div id="items"><details class="row" data-p="0" data-epic="" id="T01">
  <summary><span class="num">T01</span><span class="name"><small>P0 &nbsp;·&nbsp; Privacy</small><b>Extract a clean copy without traveler data</b></span><span class="size">1–2 days</span><span class="plus" aria-hidden="true"></span></summary>
  <section class="detail"><p class="why">Share a standalone planner while keeping private trips on their owners’ systems.</p><p>Start a new repository and keep it private during preparation. Copy only the source files the planner needs, after reviewing them. Replace any identifying text and assets. Exclude exports, working files, receipts, actual configurations, private tests, generated copies, and logs.</p>
  <h4>Acceptance criteria</h4><ul><li>A fresh clone contains no personal documents, private paths, or references to the original project.</li><li>A review of the history, files, and package catches a fictitious email address or reservation added for testing.</li><li>The family guide and its deployment remain separate.</li></ul>
@@ -56,9 +81,12 @@ h1,h2,h3,p{margin:0}h1,h2{font:500 clamp(35px,5.5vw,66px)/1.02 Georgia,'Times Ne
  <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/1" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #1</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
  <textarea readonly hidden aria-label="Issue text in Markdown"># T01 · Extract a clean copy without traveler data
 
-**Milestone** v0.1 · Local trip planner  
-**Labels** `P0` `Privacy`  
-**Dependencies** None  
+**Milestone** v0.1 · Future trip planning with AI
+
+**Labels** `P0` `Privacy`
+
+**Dependencies** None
+
 **Initial estimate** 1–2 days
 
 ## User need
@@ -73,9 +101,8 @@ Start a new repository and keep it private during preparation. Copy only the sou
 
 - [ ] A fresh clone contains no personal documents, private paths, or references to the original project.
 - [ ] A review of the history, files, and package catches a fictitious email address or reservation added for testing.
-- [ ] The family guide and its deployment remain separate.
-</textarea></section></details>
-<details class="row" data-p="0" id="T02">
+- [ ] The family guide and its deployment remain separate.</textarea></section></details>
+<details class="row" data-p="0" data-epic="" id="T02">
  <summary><span class="num">T02</span><span class="name"><small>P0 &nbsp;·&nbsp; Architecture</small><b>Define a single source of truth and a reproducible public package</b></span><span class="size">1–2 days</span><span class="plus" aria-hidden="true"></span></summary>
  <section class="detail"><p class="why">Anyone can rebuild the product without the author’s computer or scripts.</p><p>Separate the app, storage adapters, and optional templates. Build the client without preinstalled itineraries or dependencies on the legacy generator. Use explicit lists of allowed files and fields. The default name, icon, paths, and text must work for any city.</p>
  <h4>Acceptance criteria</h4><ul><li>The client opens to an empty list in My trips even if the examples folder is removed.</li><li>The app starts locally without keys or a connection to the original project. The example loads only on request.</li><li>An unsupported configuration produces a visible error. Tests catch hardcoded destination data, accounts, or dates in the engine.</li></ul>
@@ -83,9 +110,12 @@ Start a new repository and keep it private during preparation. Copy only the sou
  <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/2" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #2</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
  <textarea readonly hidden aria-label="Issue text in Markdown"># T02 · Define a single source of truth and a reproducible public package
 
-**Milestone** v0.1 · Local trip planner  
-**Labels** `P0` `Architecture`  
-**Dependencies** T01  
+**Milestone** v0.1 · Future trip planning with AI
+
+**Labels** `P0` `Architecture`
+
+**Dependencies** T01
+
 **Initial estimate** 1–2 days
 
 ## User need
@@ -100,19 +130,51 @@ Separate the app, storage adapters, and optional templates. Build the client wit
 
 - [ ] The client opens to an empty list in My trips even if the examples folder is removed.
 - [ ] The app starts locally without keys or a connection to the original project. The example loads only on request.
-- [ ] An unsupported configuration produces a visible error. Tests catch hardcoded destination data, accounts, or dates in the engine.
-</textarea></section></details>
-<details class="row" data-p="0" id="T08">
+- [ ] An unsupported configuration produces a visible error. Tests catch hardcoded destination data, accounts, or dates in the engine.</textarea></section></details>
+<details class="row" data-p="0" data-epic="1" id="T26">
+ <summary><span class="num">T26</span><span class="name"><small>P0 &nbsp;·&nbsp; Context</small><b>Reuse traveler preferences with permission</b></span><span class="size">2–4 days</span><span class="plus" aria-hidden="true"></span></summary>
+ <section class="detail"><p class="why">Travelers want to reuse their preferences while choosing what applies to each trip.</p><p>Offer an optional local profile for departure city and airports, language, home currency, typical budget, interests, meals, accommodation, transport, pace, accessibility, weather comfort, and packing preferences. Let travelers add age ranges, rest windows, or cash availability dates when relevant. Show a field-by-field preview before copying selected values into a trip.</p>
+ <h4>Acceptance criteria</h4><ul><li>A traveler can skip setup or apply selected preferences to a new draft. The destination, dates, and budget remain optional.</li><li>Changing the pace on one trip preserves the profile and other trips. Editing a profile never silently changes a confirmed itinerary.</li><li>Travel companions, assistants, and exports have no automatic access to profiles. The traveler can review, change, and delete stored preferences.</li><li>An individual trip omits family-specific suggestions unless the traveler explicitly enables them.</li></ul>
+ <div class="evidence"><b>Depends on</b> T02<br><b>Epic</b> E01 · Traveler Profiles &amp; Preferences</div>
+ <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/26" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #26</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
+ <textarea readonly hidden aria-label="Issue text in Markdown"># T26 · Reuse traveler preferences with permission
+
+**Milestone** v0.1 · Future trip planning with AI
+
+**Labels** `P0` `Context`
+
+**Dependencies** T02
+
+**Initial estimate** 2–4 days
+
+## User need
+
+Travelers want to reuse their preferences while choosing what applies to each trip.
+
+## Proposed scope
+
+Offer an optional local profile for departure city and airports, language, home currency, typical budget, interests, meals, accommodation, transport, pace, accessibility, weather comfort, and packing preferences. Let travelers add age ranges, rest windows, or cash availability dates when relevant. Show a field-by-field preview before copying selected values into a trip.
+
+## Acceptance criteria
+
+- [ ] A traveler can skip setup or apply selected preferences to a new draft. The destination, dates, and budget remain optional.
+- [ ] Changing the pace on one trip preserves the profile and other trips. Editing a profile never silently changes a confirmed itinerary.
+- [ ] Travel companions, assistants, and exports have no automatic access to profiles. The traveler can review, change, and delete stored preferences.
+- [ ] An individual trip omits family-specific suggestions unless the traveler explicitly enables them.</textarea></section></details>
+<details class="row" data-p="0" data-epic="2" id="T08">
  <summary><span class="num">T08</span><span class="name"><small>P0 &nbsp;·&nbsp; My trips</small><b>Create, save, and restore trips to any destination</b></span><span class="size">4–7 days</span><span class="plus" aria-hidden="true"></span></summary>
- <section class="detail"><p class="why">Each person can start with a blank itinerary for their destination and plan multiple trips independently.</p><p>Open My trips. Ask for a trip name or destination and travel dates. Create empty days based on local dates. Support multiple cities, a time zone for each stop, a base currency, participants with optional names, and a budget. Save each trip by ID on the device. Include versioned local backups and validate them on restore.</p>
- <h4>Acceptance criteria</h4><ul><li>Without an account, the main flow is Create my trip → choose a destination and dates → add the first activity. Templates are optional.</li><li>Users can create, reopen, rename, and delete trips lasting 1, 3, or 21 days. They can record an expense on day 16. Shortening a trip triggers a warning if it affects any items.</li><li>A solo weekend trip and a multi-city itinerary remain independent after a reload. The system supports groups without children and days with no plans.</li><li>When a location is missing, the app never assumes another trip’s weather, map, transportation, passengers, or currency apply. Modules that lack the necessary context stay hidden.</li><li>A valid backup restores the itinerary and expenses without overwriting other trips. An invalid backup leaves the data unchanged.</li></ul>
- <div class="evidence"><b>Depends on</b> T02</div>
+ <section class="detail"><p class="why">Each person can start with a blank itinerary for their destination and plan multiple trips independently.</p><p>Open My trips. Allow a title-only draft or a destination and dates. Generate empty days once dates are chosen. Support multiple cities, a time zone for each stop, a base currency, participants with optional names, and a budget. Save each trip by ID on the device. Include versioned local backups and validate them on restore.</p>
+ <h4>Acceptance criteria</h4><ul><li>Without an account, the main flow is Create my trip → choose a destination and dates → add the first activity. Templates are optional.</li><li>Users can create, reopen, rename, and delete trips lasting 1, 3, or 21 days. They can record an expense on day 16. Shortening a trip triggers a warning if it affects any items.</li><li>A solo weekend trip and a multi-city itinerary remain independent after a reload. The system supports groups without children and days with no plans.</li><li>When a location is missing, the app never assumes another trip’s weather, map, transportation, passengers, or currency apply. Modules that lack the necessary context stay hidden.</li><li>A valid backup restores the itinerary and expenses without overwriting other trips. An invalid backup leaves the data unchanged.</li><li>My trips lets the traveler start with a destination and dates or save a title-only idea. Switching trips preserves all drafts and keeps the active trip explicit.</li></ul>
+ <div class="evidence"><b>Depends on</b> T02<br><b>Epic</b> E02 · Multi-Trip Management</div>
  <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/3" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #3</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
  <textarea readonly hidden aria-label="Issue text in Markdown"># T08 · Create, save, and restore trips to any destination
 
-**Milestone** v0.1 · Local trip planner  
-**Labels** `P0` `My trips`  
-**Dependencies** T02  
+**Milestone** v0.1 · Future trip planning with AI
+
+**Labels** `P0` `My trips`
+
+**Dependencies** T02
+
 **Initial estimate** 4–7 days
 
 ## User need
@@ -121,7 +183,7 @@ Each person can start with a blank itinerary for their destination and plan mult
 
 ## Proposed scope
 
-Open My trips. Ask for a trip name or destination and travel dates. Create empty days based on local dates. Support multiple cities, a time zone for each stop, a base currency, participants with optional names, and a budget. Save each trip by ID on the device. Include versioned local backups and validate them on restore.
+Open My trips. Allow a title-only draft or a destination and dates. Generate empty days once dates are chosen. Support multiple cities, a time zone for each stop, a base currency, participants with optional names, and a budget. Save each trip by ID on the device. Include versioned local backups and validate them on restore.
 
 ## Acceptance criteria
 
@@ -130,18 +192,52 @@ Open My trips. Ask for a trip name or destination and travel dates. Create empty
 - [ ] A solo weekend trip and a multi-city itinerary remain independent after a reload. The system supports groups without children and days with no plans.
 - [ ] When a location is missing, the app never assumes another trip’s weather, map, transportation, passengers, or currency apply. Modules that lack the necessary context stay hidden.
 - [ ] A valid backup restores the itinerary and expenses without overwriting other trips. An invalid backup leaves the data unchanged.
-</textarea></section></details>
-<details class="row" data-p="0" id="T09">
+- [ ] My trips lets the traveler start with a destination and dates or save a title-only idea. Switching trips preserves all drafts and keeps the active trip explicit.</textarea></section></details>
+<details class="row" data-p="0" data-epic="3" id="T27">
+ <summary><span class="num">T27</span><span class="name"><small>P0 &nbsp;·&nbsp; My trips</small><b>Save an idea and develop it into a dated trip</b></span><span class="size">3–5 days</span><span class="plus" aria-hidden="true"></span></summary>
+ <section class="detail"><p class="why">Travelers want to start with a rough idea, such as a fall getaway with a limited budget, and fill in the details later.</p><p>Let a title alone create an idea. Offer a time window, approximate length, possible destinations, budget ceiling, currency, preferences, and notes. Group trips in My trips by Dreaming, Exploring, Planning, Preparing, Traveling, and Completed. Use Next adventure to start a separate idea from a completed trip. Stage changes are explicit and reversible.</p>
+ <h4>Acceptance criteria</h4><ul><li>A title-only idea can be saved and reopened. Unknown dates or prices remain unknown. No calendar reminders, destination weather, or invented totals appear.</li><li>Relative days work before dates are chosen. Adding a start date maps those days to the local calendar while preserving saved places, pace, and notes.</li><li>An idea remains available when the traveler creates a dated trip from it. Repeating the same create request does not duplicate the trip.</li><li>Changing travel dates previews affected days, fixed stops, and budget periods. A conflict needs a decision before anything is lost.</li><li>Archiving or deleting one idea leaves other drafts and completed trips unchanged.</li></ul>
+ <div class="evidence"><b>Depends on</b> T08, T26<br><b>Epic</b> E03 · Future Trip Planning</div>
+ <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/27" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #27</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
+ <textarea readonly hidden aria-label="Issue text in Markdown"># T27 · Save an idea and develop it into a dated trip
+
+**Milestone** v0.1 · Future trip planning with AI
+
+**Labels** `P0` `My trips`
+
+**Dependencies** T08, T26
+
+**Initial estimate** 3–5 days
+
+## User need
+
+Travelers want to start with a rough idea, such as a fall getaway with a limited budget, and fill in the details later.
+
+## Proposed scope
+
+Let a title alone create an idea. Offer a time window, approximate length, possible destinations, budget ceiling, currency, preferences, and notes. Group trips in My trips by Dreaming, Exploring, Planning, Preparing, Traveling, and Completed. Use Next adventure to start a separate idea from a completed trip. Stage changes are explicit and reversible.
+
+## Acceptance criteria
+
+- [ ] A title-only idea can be saved and reopened. Unknown dates or prices remain unknown. No calendar reminders, destination weather, or invented totals appear.
+- [ ] Relative days work before dates are chosen. Adding a start date maps those days to the local calendar while preserving saved places, pace, and notes.
+- [ ] An idea remains available when the traveler creates a dated trip from it. Repeating the same create request does not duplicate the trip.
+- [ ] Changing travel dates previews affected days, fixed stops, and budget periods. A conflict needs a decision before anything is lost.
+- [ ] Archiving or deleting one idea leaves other drafts and completed trips unchanged.</textarea></section></details>
+<details class="row" data-p="0" data-epic="7" id="T09">
  <summary><span class="num">T09</span><span class="name"><small>P0 &nbsp;·&nbsp; Itinerary</small><b>Edit and move activities directly from a phone</b></span><span class="size">3–5 days</span><span class="plus" aria-hidden="true"></span></summary>
  <section class="detail"><p class="why">Adjust plans on the go when it rains, travelers get tired, or lines get long.</p><p>Let users create, reorder, edit, move, complete, and postpone visits on their phones. Make the time, location, note, and cost optional. Track the planned and actual visit dates separately. Preserve IDs and links. Let users undo changes and leave days open.</p>
- <h4>Acceptance criteria</h4><ul><li>Moving a visit from Thursday to Friday preserves its note and removes it from Thursday. Undo reverses the change.</li><li>A visit that takes place early is marked as complete on the actual date. A skipped visit can be saved for later.</li><li>Users can make a change without editing JSON, asking for outside help, or redeploying the app.</li></ul>
- <div class="evidence"><b>Depends on</b> T08</div>
+ <h4>Acceptance criteria</h4><ul><li>Moving a visit from Thursday to Friday preserves its note and removes it from Thursday. Undo reverses the change.</li><li>A visit that takes place early is marked as complete on the actual date. A skipped visit can be saved for later.</li><li>Users can make a change without editing JSON, asking for outside help, or redeploying the app.</li><li>A stop can have a fixed local time and duration. Moving it requires confirmation, and the planner warns about overlaps even before external booking details are available.</li></ul>
+ <div class="evidence"><b>Depends on</b> T08<br><b>Epic</b> E07 · Itinerary Generation &amp; Optimization</div>
  <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/4" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #4</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
  <textarea readonly hidden aria-label="Issue text in Markdown"># T09 · Edit and move activities directly from a phone
 
-**Milestone** v0.1 · Local trip planner  
-**Labels** `P0` `Itinerary`  
-**Dependencies** T08  
+**Milestone** v0.1 · Future trip planning with AI
+
+**Labels** `P0` `Itinerary`
+
+**Dependencies** T08
+
 **Initial estimate** 3–5 days
 
 ## User need
@@ -157,18 +253,21 @@ Let users create, reorder, edit, move, complete, and postpone visits on their ph
 - [ ] Moving a visit from Thursday to Friday preserves its note and removes it from Thursday. Undo reverses the change.
 - [ ] A visit that takes place early is marked as complete on the actual date. A skipped visit can be saved for later.
 - [ ] Users can make a change without editing JSON, asking for outside help, or redeploying the app.
-</textarea></section></details>
-<details class="row" data-p="0" id="T12">
+- [ ] A stop can have a fixed local time and duration. Moving it requires confirmation, and the planner warns about overlaps even before external booking details are available.</textarea></section></details>
+<details class="row" data-p="0" data-epic="8" id="T12">
  <summary><span class="num">T12</span><span class="name"><small>P0 &nbsp;·&nbsp; Expenses</small><b>Track payments, budgets, and expense splits without double-counting</b></span><span class="size">3–5 days</span><span class="plus" aria-hidden="true"></span></summary>
  <section class="detail"><p class="why">Distinguish who paid, which budget covers the expense, and whether anyone owes money.</p><p>Record amounts in the base currency’s minor units, along with the fund or person paying, the beneficiaries, the actual date, and the planned budget item. Support optional overall and per-person budgets. Show total spending and the remaining balance. Allow corrections and exact splits. Link deposits by ID.</p>
  <h4>Acceptance criteria</h4><ul><li>Splitting a purchase of 85.30 equally deducts 42.65 from each budget. The total increases by 85.30 exactly once.</li><li>The shared fund can cover a personal purchase without creating a debt between participants.</li><li>Retrying a save or reconciling a prepayment never duplicates the expense. Users can keep two legitimate charges for the same amount.</li><li>A split among three travelers accounts for every minor unit of the currency. A solo traveler can skip the split.</li></ul>
- <div class="evidence"><b>Depends on</b> T08</div>
+ <div class="evidence"><b>Depends on</b> T08<br><b>Epic</b> E08 · Budget Planning &amp; Forecasting</div>
  <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/5" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #5</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
  <textarea readonly hidden aria-label="Issue text in Markdown"># T12 · Track payments, budgets, and expense splits without double-counting
 
-**Milestone** v0.1 · Local trip planner  
-**Labels** `P0` `Expenses`  
-**Dependencies** T08  
+**Milestone** v0.1 · Future trip planning with AI
+
+**Labels** `P0` `Expenses`
+
+**Dependencies** T08
+
 **Initial estimate** 3–5 days
 
 ## User need
@@ -184,19 +283,51 @@ Record amounts in the base currency’s minor units, along with the fund or pers
 - [ ] Splitting a purchase of 85.30 equally deducts 42.65 from each budget. The total increases by 85.30 exactly once.
 - [ ] The shared fund can cover a personal purchase without creating a debt between participants.
 - [ ] Retrying a save or reconciling a prepayment never duplicates the expense. Users can keep two legitimate charges for the same amount.
-- [ ] A split among three travelers accounts for every minor unit of the currency. A solo traveler can skip the split.
-</textarea></section></details>
-<details class="row" data-p="0" id="T05">
+- [ ] A split among three travelers accounts for every minor unit of the currency. A solo traveler can skip the split.</textarea></section></details>
+<details class="row" data-p="0" data-epic="8" id="T13">
+ <summary><span class="num">T13</span><span class="name"><small>P0 &nbsp;·&nbsp; Expenses</small><b>Show the current balance, forecast, and final totals separately</b></span><span class="size">3–5 days</span><span class="plus" aria-hidden="true"></span></summary>
+ <section class="detail"><p class="why">See how much is left today, how much more is needed until the next payment comes in, and how much the trip cost.</p><p>Calculate forecasts from estimates, manually entered commitments, and transactions, even when the reservation module is disabled. Support user-selected cutoff dates, closing days with zero spending, a buffer, later adjustments, and exports. Keep the initial budget, current plan, and actual spending distinct.</p>
+ <h4>Acceptance criteria</h4><ul><li>With 100 planned, 40 paid, and 20 still committed, the forecast is 60 if the remaining funds have been released.</li><li>Users can explicitly close a day with no expenses. A purchase made on a flight after midnight can be linked to the return trip.</li><li>The final total matches the daily breakdown, allocations, and export to the cent.</li><li>Before dates are known, compare estimates with the spending limit and mark missing categories. A future estimate never becomes a transaction just because the user picked a scenario.</li></ul>
+ <div class="evidence"><b>Depends on</b> T12<br><b>Epic</b> E08 · Budget Planning &amp; Forecasting</div>
+ <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/13" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #13</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
+ <textarea readonly hidden aria-label="Issue text in Markdown"># T13 · Show the current balance, forecast, and final totals separately
+
+**Milestone** v0.1 · Future trip planning with AI
+
+**Labels** `P0` `Expenses`
+
+**Dependencies** T12
+
+**Initial estimate** 3–5 days
+
+## User need
+
+See how much is left today, how much more is needed until the next payment comes in, and how much the trip cost.
+
+## Proposed scope
+
+Calculate forecasts from estimates, manually entered commitments, and transactions, even when the reservation module is disabled. Support user-selected cutoff dates, closing days with zero spending, a buffer, later adjustments, and exports. Keep the initial budget, current plan, and actual spending distinct.
+
+## Acceptance criteria
+
+- [ ] With 100 planned, 40 paid, and 20 still committed, the forecast is 60 if the remaining funds have been released.
+- [ ] Users can explicitly close a day with no expenses. A purchase made on a flight after midnight can be linked to the return trip.
+- [ ] The final total matches the daily breakdown, allocations, and export to the cent.
+- [ ] Before dates are known, compare estimates with the spending limit and mark missing categories. A future estimate never becomes a transaction just because the user picked a scenario.</textarea></section></details>
+<details class="row" data-p="0" data-epic="7" id="T05">
  <summary><span class="num">T05</span><span class="name"><small>P0 &nbsp;·&nbsp; Routes</small><b>Fix vehicle mode and incomplete links</b></span><span class="size">1 day</span><span class="plus" aria-hidden="true"></span></summary>
  <section class="detail"><p class="why">A driving leg should open the correct directions and have the same name on the map and in the list.</p><p>Define canonical transportation modes and convert aliases on import. Generate links based on the selected mode and location. Configure local services by destination and show a warning if information needed for directions is missing.</p>
  <h4>Acceptance criteria</h4><ul><li>A leg imported as driving is converted to vehicle mode and opens the driving directions link.</li><li>An unknown mode stays visible for correction and never defaults to the subway.</li><li>Train, ferry, and cable car links for a new destination never lead to operators in another city.</li></ul>
- <div class="evidence"><b>Depends on</b> T02</div>
+ <div class="evidence"><b>Depends on</b> T02<br><b>Epic</b> E07 · Itinerary Generation &amp; Optimization</div>
  <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/6" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #6</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
  <textarea readonly hidden aria-label="Issue text in Markdown"># T05 · Fix vehicle mode and incomplete links
 
-**Milestone** v0.1 · Local trip planner  
-**Labels** `P0` `Routes`  
-**Dependencies** T02  
+**Milestone** v0.1 · Future trip planning with AI
+
+**Labels** `P0` `Routes`
+
+**Dependencies** T02
+
 **Initial estimate** 1 day
 
 ## User need
@@ -211,20 +342,22 @@ Define canonical transportation modes and convert aliases on import. Generate li
 
 - [ ] A leg imported as driving is converted to vehicle mode and opens the driving directions link.
 - [ ] An unknown mode stays visible for correction and never defaults to the subway.
-- [ ] Train, ferry, and cable car links for a new destination never lead to operators in another city.
-</textarea></section></details>
-<details class="row" data-p="0" id="T10">
- <summary><span class="num">T10</span><span class="name"><small>P0 &nbsp;·&nbsp; Routes</small><b>Build the map, meal plan, and route from the same itinerary</b></span><span class="size">3–5 days</span><span class="plus" aria-hidden="true"></span></summary>
- <section class="detail"><p class="why">Removing a stop should remove it from every screen.</p><p>Use the activity ID as a shared reference across the itinerary, meals, and route. Center each map on its stops. Let users choose the venue and transportation mode. Generate markers and links for each leg in the selected order. Support days without a route and valid return visits to the same place.</p>
- <h4>Acceptance criteria</h4><ul><li>Changing restaurants updates the stop and estimated cost exactly once.</li><li>On a phone, the full map and links for individual legs preserve the order of a long route.</li><li>A rest day shows a helpful empty state without a fictitious route.</li></ul>
- <div class="evidence"><b>Depends on</b> T05, T08, T09, T12</div>
+- [ ] Train, ferry, and cable car links for a new destination never lead to operators in another city.</textarea></section></details>
+<details class="row" data-p="0" data-epic="7" id="T10">
+ <summary><span class="num">T10</span><span class="name"><small>P0 &nbsp;·&nbsp; Routes</small><b>Build the map, meal plan, and route from the same itinerary</b></span><span class="size">4–7 days</span><span class="plus" aria-hidden="true"></span></summary>
+ <section class="detail"><p class="why">Removing a stop should remove it from every screen.</p><p>Use the activity ID as a shared reference across the itinerary, meals, and route. Center each map on its stops. Let users choose the venue and transportation mode. Generate markers and links for each leg in the selected order. Support days without a route and valid return visits to the same place. Propose a feasible order using location, opening windows, and fixed commitments. State how journey times are estimated.</p>
+ <h4>Acceptance criteria</h4><ul><li>Changing restaurants updates the stop and estimated cost exactly once.</li><li>On a phone, the full map and links for individual legs preserve the order of a long route.</li><li>A rest day shows a helpful empty state without a fictitious route.</li><li>Show a suggested stop order, including transfers, travel time, and breaks. Honor locked stops, pace, accessibility constraints, and the latest return time. Flag unknown durations and infeasible days.</li><li>Show the difference in walking time and cost before applying a reorder. Rejecting it leaves the current itinerary unchanged.</li></ul>
+ <div class="evidence"><b>Depends on</b> T05, T08, T09, T12<br><b>Epic</b> E07 · Itinerary Generation &amp; Optimization</div>
  <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/7" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #7</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
  <textarea readonly hidden aria-label="Issue text in Markdown"># T10 · Build the map, meal plan, and route from the same itinerary
 
-**Milestone** v0.1 · Local trip planner  
-**Labels** `P0` `Routes`  
-**Dependencies** T05, T08, T09, T12  
-**Initial estimate** 3–5 days
+**Milestone** v0.1 · Future trip planning with AI
+
+**Labels** `P0` `Routes`
+
+**Dependencies** T05, T08, T09, T12
+
+**Initial estimate** 4–7 days
 
 ## User need
 
@@ -232,15 +365,108 @@ Removing a stop should remove it from every screen.
 
 ## Proposed scope
 
-Use the activity ID as a shared reference across the itinerary, meals, and route. Center each map on its stops. Let users choose the venue and transportation mode. Generate markers and links for each leg in the selected order. Support days without a route and valid return visits to the same place.
+Use the activity ID as a shared reference across the itinerary, meals, and route. Center each map on its stops. Let users choose the venue and transportation mode. Generate markers and links for each leg in the selected order. Support days without a route and valid return visits to the same place. Propose a feasible order using location, opening windows, and fixed commitments. State how journey times are estimated.
 
 ## Acceptance criteria
 
 - [ ] Changing restaurants updates the stop and estimated cost exactly once.
 - [ ] On a phone, the full map and links for individual legs preserve the order of a long route.
 - [ ] A rest day shows a helpful empty state without a fictitious route.
-</textarea></section></details>
-<details class="row" data-p="0" id="T03">
+- [ ] Show a suggested stop order, including transfers, travel time, and breaks. Honor locked stops, pace, accessibility constraints, and the latest return time. Flag unknown durations and infeasible days.
+- [ ] Show the difference in walking time and cost before applying a reorder. Rejecting it leaves the current itinerary unchanged.</textarea></section></details>
+<details class="row" data-p="0" data-epic="5" id="T24">
+ <summary><span class="num">T24</span><span class="name"><small>P0 &nbsp;·&nbsp; Assistant</small><b>Let users review changes proposed in chat</b></span><span class="size">3–5 days</span><span class="plus" aria-hidden="true"></span></summary>
+ <section class="detail"><p class="why">Travelers want to ask for a rainy-day plan and see how it would affect the route, reservations, and cost before deciding.</p><p>Share only the fields needed for the request. Define a versioned schema for proposed changes to stops, meals, timing, estimated costs, and separately proposed expenses. Show a before-and-after preview in the planner. On approval, validate the entire proposal against the latest trip and apply it in one step. Keep the manual editor available.</p>
+ <h4>Acceptance criteria</h4><ul><li>A rainy-day suggestion shows the new route, any conflicts with manually locked stops, and the change in forecast spending before approval. Fixed commitments and actual payments stay intact.</li><li>Rejecting a suggestion leaves the data unchanged. A later edit invalidates any proposal it conflicts with.</li><li>An unknown operation, invalid field, or reference to another trip blocks the whole proposal. Only a traveler with edit access can approve it in the planner.</li><li>Retrying an approved change applies it only once. Undo restores the previous itinerary, map, meals, and forecast.</li><li>The proposal shares no tickets, banking details, or traveler identities. It never cancels a reservation or makes a purchase with a provider.</li><li>A request to record a purchase previews the amount, currency, payer, and affected allowance. An estimate stays an estimate. The app asks about possible duplicates and records a real charge only after explicit confirmation.</li></ul>
+ <div class="evidence"><b>Depends on</b> T09, T10, T12, T13, T27<br><b>Epic</b> E05 · Conversational Trip Management</div>
+ <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/24" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #24</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
+ <textarea readonly hidden aria-label="Issue text in Markdown"># T24 · Let users review changes proposed in chat
+
+**Milestone** v0.1 · Future trip planning with AI
+
+**Labels** `P0` `Assistant`
+
+**Dependencies** T09, T10, T12, T13, T27
+
+**Initial estimate** 3–5 days
+
+## User need
+
+Travelers want to ask for a rainy-day plan and see how it would affect the route, reservations, and cost before deciding.
+
+## Proposed scope
+
+Share only the fields needed for the request. Define a versioned schema for proposed changes to stops, meals, timing, estimated costs, and separately proposed expenses. Show a before-and-after preview in the planner. On approval, validate the entire proposal against the latest trip and apply it in one step. Keep the manual editor available.
+
+## Acceptance criteria
+
+- [ ] A rainy-day suggestion shows the new route, any conflicts with manually locked stops, and the change in forecast spending before approval. Fixed commitments and actual payments stay intact.
+- [ ] Rejecting a suggestion leaves the data unchanged. A later edit invalidates any proposal it conflicts with.
+- [ ] An unknown operation, invalid field, or reference to another trip blocks the whole proposal. Only a traveler with edit access can approve it in the planner.
+- [ ] Retrying an approved change applies it only once. Undo restores the previous itinerary, map, meals, and forecast.
+- [ ] The proposal shares no tickets, banking details, or traveler identities. It never cancels a reservation or makes a purchase with a provider.
+- [ ] A request to record a purchase previews the amount, currency, payer, and affected allowance. An estimate stays an estimate. The app asks about possible duplicates and records a real charge only after explicit confirmation.</textarea></section></details>
+<details class="row" data-p="0" data-epic="4" id="T28">
+ <summary><span class="num">T28</span><span class="name"><small>P0 &nbsp;·&nbsp; Assistant</small><b>Turn an incomplete brief into a first trip plan with AI</b></span><span class="size">3–5 days</span><span class="plus" aria-hidden="true"></span></summary>
+ <section class="detail"><p class="why">Travelers want to explore a future trip before they know the dates, budget, or every stop.</p><p>Let travelers start with a short description and choose which saved preferences to include. Have the assistant ask focused follow-up questions, label assumptions, and suggest a day-by-day itinerary with travel time, breaks, and estimated costs. Let travelers refine the proposal in conversation and review it through T24.</p>
+ <h4>Acceptance criteria</h4><ul><li>“Three relaxed days in Lisbon” produces a proposal for days 1–3 without requiring dates or a budget. The traveler can leave questions open.</li><li>Only selected preferences influence the plan. A request for less walking revises the proposal while preserving fixed commitments and the original draft.</li><li>Estimates show their currency and assumptions. Unknown prices, opening hours, and availability remain unverified. The proposal creates no bookings or payments.</li><li>After approval, the traveler can reopen the draft, add dates, and edit its stops manually without restarting the chat.</li></ul>
+ <div class="evidence"><b>Depends on</b> T24, T26, T27<br><b>Epic</b> E04 · AI-Assisted Trip Creation</div>
+ <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/28" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #28</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
+ <textarea readonly hidden aria-label="Issue text in Markdown"># T28 · Turn an incomplete brief into a first trip plan with AI
+
+**Milestone** v0.1 · Future trip planning with AI
+
+**Labels** `P0` `Assistant`
+
+**Dependencies** T24, T26, T27
+
+**Initial estimate** 3–5 days
+
+## User need
+
+Travelers want to explore a future trip before they know the dates, budget, or every stop.
+
+## Proposed scope
+
+Let travelers start with a short description and choose which saved preferences to include. Have the assistant ask focused follow-up questions, label assumptions, and suggest a day-by-day itinerary with travel time, breaks, and estimated costs. Let travelers refine the proposal in conversation and review it through T24.
+
+## Acceptance criteria
+
+- [ ] “Three relaxed days in Lisbon” produces a proposal for days 1–3 without requiring dates or a budget. The traveler can leave questions open.
+- [ ] Only selected preferences influence the plan. A request for less walking revises the proposal while preserving fixed commitments and the original draft.
+- [ ] Estimates show their currency and assumptions. Unknown prices, opening hours, and availability remain unverified. The proposal creates no bookings or payments.
+- [ ] After approval, the traveler can reopen the draft, add dates, and edit its stops manually without restarting the chat.</textarea></section></details>
+<details class="row" data-p="0" data-epic="6" id="T29">
+ <summary><span class="num">T29</span><span class="name"><small>P0 &nbsp;·&nbsp; Assistant</small><b>Connect a local MCP server to the traveler’s own chat</b></span><span class="size">4–6 days</span><span class="plus" aria-hidden="true"></span></summary>
+ <section class="detail"><p class="why">Travelers want to plan and revise a trip in their own Codex or Claude chat when their client supports local Model Context Protocol (MCP) connections.</p><p>Build an optional MCP server on the traveler’s computer. Expose tools to read a filtered trip summary, preview the impact of a change, and submit a proposal for review. Show which fields will reach the external chat. Let travelers grant and revoke read or proposal access per client and trip. Document setup and limits for Codex and Claude.</p>
+ <h4>Acceptance criteria</h4><ul><li>With MCP off, local planning works without an account or API key. Connecting a chat never requires copying its credentials into the planner.</li><li>With Firebase and planner cloud sync disabled, test a local draft in a compatible Codex client and a compatible Claude client. Request a first plan, ask what changes if a stop moves, and send the revision to the planner without copying files. Approve it in the planner and reopen the saved local draft to verify the change. Record versions and results. List untested or unsupported combinations separately.</li><li>Before consent and after revocation, requests fail. Access to one trip reveals no other trips. Responses and logs omit private notes, attachments, confirmation codes, identities, and banking details.</li><li>A read-only grant cannot submit proposals. No tool can approve changes, write directly to trip records, book, cancel, pay, or message a provider.</li></ul>
+ <div class="evidence"><b>Depends on</b> T24, T28<br><b>Epic</b> E06 · MCP Server &amp; External AI Integration</div>
+ <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/29" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #29</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
+ <textarea readonly hidden aria-label="Issue text in Markdown"># T29 · Connect a local MCP server to the traveler’s own chat
+
+**Milestone** v0.1 · Future trip planning with AI
+
+**Labels** `P0` `Assistant`
+
+**Dependencies** T24, T28
+
+**Initial estimate** 4–6 days
+
+## User need
+
+Travelers want to plan and revise a trip in their own Codex or Claude chat when their client supports local Model Context Protocol (MCP) connections.
+
+## Proposed scope
+
+Build an optional MCP server on the traveler’s computer. Expose tools to read a filtered trip summary, preview the impact of a change, and submit a proposal for review. Show which fields will reach the external chat. Let travelers grant and revoke read or proposal access per client and trip. Document setup and limits for Codex and Claude.
+
+## Acceptance criteria
+
+- [ ] With MCP off, local planning works without an account or API key. Connecting a chat never requires copying its credentials into the planner.
+- [ ] With Firebase and planner cloud sync disabled, test a local draft in a compatible Codex client and a compatible Claude client. Request a first plan, ask what changes if a stop moves, and send the revision to the planner without copying files. Approve it in the planner and reopen the saved local draft to verify the change. Record versions and results. List untested or unsupported combinations separately.
+- [ ] Before consent and after revocation, requests fail. Access to one trip reveals no other trips. Responses and logs omit private notes, attachments, confirmation codes, identities, and banking details.
+- [ ] A read-only grant cannot submit proposals. No tool can approve changes, write directly to trip records, book, cancel, pay, or message a provider.</textarea></section></details>
+<details class="row" data-p="0" data-epic="" id="T03">
  <summary><span class="num">T03</span><span class="name"><small>P0 &nbsp;·&nbsp; Templates</small><b>Offer a three-day New York example that users can copy</b></span><span class="size">2–3 days</span><span class="plus" aria-hidden="true"></span></summary>
  <section class="detail"><p class="why">Show what an organized trip looks like and let each person decide whether to use the example.</p><p>Show “View New York example” as a secondary option. Use the shared format for a selection of outings open to the public, with sample data and no personal information. Let users preview the template, copy it with their own dates and travelers, and return to My trips. Generate new IDs for the copy. Suggest checking hours and prices.</p>
  <h4>Acceptance criteria</h4><ul><li>The template is optional. Removing it leaves the trip creation flow and engine tests intact.</li><li>The example shows three days of visits and meals with fictitious cost estimates in USD. No visit is marked as complete.</li><li>Copying preserves the order and ideas for each day. The copy excludes passengers, payments, private notes, confirmations, documents, and contact information.</li><li>Editing or deleting a copy leaves the template and the user’s other trips intact. Adding a template for another city requires no changes to the engine.</li></ul>
@@ -248,9 +474,12 @@ Use the activity ID as a shared reference across the itinerary, meals, and route
  <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/8" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #8</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
  <textarea readonly hidden aria-label="Issue text in Markdown"># T03 · Offer a three-day New York example that users can copy
 
-**Milestone** v0.1 · Local trip planner  
-**Labels** `P0` `Templates`  
-**Dependencies** T08, T09, T10, T12  
+**Milestone** v0.1 · Future trip planning with AI
+
+**Labels** `P0` `Templates`
+
+**Dependencies** T08, T09, T10, T12
+
 **Initial estimate** 2–3 days
 
 ## User need
@@ -266,19 +495,21 @@ Show “View New York example” as a secondary option. Use the shared format fo
 - [ ] The template is optional. Removing it leaves the trip creation flow and engine tests intact.
 - [ ] The example shows three days of visits and meals with fictitious cost estimates in USD. No visit is marked as complete.
 - [ ] Copying preserves the order and ideas for each day. The copy excludes passengers, payments, private notes, confirmations, documents, and contact information.
-- [ ] Editing or deleting a copy leaves the template and the user’s other trips intact. Adding a template for another city requires no changes to the engine.
-</textarea></section></details>
-<details class="row" data-p="0" id="T04">
+- [ ] Editing or deleting a copy leaves the template and the user’s other trips intact. Adding a template for another city requires no changes to the engine.</textarea></section></details>
+<details class="row" data-p="0" data-epic="" id="T04">
  <summary><span class="num">T04</span><span class="name"><small>P0 &nbsp;·&nbsp; Quality</small><b>Separate product tests from tests for the original trip</b></span><span class="size">2–4 days</span><span class="plus" aria-hidden="true"></span></summary>
  <section class="detail"><p class="why">Changing dinner plans or the number of stops shouldn’t break the engine.</p><p>Use minimal synthetic examples for finances, routes, reservations, and changes. Review each failing test before classifying it. Keep checks on historical content private. Retain tests that verify behavior.</p>
- <h4>Acceptance criteria</h4><ul><li>The product test suite and trip creation flow pass without private files or the examples folder. The example has its own integration test.</li><li>A solo trip in euros and a trip for four in yen keep their dates, maps, and balances separate.</li><li>A valid change in the number of activities passes. A duplicate ID or an incorrect total fails.</li><li>Each previous failure is classified as a historical data issue, a rule that needs to change, or a defect covered by a test.</li></ul>
- <div class="evidence"><b>Depends on</b> T08, T09, T10, T12</div>
+ <h4>Acceptance criteria</h4><ul><li>The product test suite and trip creation flow pass without private files or the examples folder. The example has its own integration test.</li><li>A solo trip in euros and a trip for four in yen keep their dates, maps, and balances separate.</li><li>A valid change in the number of activities passes. A duplicate ID or an incorrect total fails.</li><li>Each previous failure is classified as a historical data issue, a rule that needs to change, or a defect covered by a test.</li><li>A title-only idea and an undated itinerary pass validation. Unset amounts remain unknown when forecasting a draft.</li><li>Synthetic assistant tests cover rejection, conflicting revisions, and duplicate submissions without model credentials or external requests.</li></ul>
+ <div class="evidence"><b>Depends on</b> T08, T09, T10, T12, T27, T28</div>
  <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/9" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #9</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
  <textarea readonly hidden aria-label="Issue text in Markdown"># T04 · Separate product tests from tests for the original trip
 
-**Milestone** v0.1 · Local trip planner  
-**Labels** `P0` `Quality`  
-**Dependencies** T08, T09, T10, T12  
+**Milestone** v0.1 · Future trip planning with AI
+
+**Labels** `P0` `Quality`
+
+**Dependencies** T08, T09, T10, T12, T27, T28
+
 **Initial estimate** 2–4 days
 
 ## User need
@@ -295,18 +526,22 @@ Use minimal synthetic examples for finances, routes, reservations, and changes. 
 - [ ] A solo trip in euros and a trip for four in yen keep their dates, maps, and balances separate.
 - [ ] A valid change in the number of activities passes. A duplicate ID or an incorrect total fails.
 - [ ] Each previous failure is classified as a historical data issue, a rule that needs to change, or a defect covered by a test.
-</textarea></section></details>
-<details class="row" data-p="0" id="T06">
+- [ ] A title-only idea and an undated itinerary pass validation. Unset amounts remain unknown when forecasting a draft.
+- [ ] Synthetic assistant tests cover rejection, conflicting revisions, and duplicate submissions without model credentials or external requests.</textarea></section></details>
+<details class="row" data-p="0" data-epic="" id="T06">
  <summary><span class="num">T06</span><span class="name"><small>P0 &nbsp;·&nbsp; Quality</small><b>Automate checks for every pull request</b></span><span class="size">1–2 days</span><span class="plus" aria-hidden="true"></span></summary>
  <section class="detail"><p class="why">Contributors can verify the same results as the maintainer.</p><p>Pin a tested version of Node.js and commit the lockfile. Use GitHub Actions to run a clean install, tests, the build, privacy checks, and mobile tests with and without templates. Keep test and release permissions separate.</p>
- <h4>Acceptance criteria</h4><ul><li>Checks for an external pull request run without secrets or deployment permissions.</li><li>With no examples installed, users can create a trip, add and move a visit, record an expense, reload the app, and restore a backup.</li><li>With templates available, verify that copying and deleting the example leaves an existing trip unchanged. A private test file blocks the release.</li><li>When the cloud module is included, its tests must run against an emulator with no skipped tests.</li></ul>
- <div class="evidence"><b>Depends on</b> T03, T04, T05</div>
+ <h4>Acceptance criteria</h4><ul><li>Checks for an external pull request run without secrets or deployment permissions.</li><li>With no examples installed, users can create a trip, add and move a visit, record an expense, reload the app, and restore a backup.</li><li>With templates available, verify that copying and deleting the example leaves an existing trip unchanged. A private test file blocks the release.</li><li>When the cloud module is included, its tests must run against an emulator with no skipped tests.</li><li>Run local MCP contract tests against fixtures in CI. Assert that manual planning still works when no assistant is installed or connected.</li></ul>
+ <div class="evidence"><b>Depends on</b> T03, T04, T05, T29</div>
  <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/10" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #10</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
  <textarea readonly hidden aria-label="Issue text in Markdown"># T06 · Automate checks for every pull request
 
-**Milestone** v0.1 · Local trip planner  
-**Labels** `P0` `Quality`  
-**Dependencies** T03, T04, T05  
+**Milestone** v0.1 · Future trip planning with AI
+
+**Labels** `P0` `Quality`
+
+**Dependencies** T03, T04, T05, T29
+
 **Initial estimate** 1–2 days
 
 ## User need
@@ -323,18 +558,21 @@ Pin a tested version of Node.js and commit the lockfile. Use GitHub Actions to r
 - [ ] With no examples installed, users can create a trip, add and move a visit, record an expense, reload the app, and restore a backup.
 - [ ] With templates available, verify that copying and deleting the example leaves an existing trip unchanged. A private test file blocks the release.
 - [ ] When the cloud module is included, its tests must run against an emulator with no skipped tests.
-</textarea></section></details>
-<details class="row" data-p="0" id="T07">
+- [ ] Run local MCP contract tests against fixtures in CI. Assert that manual planning still works when no assistant is installed or connected.</textarea></section></details>
+<details class="row" data-p="0" data-epic="" id="T07">
  <summary><span class="num">T07</span><span class="name"><small>P0 &nbsp;·&nbsp; Release</small><b>Prepare the project overview, license, and first release</b></span><span class="size">1–2 days</span><span class="plus" aria-hidden="true"></span></summary>
  <section class="detail"><p class="why">Visitors to the GitHub repository should understand what they can try, how to use it, and where their data is stored.</p><p>Write a README with screenshots using synthetic data, installation instructions, limitations, privacy information, and support options. Review attribution and license requirements for dependencies, maps, and weather data. Agree on a code license and add SECURITY, CONTRIBUTING, templates, and release notes. Publish only after approval.</p>
- <h4>Acceptance criteria</h4><ul><li>Someone outside the project can start the planner and create a trip to a destination of their choice in under ten minutes without an account or assistance.</li><li>The README starts with Create my trip. The New York template appears in the examples section. The app and its branding work independently of any destination.</li><li>The privacy review, license, release scope, and steps for backing up and deleting local data are documented.</li></ul>
- <div class="evidence"><b>Depends on</b> T01, T03, T06</div>
+ <h4>Acceptance criteria</h4><ul><li>Someone outside the project can start the planner and create a trip to a destination of their choice in under ten minutes without an account or assistance.</li><li>The README starts with Create my trip. The New York template appears in the examples section. The app and its branding work independently of any destination.</li><li>The privacy review, license, release scope, and steps for backing up and deleting local data are documented.</li><li>A first-time traveler can start with just an idea. The release notes list tested chat clients and how to disable the local connector. Remote phone access is tracked separately.</li></ul>
+ <div class="evidence"><b>Depends on</b> T01, T03, T06, T13, T24, T26, T27, T28, T29</div>
  <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/11" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #11</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
  <textarea readonly hidden aria-label="Issue text in Markdown"># T07 · Prepare the project overview, license, and first release
 
-**Milestone** v0.1 · Local trip planner  
-**Labels** `P0` `Release`  
-**Dependencies** T01, T03, T06  
+**Milestone** v0.1 · Future trip planning with AI
+
+**Labels** `P0` `Release`
+
+**Dependencies** T01, T03, T06, T13, T24, T26, T27, T28, T29
+
 **Initial estimate** 1–2 days
 
 ## User need
@@ -350,18 +588,111 @@ Write a README with screenshots using synthetic data, installation instructions,
 - [ ] Someone outside the project can start the planner and create a trip to a destination of their choice in under ten minutes without an account or assistance.
 - [ ] The README starts with Create my trip. The New York template appears in the examples section. The app and its branding work independently of any destination.
 - [ ] The privacy review, license, release scope, and steps for backing up and deleting local data are documented.
-</textarea></section></details>
-<details class="row" data-p="1" id="T11">
+- [ ] A first-time traveler can start with just an idea. The release notes list tested chat clients and how to disable the local connector. Remote phone access is tracked separately.</textarea></section></details>
+<details class="row" data-p="1" data-epic="9" id="T30">
+ <summary><span class="num">T30</span><span class="name"><small>P1 &nbsp;·&nbsp; Context</small><b>Explore destinations that fit a flexible brief</b></span><span class="size">3–5 days</span><span class="plus" aria-hidden="true"></span></summary>
+ <section class="detail"><p class="why">Travelers want to narrow down where and when to go before investing in a full itinerary.</p><p>Support manual shortlists and optional assistant suggestions. Compare candidate destinations and travel windows using the departure point, interests, access needs, transport, pace, and budget the traveler chose to share. Explain trade-offs, uncertainty, sources, and the date checked.</p>
+ <h4>Acceptance criteria</h4><ul><li>A brief with no destination can yield multiple candidates or an honest explanation of what is missing. Travelers can add their own candidates.</li><li>A strict requirement is never silently relaxed. A family can exclude overnight transfers and a solo traveler can ignore family-specific filters.</li><li>Seasonal information is labeled separately from a live forecast. A price or restriction without a verifiable source stays unconfirmed.</li><li>Saving or dismissing a candidate updates only the shortlist. No bookings or expenses are created.</li></ul>
+ <div class="evidence"><b>Depends on</b> T27, T28<br><b>Epic</b> E09 · Destination Discovery</div>
+ <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/30" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #30</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
+ <textarea readonly hidden aria-label="Issue text in Markdown"># T30 · Explore destinations that fit a flexible brief
+
+**Milestone** v0.2 · Shared planning and travel
+
+**Labels** `P1` `Context`
+
+**Dependencies** T27, T28
+
+**Initial estimate** 3–5 days
+
+## User need
+
+Travelers want to narrow down where and when to go before investing in a full itinerary.
+
+## Proposed scope
+
+Support manual shortlists and optional assistant suggestions. Compare candidate destinations and travel windows using the departure point, interests, access needs, transport, pace, and budget the traveler chose to share. Explain trade-offs, uncertainty, sources, and the date checked.
+
+## Acceptance criteria
+
+- [ ] A brief with no destination can yield multiple candidates or an honest explanation of what is missing. Travelers can add their own candidates.
+- [ ] A strict requirement is never silently relaxed. A family can exclude overnight transfers and a solo traveler can ignore family-specific filters.
+- [ ] Seasonal information is labeled separately from a live forecast. A price or restriction without a verifiable source stays unconfirmed.
+- [ ] Saving or dismissing a candidate updates only the shortlist. No bookings or expenses are created.</textarea></section></details>
+<details class="row" data-p="1" data-epic="10" id="T31">
+ <summary><span class="num">T31</span><span class="name"><small>P1 &nbsp;·&nbsp; My trips</small><b>Compare trip scenarios and choose a plan</b></span><span class="size">3–5 days</span><span class="plus" aria-hidden="true"></span></summary>
+ <section class="detail"><p class="why">Travelers want to compare destinations, dates, routes, and costs without losing earlier versions.</p><p>Keep independent scenarios within an idea. Show dates or relative days, group size, pace, travel time, flights, accommodation, meals, local transport, activities, buffer, and remaining funds side by side. Let travelers duplicate, edit, archive, and promote a scenario.</p>
+ <h4>Acceptance criteria</h4><ul><li>Changing a route or date in one scenario leaves its siblings unchanged. The comparison shows which assumptions differ.</li><li>Compare like-for-like currencies and people. Missing line items are visible, and incompatible currencies cannot be ranked without a supplied conversion rate and date.</li><li>With a USD 1,000 ceiling, estimates of USD 850 and USD 920 leave USD 150 and USD 80 respectively. Neither becomes an actual charge.</li><li>Promoting one option creates an independent trip with the selected stops and estimates. Other options remain editable. No charges, booking confirmations, or guest permissions are copied.</li></ul>
+ <div class="evidence"><b>Depends on</b> T13, T27, T30<br><b>Epic</b> E10 · Trip Scenarios &amp; Comparison</div>
+ <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/31" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #31</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
+ <textarea readonly hidden aria-label="Issue text in Markdown"># T31 · Compare trip scenarios and choose a plan
+
+**Milestone** v0.2 · Shared planning and travel
+
+**Labels** `P1` `My trips`
+
+**Dependencies** T13, T27, T30
+
+**Initial estimate** 3–5 days
+
+## User need
+
+Travelers want to compare destinations, dates, routes, and costs without losing earlier versions.
+
+## Proposed scope
+
+Keep independent scenarios within an idea. Show dates or relative days, group size, pace, travel time, flights, accommodation, meals, local transport, activities, buffer, and remaining funds side by side. Let travelers duplicate, edit, archive, and promote a scenario.
+
+## Acceptance criteria
+
+- [ ] Changing a route or date in one scenario leaves its siblings unchanged. The comparison shows which assumptions differ.
+- [ ] Compare like-for-like currencies and people. Missing line items are visible, and incompatible currencies cannot be ranked without a supplied conversion rate and date.
+- [ ] With a USD 1,000 ceiling, estimates of USD 850 and USD 920 leave USD 150 and USD 80 respectively. Neither becomes an actual charge.
+- [ ] Promoting one option creates an independent trip with the selected stops and estimates. Other options remain editable. No charges, booking confirmations, or guest permissions are copied.</textarea></section></details>
+<details class="row" data-p="1" data-epic="11" id="T32">
+ <summary><span class="num">T32</span><span class="name"><small>P1 &nbsp;·&nbsp; Itinerary</small><b>Collect places in a wishlist across trips</b></span><span class="size">2–3 days</span><span class="plus" aria-hidden="true"></span></summary>
+ <section class="detail"><p class="why">Travelers want to keep places they discover before they have a trip or while they are already away.</p><p>Allow a place name, optional public link, city, tags, and a private note. Organize ideas by destination and make it easy to add one to an undated idea, an itinerary day, or another trip.</p>
+ <h4>Acceptance criteria</h4><ul><li>A place can be saved without dates, location coordinates, or an active trip. A URL is treated as data and never executed as instructions.</li><li>The same location can be referenced in several trips. Duplicate suggestions ask before merging and preserve notes.</li><li>Removing a wishlist entry leaves existing itinerary stops and past visits intact.</li><li>Sharing a place or suggesting a stop to an assistant excludes private notes, tracking parameters, and confirmation links.</li></ul>
+ <div class="evidence"><b>Depends on</b> T09, T27<br><b>Epic</b> E11 · Saved Places &amp; Travel Wishlist</div>
+ <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/32" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #32</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
+ <textarea readonly hidden aria-label="Issue text in Markdown"># T32 · Collect places in a wishlist across trips
+
+**Milestone** v0.2 · Shared planning and travel
+
+**Labels** `P1` `Itinerary`
+
+**Dependencies** T09, T27
+
+**Initial estimate** 2–3 days
+
+## User need
+
+Travelers want to keep places they discover before they have a trip or while they are already away.
+
+## Proposed scope
+
+Allow a place name, optional public link, city, tags, and a private note. Organize ideas by destination and make it easy to add one to an undated idea, an itinerary day, or another trip.
+
+## Acceptance criteria
+
+- [ ] A place can be saved without dates, location coordinates, or an active trip. A URL is treated as data and never executed as instructions.
+- [ ] The same location can be referenced in several trips. Duplicate suggestions ask before merging and preserve notes.
+- [ ] Removing a wishlist entry leaves existing itinerary stops and past visits intact.
+- [ ] Sharing a place or suggesting a stop to an assistant excludes private notes, tracking parameters, and confirmation links.</textarea></section></details>
+<details class="row" data-p="1" data-epic="13" id="T11">
  <summary><span class="num">T11</span><span class="name"><small>P1 &nbsp;·&nbsp; Reservations</small><b>Link reservations, cancellation policies, and payments</b></span><span class="size">2–3 days</span><span class="plus" aria-hidden="true"></span></summary>
  <section class="detail"><p class="why">Avoid losing a table or mistaking a note for an actual cancellation.</p><p>Save the local time, attendees, deposit, deadline, potential penalty, and provider confirmation. Track visit, reservation, and payment statuses separately. Let users manually record a confirmed change.</p>
- <h4>Acceptance criteria</h4><ul><li>Moving a linked activity flags the conflict and preserves the confirmed time.</li><li>Removing an activity leaves a warning if the reservation is still active with the provider.</li><li>Canceling a reservation at no charge frees up the budgeted amount. Payments and refunds remain separate.</li></ul>
- <div class="evidence"><b>Depends on</b> T08, T09</div>
+ <h4>Acceptance criteria</h4><ul><li>Moving a linked activity in the editor or through a chat proposal flags the reservation conflict and preserves the confirmed time.</li><li>Removing an activity leaves a warning if the reservation is still active with the provider.</li><li>Canceling a reservation at no charge frees up the budgeted amount. Payments and refunds remain separate.</li><li>Importing an already paid reservation links its existing budget item and transaction. The forecast counts each commitment once.</li></ul>
+ <div class="evidence"><b>Depends on</b> T08, T09, T13, T24<br><b>Epic</b> E13 · Pre-Travel Checklist</div>
  <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/12" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #12</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
  <textarea readonly hidden aria-label="Issue text in Markdown"># T11 · Link reservations, cancellation policies, and payments
 
-**Milestone** v0.2 · On the road  
-**Labels** `P1` `Reservations`  
-**Dependencies** T08, T09  
+**Milestone** v0.2 · Shared planning and travel
+
+**Labels** `P1` `Reservations`
+
+**Dependencies** T08, T09, T13, T24
+
 **Initial estimate** 2–3 days
 
 ## User need
@@ -374,38 +705,41 @@ Save the local time, attendees, deposit, deadline, potential penalty, and provid
 
 ## Acceptance criteria
 
-- [ ] Moving a linked activity flags the conflict and preserves the confirmed time.
+- [ ] Moving a linked activity in the editor or through a chat proposal flags the reservation conflict and preserves the confirmed time.
 - [ ] Removing an activity leaves a warning if the reservation is still active with the provider.
 - [ ] Canceling a reservation at no charge frees up the budgeted amount. Payments and refunds remain separate.
-</textarea></section></details>
-<details class="row" data-p="1" id="T13">
- <summary><span class="num">T13</span><span class="name"><small>P1 &nbsp;·&nbsp; Expenses</small><b>Show the current balance, forecast, and final totals separately</b></span><span class="size">2–4 days</span><span class="plus" aria-hidden="true"></span></summary>
- <section class="detail"><p class="why">See how much is left today, how much more is needed until the next payment comes in, and how much the trip cost.</p><p>Calculate totals from the plan and transactions. Support user-selected cutoff dates, closing days with zero spending, a buffer, later adjustments, and exports. Keep the initial budget, current plan, and actual spending distinct.</p>
- <h4>Acceptance criteria</h4><ul><li>With 100 planned, 40 paid, and 20 still committed, the forecast is 60 if the remaining funds have been released.</li><li>Users can explicitly close a day with no expenses. A purchase made on a flight after midnight can be linked to the return trip.</li><li>The final total matches the daily breakdown, allocations, and export to the cent.</li></ul>
- <div class="evidence"><b>Depends on</b> T11, T12</div>
- <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/13" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #13</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
- <textarea readonly hidden aria-label="Issue text in Markdown"># T13 · Show the current balance, forecast, and final totals separately
+- [ ] Importing an already paid reservation links its existing budget item and transaction. The forecast counts each commitment once.</textarea></section></details>
+<details class="row" data-p="1" data-epic="13" id="T33">
+ <summary><span class="num">T33</span><span class="name"><small>P1 &nbsp;·&nbsp; Reservations</small><b>Build a pre-travel checklist from the plan</b></span><span class="size">2–3 days</span><span class="plus" aria-hidden="true"></span></summary>
+ <section class="detail"><p class="why">Travelers want to see what still needs attention before leaving and who is responsible.</p><p>Group preparation tasks by departure date, including travel documents, transport, accommodation, advance tickets, cancellation deadlines, packing, connectivity, and accessibility. Support optional owners, manual entries, reminders, and completed or waived items.</p>
+ <h4>Acceptance criteria</h4><ul><li>An undated trip can hold checklist items without scheduling reminders. Setting dates creates deadlines in the appropriate local time zone.</li><li>Moving departure previews relative deadlines. Confirmed booking deadlines stay fixed until the traveler updates them.</li><li>A traveler can mark an item complete, waive it, or reopen it. Completion never submits a purchase or cancellation.</li><li>An optional reminder displays the responsible traveler and due time without exposing document details.</li></ul>
+ <div class="evidence"><b>Depends on</b> T11, T27<br><b>Epic</b> E13 · Pre-Travel Checklist</div>
+ <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/33" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #33</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
+ <textarea readonly hidden aria-label="Issue text in Markdown"># T33 · Build a pre-travel checklist from the plan
 
-**Milestone** v0.2 · On the road  
-**Labels** `P1` `Expenses`  
-**Dependencies** T11, T12  
-**Initial estimate** 2–4 days
+**Milestone** v0.2 · Shared planning and travel
+
+**Labels** `P1` `Reservations`
+
+**Dependencies** T11, T27
+
+**Initial estimate** 2–3 days
 
 ## User need
 
-See how much is left today, how much more is needed until the next payment comes in, and how much the trip cost.
+Travelers want to see what still needs attention before leaving and who is responsible.
 
 ## Proposed scope
 
-Calculate totals from the plan and transactions. Support user-selected cutoff dates, closing days with zero spending, a buffer, later adjustments, and exports. Keep the initial budget, current plan, and actual spending distinct.
+Group preparation tasks by departure date, including travel documents, transport, accommodation, advance tickets, cancellation deadlines, packing, connectivity, and accessibility. Support optional owners, manual entries, reminders, and completed or waived items.
 
 ## Acceptance criteria
 
-- [ ] With 100 planned, 40 paid, and 20 still committed, the forecast is 60 if the remaining funds have been released.
-- [ ] Users can explicitly close a day with no expenses. A purchase made on a flight after midnight can be linked to the return trip.
-- [ ] The final total matches the daily breakdown, allocations, and export to the cent.
-</textarea></section></details>
-<details class="row" data-p="1" id="T14">
+- [ ] An undated trip can hold checklist items without scheduling reminders. Setting dates creates deadlines in the appropriate local time zone.
+- [ ] Moving departure previews relative deadlines. Confirmed booking deadlines stay fixed until the traveler updates them.
+- [ ] A traveler can mark an item complete, waive it, or reopen it. Completion never submits a purchase or cancellation.
+- [ ] An optional reminder displays the responsible traveler and due time without exposing document details.</textarea></section></details>
+<details class="row" data-p="1" data-epic="" id="T14">
  <summary><span class="num">T14</span><span class="name"><small>P1 &nbsp;·&nbsp; Context</small><b>Tailor weather information, clothing advice, and pacing to each destination</b></span><span class="size">2–3 days</span><span class="plus" aria-hidden="true"></span></summary>
  <section class="detail"><p class="why">Travelers need recommendations that reflect their location, the time of day, and the clothes they have with them.</p><p>Use coordinates, time of day, wind, precipitation, and the feels-like temperature. Let users configure clothing, breaks, accessibility needs, and traveler profiles. Distinguish the current forecast from the last saved weather data. Disable recommendations when required data is missing.</p>
  <h4>Acceptance criteria</h4><ul><li>Two destinations in different time zones each show the correct local day. If the location is missing, the app never shows another city’s weather.</li><li>A change in the forecast updates clothing recommendations without rescheduling visits.</li><li>If everyone in the group is an adult, the app omits recommendations for children.</li></ul>
@@ -413,9 +747,12 @@ Calculate totals from the plan and transactions. Support user-selected cutoff da
  <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/14" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #14</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
  <textarea readonly hidden aria-label="Issue text in Markdown"># T14 · Tailor weather information, clothing advice, and pacing to each destination
 
-**Milestone** v0.2 · On the road  
-**Labels** `P1` `Context`  
-**Dependencies** T08, T10  
+**Milestone** v0.2 · Shared planning and travel
+
+**Labels** `P1` `Context`
+
+**Dependencies** T08, T10
+
 **Initial estimate** 2–3 days
 
 ## User need
@@ -430,19 +767,21 @@ Use coordinates, time of day, wind, precipitation, and the feels-like temperatur
 
 - [ ] Two destinations in different time zones each show the correct local day. If the location is missing, the app never shows another city’s weather.
 - [ ] A change in the forecast updates clothing recommendations without rescheduling visits.
-- [ ] If everyone in the group is an adult, the app omits recommendations for children.
-</textarea></section></details>
-<details class="row" data-p="1" id="T15">
+- [ ] If everyone in the group is an adult, the app omits recommendations for children.</textarea></section></details>
+<details class="row" data-p="1" data-epic="14" id="T15">
  <summary><span class="num">T15</span><span class="name"><small>P1 &nbsp;·&nbsp; Trip wrap-up</small><b>Wrap up a trip and save unvisited places for later</b></span><span class="size">2–3 days</span><span class="plus" aria-hidden="true"></span></summary>
  <section class="detail"><p class="why">Travelers want to keep a record of their trip and start planning the next one without rebuilding their list of places to visit.</p><p>Include reservations, notes, and trip wrap-up data in the local backup. Keep the full backup separate from the reusable template, which preserves places and their order. Offer a trip summary that lists completed activities and any places the user chooses to save for another trip.</p>
- <h4>Acceptance criteria</h4><ul><li>Restoring a backup in a fresh browser preserves expenses, statuses, reservations, and notes. An invalid file leaves existing data intact.</li><li>Users can add a saved idea to another trip without carrying over payments, reservations, or travel companions.</li><li>The trip summary remains available after a user adds a late expense and shows the updated total.</li></ul>
- <div class="evidence"><b>Depends on</b> T09, T13</div>
+ <h4>Acceptance criteria</h4><ul><li>Restoring a backup in a fresh browser preserves expenses, statuses, reservations, and notes. An invalid file leaves existing data intact.</li><li>Users can add a saved idea to another trip without carrying over payments, reservations, or travel companions.</li><li>The trip summary remains available after a user adds a late expense and shows the updated total.</li><li>Show actual and planned spend by category, activities completed, and places skipped. The traveler chooses which ideas to carry into Next adventure.</li></ul>
+ <div class="evidence"><b>Depends on</b> T09, T11, T13, T32<br><b>Epic</b> E14 · Travel History &amp; Insights</div>
  <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/15" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #15</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
  <textarea readonly hidden aria-label="Issue text in Markdown"># T15 · Wrap up a trip and save unvisited places for later
 
-**Milestone** v0.2 · On the road  
-**Labels** `P1` `Trip wrap-up`  
-**Dependencies** T09, T13  
+**Milestone** v0.2 · Shared planning and travel
+
+**Labels** `P1` `Trip wrap-up`
+
+**Dependencies** T09, T11, T13, T32
+
 **Initial estimate** 2–3 days
 
 ## User need
@@ -458,46 +797,21 @@ Include reservations, notes, and trip wrap-up data in the local backup. Keep the
 - [ ] Restoring a backup in a fresh browser preserves expenses, statuses, reservations, and notes. An invalid file leaves existing data intact.
 - [ ] Users can add a saved idea to another trip without carrying over payments, reservations, or travel companions.
 - [ ] The trip summary remains available after a user adds a late expense and shows the updated total.
-</textarea></section></details>
-<details class="row" data-p="1" id="T16">
- <summary><span class="num">T16</span><span class="name"><small>P1 &nbsp;·&nbsp; Mobile experience</small><b>Test the workflow with solo travelers, couples, and groups</b></span><span class="size">2–3 days</span><span class="plus" aria-hidden="true"></span></summary>
- <section class="detail"><p class="why">Travelers need to be able to plan a trip and use the itinerary without help from the app’s author.</p><p>Test in Safari and Chrome on mobile devices with small screens, a keyboard, a screen reader, and brief network outages. Use fictional data and record task times, errors, and requests for help.</p>
- <h4>Acceptance criteria</h4><ul><li>A first-time user can create a trip, change a stop, record an expense, and wrap up the day without help.</li><li>The pilot targets are under a minute to move an activity and under 30 seconds to record a simple purchase.</li><li>Users can recover from errors. The app only confirms a save after the data has been written to storage.</li><li>A solo traveler, a couple, and a group each complete the tests. The wording and available actions reflect who is actually traveling.</li></ul>
- <div class="evidence"><b>Depends on</b> T07, T10, T11, T13, T14, T15</div>
- <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/16" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #16</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
- <textarea readonly hidden aria-label="Issue text in Markdown"># T16 · Test the workflow with solo travelers, couples, and groups
-
-**Milestone** v0.2 · On the road  
-**Labels** `P1` `Mobile experience`  
-**Dependencies** T07, T10, T11, T13, T14, T15  
-**Initial estimate** 2–3 days
-
-## User need
-
-Travelers need to be able to plan a trip and use the itinerary without help from the app’s author.
-
-## Proposed scope
-
-Test in Safari and Chrome on mobile devices with small screens, a keyboard, a screen reader, and brief network outages. Use fictional data and record task times, errors, and requests for help.
-
-## Acceptance criteria
-
-- [ ] A first-time user can create a trip, change a stop, record an expense, and wrap up the day without help.
-- [ ] The pilot targets are under a minute to move an activity and under 30 seconds to record a simple purchase.
-- [ ] Users can recover from errors. The app only confirms a save after the data has been written to storage.
-- [ ] A solo traveler, a couple, and a group each complete the tests. The wording and available actions reflect who is actually traveling.
-</textarea></section></details>
-<details class="row" data-p="2" id="T17">
- <summary><span class="num">T17</span><span class="name"><small>P2 &nbsp;·&nbsp; Access</small><b>Set up a dedicated Firebase project and trip-level permissions</b></span><span class="size">3–5 days</span><span class="plus" aria-hidden="true"></span></summary>
+- [ ] Show actual and planned spend by category, activities completed, and places skipped. The traveler chooses which ideas to carry into Next adventure.</textarea></section></details>
+<details class="row" data-p="1" data-epic="12" id="T17">
+ <summary><span class="num">T17</span><span class="name"><small>P1 &nbsp;·&nbsp; Access</small><b>Set up a dedicated Firebase project and trip-level permissions</b></span><span class="size">3–5 days</span><span class="plus" aria-hidden="true"></span></summary>
  <section class="detail"><p class="why">Users need to share the guide only with people they choose, without using the author’s account.</p><p>Offer an optional adapter that connects to the user’s own Firebase project. Define owner, editor, and viewer roles. Restrict access by trip and verified user. Handle invitations and access revocation through a trusted channel. Keep administrative secrets out of the client.</p>
- <h4>Acceptance criteria</h4><ul><li>A guest on trip A cannot read, list, or modify data for trip B.</li><li>Once a member is removed, the system denies their subsequent requests. Viewers cannot promote themselves to editors.</li><li>Cloud features stay disabled in a cloned project until its owner configures them.</li></ul>
- <div class="evidence"><b>Depends on</b> T06, T08</div>
+ <h4>Acceptance criteria</h4><ul><li>A guest on trip A cannot read, list, or modify data for trip B.</li><li>Once a member is removed, the system denies their subsequent requests. Viewers cannot promote themselves to editors.</li><li>Cloud features stay disabled in a cloned project until its owner configures them.</li><li>Trip access and assistant authorization are independent. Inviting a companion never opts them into sharing their profile or other trips.</li></ul>
+ <div class="evidence"><b>Depends on</b> T06, T08<br><b>Epic</b> E12 · Collaborative Trip Planning</div>
  <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/17" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #17</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
  <textarea readonly hidden aria-label="Issue text in Markdown"># T17 · Set up a dedicated Firebase project and trip-level permissions
 
-**Milestone** v0.3 · Private collaboration  
-**Labels** `P2` `Access`  
-**Dependencies** T06, T08  
+**Milestone** v0.2 · Shared planning and travel
+
+**Labels** `P1` `Access`
+
+**Dependencies** T06, T08
+
 **Initial estimate** 3–5 days
 
 ## User need
@@ -513,18 +827,21 @@ Offer an optional adapter that connects to the user’s own Firebase project. De
 - [ ] A guest on trip A cannot read, list, or modify data for trip B.
 - [ ] Once a member is removed, the system denies their subsequent requests. Viewers cannot promote themselves to editors.
 - [ ] Cloud features stay disabled in a cloned project until its owner configures them.
-</textarea></section></details>
-<details class="row" data-p="2" id="T18">
- <summary><span class="num">T18</span><span class="name"><small>P2 &nbsp;·&nbsp; Data</small><b>Split the itinerary into documents and validate every write</b></span><span class="size">3–5 days</span><span class="plus" aria-hidden="true"></span></summary>
+- [ ] Trip access and assistant authorization are independent. Inviting a companion never opts them into sharing their profile or other trips.</textarea></section></details>
+<details class="row" data-p="1" data-epic="12" id="T18">
+ <summary><span class="num">T18</span><span class="name"><small>P1 &nbsp;·&nbsp; Data</small><b>Split the itinerary into documents and validate every write</b></span><span class="size">3–5 days</span><span class="plus" aria-hidden="true"></span></summary>
  <section class="detail"><p class="why">Travelers need to manage longer itineraries and make simultaneous updates without rewriting the entire guide.</p><p>Split the plan by day or entity and use fields that can be validated. Enforce critical constraints in security rules or on the server. Apply related moves atomically. Test the migration on a copy with fictional data and define a rollback procedure.</p>
  <h4>Acceptance criteria</h4><ul><li>The app saves a 30-day trip without storing the entire itinerary in a single document that grows with the trip.</li><li>Security rules or the server reject unauthorized writes, invalid relationships, and incorrect data types.</li><li>Rerunning the migration preserves IDs, references, and counts without creating duplicates.</li></ul>
- <div class="evidence"><b>Depends on</b> T08, T12, T17</div>
+ <div class="evidence"><b>Depends on</b> T08, T12, T17<br><b>Epic</b> E12 · Collaborative Trip Planning</div>
  <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/18" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #18</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
  <textarea readonly hidden aria-label="Issue text in Markdown"># T18 · Split the itinerary into documents and validate every write
 
-**Milestone** v0.3 · Private collaboration  
-**Labels** `P2` `Data`  
-**Dependencies** T08, T12, T17  
+**Milestone** v0.2 · Shared planning and travel
+
+**Labels** `P1` `Data`
+
+**Dependencies** T08, T12, T17
+
 **Initial estimate** 3–5 days
 
 ## User need
@@ -539,24 +856,26 @@ Split the plan by day or entity and use fields that can be validated. Enforce cr
 
 - [ ] The app saves a 30-day trip without storing the entire itinerary in a single document that grows with the trip.
 - [ ] Security rules or the server reject unauthorized writes, invalid relationships, and incorrect data types.
-- [ ] Rerunning the migration preserves IDs, references, and counts without creating duplicates.
-</textarea></section></details>
-<details class="row" data-p="2" id="T19">
- <summary><span class="num">T19</span><span class="name"><small>P2 &nbsp;·&nbsp; Sync</small><b>Keep itineraries in sync across two phones</b></span><span class="size">3–5 days</span><span class="plus" aria-hidden="true"></span></summary>
- <section class="detail"><p class="why">Both partners need to see the latest route as soon as their expenses are in sync.</p><p>Listen for changes to the itinerary and trip records. Alert users if the plan changes while they are editing it. Distinguish stale, pending, and confirmed data. Retry safely and clear in-memory state on exit.</p>
- <h4>Acceptance criteria</h4><ul><li>When someone edits a day’s plan on one phone, the other shows the latest version without a refresh.</li><li>If two edits conflict, the app shows the conflict and preserves the local draft.</li><li>After a network outage and reconnection, the app neither duplicates expenses nor marks a lost change as saved.</li></ul>
- <div class="evidence"><b>Depends on</b> T09, T17, T18</div>
+- [ ] Rerunning the migration preserves IDs, references, and counts without creating duplicates.</textarea></section></details>
+<details class="row" data-p="1" data-epic="12" id="T19">
+ <summary><span class="num">T19</span><span class="name"><small>P1 &nbsp;·&nbsp; Sync</small><b>Keep itineraries in sync across two phones</b></span><span class="size">3–5 days</span><span class="plus" aria-hidden="true"></span></summary>
+ <section class="detail"><p class="why">Travel companions need to see the latest route as soon as their expenses are in sync.</p><p>Listen for changes to the itinerary and trip records. Alert users if the plan changes while they are editing it. Distinguish stale, pending, and confirmed data. Retry safely and clear in-memory state on exit.</p>
+ <h4>Acceptance criteria</h4><ul><li>When someone edits a day’s plan on one phone, the other shows the latest version without a refresh.</li><li>If two edits conflict, the app shows the conflict and preserves the local draft.</li><li>After a network outage and reconnection, the app neither duplicates expenses nor marks a lost change as saved.</li><li>Both participants see the same selected scenario and active revision. A viewer cannot approve an edit through a chat connection.</li></ul>
+ <div class="evidence"><b>Depends on</b> T09, T17, T18, T31<br><b>Epic</b> E12 · Collaborative Trip Planning</div>
  <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/19" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #19</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
  <textarea readonly hidden aria-label="Issue text in Markdown"># T19 · Keep itineraries in sync across two phones
 
-**Milestone** v0.3 · Private collaboration  
-**Labels** `P2` `Sync`  
-**Dependencies** T09, T17, T18  
+**Milestone** v0.2 · Shared planning and travel
+
+**Labels** `P1` `Sync`
+
+**Dependencies** T09, T17, T18, T31
+
 **Initial estimate** 3–5 days
 
 ## User need
 
-Both partners need to see the latest route as soon as their expenses are in sync.
+Travel companions need to see the latest route as soon as their expenses are in sync.
 
 ## Proposed scope
 
@@ -567,18 +886,21 @@ Listen for changes to the itinerary and trip records. Alert users if the plan ch
 - [ ] When someone edits a day’s plan on one phone, the other shows the latest version without a refresh.
 - [ ] If two edits conflict, the app shows the conflict and preserves the local draft.
 - [ ] After a network outage and reconnection, the app neither duplicates expenses nor marks a lost change as saved.
-</textarea></section></details>
-<details class="row" data-p="2" id="T20">
- <summary><span class="num">T20</span><span class="name"><small>P2 &nbsp;·&nbsp; Privacy</small><b>Isolate documents and test data recovery</b></span><span class="size">2–4 days</span><span class="plus" aria-hidden="true"></span></summary>
+- [ ] Both participants see the same selected scenario and active revision. A viewer cannot approve an edit through a chat connection.</textarea></section></details>
+<details class="row" data-p="1" data-epic="12" id="T20">
+ <summary><span class="num">T20</span><span class="name"><small>P1 &nbsp;·&nbsp; Privacy</small><b>Isolate documents and test data recovery</b></span><span class="size">2–4 days</span><span class="plus" aria-hidden="true"></span></summary>
  <section class="detail"><p class="why">Travelers need to share their plans without exposing a ticket, a confirmation, or a private backup.</p><p>Disable attachments by default. When enabled, enforce access controls, check file type, size, and integrity, and manage deletion and expiration. Keep shareable exports separate from private backups. Exclude identifying information from error reports.</p>
- <h4>Acceptance criteria</h4><ul><li>The public package, demo, and shareable exports exclude attachments and reservation codes.</li><li>The system rejects corrupt files and denies file access to anonymous users and members whose access has been revoked.</li><li>A test covers restoring and deleting a trip using files with fictional data.</li></ul>
- <div class="evidence"><b>Depends on</b> T15, T17, T18</div>
+ <h4>Acceptance criteria</h4><ul><li>The public package, demo, and shareable exports exclude attachments and reservation codes.</li><li>The system rejects corrupt files and denies file access to anonymous users and members whose access has been revoked.</li><li>A test covers restoring and deleting a trip using files with fictional data.</li><li>A collaborator cannot recover another member’s private wishlist, profile, or unsynced drafts through an export or backup.</li></ul>
+ <div class="evidence"><b>Depends on</b> T15, T17, T18<br><b>Epic</b> E12 · Collaborative Trip Planning</div>
  <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/20" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #20</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
  <textarea readonly hidden aria-label="Issue text in Markdown"># T20 · Isolate documents and test data recovery
 
-**Milestone** v0.3 · Private collaboration  
-**Labels** `P2` `Privacy`  
-**Dependencies** T15, T17, T18  
+**Milestone** v0.2 · Shared planning and travel
+
+**Labels** `P1` `Privacy`
+
+**Dependencies** T15, T17, T18
+
 **Initial estimate** 2–4 days
 
 ## User need
@@ -594,23 +916,147 @@ Disable attachments by default. When enabled, enforce access controls, check fil
 - [ ] The public package, demo, and shareable exports exclude attachments and reservation codes.
 - [ ] The system rejects corrupt files and denies file access to anonymous users and members whose access has been revoked.
 - [ ] A test covers restoring and deleting a trip using files with fictional data.
-</textarea></section></details>
-<details class="row" data-p="2" id="T21">
+- [ ] A collaborator cannot recover another member’s private wishlist, profile, or unsynced drafts through an export or backup.</textarea></section></details>
+<details class="row" data-p="1" data-epic="6" id="T36">
+ <summary><span class="num">T36</span><span class="name"><small>P1 &nbsp;·&nbsp; Assistant</small><b>Use authenticated remote MCP from a phone with the Mac off</b></span><span class="size">4–7 days</span><span class="plus" aria-hidden="true"></span></summary>
+ <section class="detail"><p class="why">Travelers want to ask about a shared trip from a phone while their Mac is off, using a chat client that supports authenticated remote MCP.</p><p>Offer an optional HTTPS endpoint in the owner’s cloud project for trips they choose to sync. Reuse the local MCP tools and review flow. Require delegated authorization with short-lived credentials. Check the traveler’s current trip role and client permissions on every request and again when applying a proposal.</p>
+ <h4>Acceptance criteria</h4><ul><li>With the Mac off, sign in from a compatible phone client, read a fictional trip, and propose a change. Approve it in the planner and verify that a second phone sees it once. Record the client, version, and result.</li><li>Anonymous, expired, revoked, and cross-trip requests fail. Viewers cannot submit changes. Removing an editor blocks further access and approval of their pending changes.</li><li>A conflicting edit on the second phone prevents a stale proposal from overwriting it. A retry after disconnection creates no duplicates.</li><li>Local-only trips stay inaccessible. If remote MCP is unavailable, the planner remains usable and explains how to continue manually.</li></ul>
+ <div class="evidence"><b>Depends on</b> T17, T18, T19, T20, T29<br><b>Epic</b> E06 · MCP Server &amp; External AI Integration</div>
+ <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/36" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #36</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
+ <textarea readonly hidden aria-label="Issue text in Markdown"># T36 · Use authenticated remote MCP from a phone with the Mac off
+
+**Milestone** v0.2 · Shared planning and travel
+
+**Labels** `P1` `Assistant`
+
+**Dependencies** T17, T18, T19, T20, T29
+
+**Initial estimate** 4–7 days
+
+## User need
+
+Travelers want to ask about a shared trip from a phone while their Mac is off, using a chat client that supports authenticated remote MCP.
+
+## Proposed scope
+
+Offer an optional HTTPS endpoint in the owner’s cloud project for trips they choose to sync. Reuse the local MCP tools and review flow. Require delegated authorization with short-lived credentials. Check the traveler’s current trip role and client permissions on every request and again when applying a proposal.
+
+## Acceptance criteria
+
+- [ ] With the Mac off, sign in from a compatible phone client, read a fictional trip, and propose a change. Approve it in the planner and verify that a second phone sees it once. Record the client, version, and result.
+- [ ] Anonymous, expired, revoked, and cross-trip requests fail. Viewers cannot submit changes. Removing an editor blocks further access and approval of their pending changes.
+- [ ] A conflicting edit on the second phone prevents a stale proposal from overwriting it. A retry after disconnection creates no duplicates.
+- [ ] Local-only trips stay inaccessible. If remote MCP is unavailable, the planner remains usable and explains how to continue manually.</textarea></section></details>
+<details class="row" data-p="1" data-epic="" id="T16">
+ <summary><span class="num">T16</span><span class="name"><small>P1 &nbsp;·&nbsp; Mobile experience</small><b>Test the workflow with solo travelers, couples, and groups</b></span><span class="size">3–5 days</span><span class="plus" aria-hidden="true"></span></summary>
+ <section class="detail"><p class="why">Travelers need to be able to plan a trip and use the itinerary without help from the app’s author.</p><p>Test in Safari and Chrome on mobile devices with small screens, a keyboard, a screen reader, and brief network outages. Use fictional data and record task times, errors, and requests for help.</p>
+ <h4>Acceptance criteria</h4><ul><li>A first-time user can create a trip, change a stop, record an expense, and wrap up the day without help.</li><li>The pilot targets are under a minute to move an activity and under 30 seconds to record a simple purchase.</li><li>Users can recover from errors. The app only confirms a save after the data has been written to storage.</li><li>A solo traveler, a couple, and a group each complete the tests. The wording and available actions reflect who is actually traveling.</li><li>Test the no-dates path, choosing an alternative, and a shared change on two devices. Record what happens when the assistant is disconnected.</li></ul>
+ <div class="evidence"><b>Depends on</b> T07, T10, T11, T13, T14, T15, T31, T33, T36</div>
+ <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/16" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #16</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
+ <textarea readonly hidden aria-label="Issue text in Markdown"># T16 · Test the workflow with solo travelers, couples, and groups
+
+**Milestone** v0.2 · Shared planning and travel
+
+**Labels** `P1` `Mobile experience`
+
+**Dependencies** T07, T10, T11, T13, T14, T15, T31, T33, T36
+
+**Initial estimate** 3–5 days
+
+## User need
+
+Travelers need to be able to plan a trip and use the itinerary without help from the app’s author.
+
+## Proposed scope
+
+Test in Safari and Chrome on mobile devices with small screens, a keyboard, a screen reader, and brief network outages. Use fictional data and record task times, errors, and requests for help.
+
+## Acceptance criteria
+
+- [ ] A first-time user can create a trip, change a stop, record an expense, and wrap up the day without help.
+- [ ] The pilot targets are under a minute to move an activity and under 30 seconds to record a simple purchase.
+- [ ] Users can recover from errors. The app only confirms a save after the data has been written to storage.
+- [ ] A solo traveler, a couple, and a group each complete the tests. The wording and available actions reflect who is actually traveling.
+- [ ] Test the no-dates path, choosing an alternative, and a shared change on two devices. Record what happens when the assistant is disconnected.</textarea></section></details>
+<details class="row" data-p="2" data-epic="15" id="T34">
+ <summary><span class="num">T34</span><span class="name"><small>P2 &nbsp;·&nbsp; Context</small><b>Use selected past trips to suggest a better next trip</b></span><span class="size">3–5 days</span><span class="plus" aria-hidden="true"></span></summary>
+ <section class="detail"><p class="why">Travelers want recommendations grounded in their own experiences without giving an assistant access to their entire history.</p><p>Offer an opt-in summary of selected completed trips. Let the traveler choose allowed insights such as typical walking time, daily spending ranges, favored activities, and skipped stops. Preview exactly what will be shared and explain the link from each suggestion to the selected history.</p>
+ <h4>Acceptance criteria</h4><ul><li>Without permission, suggestions use only the current brief. Revoking access prevents further use of the selected history.</li><li>Sharing only pace and budget ranges excludes names, notes, exact charges, addresses, documents, and booking details.</li><li>The traveler can reject a preference inferred from a past trip. Current needs override older patterns and changes never rewrite the source trip.</li><li>Only traveler-approved suggestions enter the new itinerary. Unvisited places are optional and never treated as completed.</li></ul>
+ <div class="evidence"><b>Depends on</b> T15, T26, T28, T32<br><b>Epic</b> E15 · Personalized Recommendations from Past Trips</div>
+ <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/34" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #34</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
+ <textarea readonly hidden aria-label="Issue text in Markdown"># T34 · Use selected past trips to suggest a better next trip
+
+**Milestone** v0.3 · Personalization and price tracking
+
+**Labels** `P2` `Context`
+
+**Dependencies** T15, T26, T28, T32
+
+**Initial estimate** 3–5 days
+
+## User need
+
+Travelers want recommendations grounded in their own experiences without giving an assistant access to their entire history.
+
+## Proposed scope
+
+Offer an opt-in summary of selected completed trips. Let the traveler choose allowed insights such as typical walking time, daily spending ranges, favored activities, and skipped stops. Preview exactly what will be shared and explain the link from each suggestion to the selected history.
+
+## Acceptance criteria
+
+- [ ] Without permission, suggestions use only the current brief. Revoking access prevents further use of the selected history.
+- [ ] Sharing only pace and budget ranges excludes names, notes, exact charges, addresses, documents, and booking details.
+- [ ] The traveler can reject a preference inferred from a past trip. Current needs override older patterns and changes never rewrite the source trip.
+- [ ] Only traveler-approved suggestions enter the new itinerary. Unvisited places are optional and never treated as completed.</textarea></section></details>
+<details class="row" data-p="2" data-epic="16" id="T35">
+ <summary><span class="num">T35</span><span class="name"><small>P2 &nbsp;·&nbsp; Expenses</small><b>Track comparable flight and accommodation prices</b></span><span class="size">4–7 days</span><span class="plus" aria-hidden="true"></span></summary>
+ <section class="detail"><p class="why">Travelers want to know whether the same flight or stay has become more affordable before committing.</p><p>Start with dated quotes entered manually. Support opt-in price checks from authorized sources where available. Compare total price, currency, date, party size, luggage, taxes, room type, and cancellation terms. Disclose data freshness and any additional costs before enabling a provider.</p>
+ <h4>Acceptance criteria</h4><ul><li>A quote includes its source, last check, conditions, and travel window. Incomplete or expired offers are marked clearly.</li><li>A different baggage allowance, currency, or refund policy is flagged before calculating savings. Unavailable data never produces a zero price.</li><li>A repeated quote creates only one threshold alert. Monitoring can be paused or deleted. A failed check preserves the previous timestamp.</li><li>A price change updates the estimate only after approval and never makes a payment, changes a booking, or contacts a provider on the traveler’s behalf.</li></ul>
+ <div class="evidence"><b>Depends on</b> T13, T31, T33<br><b>Epic</b> E16 · Flight &amp; Accommodation Price Tracking</div>
+ <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/35" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #35</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
+ <textarea readonly hidden aria-label="Issue text in Markdown"># T35 · Track comparable flight and accommodation prices
+
+**Milestone** v0.3 · Personalization and price tracking
+
+**Labels** `P2` `Expenses`
+
+**Dependencies** T13, T31, T33
+
+**Initial estimate** 4–7 days
+
+## User need
+
+Travelers want to know whether the same flight or stay has become more affordable before committing.
+
+## Proposed scope
+
+Start with dated quotes entered manually. Support opt-in price checks from authorized sources where available. Compare total price, currency, date, party size, luggage, taxes, room type, and cancellation terms. Disclose data freshness and any additional costs before enabling a provider.
+
+## Acceptance criteria
+
+- [ ] A quote includes its source, last check, conditions, and travel window. Incomplete or expired offers are marked clearly.
+- [ ] A different baggage allowance, currency, or refund policy is flagged before calculating savings. Unavailable data never produces a zero price.
+- [ ] A repeated quote creates only one threshold alert. Monitoring can be paused or deleted. A failed check preserves the previous timestamp.
+- [ ] A price change updates the estimate only after approval and never makes a payment, changes a booking, or contacts a provider on the traveler’s behalf.</textarea></section></details>
+<details class="row" data-p="2" data-epic="12" id="T21">
  <summary><span class="num">T21</span><span class="name"><small>P2 &nbsp;·&nbsp; Release</small><b>Test a private installation from scratch</b></span><span class="size">2–3 days</span><span class="plus" aria-hidden="true"></span></summary>
- <section class="detail"><p class="why">A second family needs to be able to run its own installation and understand its limitations.</p><p>Document requirements, potential costs, sign-in configuration, deployment, verification, and rollback. Use a disposable project separate from the original to test two devices with access and a third without access.</p>
- <h4>Acceptance criteria</h4><ul><li>A new maintainer can complete the installation using the guide and their own credentials.</li><li>Emulator tests verify isolation, access revocation, and permissions for every proposed change.</li><li>The maintainer verifies that no private files are publicly accessible and practices rolling back to the previous version.</li></ul>
- <div class="evidence"><b>Depends on</b> T16, T17, T18, T19, T20</div>
+ <section class="detail"><p class="why">Another group needs to be able to run its own installation and understand its limitations.</p><p>Document requirements, potential costs, sign-in configuration, deployment, verification, and rollback. Use a disposable project separate from the original to test two devices with access and a third without access.</p>
+ <h4>Acceptance criteria</h4><ul><li>A new maintainer can complete the installation using the guide and their own credentials.</li><li>Emulator tests verify isolation, access revocation, and permissions for every proposed change.</li><li>The maintainer verifies that no private files are publicly accessible and practices rolling back to the previous version.</li><li>Run the remote phone check with the owner’s computer turned off. Document the supported clients, privacy boundaries, operating costs, and how to remove access.</li></ul>
+ <div class="evidence"><b>Depends on</b> T16, T17, T18, T19, T20, T36<br><b>Epic</b> E12 · Collaborative Trip Planning</div>
  <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/21" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #21</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
  <textarea readonly hidden aria-label="Issue text in Markdown"># T21 · Test a private installation from scratch
 
-**Milestone** v0.3 · Private collaboration  
-**Labels** `P2` `Release`  
-**Dependencies** T16, T17, T18, T19, T20  
+**Milestone** v0.3 · Personalization and price tracking
+
+**Labels** `P2` `Release`
+
+**Dependencies** T16, T17, T18, T19, T20, T36
+
 **Initial estimate** 2–3 days
 
 ## User need
 
-A second family needs to be able to run its own installation and understand its limitations.
+Another group needs to be able to run its own installation and understand its limitations.
 
 ## Proposed scope
 
@@ -621,8 +1067,8 @@ Document requirements, potential costs, sign-in configuration, deployment, verif
 - [ ] A new maintainer can complete the installation using the guide and their own credentials.
 - [ ] Emulator tests verify isolation, access revocation, and permissions for every proposed change.
 - [ ] The maintainer verifies that no private files are publicly accessible and practices rolling back to the previous version.
-</textarea></section></details>
-<details class="row" data-p="3" id="T22">
+- [ ] Run the remote phone check with the owner’s computer turned off. Document the supported clients, privacy boundaries, operating costs, and how to remove access.</textarea></section></details>
+<details class="row" data-p="3" data-epic="" id="T22">
  <summary><span class="num">T22</span><span class="name"><small>P3 &nbsp;·&nbsp; Connectivity</small><b>Keep essential trip details available offline</b></span><span class="size">To be assessed</span><span class="plus" aria-hidden="true"></span></summary>
  <section class="detail"><p class="why">Travelers need to look up their next stop even on the subway.</p><p>Test an optional local copy of the day’s plan, how it expires, the risks on shared devices, and a queue for pending changes. Keep sensitive documents out of the default cache.</p>
  <h4>Acceptance criteria</h4><ul><li>After closing and reopening the app offline, users can see which version was saved and how old it is.</li><li>The app reconciles changes when connectivity returns and deletes the local copy when the user signs out.</li></ul>
@@ -646,9 +1092,8 @@ Test an optional local copy of the day’s plan, how it expires, the risks on sh
 ## Acceptance criteria
 
 - [ ] After closing and reopening the app offline, users can see which version was saved and how old it is.
-- [ ] The app reconciles changes when connectivity returns and deletes the local copy when the user signs out.
-</textarea></section></details>
-<details class="row" data-p="3" id="T23">
+- [ ] The app reconciles changes when connectivity returns and deletes the local copy when the user signs out.</textarea></section></details>
+<details class="row" data-p="3" data-epic="" id="T23">
  <summary><span class="num">T23</span><span class="name"><small>P3 &nbsp;·&nbsp; Expenses</small><b>Reconcile receipts, tips, and charges in different currencies</b></span><span class="size">To be assessed</span><span class="plus" aria-hidden="true"></span></summary>
  <section class="detail"><p class="why">Travelers want to spend less time copying details from screenshots and avoid counting both an authorization and the final charge.</p><p>Validate manual reconciliation first. Record the amount, currency, exchange rate, and the date that rate applied. Explore extracting data from images only with user consent, data minimization, and human review.</p>
  <h4>Acceptance criteria</h4><ul><li>When the final amount including the tip replaces an authorization, the charge counts only once.</li><li>Users can approve two items for the same amount separately. Each conversion retains the exchange rate used.</li></ul>
@@ -672,35 +1117,8 @@ Validate manual reconciliation first. Record the amount, currency, exchange rate
 ## Acceptance criteria
 
 - [ ] When the final amount including the tip replaces an authorization, the charge counts only once.
-- [ ] Users can approve two items for the same amount separately. Each conversion retains the exchange rate used.
-</textarea></section></details>
-<details class="row" data-p="3" id="T24">
- <summary><span class="num">T24</span><span class="name"><small>P3 &nbsp;·&nbsp; Assistant</small><b>Let users review changes proposed in chat</b></span><span class="size">To be assessed</span><span class="plus" aria-hidden="true"></span></summary>
- <section class="detail"><p class="why">Travelers want to ask for a rainy-day plan and see how it would affect the route, reservations, and cost before deciding.</p><p>Define a limited set of operations that use only the minimum required data after filtering. Show the changes, validate them against the latest version, and ask for approval. Keep the manual editor available as an alternative.</p>
- <h4>Acceptance criteria</h4><ul><li>Rejecting a suggestion leaves the data unchanged. A later edit invalidates any proposal it conflicts with.</li><li>The proposal shares no tickets, banking details, or traveler identities. It never cancels a reservation or makes a purchase with a provider.</li></ul>
- <div class="evidence"><b>Depends on</b> T09, T10, T13, T19, T20</div>
- <div class="action"><a href="https://github.com/fabiocasmar/travel-planner/issues/24" target="_blank" rel="noopener noreferrer" style="color:var(--green);display:inline-block;margin:4px 12px 4px 0">View issue #24</a> <button class="copy" type="button">Copy for GitHub</button> <span class="msg" role="status"></span></div>
- <textarea readonly hidden aria-label="Issue text in Markdown"># T24 · Let users review changes proposed in chat
-
-**Milestone** Later · Optional enhancements  
-**Labels** `P3` `Assistant`  
-**Dependencies** T09, T10, T13, T19, T20  
-**Initial estimate** To be assessed
-
-## User need
-
-Travelers want to ask for a rainy-day plan and see how it would affect the route, reservations, and cost before deciding.
-
-## Proposed scope
-
-Define a limited set of operations that use only the minimum required data after filtering. Show the changes, validate them against the latest version, and ask for approval. Keep the manual editor available as an alternative.
-
-## Acceptance criteria
-
-- [ ] Rejecting a suggestion leaves the data unchanged. A later edit invalidates any proposal it conflicts with.
-- [ ] The proposal shares no tickets, banking details, or traveler identities. It never cancels a reservation or makes a purchase with a provider.
-</textarea></section></details>
-<details class="row" data-p="3" id="T25">
+- [ ] Users can approve two items for the same amount separately. Each conversion retains the exchange rate used.</textarea></section></details>
+<details class="row" data-p="3" data-epic="" id="T25">
  <summary><span class="num">T25</span><span class="name"><small>P3 &nbsp;·&nbsp; Reservations</small><b>Explore reservation imports and reminders from travel providers</b></span><span class="size">To be assessed</span><span class="plus" aria-hidden="true"></span></summary>
  <section class="detail"><p class="why">Travelers want to remember cancellation deadlines without checking every email during the trip.</p><p>Start by testing manually pasted confirmations and optional reminders. Then evaluate connectors, including the minimum permissions they need, costs, access revocation, and separate confirmation of external actions.</p>
  <h4>Acceptance criteria</h4><ul><li>Before saving, the user reviews the date, time zone, attendees, and any potential charge.</li><li>Marking a reservation as canceled in the app never counts as confirmation from the provider. Turning off notifications removes future reminders.</li></ul>
@@ -724,15 +1142,14 @@ Start by testing manually pasted confirmations and optional reminders. Then eval
 ## Acceptance criteria
 
 - [ ] Before saving, the user reviews the date, time zone, attendees, and any potential charge.
-- [ ] Marking a reservation as canceled in the app never counts as confirmation from the provider. Turning off notifications removes future reminders.
-</textarea></section></details></div></div>
+- [ ] Marking a reservation as canceled in the app never counts as confirmation from the provider. Turning off notifications removes future reminders.</textarea></section></details></div></div>
 <div class="block"><div class="label">04 &nbsp; Technical design</div><h2>One record for each change</h2>
 <div class="footgrid"><div><h3>Itinerary and context</h3><p>Give each activity a permanent ID. Use its date, status, and place reference to build the schedule, maps, and meal plan. Link reservations separately to preserve confirmed times when visits move.</p></div>
 <div><h3>Budget and transactions</h3><p>Keep estimates separate from recorded payments. A transaction can be split across travelers even when someone else pays. Calculate the final cost from charges and refunds. Show holds and outstanding estimates separately.</p></div>
 <div><h3>Application and storage</h3><p>Separate itinerary and expense operations from the UI. Keep JavaScript and a common storage interface. Store each trip separately. Examples use the same file format and require no special handling in the planner. Add Firebase without changing the business rules.</p></div>
 <div><h3>Access and size limits</h3><p>Firestore limits each document to 1 MiB. Split data by day or entity before supporting collaborative editing on longer trips. Use permissions and rules for access control, and keep each installation’s configuration separate.</p></div></div></div>
-<div class="block callout"><strong>Proposed first release</strong><p>After isolating private data, build My trips, itinerary editing, expenses, and routes first. Test the flow with someone outside the project using a destination they choose. Add the New York demonstration template last. The first public release requires all 11 P0 tasks.</p></div>
-<footer><p><strong>Technical references</strong></p><p>This prototype shows how to start a trip. Follow development in GitHub Issues.</p>
+<div class="block callout"><strong>Proposed first release</strong><p>Start with a blank idea, then try a local assistant connection and a revision that changes the route and forecast. Test the same workflow manually with all examples removed. The first release covers 17 P0 tasks. Remote phone access follows in v0.2.</p></div>
+<footer><p><strong>Technical references</strong></p><p>This prototype runs locally. Follow the <a href="https://github.com/fabiocasmar/travel-planner/issues">development work on GitHub</a> or read the <a href="https://github.com/fabiocasmar/travel-planner/blob/main/docs/assistant-workflow.md">assistant workflow</a>.</p>
 <a href="https://firebase.google.com/docs/projects/api-keys">Firebase web configuration</a>
 <a href="https://firebase.google.com/docs/rules/unit-tests">Emulator tests</a>
 <a href="https://firebase.google.com/docs/firestore/quotas">Firestore limits</a>
@@ -740,23 +1157,97 @@ Start by testing manually pasted confirmations and optional reminders. Then eval
 </footer></main>
 <script>
 (()=>{
+ const byId=id=>document.getElementById(id);
+ function review(mode){
+  const applied=mode==='approved', dismissed=mode==='declined';
+  byId('planTitle').textContent=applied?'Updated plan':'Current plan';
+  byId('first').textContent=applied?'Day 1 · Subway to the museum at 2 pm':'Day 1 · Waterfront walk, then museum at 2 pm';
+  byId('second').textContent=applied?'Day 2 · Waterfront walk, then lunch':'Day 2 · Free morning, then lunch';
+  byId('cost').textContent='Estimated total · USD '+(applied?'146':'140');
+  byId('approve').hidden=byId('reject').hidden=applied||dismissed;
+  byId('undo').hidden=!applied;
+  byId('retry').hidden=!dismissed;
+  byId('response').textContent={
+   approved:'Plan updated. The museum stays at 2 pm. The USD 6 increase is an estimate only.',
+   declined:'Plan unchanged. The walk stays on day 1 and the estimate remains USD 140.',
+   undone:'Original route and USD 140 estimate restored. No payment was changed.',
+   waiting:'Waiting for your decision. No additional charge has been recorded.'
+  }[mode];
+  byId(applied?'undo':dismissed?'retry':'approve').focus();
+ }
+ for(const [id,state] of Object.entries({approve:'approved',reject:'declined',undo:'undone',retry:'waiting'}))byId(id).onclick=()=>review(state);
+})();
+
+(()=>{
 const example={"schemaVersion": 1, "kind": "itinerary-template", "title": "New York in Three Days", "currency": "USD", "exampleOnly": true, "days": [{"offset": 0, "area": "Midtown", "stops": [{"kind": "visit", "name": "Grand Central Terminal", "estimateMinor": 0}, {"kind": "meal", "name": "Lunch near Bryant Park", "estimateMinor": 2400}, {"kind": "visit", "name": "Bryant Park", "estimateMinor": 0}, {"kind": "visit", "name": "SUMMIT One Vanderbilt", "estimateMinor": 6800}]}, {"offset": 1, "area": "Brooklyn", "stops": [{"kind": "visit", "name": "Brooklyn Bridge", "estimateMinor": 0}, {"kind": "visit", "name": "DUMBO and Pebble Beach", "estimateMinor": 0}, {"kind": "meal", "name": "Dinner in DUMBO", "estimateMinor": 3800}]}, {"offset": 2, "area": "Upper East Side", "stops": [{"kind": "visit", "name": "The Met", "estimateMinor": 3000}, {"kind": "meal", "name": "Lunch in the neighborhood", "estimateMinor": 2200}, {"kind": "visit", "name": "Central Park", "estimateMinor": 0}]}]};
 const places=[];
+const ideas=[];
 const target=document.getElementById('state');
 const esc=s=>String(s).replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 const back='<button type="button" class="back" data-do="back">Back to My trips</button>';
 const dateLabel=(s,n)=>{const d=new Date(s+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+n);return new Intl.DateTimeFormat('en-US',{day:'numeric',month:'short',timeZone:'UTC'}).format(d)};
 const money=(n,code)=>new Intl.NumberFormat('en-US',{style:'currency',currency:code,currencyDisplay:'code',maximumFractionDigits:0}).format(n/100);
 function home(){
- target.innerHTML=places.length?'<div class="saved">'+places.map((t,i)=>'<button type="button" data-open="'+i+'">'+esc(t.dest)+' · '+t.len+(t.len===1?' day · ':' days · ')+t.unit+'</button>').join('')+'</div>':'<b>No trips yet.</b><p>Start with a destination and dates. Add activities later.</p>'
+ const saved=ideas.length?'<h3>Trip ideas</h3><div class="saved">'+ideas.map((idea,i)=>'<button type="button" data-idea="'+i+'">'+esc(idea.name)+'</button>').join('')+'</div>':'';
+ const trips=places.length?'<h3>Trips with dates</h3><div class="saved">'+places.map((t,i)=>'<button type="button" data-open="'+i+'">'+esc(t.dest)+' · '+t.len+(t.len===1?' day · ':' days · ')+t.unit+'</button>').join('')+'</div>':'';
+ target.innerHTML=saved+trips||'<b>No trips yet.</b><p>Start with a name and save an idea, or create a trip if you already have dates.</p>'
+}
+const currencies=Intl.supportedValuesOf?.('currency')||['CAD','COP','EUR','GBP','JPY','MXN','USD'];
+const estimateFormat=unit=>new Intl.NumberFormat('en-US',{style:'currency',currency:unit,currencyDisplay:'code'});
+const notes=text=>text?'<p class="ideaNotes">'+esc(text)+'</p>':'';
+function editIdea(i=ideas.length){
+ const idea=ideas[i];
+ target.innerHTML='<form id="idea"><h3>'+(idea?'Edit trip idea':'New trip idea')+'</h3>'+
+ '<p class="notice">All you need is a name. Add a destination or compare two options using your own estimates.</p>'+
+ '<div class="fieldrow"><label>Idea name<input name="title" placeholder="e.g. A weekend by the sea" maxlength="100" required pattern=".*\\S.*"></label>'+
+ '<label>Currency for estimates<select name="unit"><option value="">Choose a currency</option>'+currencies.map(unit=>'<option>'+unit+'</option>').join('')+'</select></label>'+
+ '<label class="dest">Places and notes (optional)<textarea rows="2" name="notes" maxlength="1200" placeholder="What would you like to see or do?"></textarea></label></div>'+
+ '<div class="options">'+['A','B'].map(key=>'<div class="option" role="group" aria-labelledby="option'+key+'"><h4 id="option'+key+'">Option '+key+'</h4>'+
+ '<div class="fieldrow"><label>Destination<input name="dest'+key+'" maxlength="100"></label><label>Estimated total<input type="number" name="total'+key+'" min="0" step="any" inputmode="decimal"></label></div></div>').join('')+'</div>'+
+ '<div class="buttons"><button type="submit" class="primary">'+(idea?'Save changes':'Save idea')+'</button>'+back+'</div></form>';
+ const f=target.querySelector('#idea'),fields=f.elements;
+ if(idea){
+  fields.title.value=idea.name;fields.notes.value=idea.notes;fields.unit.value=idea.unit;
+  for(const option of idea.options){
+   fields['dest'+option.key].value=option.dest;
+   fields['total'+option.key].value=option.total;
+  }
+ }
+ function updateCurrency(){
+  fields.unit.required=!!(fields.totalA.value||fields.totalB.value);
+  const digits=fields.unit.value?estimateFormat(fields.unit.value).resolvedOptions().maximumFractionDigits:null;
+  fields.totalA.step=fields.totalB.step=digits===null?'any':String(10**-digits);
+ }
+ f.oninput=updateCurrency;
+ updateCurrency();
+ f.onsubmit=e=>{
+  e.preventDefault();
+  const options=['A','B'].map(key=>({key,dest:fields['dest'+key].value.trim(),total:fields['total'+key].value})).filter(o=>o.dest||o.total);
+  ideas[i]={name:fields.title.value.trim(),notes:fields.notes.value.trim(),unit:fields.unit.value,options};
+  showIdea(i)
+ }
+}
+function showIdea(i){
+ const idea=ideas[i],options=idea.options.length?idea.options:[{key:'A',dest:'',total:''}];
+ target.innerHTML='<h3 tabindex="-1">'+esc(idea.name)+'</h3><p class="notice">No dates yet. Adding dates creates a separate trip and keeps this idea here.</p>'+notes(idea.notes)+
+ '<div class="options">'+options.map((o,n)=>'<div class="option"><h4>'+(o.dest?esc(o.dest):'Destination open')+'</h4>'+
+ '<p>'+(o.total?'Your estimate · '+estimateFormat(idea.unit).format(o.total):'No estimate yet')+'</p>'+
+ '<button type="button" data-pick="'+n+'" class="primary">'+(options.length>1?'Choose option '+o.key:'Add dates')+'</button></div>').join('')+'</div>'+
+ '<div class="buttons"><button type="button" data-edit>Edit idea</button>'+back+'</div>';
+ target.querySelector('[data-edit]').onclick=()=>editIdea(i);
+ for(const b of target.querySelectorAll('[data-pick]')){
+  const option=options[b.dataset.pick];
+  b.onclick=()=>start(false,{name:idea.name,notes:idea.notes,unit:idea.unit,...option});
+ }
+ target.querySelector('h3').focus()
 }
 function showSample(){
  target.innerHTML='<h3>'+example.title+'</h3><p class="notice">This sample itinerary uses fictional prices.</p>'+
  example.days.map((day,i)=>'<div class="sampleday"><b>Day '+(i+1)+' · '+day.area+' · '+money(day.stops.reduce((a,s)=>a+s.estimateMinor,0),example.currency)+'</b><p>'+day.stops.map(x=>x.name).join(' → ')+'</p></div>').join('')+
  '<div class="buttons"><button type="button" data-do="use" class="primary">Use this template</button>'+back+'</div>';
 }
-function start(copy){
- target.innerHTML='<form id="plan"><h3>'+(copy?'Copy of New York · 3 days':'New trip')+'</h3><div class="fieldrow">'+
+function start(copy,idea){
+ target.innerHTML='<form id="plan"><h3>'+(copy?'Copy of New York · 3 days':idea?esc(idea.name):'New trip')+'</h3><div class="fieldrow">'+
  (copy?'':'<label class="dest">Destination or cities<input name="dest" placeholder="e.g. Lisbon and Porto" maxlength="100" required pattern=".*\\S.*"></label>')+
  '<label>Start date<input type="date" name="start" min="1900-01-01" max="9998-01-01" required></label>'+
  (copy?'':'<label>Return date<input type="date" name="end" min="1900-01-01" max="9998-12-31" required></label>')+
@@ -764,25 +1255,32 @@ function start(copy){
  (copy?'':'<label>Currency<input name="currency" required placeholder="e.g. EUR" maxlength="3" pattern="[A-Za-z]{3}" title="Three-letter code"></label>')+
  '</div><div class="buttons"><button class="primary" type="submit">Create itinerary</button>'+back+'</div></form>';
  const f=target.querySelector('form');
+ if(idea){
+  f.elements.dest.value=idea.dest;
+  f.elements.currency.value=idea.unit;
+  f.elements.currency.readOnly=!!idea.total;
+ }
  f.onsubmit=ev=>{
   ev.preventDefault();const data=Object.fromEntries(new FormData(f));const d=copy?example.days.length:1+(Date.parse(data.end)-Date.parse(data.start))/86400000;
   if(d<1){const end=f.elements.end;end.setCustomValidity('The return date must be on or after the start date.');end.oninput=()=>end.setCustomValidity('');end.reportValidity();return}
   const agenda=copy?example.days.map(day=>day.stops.map(s=>s.name)):[];
-  places.push({dest:copy?'New York':data.dest.trim(),unit:copy?example.currency:data.currency.toUpperCase(),start:data.start,len:d,people:Number(data.people),agenda});
+  places.push({dest:copy?'New York':data.dest.trim(),unit:copy?example.currency:data.currency.toUpperCase(),start:data.start,len:d,people:Number(data.people),agenda,idea});
   showTrip(places.length-1,0)
  }
 }
 function showTrip(i,k){
  const t=places[i],items=t.agenda[k]||[];
  target.innerHTML='<h3>'+esc(t.dest)+'</h3><p>'+t.len+(t.len===1?' day':' days')+' · '+t.people+(t.people===1?' traveler':' travelers')+' · '+t.unit+'</p>'+
+ (t.idea?'<div class="option slot"><b>'+esc(t.idea.name)+'</b>'+(t.idea.total?' · Your estimate · '+estimateFormat(t.unit).format(t.idea.total):'')+notes(t.idea.notes)+'</div>':'')+
  '<div class="fieldrow slot"><label>Trip day<input id="di" type="number" step="1" min="1" max="'+t.len+'" value="'+(k+1)+'" required></label><button type="button" data-do="jump">Go to day</button></div>'+
  '<div class="sampleday"><b>Day '+(k+1)+' · '+dateLabel(t.start,k)+'</b>'+(items.length?'<ol>'+items.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ol>':'<p>Free day. Add an idea whenever you like.</p>')+'</div>'+
  '<form class="fieldrow"><label>Activity<input name="activity" maxlength="180" placeholder="e.g. Walk downtown" required pattern=".*\\S.*"></label><button type="submit" class="primary">Add</button></form><div class="buttons">'+back+'</div>';
  target.querySelector('[data-do="jump"]').onclick=()=>{const it=target.querySelector('#di');if(it.reportValidity()) showTrip(i,Number(it.value)-1)};
  target.querySelector('form').onsubmit=e=>{e.preventDefault();t.agenda[k]=[...items,e.target.elements.activity.value.trim()];showTrip(i,k)}
 }
-target.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.do==='back')home();if(b.dataset.do==='use')start(true);if(b.hasAttribute('data-open'))showTrip(Number(b.dataset.open),0)});
+target.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.do==='back')home();if(b.dataset.do==='use')start(true);if(b.hasAttribute('data-open'))showTrip(Number(b.dataset.open),0);if(b.hasAttribute('data-idea'))showIdea(Number(b.dataset.idea))});
 document.querySelector('.newTrip').onclick=()=>start(false);
+document.querySelector('#newIdea').onclick=()=>editIdea();
 document.querySelector('#ny').onclick=showSample;
 home()
 })();
@@ -794,17 +1292,17 @@ const strip=t=>t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
 function visible(){return rows.filter(r=>!r.hidden)}
 function label(){const rr=visible();$('#expand').textContent=rr.length&&rr.every(r=>r.open)?'Collapse':'Expand';$('#print').disabled=$('#expand').disabled=!rr.length}
 function filter(){
- const q=strip($('#search').value.trim());
- rows.forEach(r=>{r.hidden=!(chosen===-1||Number(r.dataset.p)===chosen)||!strip(r.textContent+' '+r.id).includes(q)});
+ const q=strip($('#search').value.trim()), epic=$('#epic').value;
+ rows.forEach(r=>{r.hidden=!(chosen===-1||Number(r.dataset.p)===chosen)||(epic&&!r.dataset.epic.split(' ').includes(epic))||!strip(r.textContent+' '+r.id).includes(q)});
  phases.forEach(b=>b.setAttribute('aria-pressed',String(Number(b.dataset.p)===chosen)));
- $('#all').setAttribute('aria-pressed',String(chosen===-1&&!q));
+ $('#all').setAttribute('aria-pressed',String(chosen===-1&&!q&&!epic));
  const n=visible().length;
  $('#count').textContent=n?n+' of '+rows.length+' tasks shown':'No matches. Try another search or select All.';
  label()
 }
 phases.forEach(b=>b.onclick=()=>{chosen=chosen===Number(b.dataset.p)?-1:Number(b.dataset.p);filter()});
-$('#search').oninput=filter;
-$('#all').onclick=()=>{chosen=-1;$('#search').value='';filter()};
+$('#search').oninput=filter;$('#epic').onchange=filter;
+$('#all').onclick=()=>{chosen=-1;$('#search').value='';$('#epic').value='';filter()};
 $('#expand').onclick=()=>{const next=visible().some(r=>!r.open);visible().forEach(r=>r.open=next);label()};
 let opened=[];
 window.addEventListener('beforeprint',()=>{opened=visible().filter(r=>!r.open);opened.forEach(r=>r.open=true)});
