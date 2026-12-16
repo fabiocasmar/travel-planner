@@ -200,6 +200,11 @@ covers the separate server package, verified membership, invitations and revocat
 Use `npm run test:cloud` with the locked cloud dependencies and Java 21 to exercise
 Firestore rules on a local emulator. See [versioned shared trips](docs/shared-trips.md) for migration, guarded writes and recovery. The standard client needs none of these tools.
 
+The [shared trip view](docs/device-sync.md) is a separate page for a trusted
+host with a signed-in session. It listens for saved changes, protects an open
+draft when another editor changes the trip and retries interrupted writes.
+Run the root install and Chromium setup before the shared browser tests.
+
 ## Verify locally
 
 Use the version pinned in `.nvmrc` (currently Node.js 24.14.0) to reproduce pull
