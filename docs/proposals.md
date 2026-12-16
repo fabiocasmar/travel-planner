@@ -15,7 +15,9 @@ A proposal file is neither a backup nor permission to edit the trip.
 [The domain module](../src/domain/proposals.mjs) owns the runtime field lists.
 `makeProposal(trip, operations, idempotencyKey)` binds a request to `tripId`,
 `parentVersionId`, `routeRevision`, `factsRevision` and `schemaVersion` 1.
-Choose a new stable key for a changed request. Repeating an approved payload with
+A single review accepts up to 200 operations and a relative-day extension to
+366 days. Larger itineraries remain editable manually. Choose a new stable key
+for a changed request. Repeating an approved payload with
 the same key has no effect. A different payload with that key is rejected.
 
 | Operation | Review boundary |

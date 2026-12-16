@@ -548,3 +548,21 @@ test('expense proposals require an additional decision and identical retries nev
   assert.equal(restored.expenses.length, 1);
   assert.equal(restored.expenses[0].amountMinor, 450);
 });
+
+test('proposal review displays city, mode, cost and protected rest before approval', async t => {
+  const { createTrip, toBackup } = await import('../../src/domain/trips.mjs');
+  const { makeProposal } = await import('../../src/domain/proposals.mjs');
+  const { page, fits } = await open(t, 360);
+  const trip = createTrip({ title: 'Sketch', currency: 'EUR', relativeDays: 1 });
+  const proposal = makeProposal(trip, [{ type: 'addVisit', offset: 0, visit: {
+    name: 'Gallery', city: 'Bay', estimateMinor: 750, mode: 'cycling', breakMinutes: 15,
+  } }], 'review-details');
+  for (const [id, value] of [['restore-file', toBackup(trip)], ['proposal-file', proposal]]) {
+    await page.locator('#' + id).setInputFiles({
+      name: 'input.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(value)),
+    });
+  }
+  const comparison = await page.getByRole('dialog', { name: 'Review changes' }).locator('.comparison').last().innerText();
+  for (const expected of [/Bay/, /cycling/i, /7\.50/, /15 min rest/]) assert.match(comparison, expected);
+  await fits();
+});

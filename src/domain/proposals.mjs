@@ -90,7 +90,7 @@ function validateOperation(op, count) {
       break;
     case 'extendDays':
       fields(op, ['type', 'count']);
-      check(nonnegative(op.count) && op.count > 0);
+      check(nonnegative(op.count) && op.count > 0 && op.count <= 366, 'Split this plan into smaller proposals.');
       break;
     case 'addVisit':
       fields(op, ['type', 'offset', 'visit']);
@@ -119,6 +119,8 @@ function validateOperation(op, count) {
 }
 
 function readProposal(proposal) {
+  check(Array.isArray(proposal?.operations) && proposal.operations.length <= 200,
+    'Review up to 200 operations at a time.');
   const copy = structuredClone(proposal);
   fields(copy, ['schemaVersion', 'tripId', 'parentVersionId', 'routeRevision', 'factsRevision', 'idempotencyKey', 'operations']);
   check(copy.schemaVersion === 1 && nonnegative(copy.routeRevision) && nonnegative(copy.factsRevision));
@@ -285,7 +287,8 @@ async function evaluate(trip, input, { now, canEdit }) {
   // New relative days have no prior forecast row. Normalize missing values so
   // a preview survives a JSON round trip before the traveler approves it.
   for (const row of forecast.days) row.before ??= null;
-  const preview = freeze({ proposal, digest, replayed: false, days, forecast, blockers, warnings, expense, adjustment });
+  // The local storage revision covers payer and allocation edits outside the route.
+  const preview = freeze({ proposal, digest, paymentRevision: expense ? trip.revision : null, replayed: false, days, forecast, blockers, warnings, expense, adjustment });
   return { preview, next };
 }
 
