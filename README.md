@@ -193,6 +193,13 @@ with your dates and travelers. The copy starts with no payments or completed vis
 Rebuild without the flag to remove the example. A missing sample also builds the
 empty client.
 
+## Optional cloud adapter
+
+Cloud access is disabled by default. The [trip access guide](docs/cloud-access.md)
+covers the separate server package, verified membership, invitations and revocation.
+Use `npm run test:cloud` with the locked cloud dependencies and Java 21 to exercise
+Firestore rules on a local emulator. The standard client needs none of these tools.
+
 ## Verify locally
 
 Use the version pinned in `.nvmrc` (currently Node.js 24.14.0) to reproduce pull

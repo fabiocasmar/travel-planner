@@ -1,0 +1,49 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function verified() {
+      return request.auth != null
+        && request.auth.uid.matches('^[A-Za-z0-9_-]{1,128}$')
+        && request.auth.token.email_verified == true
+        && request.auth.token.firebase.sign_in_provider is string
+        && request.auth.token.firebase.sign_in_provider != ''
+        && request.auth.token.firebase.sign_in_provider != 'anonymous'
+        && !('tenant' in request.auth.token.firebase);
+    }
+    function member(tripId) {
+      let access = /databases/$(database)/documents/tripAccess/$(tripId);
+      let owner = get(access).data.ownerUid;
+      let role = get(/databases/$(database)/documents/tripAccess/$(tripId)/members/$(request.auth.uid)).data.role;
+      return owner is string
+        && (owner == request.auth.uid ? role == 'owner' : role in ['editor', 'viewer']);
+    }
+    function id(value) {
+      return value == null || (value is string && value.matches('^[A-Za-z0-9_-]{1,100}$'));
+    }
+    function revision(value) {
+      return value is int && value >= 0 && value <= 9007199254740991;
+    }
+    // Only a small revision marker is visible to a directly connected client.
+    // Fail closed if a server accidentally adds another field or a nested record.
+    function marker(tripId) {
+      let data = resource.data;
+      return data.keys().hasOnly(['tripId', 'revision', 'currentVersionId', 'routeRevision',
+          'factsRevision', 'schemaVersion', 'activeScenarioId', 'activeScenarioRevisionId'])
+        && data.tripId == tripId && id(tripId)
+        && id(data.get('currentVersionId', null))
+        && id(data.get('activeScenarioId', null))
+        && id(data.get('activeScenarioRevisionId', null))
+        && revision(data.get('revision', 0))
+        && revision(data.get('routeRevision', 0))
+        && revision(data.get('factsRevision', 0))
+        && revision(data.get('schemaVersion', 0));
+    }
+
+    match /trips/{tripId} {
+      allow get: if verified() && member(tripId) && marker(tripId);
+    }
+    match /{document=**} {
+      allow list, get, write: if false;
+    }
+  }
+}

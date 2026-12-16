@@ -1,0 +1,9 @@
+{
+  "name": "travel-planner-cloud",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "dependencies": { "firebase-admin": "14.7.0" },
+  "devDependencies": { "@firebase/rules-unit-testing": "6.0.0", "firebase": "13.5.1" }
+}
