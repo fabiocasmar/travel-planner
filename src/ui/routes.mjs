@@ -1,4 +1,4 @@
-import { operatorKey, servicesFor } from './transport.mjs';
+import { labelLeg, operatorKey, servicesFor } from './transport.mjs';
 import {
   applyOrder, configureRoute, dayRules, saveMeal, stopRules, suggestOrder, validateRoute,
 } from '../domain/routes.mjs';
@@ -169,9 +169,11 @@ function legView(trip, day, save, leg) {
   const rules = dayRules(trip, day);
   const from = day.visits.find(stop => stop.visitId === leg.fromId);
   const to = day.visits.find(stop => stop.visitId === leg.toId);
+  const origin = from?.location ?? rules.origin;
+  const destination = to?.location ?? rules.returnTo;
   const { url, label, warning } = directions({
     services: servicesFor(trip.tripId, to?.city, leg.mode),
-    origin: from?.location ?? rules.origin, destination: to?.location ?? rules.returnTo, city: to?.city, mode: leg.mode,
+    origin, destination, city: to?.city, mode: leg.mode,
   });
   const line = el('div');
   line.dataset.legId = leg.legId;
@@ -184,6 +186,7 @@ function legView(trip, day, save, leg) {
   const text = label + ' · ' + mins(leg.minutes) + (trip.currency ? ' · ' + amount(leg.estimateMinor, trip.currency) : '');
   if (url) {
     const link = el('a', text);
+    labelLeg(link, origin, destination);
     link.href = url;
     link.rel = 'noreferrer';
     link.target = '_blank';

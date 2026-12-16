@@ -26,6 +26,12 @@ function element(tag, text) {
   return node;
 }
 
+// Keep the visible label at the start of the accessible name. A screen
+// reader's list of links needs to distinguish otherwise identical legs.
+export function labelLeg(link, origin, destination) {
+  link.setAttribute('aria-label', link.textContent + ' from ' + origin.trim() + ' to ' + destination.trim());
+}
+
 function operatorSettings({ city, label, address, save }) {
   const details = element('details');
   const input = element('input');
@@ -98,6 +104,7 @@ export function renderDirections(visit, previous, trip, changeMode) {
     const { label, url, warning } = route(address);
     if (url) {
       const link = element('a', label + (local ? ' operator' : ' directions'));
+      labelLeg(link, origin, destination);
       link.href = url;
       link.target = '_blank';
       link.rel = 'noreferrer';
