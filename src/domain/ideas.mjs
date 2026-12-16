@@ -64,6 +64,21 @@ export async function datedCopy(idea, { startDate, endDate }) {
         .map(l => ({ ...l, dayId: dayIds.get(l.dayId), fromId: visitIds.get(l.fromId), toId: visitIds.get(l.toId) })),
     };
   }
+  if (idea.selectedScenario) {
+    copy.selectedScenario = { ...idea.selectedScenario };
+    // Keep open scenario estimates with fresh IDs. Exclude guarantees, actual
+    // payments and their links when moving to the newly dated itinerary.
+    if (idea.forecastSettings) {
+      const { currency, bufferMinor, items } = idea.forecastSettings;
+      copy.forecastSettings = {
+        currency, bufferMinor, cutoffDate: '', cashAvailableMinor: null, closedDayIds: [],
+        items: items.filter(item => item.kind === 'manual' && !item.released && !item.minimumMinor
+          && !item.paymentIds.length && dayIds.has(item.dayId)).map(item => ({
+          ...item, dayId: dayIds.get(item.dayId), itemId: crypto.randomUUID(), paymentIds: [],
+        })),
+      };
+    }
+  }
   return validateTrip(copy);
 }
 
