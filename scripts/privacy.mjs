@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { isUtf8 } from 'node:buffer';
 import { execFileSync } from 'node:child_process';
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
@@ -6,11 +7,21 @@ import { privateCategories } from './privacy-rules.mjs';
 
 const excluded = /(?:^|\/)(?:\.env(?:\..*)?|\.private|\.firebase|\.firebaserc|firebase\.json|(?:service[-_]?account|credentials).*\.json|receipts?|tickets?|backups?|exports?|logs?|dist|node_modules)(?:\/|$)|\.(?:log|pdf|csv|ics|zip|pem|key|p12|map|bundle\.js|min\.js)$/i;
 
+// Only these visually reviewed, synthetic Chromium captures belong in source.
+const screenshots = Object.freeze({
+  'docs/screenshots/start.png': 'e6a843e3cf58cc48154a37c2dbb9d499b4883489cb6ca667c4ee554b89c481fa',
+  'docs/screenshots/day-plan.png': '53e947438460d9854a5aa41b65901e5dd8bdd6bea1fb1412c833b220457f4ec3',
+});
+
 function scan(scope, name, data) {
   const issues = new Set();
   if (excluded.test(name)) issues.add('excluded file');
   if (data === null) issues.add('link or special file');
-  else if (data.includes(0) || !isUtf8(data)) issues.add('binary file');
+  else if (scope !== 'package' && Object.hasOwn(screenshots, name)) {
+    if (createHash('sha256').update(data).digest('hex') !== screenshots[name]) {
+      issues.add('unapproved screenshot');
+    }
+  } else if (data.includes(0) || !isUtf8(data)) issues.add('binary file');
   const text = name + '\n' + (data?.toString() ?? '');
   for (const category of privateCategories(text)) issues.add(category);
   for (const category of issues) {

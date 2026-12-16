@@ -38,8 +38,35 @@ planner. No data, assets, configuration, generator, tests or service bindings we
 
 The check covers working copies of tracked files, the index, file versions and commit
 messages reachable from all local refs. It checks names and text for common indicators,
-rejects binary files and links, and prints counts and categories. Review author and
+rejects links and unapproved binaries, and prints counts and categories. Review author and
 committer metadata separately, including the identity used for new commits. Use a
 private relay address. Untracked source, unreachable objects, remote-only refs, compressed
 contents, personal names and disguised values need separate review. Pattern matching
 cannot prove absence of private data.
+
+## Reviewed documentation captures
+
+Only `docs/screenshots/start.png` and `docs/screenshots/day-plan.png` have a
+binary exception in source. Each exact path must match its reviewed SHA-256
+digest in [the scanner](../scripts/privacy.mjs). The rule applies to tracked
+files, the index and reachable history. Copying a file elsewhere, replacing
+one byte or appending metadata fails the check. Packages have no such
+exception, even with identical paths and bytes.
+
+To reproduce the images with the project's installed Chromium, run
+`node scripts/screenshots.mjs` from the checkout. It creates a fresh offline
+profile, builds the default client from local source, adds a fictional itinerary
+and payment through the UI and reloads the saved trip. It rejects unexpected
+resources and PNG chunks outside a short image and color list. Candidate files
+and hashes appear under a new ignored `.private/screenshots-*` directory. The
+script never changes tracked images or the reviewed digests.
+
+Before accepting new documentation images, inspect every pixel at full size
+for personal data, account information, browser chrome and local paths. Have a
+second reviewer check the files and the matching digest changes. Different
+fonts and browser versions can affect rendering. Never approve an image based
+on a path, generation script or filename alone. Keep prior reviewed digests
+valid for historical versions. Review the historical scan if images change.
+
+Run `node --test tests/privacy.test.mjs` to exercise working tree, staging,
+history and package rejection. Use a full repository for the final audit.
