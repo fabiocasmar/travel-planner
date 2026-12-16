@@ -30,6 +30,11 @@ Edit or move activities within and across days. Review fixed times and overlaps 
 confirming a change. **Done today** records an actual date and note. **Postpone** keeps
 an activity in the trip. **Undo last change** retains payments and confirmed visits.
 
+The forecast separates actual payments, unpaid commitments and remaining estimates.
+A missing price keeps the forecast incomplete. Choose a cutoff and cash buffer,
+then close each finished day to see the final total. **Export forecast** saves a
+local cost summary, separate from a restorable backup.
+
 Expenses support a shared fund or individual payers. Split a purchase equally or
 enter exact shares. Check personal budgets, correct a payment, or link a deposit
 to the remaining amount paid. Only recorded transactions count as spending.

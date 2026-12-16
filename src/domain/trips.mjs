@@ -1,3 +1,4 @@
+import { validateForecastSettings } from './forecast.mjs';
 import { normalizeMode } from './transport.mjs';
 import { requiredText, requireFields, validateId } from './validation.mjs';
 
@@ -168,7 +169,7 @@ export function validateTrip(trip) {
   requireFields(trip, [
     'tripId', 'revision', 'title', 'destinations', 'startDate', 'endDate', 'currency', 'budgetMinor',
     'participants', 'days', 'expenses', 'currentVersionId', 'routeRevision', 'factsRevision',
-    ...present(trip, ['visitFacts', 'pendingVisits', 'routeUndo', 'planning']),
+    ...present(trip, ['visitFacts', 'pendingVisits', 'routeUndo', 'planning', 'forecastSettings']),
   ]);
   // Version 1 backups written before idea planning have no planning record.
   if (Object.hasOwn(trip, 'planning')) {
@@ -253,6 +254,7 @@ export function validateTrip(trip) {
     }
     midnight(expense.date);
   }
+  validateForecastSettings(trip);
   return trip;
 }
 

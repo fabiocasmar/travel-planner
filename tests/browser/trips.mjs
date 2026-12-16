@@ -275,3 +275,34 @@ test('a shared payment splits exactly once and corrections survive a reload', as
   assert.deepEqual(trip.expenses[0].allocations.map(a => a.amountMinor), [4266, 4266]);
   await fits();
 });
+
+test('a payment, released estimate and outstanding commitment reconcile after reload', async t => {
+  const { createTrip, addVisit, addExpense, toBackup } = await import('../../src/domain/trips.mjs');
+  let trip = createTrip({ title: 'Lakeshore', currency: 'EUR', startDate: '2031-05-01', endDate: '2031-05-01' });
+  const dayId = trip.days[0].dayId;
+  trip = addVisit(trip, dayId, { name: 'Boat ride', estimateMinor: 10000 });
+  trip = addExpense(trip, dayId, {
+    description: 'First payment', amountMinor: 4000, plannedItemId: trip.days[0].visits[0].visitId,
+  });
+  const { page, click, fill, fits } = await open(t, 375);
+  await page.locator('#library').waitFor();
+  await page.locator('#restore-file').setInputFiles({
+    name: 'plan.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(toBackup(trip))),
+  });
+  await click('Add commitment');
+  await page.getByRole('combobox', { name: 'Planned item' }).selectOption({ index: 1 });
+  await fill('Amount still committed', '20');
+  await page.getByLabel('Release unused estimate').check();
+  await fits();
+  await click('Save commitment');
+  await page.getByRole('dialog').waitFor({ state: 'detached' });
+  await page.reload();
+  await click('Lakeshore');
+  const download = page.waitForEvent('download');
+  await click('Export forecast');
+  const report = JSON.parse(readFileSync(await (await download).path(), 'utf8'));
+  assert.equal(report.forecastMinor, 6000);
+  assert.equal(report.paidMinor, 4000);
+  assert.doesNotMatch(JSON.stringify(report), /Boat ride|First payment/);
+  await fits();
+});
