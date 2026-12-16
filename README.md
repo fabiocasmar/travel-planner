@@ -30,6 +30,12 @@ Give an idea an approximate length to start arranging relative days. Choose **Ad
 to preview the calendar and create a separate trip. Repeating the same conversion
 opens the saved copy. Set a stage explicitly or archive a plan from its trip screen.
 
+Choose **Plan from a brief** to try a first plan before dates are known. Pick the
+trip preferences you want to use, review assumptions and refine the plan. The
+built-in suggestions use local rules. The external assistant contract is optional.
+Review the proposed days before approval. Changing a brief leaves your saved
+itinerary untouched until you approve.
+
 Edit or move activities within and across days. Review fixed times and overlaps before
 confirming a change. **Done today** records an actual date and note. **Postpone** keeps
 an activity in the trip. **Undo last change** retains payments and confirmed visits.

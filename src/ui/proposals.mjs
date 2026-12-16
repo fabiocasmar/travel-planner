@@ -1,7 +1,7 @@
 import { approveProposal, makeProposal, previewProposal, undoProposal } from '../domain/proposals.mjs';
 import { button, editor, el, money } from './controls.mjs';
 
-function route(title, snapshot) {
+function route(title, snapshot, amount) {
   const panel = el('section', null, 'comparison');
   panel.append(el('h3', title));
   if (!snapshot?.visits.length) {
@@ -10,10 +10,15 @@ function route(title, snapshot) {
   }
   for (const [i, visit] of snapshot.visits.entries()) {
     const leg = snapshot.legs.find(item => item.toId === visit.visitId);
+    const row = snapshot.timeline[i];
     const text = [visit.time, visit.name, visit.fixed && 'Fixed', visit.meal && 'Meal',
-      visit.durationMinutes && visit.durationMinutes + ' min', visit.timeZone, visit.location];
+      visit.durationMinutes && visit.durationMinutes + ' min', visit.timeZone,
+      visit.location, visit.city, visit.mode, amount(visit.estimateMinor),
+      row.breakMinutes && row.breakMinutes + ' min rest', row.waitMinutes && row.waitMinutes + ' min wait'];
     if (leg) panel.append(el('small', [leg.mode || 'Mode unknown',
-      leg.minutes == null ? 'Unknown travel time' : leg.minutes + ' min'].join(' · ')));
+      leg.minutes == null ? 'Unknown travel time' : leg.minutes + ' min',
+      leg.walkingMinutes != null && leg.walkingMinutes + ' min walking',
+      amount(leg.estimateMinor)].filter(Boolean).join(' · ')));
     panel.append(el('p', (i + 1) + '. ' + text.filter(Boolean).join(' · ')));
   }
   return panel;
@@ -24,7 +29,7 @@ function reviewFields(trip, preview) {
   const fields = [el('p', trip.title + ' · Only this trip will change.', 'wide')];
   for (const day of preview.days) {
     fields.push(el('h3', ['Day ' + (day.offset + 1), day.date].filter(Boolean).join(' · '), 'wide'),
-      route('Before', day.before), route('After', day.after));
+      route('Before', day.before, amount), route('After', day.after, amount));
   }
   if (preview.forecast) {
     const { before, after, deltaMinor, incomplete, knownDeltaMinor } = preview.forecast;
@@ -72,6 +77,7 @@ export function createReview({ trip, storage, save, index, canEdit = () => true 
   async function review(proposal, { onDecision = () => {}, allowed = () => true } = {}) {
     const state = await current();
     const preview = await previewProposal(state, proposal, { now: Date.now(), canEdit: canEdit() && allowed() });
+    if (!canEdit() || !allowed()) throw new Error('Reopen the active trip to review changes.');
     if (preview.replayed) {
       editor('Already applied', 'Close', [el('p', 'This change was already applied.', 'wide')], () => {});
       return;
