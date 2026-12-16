@@ -135,3 +135,25 @@ test('a decision on an expired preview cannot decline a replacement', async () =
   assert.equal(grant.pending(), null);
   assert.equal((await invoke(grant, trip, submit, next)).status, 'declined');
 });
+
+test('a confirmed visit is fixed for the client without exposing its provider record', async () => {
+  const { saveReservation } = await import('../src/domain/reservations.mjs');
+  const draft = source();
+  const [{ dayId, date, visits: [{ visitId }] }] = draft.days;
+  const trip = saveReservation(draft, {
+    visitId, dayId, date, time: '10:30', timeZone: 'UTC', attendeeIds: [draft.participants[0].id],
+    status: 'confirmed', deadline: '', amountMinor: 3900, depositMinor: 0, penaltyMinor: 0,
+    feeMinor: 0, providerReference: 'Private record', paymentIds: [],
+  });
+  const grant = createGrant(trip, { proposals: true });
+  const context = await invoke(grant, trip, read);
+  const [first, next] = context.days;
+  assert.equal(first.visits[0].fixed, true);
+  assert.doesNotMatch(JSON.stringify(context), /Private|provider|10:30|3900|attendee/);
+  const outcome = await invoke(grant, trip, preview, {
+    baseRevision: context.baseRevision,
+    operations: [{ type: 'moveVisit', visitId: first.visits[0].visitId, dayId: next.dayId }],
+  });
+  assert.equal(outcome.blocked, true);
+  assert.deepEqual(outcome.candidates, []);
+});

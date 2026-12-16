@@ -104,7 +104,12 @@ devices, use **Download backup** on each trip. Keep these JSON files private.
 **Restore backup** inserts one validated trip. A duplicate ID leaves the saved trip
 unchanged. Deleting a trip requires confirmation. Backups are unencrypted.
 
-There is no server, key, cloud account or network requirement at runtime. Installing
+For optional local chat access, [configure a local MCP client](docs/local-mcp.md).
+Choose exactly what to share and approve changes inside the planner. The loopback
+session has separate browser storage from the file client. No connection is enabled
+in the default build opened from disk.
+
+The default file client requires no server, key, cloud account or network at runtime. Installing
 the pinned development tools requires a registry connection or a populated npm cache.
 Every successful build replaces `dist/`. Keep your own files elsewhere.
 

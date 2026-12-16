@@ -60,8 +60,8 @@ Checks on 2026-12-16 used local storage with cloud sync off. No model, login, re
 
 | Client or harness | Connection and permissions | Observed result |
 | --- | --- | --- |
-| Codex CLI 0.162.1 | Local stdio, no trip grant | App-server `mcpServerStatus/list` enumerated all three tools. |
+| Codex CLI 0.162.1 | Local stdio, temporary app-server thread and isolated browser | Enumerated three tools and called them via `mcpServer/tool/call`. Read denied before consent. An approved first plan reopened with two stops per day. After local approval of a proposed move it reopened with one and three. Revocation denied subsequent reads. |
 | Claude Code 2.1.150 | Local stdio, no trip grant | `claude mcp list` reported the server connected using temporary configuration. |
 | Node 26.0.0 harness and Chromium | Real stdio child process and loopback UI, read and proposal grants | Verified denial, revocation, first plan, local approval and reload, moving a stop and reopening, missed-visit recovery, a conflicting edit in another tab and loss of the connection during approval. |
 
-Run `node --test tests/mcp-*.test.mjs tests/browser/mcp.mjs` after installing the project's test dependencies and Chromium. The harness uses the two local configuration labels and synthetic trips. The CLI checks establish connectivity only. Full conversations and end-to-end tool invocation in the two live clients remain unverified. Desktop variants, other versions, mobile clients, remote access and provider-specific data handling are outside these checks.
+Run `node --test tests/mcp-*.test.mjs tests/browser/mcp.mjs` after installing the project's test dependencies and Chromium. The harness uses the two local configuration labels and synthetic trips. Codex used direct tool calls without a model turn. The Claude Code check establishes connectivity only. Full conversations with live models remain unverified. Desktop variants, other versions, mobile clients, remote access and provider-specific data handling are outside these checks.

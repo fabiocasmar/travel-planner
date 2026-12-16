@@ -1,4 +1,5 @@
 import { createBriefRequest, offlineBrief, proposalFromBrief } from './brief.mjs';
+import { activeReservation } from './reserved-stops.mjs';
 import { makeProposal, previewProposal } from './proposals.mjs';
 import { searchRecovery } from './recovery.mjs';
 import { requireFields, validateId } from './validation.mjs';
@@ -71,7 +72,7 @@ export function createGrant(trip, { dates, times, costs, proposals }, clock = Da
   }
   function stop(visit) {
     return {
-      visitId: alias(visit.visitId), fixed: Boolean(visit.fixed),
+      visitId: alias(visit.visitId), fixed: Boolean(visit.fixed || activeReservation(trip, visit.visitId)),
       ...(times && { time: visit.time || null, durationMinutes: visit.durationMinutes ?? null }),
       ...(costs && { estimateMinor: visit.estimateMinor ?? null }),
     };
