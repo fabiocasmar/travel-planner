@@ -306,3 +306,37 @@ test('a payment, released estimate and outstanding commitment reconcile after re
   assert.doesNotMatch(JSON.stringify(report), /Boat ride|First payment/);
   await fits();
 });
+
+test('a saved place can seed an undated idea without sharing its private note', async t => {
+  const { page, click, fill, visible, fits } = await open(t, 375);
+  await click('Save an idea');
+  await fill('Trip name', 'Slow travel');
+  await click('Save idea');
+  await click('My trips');
+  await click('Wishlist');
+  await click('Add place');
+  await fill('Place name', 'Gardens');
+  await fill('City', 'Port');
+  await fill('Public link', 'https://public.example.invalid/path?utm_source=demo');
+  await fill('Private note', 'Private reminder');
+  await click('Save place');
+  await page.locator('summary').filter({ hasText: 'Gardens' }).click();
+  await fits();
+  await click('Add to trip');
+  await page.getByRole('combobox', { name: 'Trip', exact: true }).selectOption({ label: 'Slow travel · Idea' });
+  await click('Add activity');
+  await page.getByRole('heading', { name: 'Slow travel' }).waitFor();
+  await visible('Gardens');
+  const download = page.waitForEvent('download');
+  await click('Download backup');
+  const backup = readFileSync(await (await download).path(), 'utf8');
+  assert.doesNotMatch(backup, /Private reminder|utm_source/);
+  await click('My trips');
+  await click('Wishlist');
+  await page.locator('summary').filter({ hasText: 'Gardens' }).click();
+  await click('Remove');
+  await click('Remove place');
+  await page.keyboard.press('Escape');
+  await click('Slow travel');
+  await visible('Gardens');
+});
