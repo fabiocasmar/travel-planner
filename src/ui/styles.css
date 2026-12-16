@@ -178,3 +178,18 @@ dialog.shortlist { width: min(92%, 920px); }
 .scenarios .different { padding-inline-start: 10px; border-inline-start: 3px solid var(--green); }
 .scenarios .different small { margin-top: 0; color: var(--green); }
 .scenarios .tools label { max-width: 100%; }
+
+/* Keep the live region mounted without taking space in the normal layout. */
+#storage-status:not(:empty) {
+  position: fixed; z-index: 2; pointer-events: none;
+  inset-inline-end: 12px; bottom: max(12px, env(safe-area-inset-bottom));
+  padding: 8px 14px; border-radius: 10px; color: white; background: var(--green);
+}
+.error:focus-visible { outline: 3px solid #872f21; outline-offset: 3px; }
+@media (max-width: 580px), (pointer: coarse) {
+  .sections { flex-wrap: wrap; }
+  button, .sections .quiet, #workspace .trip-toolbar button, #workspace .panel .actions .quiet {
+    min-height: 44px; min-width: 44px;
+  }
+  summary, label.choice { min-height: 44px; }
+}

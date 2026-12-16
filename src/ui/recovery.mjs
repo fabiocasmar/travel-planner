@@ -106,6 +106,7 @@ function openRecovery(trip, visit, preferences, onReview) {
   const rest = toggle('Protect a 10-minute break');
   const savedRest = stopRules(trip, visit.visitId).breakMinutes;
   const output = el('div');
+  output.setAttribute('aria-live', 'polite');
   dialog.append(heading, el('p', 'Preview remaining days. Nothing is saved here.'), tie, rest);
   if (savedRest) dialog.append(el('small', 'Existing protected rest stays in place · ' + savedRest + ' min.'));
   dialog.append(output);

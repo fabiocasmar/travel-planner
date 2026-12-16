@@ -33,6 +33,8 @@ export function select(label, name, options, value) {
 }
 
 export function editor(title, submitLabel, fields, save) {
+  const opener = document.activeElement;
+  const section = opener?.closest('#workspace .panel')?.getAttribute('aria-labelledby');
   const dialog = el('dialog');
   const heading = el('h2', title);
   dialog.setAttribute('aria-label', title);
@@ -41,6 +43,7 @@ export function editor(title, submitLabel, fields, save) {
   grid.append(...fields);
   const error = el('p', null, 'error');
   error.role = 'alert';
+  error.tabIndex = -1;
   error.hidden = true;
   const actions = el('div', null, 'actions');
   const submit = el('button', submitLabel);
@@ -50,19 +53,32 @@ export function editor(title, submitLabel, fields, save) {
   dialog.append(form);
   const cancel = actions.querySelector('button[type=button]');
   dialog.oncancel = event => { if (cancel.disabled) event.preventDefault(); };
-  dialog.onclose = () => dialog.remove();
+  dialog.onclose = () => {
+    dialog.remove();
+    if (document.querySelector('dialog[open]') || document.activeElement !== document.body) return;
+    // Saving rebuilds the workspace. Give keyboard users a meaningful position
+    // even if the browser can no longer restore the original button.
+    const target = opener?.isConnected && opener !== document.body ? opener
+      : (section && document.getElementById(section)) || document.querySelector('main h1');
+    target?.focus({ preventScroll: true });
+  };
   form.onsubmit = async event => {
     event.preventDefault();
     if (submit.disabled) return;
     submit.disabled = cancel.disabled = true;
+    error.hidden = true;
+    form.setAttribute('aria-busy', 'true');
     try {
       await save(Object.fromEntries(new FormData(form)));
       dialog.close();
     } catch (cause) {
       error.textContent = cause.message || 'Could not save. Please try again.';
+      form.removeAttribute('aria-busy');
       error.hidden = false;
+      error.focus({ preventScroll: true });
       error.scrollIntoView({ block: 'nearest' });
     } finally {
+      form.removeAttribute('aria-busy');
       submit.disabled = cancel.disabled = false;
     }
   };

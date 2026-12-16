@@ -1,0 +1,41 @@
+# Local evidence for mobile pilot readiness
+
+The [mobile suite](../../tests/mobile/pilot.mjs) runs through
+`npm run test:mobile` with the repository's Node version and both matching
+Playwright browser binaries installed. This optional command is separate from
+the Chromium-only browser suite. The local run used Chromium 151.0.7922.34
+and WebKit 26.5 in small touch viewports. File navigation was allowed and
+the harness blocked non-file requests. The test data are synthetic.
+
+| Automated exercise | Observed outcome in both engines |
+| --- | --- |
+| One, two and four travelers at 320, 375 and 360 CSS pixels | The date error retained the form. Each party moved and edited a visit, saved lunch once, closed the day and recovered the results after reload. Split controls matched party size. |
+| Interrupted write | Aborting an IndexedDB transaction after its row write produced an alert with focus and preserved the entered amount. A retry committed before the successful save cue. |
+| Keyboard and accessibility tree | Enter opened an editor, Tab and Shift-Tab moved between fields, Escape returned focus and a section shortcut reached the next action. WebKit on macOS used Option-Tab for buttons. Repeated actions referenced the appropriate activity or charge. |
+| Relative days | Choosing a three-day dated scenario preserved the two-day idea and its activity. |
+| Delay with chat off | Both alternatives kept the dinner deadline. Decline left the plan unchanged. After approval and reload the deferred bookshop remained discoverable. Undo restored the original stops. Family choices appeared only with explicit opt-in. |
+| Protected rest | With a ten-minute break the unadjusted route failed. A shorter café visit required separate consent and approval. The move survived reload, then undo returned the bookshop to pending. |
+| Concurrent local tabs | A second tab approved a different delay option. The first tab could not commit its stale preview and reopened the winning plan. |
+
+The [shared suite](../../cloud/tests/sync.test.mjs) ran separately via
+`npm run test:cloud` on loopback with Firestore emulation and simulated
+identities. Two independent 360-pixel Chromium contexts saw live changes,
+preserved a conflicting draft, rejected stale proposals and reconciled a
+lost response without posting another expense. These shared checks use a
+move proposal. The delay conflict above used two tabs sharing local storage.
+
+The [connector suite](../../tests/browser/mcp.mjs) under `npm run verify`
+checks that a lost local connection blocks an open approval and preserves the
+original plan. The [fixture generator](../../scripts/pilot-fixtures.mjs)
+was exercised with both synthetic backups. Neither the files nor the
+measurement sheets contain real participant data.
+
+## Still to measure
+
+No outreach, real travelers, physical Safari or Chrome phones, human task
+times, error or help rates, real keyboard hardware, VoiceOver, TalkBack or
+live mobile networks were tested. The accessibility checks inspect DOM focus
+and semantics. They cannot establish a screen reader's speech, comfort,
+readability or usability without help. Physical cross-device DayShift,
+hosted sign-in and a live assistant connection remain unverified. Neither
+human timing target has been demonstrated.

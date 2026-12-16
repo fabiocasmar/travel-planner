@@ -117,13 +117,16 @@ export function showTrip(container, trip, index, { home, save, remove, download,
   for (const visit of upcomingVisits(trip, day)) {
     const row = el('li');
     const label = el('div');
-    label.append(el('strong', visit.name), el('small', [visit.location, visit.city, visit.timeZone].filter(Boolean).join(' · ')));
+    const name = el('strong', visit.name);
+    name.id = 'activity-' + visit.visitId;
+    label.append(name, el('small', [visit.location, visit.city, visit.timeZone].filter(Boolean).join(' · ')));
     if (previous || visit.mode) {
       label.append(renderDirections(visit, previous, trip,
         mode => persist(editVisit(trip, visit.visitId, { mode }))));
     }
     const tools = renderVisitTools(trip, day, visit, save);
     tools.querySelector('.actions').append(button('Save place', () => wishlist.saveVisit(visit), 'quiet'));
+    for (const action of tools.querySelectorAll('button')) action.setAttribute('aria-describedby', name.id);
     label.append(tools);
     previous = visit;
     row.append(label);
@@ -156,9 +159,14 @@ export function showTrip(container, trip, index, { home, save, remove, download,
   for (const [label, panel] of sections) {
     const heading = panel.querySelector('h2');
     heading.tabIndex = -1;
-    nav.append(button(label, () => {
+    heading.id = 'heading-' + label.toLowerCase();
+    panel.id = 'section-' + label.toLowerCase();
+    panel.setAttribute('aria-labelledby', heading.id);
+    const shortcut = button(label, () => {
       heading.focus({ preventScroll: true });
       panel.scrollIntoView({ block: 'start' });
-    }, 'quiet'));
+    }, 'quiet');
+    shortcut.setAttribute('aria-controls', panel.id);
+    nav.append(shortcut);
   }
 }

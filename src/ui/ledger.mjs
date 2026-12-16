@@ -173,6 +173,9 @@ export function renderLedger(trip, day, save) {
     if (expense.depositId) description.append(el('small', 'Applied deposit · ' + payments.get(expense.depositId)));
     row.append(description, el('span', money(expense.amountMinor, currency)),
       button('Edit expense', () => expenseForm(trip, day, save, expense), 'quiet'));
+    const name = description.querySelector('strong');
+    name.id = 'charge-' + expense.expenseId;
+    for (const action of row.querySelectorAll('button')) action.setAttribute('aria-describedby', name.id);
     charges.append(row);
   }
   ledger.append(charges.children.length ? charges : el('p', 'No expenses for this day.'));
