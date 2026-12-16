@@ -42,3 +42,15 @@ test('a tab opened before deletion cannot overwrite a restored copy', async () =
   await assert.rejects(storage.saveTrip(updateTrip(old, { title: 'Stale' }), old.revision));
   assert.deepEqual(await storage.listTrips(), [restored]);
 });
+
+test('an overflow across valid amounts rejects the entire import before committing', async () => {
+  const { addVisit } = await import('../src/domain/trips.mjs');
+  const storage = createMemoryTripStorage();
+  const existing = await storage.saveTrip(createTrip({ title: 'Saved draft' }));
+  let trip = createTrip({ title: 'Import', startDate: '2031-03-15', endDate: '2031-03-15', currency: 'EUR' });
+  for (const estimateMinor of [Number.MAX_SAFE_INTEGER, 1]) {
+    trip = addVisit(trip, trip.days[0].dayId, { name: 'Stop', estimateMinor });
+  }
+  await assert.rejects(storage.saveTrip(fromBackup(toBackup(trip))), /total is too large/);
+  assert.deepEqual(await storage.listTrips(), [existing]);
+});

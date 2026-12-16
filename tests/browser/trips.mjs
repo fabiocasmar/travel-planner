@@ -14,7 +14,8 @@ after(() => browser?.close());
 async function open(t, width = 1280) {
   const { root, dist } = workspace(t);
   await buildClient(root);
-  const page = await browser.newPage({ offline: true, viewport: { width, height: 800 }, hasTouch: width < 500 });
+  const context = await browser.newContext({ offline: true, viewport: { width, height: 800 }, hasTouch: width < 500 });
+  const page = await context.newPage();
   const errors = [];
   page.on('pageerror', e => errors.push(e.name));
   page.on('request', r => { if (!r.url().startsWith('file:')) errors.push('Unexpected network request'); });
@@ -26,7 +27,7 @@ async function open(t, width = 1280) {
   const fits = async () => assert.ok(await page.evaluate(() =>
     document.documentElement.scrollWidth <= innerWidth && (!document.querySelector('dialog[open]') ||
       document.querySelector('dialog[open]').scrollWidth <= innerWidth)));
-  t.after(async () => { await page.close(); assert.deepEqual(errors, []); });
+  t.after(async () => { await context.close(); assert.deepEqual(errors, []); });
   return { page, click, fill, visible, fits };
 }
 
@@ -473,4 +474,34 @@ test('manual weather stays separate from the plan and expires without changing t
   const backup = JSON.parse(readFileSync(await (await download).path(), 'utf8'));
   assert.equal(backup.trip.routeRevision, trip.routeRevision);
   assert.doesNotMatch(JSON.stringify(backup), /Warm layer|feelsLike/);
+});
+
+test('backup and report exports read committed payments from another tab', async t => {
+  const { page, click, fill } = await open(t);
+  await click('Create my trip');
+  await fill('Trip name', 'River tour');
+  await fill('Start date', '2030-02-02');
+  await fill('End date', '2030-02-02');
+  await fill('Currency', 'EUR');
+  await click('Create trip');
+  await page.getByRole('heading', { name: 'River tour' }).waitFor();
+  const other = await page.context().newPage();
+  other.setDefaultTimeout(3500);
+  await other.goto(page.url());
+  await other.getByRole('button', { name: 'River tour' }).click();
+  await other.getByRole('button', { name: 'Add expense' }).click();
+  await other.getByLabel('Description', { exact: true }).fill('Fare');
+  await other.getByLabel('Amount', { exact: true }).fill('4.50');
+  await other.getByRole('button', { name: 'Save expense' }).click();
+  await other.getByText('Fare', { exact: true }).first().waitFor();
+  await other.close();
+  const download = async label => {
+    const pending = page.waitForEvent('download');
+    await click(label);
+    return JSON.parse(readFileSync(await (await pending).path(), 'utf8'));
+  };
+  assert.equal((await download('Export forecast')).paidMinor, 450);
+  const { trip } = await download('Download backup');
+  assert.equal(trip.expenses.length, 1);
+  assert.equal(trip.expenses[0].amountMinor, 450);
 });

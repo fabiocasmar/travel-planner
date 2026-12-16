@@ -78,7 +78,12 @@ function change(trip, visitId, patch, options) {
   }
   destination.splice(target, 0, revised);
   invalidateVenue(next, visit, revised);
-  advanceRoute(next, { visitId, dayId: day.dayId, index, previous: visit });
+  // Venue edits invalidate stops and legs, and a restaurant edit can add the
+  // first meal rule. Store one independent snapshot, never the ledger or facts.
+  advanceRoute(next, {
+    visitId, dayId: day.dayId, index, previous: visit,
+    previousRouteData: structuredClone(trip.routeData ?? null),
+  });
   return validateTrip(next);
 }
 
@@ -125,11 +130,20 @@ export function undoRoute(trip, guard = trip.routeUndo) {
   const { day, index, visit } = locate(next, undo.visitId);
   day.visits.splice(index, 1);
   if (undo.previous) {
-    invalidateVenue(next, visit, undo.previous);
+    if (!Object.hasOwn(undo, 'previousRouteData')) {
+      // Older backups cannot recover invalidated estimates.
+      invalidateVenue(next, visit, undo.previous);
+    } else if (undo.previousRouteData === null) {
+      delete next.routeData;
+    } else {
+      next.routeData = next.routeUndo.previousRouteData;
+    }
     slot(next, undo.dayId).splice(undo.index, 0, structuredClone(undo.previous));
-  } else if (next.visitFacts?.some(fact => fact.visitId === undo.visitId)) {
-    // Keep a reference for the confirmed fact even when undoing its creation.
-    // The completed activity is filtered out of the pending list.
+  } else if (next.visitFacts?.some(fact => fact.visitId === undo.visitId)
+      || next.expenses.some(payment => payment.plannedItemId === undo.visitId)
+      || next.forecastSettings?.items.some(item => item.kind === 'visit' && item.itemId === undo.visitId)) {
+    // The activity leaves the schedule, but actuals and commitments keep their
+    // references. Completed visits stay out of the visible pending list.
     slot(next, null).push(visit);
   }
   advanceRoute(next);

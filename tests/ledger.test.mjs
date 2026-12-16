@@ -143,7 +143,12 @@ test('a linked payment stays on its actual day through a move, postponement and 
   const planned = addVisit(trip, first.dayId, { name: 'Market' });
   const plannedItemId = planned.days[0].visits[0].visitId;
   const paid = addExpense(planned, first.dayId, { description: 'Pass', amountMinor: 200, plannedItemId });
-  assert.throws(() => undoRoute(paid), /linked/);
+  const undone = undoRoute(fromBackup(toBackup(paid)));
+  assert.deepEqual(undone.days[0].visits, []);
+  assert.deepEqual(undone.pendingVisits, planned.days[0].visits);
+  assert.deepEqual(undone.expenses, paid.expenses);
+  assert.equal(ledgerSummary(undone).spentMinor, 200);
+  assert.equal(undone.routeRevision, paid.routeRevision + 1);
   const moved = moveVisit(paid, plannedItemId, second.dayId);
   const pending = fromBackup(toBackup(postponeVisit(moved, plannedItemId)));
   assert.deepEqual(pending.expenses, paid.expenses);

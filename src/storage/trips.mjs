@@ -1,3 +1,5 @@
+import { forecast } from '../domain/forecast.mjs';
+import { tripLegs } from '../domain/routes.mjs';
 import { validateTrip } from '../domain/trips.mjs';
 import { validateId } from '../domain/validation.mjs';
 
@@ -14,6 +16,9 @@ function guard(current, expectedRevision) {
 function prepare(trip, expectedRevision) {
   const copy = structuredClone(validateTrip(trip));
   guard(copy, expectedRevision ?? 0);
+  // A valid set of individual amounts can still overflow when combined.
+  // Never commit a trip that cannot be reopened in the spending view.
+  if (copy.currency) forecast(copy, { legs: tripLegs(copy) });
   return copy;
 }
 
