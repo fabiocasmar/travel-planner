@@ -1,4 +1,5 @@
-import { addExpense, addVisit, createTrip, parseAmount, updateTrip } from '../domain/trips.mjs';
+import { renderDirections } from './transport.mjs';
+import { addExpense, addVisit, changeTravelMode, createTrip, parseAmount, updateTrip } from '../domain/trips.mjs';
 import { button, decimal, editor, el, field, money, select } from './controls.mjs';
 
 const parts = text => text ? text.split(',').map(value => value.trim()) : [];
@@ -95,10 +96,16 @@ export function showTrip(container, trip, index, { home, save, remove, download,
   const grid = el('div', null, 'agenda');
   const visits = section('Itinerary', button('Add activity', () => visitForm(trip, day, persist), ''));
   const stops = el('ol');
+  let previous;
   for (const visit of day.visits) {
     const row = el('li');
     const label = el('div');
     label.append(el('strong', visit.name), el('small', [visit.location, visit.city, visit.timeZone].filter(Boolean).join(' · ')));
+    if (previous || visit.mode) {
+      label.append(renderDirections(visit, previous, trip,
+        mode => persist(changeTravelMode(trip, visit.visitId, mode))));
+    }
+    previous = visit;
     row.append(label);
     stops.append(row);
   }
