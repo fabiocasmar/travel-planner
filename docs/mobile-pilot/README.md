@@ -20,12 +20,14 @@ separate engineering checks.
    the repository and agree on when to delete them.
 3. Use the same reviewed build for each session. Follow [local setup](../../README.md#verify-locally)
    and run `npm run build` and `node scripts/pilot-fixtures.mjs`. The generator
-   prints the paths of two JSON files under a fresh ignored directory. They
+   prints the paths of three JSON files under a fresh ignored directory. They
    use fictional data starting seven days after generation in UTC. Regenerate
    before another week starts. Transfer only those test files to the approved
    test devices. Use a browser environment that supports local scripts and
    IndexedDB. A file previewer may not run the app. Preflight on a separate
-   test profile.
+   test profile. The JSON files are test data. Keep the complete client
+   build together. If a phone only previews HTML files, use the approved
+   private HTTPS origin for the static build. Never share a personal library.
 4. Keep chat disconnected for the base tasks. For the shared exercise, use
    an approved test host with [two separate test sessions](../device-sync.md)
    for the same fictional trip. Never reuse personal logins. If unavailable,
@@ -39,6 +41,17 @@ separate engineering checks.
    below, one at a time. Let the participant choose a route through the UI.
    Ask what they expect to happen before an irreversible action. Never
    initiate purchases or contact providers.
+
+## First launch and long route
+
+Before giving hints or running timed tasks, offer an outside volunteer only
+the README and a clean build. Start a separate ten-minute timer when those
+become available. Ask the volunteer to choose any fictional destination,
+create a trip without an account and reopen it. Record the actual time
+and help received. Do not count this attempt as a first run of task A.
+
+Run the [long route check](long-route.md) after the unaided tasks so
+it cannot teach participants the navigation beforehand.
 
 ## Run and measure
 
@@ -68,6 +81,12 @@ Do not substitute automation durations for participant times.
 | J | Two shared sessions. “One person moves the lookout while the other edits it. Compare the two views, recover from any conflict and verify the same final day.” |
 | K | Shared test page. “While offline, record one fictional purchase. Tell us when you think it has been saved.” Interrupt the test connection for about ten seconds, reconnect, then check both devices for one payment. Keep the page open while pending. |
 | L | Without chat. “Try the delayed itinerary again without an assistant. Explain whether anything is missing.” If an authorized test connector is available, disconnect it during an open review and check that no change is applied. |
+
+For a second editing exercise, use a fictional two-day trip with a fixed
+stop and a second, flexible activity. Ask the traveler to move the fixed
+stop to the next day, record that they visited it a day early, postpone the
+flexible activity and undo that change. Record warnings, help requests and
+whether the visit record survives. Never request an actual reservation change.
 
 Repeat B, C, F and H with keyboard and screen reader users. Check the spoken
 context of repeated Move and Edit expense buttons, dialog focus, error

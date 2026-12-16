@@ -1,20 +1,23 @@
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
 import { after, before, describe, test } from 'node:test';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chromium, webkit } from 'playwright-core';
 import { buildClient } from '../../scripts/build.mjs';
 import { toBackup } from '../../src/domain/trips.mjs';
-import { workspace } from '../client-fixture.mjs';
+import { sample, workspace } from '../client-fixture.mjs';
 import { now as delayTime } from '../delay-fixture.mjs';
 import { pilotCases } from '../../scripts/pilot-fixtures.mjs';
 import { now as recoveryTime } from '../recovery-fixture.mjs';
 
 // No device or human performance claims. These are deterministic checks of
 // two browser engines in small touch viewports with all remote loads blocked.
-async function session(t, browser, width, clock) {
-  const { root, dist } = workspace(t);
-  await buildClient(root);
+async function session(t, browser, width, { clock, withExample = false } = {}) {
+  const { root, dist, putExample } = workspace(t);
+  if (withExample) putExample(sample);
+  await buildClient(root, { withExample });
+  assert.equal(existsSync(join(dist, 'example.js')), withExample);
   const context = await browser.newContext({
     viewport: { width, height: 740 }, isMobile: true, hasTouch: true, locale: 'en-US', timezoneId: 'UTC',
   });
@@ -106,6 +109,61 @@ for (const engine of [chromium, webkit]) describe(engine.name(), () => {
   let browser;
   before(async () => { browser = await engine.launch(); });
   after(async () => browser?.close());
+
+  for (const bundled of [false, true]) {
+    const source = bundled ? 'a bundled example' : 'a file without bundled examples';
+    test('deleting a trip copied from ' + source + ' preserves a saved idea', async t => {
+      const { page, tap, fill, heading, fits, reopen } =
+        await session(t, browser, 375, { withExample: bundled });
+      const example = page.getByRole('button', { name: /example/i });
+      assert.equal(await example.isVisible(), bundled);
+      assert.equal(await page.locator('#trips > li').count(), 0);
+      const snapshot = async () => {
+        const [file] = await Promise.all([page.waitForEvent('download'), tap('Download backup')]);
+        return JSON.parse(readFileSync(await file.path(), 'utf8'));
+      };
+      await tap('Save an idea');
+      await fill('Trip name', 'Untouched idea');
+      await fill('Approximate days', '2');
+      await fill('Notes', 'Quiet mornings');
+      await tap('Save idea');
+      await heading('Untouched idea');
+      const original = await snapshot();
+      assert.equal(original.trip.planning.notes, 'Quiet mornings');
+      assert.equal(original.trip.days.length, 2);
+      await tap('My trips');
+      if (bundled) {
+        await example.tap();
+      } else {
+        const [chooser] = await Promise.all([page.waitForEvent('filechooser'), tap('Open template')]);
+        await chooser.setFiles({
+          name: 'sample.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(sample)),
+        });
+      }
+      await page.getByRole('dialog', { name: 'One afternoon' }).waitFor();
+      await fits();
+      await tap('Use this template');
+      await fill('Trip name', 'Afternoon copy');
+      await fill('Start date', '2031-04-01');
+      await fits();
+      await tap('Create trip');
+      await heading('Afternoon copy');
+      await reopen('Afternoon copy');
+      const { trip } = await snapshot();
+      assert.notEqual(trip.tripId, original.trip.tripId);
+      assert.equal(trip.startDate, '2031-04-01');
+      assert.deepEqual(trip.days[0].visits.map(visit => visit.name), ['Harbor', 'Snack']);
+      assert.deepEqual(trip.expenses, []);
+      await tap('Delete trip');
+      await tap('Confirm deletion');
+      await page.locator('#library').waitFor();
+      await page.reload();
+      await page.locator('#library').waitFor();
+      assert.equal(await page.locator('#trips > li').count(), 1);
+      await tap('Untouched idea');
+      assert.deepEqual(await snapshot(), original);
+    });
+  }
 
   for (const { type, width, names } of parties) test(type + ' · move, purchase, interrupted save and closure at ' + width, async t => {
     const { page, tap, button, field, fill, select, dialog, heading, fits, reopen } = await session(t, browser, width);
@@ -246,7 +304,7 @@ for (const engine of [chromium, webkit]) describe(engine.name(), () => {
   });
 
   test('disconnected delay preview protects dinner, preserves a pending bookshop and undoes approval', async t => {
-    const { page, tap, button, fill, select, dialog, fits, restore, reopen } = await session(t, browser, 320, delayTime);
+    const { page, tap, button, fill, select, dialog, fits, restore, reopen } = await session(t, browser, 320, { clock: delayTime });
     const { dinner: trip } = pilotCases(delayTime);
     await restore(trip);
     await tap('Compare after a delay');
@@ -301,7 +359,7 @@ for (const engine of [chromium, webkit]) describe(engine.name(), () => {
   });
 
   test('a second local tab changes the delayed day and invalidates a pending approval', async t => {
-    const { page, tap, fill, dialog, restore, reopen } = await session(t, browser, 360, delayTime);
+    const { page, tap, fill, dialog, restore, reopen } = await session(t, browser, 360, { clock: delayTime });
     const { dinner: trip } = pilotCases(delayTime);
     await restore(trip);
     await tap('Compare after a delay');
@@ -331,7 +389,7 @@ for (const engine of [chromium, webkit]) describe(engine.name(), () => {
   });
 
   test('protected rest survives a shorter visit only after both consents, with reload and undo', async t => {
-    const { page, tap, button, dialog, fits, restore, reopen } = await session(t, browser, 360, recoveryTime);
+    const { page, tap, button, dialog, fits, restore, reopen } = await session(t, browser, 360, { clock: recoveryTime });
     const { rest: trip } = pilotCases(recoveryTime);
     await restore(trip);
     await tap('Where else does it fit?');

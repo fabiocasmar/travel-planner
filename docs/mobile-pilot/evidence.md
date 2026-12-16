@@ -37,7 +37,10 @@ a past departure and a candidate from a revoked membership after readmission.
 The [connector suite](../../tests/browser/mcp.mjs) under `npm run verify`
 checks that a lost local connection blocks an open approval and preserves the
 original plan. The [fixture generator](../../scripts/pilot-fixtures.mjs)
-was exercised with both synthetic backups. Neither the files nor the
+also creates a [16-stop route](long-route.md). The
+[long route checks](../../tests/mobile/long-route.mjs) compare every pin,
+timeline entry and direction link after restore and reload in both engines
+at 360 CSS pixels. Neither the files nor the
 measurement sheets contain real participant data.
 
 ## Still to measure
