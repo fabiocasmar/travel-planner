@@ -75,9 +75,10 @@ the pinned development tools requires a registry connection or a populated npm c
 Every successful build replaces `dist/`. Keep your own files elsewhere.
 
 **Open template** previews a local itinerary JSON file (up to 1 MiB). To include
-a one-click sample, run `npm run build -- --with-example` and select **Preview example**.
+a one-click sample, run `npm run build -- --with-example` and select **View New York example**.
 The browser only loads the sample on request. A missing sample builds the empty client.
-Rebuild without the flag to remove the sample. Neither preview saves a trip.
+Rebuild without the flag to remove the sample. A preview leaves your trips unchanged. Choose **Use this template** to set your dates
+and travelers. The copy starts with no payments or completed activities.
 The prototype below demonstrates planned interactions separately.
 
 ### Verify locally
