@@ -2,8 +2,9 @@
 
 Use Node.js 22 or later and the [installed development tools](../README.md#verify-locally).
 Run `npm test` and `npm run test:browser` for the product. Both use synthetic fixtures.
-The browser opens local builds in fresh offline Chromium contexts. No model credentials,
-cloud account or MCP server are needed.
+File-client tests open temporary offline builds. Local connector tests launch a disposable
+stdio process on loopback. No model credentials, cloud account or preconfigured
+MCP server are needed.
 
 - `npm run test:without-examples` copies tracked product inputs into a temporary directory,
   runs both suites there and compares the default build with the fallback when
@@ -11,7 +12,7 @@ cloud account or MCP server are needed.
   first. The command leaves the original sample and build alone.
 - `npm run test:example` requires the optional New York template. It verifies that the
   sample loads only on request, then checks a copy across New Year with its own dates,
-  ordered meals and estimates, and no payments.
+  ordered meals and estimates, and no payments. Deleting that copy preserves an existing idea.
 
 ## What the product tests check
 

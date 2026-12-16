@@ -4,7 +4,7 @@ The planner works offline with MCP off. To connect one trusted client, let the c
 
 ## Start the planner
 
-1. Use Node 22 or later and follow the repository's development setup. Run `npm run build` from the checkout. Keep the built files and the source checkout together.
+1. Use the [local development setup](../CONTRIBUTING.md#develop-locally) with Node 24.14.0 for reproducible checks. Run `npm run build` from the checkout. Keep the built files and the source checkout together.
 2. Choose **one** client configuration below. Replace `/absolute/path/to/travel-planner` with the checkout path on this computer. Configure the server locally in your client. If the client cannot find Node, use its absolute executable path. Keep credentials and machine-specific paths out of this repository.
 3. Start the MCP client. It launches the process and keeps its standard streams open. Check its server status and confirm the process started without a port conflict. Open [the loopback planner](http://127.0.0.1:43851/) in a trusted browser profile. Only use this address while your own planner process is running.
 4. Save an idea or open a local trip. Choose **Chat access** and verify the client label. Keep **Read only** or choose **Read, preview and propose**. Select any additional fields. Expand **Preview outgoing context**, inspect the exact context, then choose **Grant access**.
@@ -35,6 +35,14 @@ The browser origin includes the port. Keep the same browser profile, host and po
 
 Only one process can use a port at a time. To switch clients on the same draft, stop the first process, launch the second with the same port, reload the page and grant access again. To use a different port, append `"--port", "43852"` to the arguments and open the matching address. That creates a separate storage origin. Never forward the port, expose it on a network or reuse the same origin for unrelated local applications. Another application serving this exact browser origin could access its storage.
 
+## Disable local chat
+
+Choose **Revoke access** in the active trip. Disable or remove the planner
+server entry from the client configuration and stop its process. The browser
+can still use the file client independently. Back up a loopback trip before
+switching origins. Revocation leaves local records and any previously shared
+client data in place.
+
 ## What the client receives
 
 Each process accepts a single consenting tab. The client label is a local configuration choice. It cannot authenticate an account or distinguish conversations sharing that process. Use a dedicated session and only a trusted client. Requests arrive over stdio. The loopback server serves the built planner, checks the host and validates the origin, session and tab for browser requests. No trip database is kept on the server. Its diagnostic output contains the local address or a generic failure.
@@ -62,6 +70,6 @@ Checks on 2026-12-16 used local storage with cloud sync off. No model, login, re
 | --- | --- | --- |
 | Codex CLI 0.162.1 | Local stdio, temporary app-server thread and isolated browser | Enumerated three tools and called them via `mcpServer/tool/call`. Read denied before consent. An approved first plan reopened with two stops per day. After local approval of a proposed move it reopened with one and three. Revocation denied subsequent reads. |
 | Claude Code 2.1.150 | Local stdio, isolated CLI configuration and browser | `claude mcp list` reported a connection. In a second run the CLI used all three tools. After traveler approval and reload the two days went from two stops each to one and three. Access was revoked in the UI. |
-| Node 26.0.0 harness and Chromium | Real stdio child process and loopback UI, read and proposal grants | Verified denial, revocation, first plan, local approval and reload, moving a stop and reopening, missed-visit recovery, a conflicting edit in another tab and loss of the connection during approval. |
+| Node 24.14.0 and 26.0.0 harnesses with Chromium | Real stdio child process and loopback UI, read and proposal grants | Verified denial, revocation, first plan, local approval and reload, moving a stop and reopening, missed-visit recovery, a conflicting edit in another tab and loss of the connection during approval. |
 
 Run `node --test tests/mcp-*.test.mjs tests/browser/mcp.mjs` after installing the project's test dependencies and Chromium. The harness uses the two local configuration labels and synthetic trips. Codex used direct tool calls without a model turn. For Claude Code, a loopback-only test endpoint returned a fixed sequence of scripted tool requests. The real CLI handled MCP and the planner performed validation. The script had no built-in tools, credentials for an external provider or permissions beyond the three planner tools. Both checks used fresh client directories, temporary ports and Chromium to grant access, approve and reload the draft. Full conversations with live models remain unverified. Desktop variants, other versions, mobile clients, remote access and provider-specific data handling are outside these checks.

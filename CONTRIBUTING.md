@@ -1,0 +1,39 @@
+# Contributing to Travel Planner
+
+Use English for code, tests and repository documentation. Keep the default
+planner useful with no account, server, destination or example data.
+
+## Develop locally
+
+1. Start from a full checkout. Use the Node.js version in `.nvmrc`. With nvm
+   installed, run `nvm use` after installing that version.
+2. Run `npm ci` and `npx --no-install playwright-core install chromium`. Installing
+   tools can require network access. Product tests use synthetic fixtures.
+3. Run `npm run build`. Open `dist/index.html` in a fresh browser profile.
+   Build output is replaceable. Never store personal files there.
+4. Work on a focused branch and add a regression test for the behavior you
+   change. Keep shared rules in domain modules and UI strings in English.
+   See [architecture](docs/architecture.md) and [product tests](docs/product-tests.md).
+5. Review and stage only intended files, including new tests. Run
+   `git diff --cached --check` and `npm run verify`. The test without examples
+   copies files from the Git file list. Untracked inputs are absent from that copy.
+
+Describe the issue, traveler-visible change, tests and limitations when requesting
+review. Separate local evidence from live provider checks. Use a private Git
+relay identity for author and committer metadata. Avoid mixing feature changes,
+history edits, release tags and deployments.
+
+## Protect travelers
+
+- Use synthetic fixtures. Never commit backups, credentials, exact personal
+  locations, chat transcripts, reservations, receipts or personal screenshots.
+- Preserve explicit consent, local storage isolation and traveler approval.
+  Check the [privacy review](docs/privacy.md) before changing imports, exports,
+  storage, assistant permissions, assets or package inputs.
+- Review dependencies and [attribution](docs/attribution.md) when adding tools,
+  assets or services. Keep the MIT notice in distributed builds.
+- Use [private reporting](SECURITY.md) for security or privacy incidents.
+
+For ordinary defects or feature proposals, use the corresponding issue template
+when you have repository access. Use a small fictional example and specify how
+someone else can verify the result.

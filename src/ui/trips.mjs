@@ -1,3 +1,4 @@
+import { delayButton } from './delay.mjs';
 import { scenariosButton } from './scenarios.mjs';
 import { chatControls } from './mcp.mjs';
 import { summaryButton } from './wrap-up.mjs';
@@ -87,7 +88,7 @@ export function showTrip(container, trip, index, { home, save, remove, download,
     ], remove), 'quiet danger'));
   if (trip.planning?.stage === 'Completed') actions.prepend(summaryButton(trip, next => save(next, index), wishlist));
   const planning = el('div', null, 'actions tools');
-  planning.append(shortlistButton(trip, preferences), scenariosButton(trip, openTrip), briefButton(trip, preferences, review));
+  planning.append(shortlistButton(trip, preferences), scenariosButton(trip, openTrip), briefButton(trip, preferences, review, storage));
   settings.append(planning, actions, review.controls(), ...chatControls(trip, storage, review));
   settings.append(checklist(trip, next => save(next, index), container));
   if (trip.reservations?.length) {
@@ -129,6 +130,7 @@ export function showTrip(container, trip, index, { home, save, remove, download,
     stops.append(row);
   }
   visits.append(stops.children.length ? stops : el('p', 'This day is open.'));
+  if (day.date && stops.children.length) visits.append(delayButton(trip, day, preferences, review));
   visits.append(renderPending(trip, day, save, preferences, review.recover));
   const forecast = trip.currency ? renderForecast(trip, day, persist, { legs: tripLegs(trip), onExport: () => download('forecast') }) : null;
   const route = renderRoute(trip, day, save);
