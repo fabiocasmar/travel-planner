@@ -1,0 +1,135 @@
+import { directions, modes, normalizeMode } from '../domain/transport.mjs';
+
+const scope = location.protocol === 'file:' ? location.pathname : location.origin;
+const prefix = tripId => 'travel-planner:operators:v1:' + scope + ':' + tripId + ':';
+
+export function clearOperators(tripId) {
+  for (const key of Object.keys(localStorage)) {
+    if (key.startsWith(prefix(tripId))) localStorage.removeItem(key);
+  }
+}
+
+function element(tag, text) {
+  const node = document.createElement(tag);
+  if (text) node.textContent = text;
+  return node;
+}
+
+function operatorSettings({ city, label, address, save }) {
+  const details = element('details');
+  const input = element('input');
+  input.type = 'url';
+  input.placeholder = 'https://';
+  input.value = address;
+  input.setAttribute('aria-label', 'Operator URL for ' + city);
+  const error = element('small');
+  error.setAttribute('role', 'alert');
+  const saveButton = element('button', 'Save link');
+  const remove = element('button', 'Remove link');
+  remove.hidden = !address;
+  for (const button of [saveButton, remove]) {
+    button.type = 'button';
+    button.className = 'secondary';
+    button.onclick = () => {
+      error.textContent = save(button === remove ? null : input.value.trim());
+    };
+  }
+  details.append(element('summary', label + ' operator · ' + city),
+    element('small', 'Use a trusted public HTTPS page. Saved only for this trip on this device.'),
+    input, saveButton, remove, error);
+  return details;
+}
+
+export function renderDirections(visit, previous, trip, changeMode) {
+  const leg = element('div');
+  leg.className = 'leg';
+  const select = element('select');
+  select.setAttribute('aria-label', 'Travel mode to ' + visit.name);
+  let mode = normalizeMode(visit.mode);
+  select.add(new Option('Choose travel mode', ''));
+  if (mode && !modes.some(item => item.id === mode)) select.add(new Option(mode, mode));
+  for (const { id, label } of modes) select.add(new Option(label, id));
+  select.value = mode;
+
+  const output = element('div');
+  output.setAttribute('aria-live', 'polite');
+  const city = visit.city?.trim();
+  const origin = previous?.location?.trim();
+  const destination = visit.location?.trim();
+  leg.append(select, output);
+
+  let currentKey;
+  leg.addEventListener('operatorchange', event => {
+    if (event.detail === currentKey) refresh();
+  });
+
+  function refresh() {
+    currentKey = null;
+    output.replaceChildren();
+    if (!mode) return;
+    const local = ['train', 'ferry', 'cable-car'].includes(mode);
+    const key = local && city && origin && destination && trip.tripId
+      ? prefix(trip.tripId) + JSON.stringify([city, mode]) : null;
+    currentKey = key;
+    const route = address => directions({
+      mode, origin, destination, city, services: { [city]: { [mode]: address } },
+    });
+
+    let address = '';
+    if (key) {
+      try {
+        address = localStorage.getItem(key) ?? '';
+      } catch {
+        output.append(element('p', 'Local operator settings are unavailable on this device.'));
+        return;
+      }
+    }
+    const { label, url, warning } = route(address);
+    if (url) {
+      const link = element('a', label + (local ? ' operator' : ' directions'));
+      link.href = url;
+      link.target = '_blank';
+      link.rel = 'noreferrer';
+      output.append(link);
+      if (local) output.append(element('small', ' · ' + new URL(url).hostname));
+    }
+    if (warning) output.append(element('p', warning));
+    if (!key) return;
+
+    output.append(operatorSettings({
+      city, label, address,
+      save(value) {
+        if (value !== null && !route(value).url) return 'Enter a public HTTPS link without credentials.';
+        try {
+          if (value === null) localStorage.removeItem(key);
+          else localStorage.setItem(key, value);
+        } catch {
+          return 'Could not update this operator on this device.';
+        }
+        // Keep repeat legs in the same view in sync without changing the itinerary.
+        for (const row of document.querySelectorAll('.leg')) {
+          row.dispatchEvent(new CustomEvent('operatorchange', { detail: key }));
+        }
+        return '';
+      },
+    }));
+  }
+
+  select.onchange = async () => {
+    select.disabled = true;
+    try {
+      await changeMode(select.value);
+      mode = select.value;
+      refresh();
+    } catch {
+      select.value = mode;
+      const error = element('p', 'Could not save this travel mode. Reopen the trip and try again.');
+      error.setAttribute('role', 'alert');
+      output.append(error);
+    } finally {
+      select.disabled = false;
+    }
+  };
+  refresh();
+  return leg;
+}

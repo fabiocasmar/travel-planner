@@ -1,10 +1,13 @@
-import { addExpense, addVisit, createTrip, parseAmount, updateTrip } from '../domain/trips.mjs';
+import { visitForm, renderPending, renderVisitTools } from './visits.mjs';
+import { editVisit, upcomingVisits } from '../domain/visits.mjs';
+import { renderDirections } from './transport.mjs';
+import { addExpense, createTrip, parseAmount, updateTrip } from '../domain/trips.mjs';
 import { button, decimal, editor, el, field, money, select } from './controls.mjs';
 
 const parts = text => text ? text.split(',').map(value => value.trim()) : [];
 const personNames = trip => trip.participants.map(({ id, name }, i) => [id, name || 'Traveler ' + (i + 1)]);
 
-export function tripForm(trip, idea, save) {
+export function tripForm(trip, idea, save, preferences) {
   const currency = field('Currency', 'currency', trip?.currency, { maxLength: 3 });
   currency.querySelector('input').setAttribute('list', 'currencies');
   const people = field('Travelers', 'travelers', trip?.participants.map(p => p.name).join(', '),
@@ -19,6 +22,9 @@ export function tripForm(trip, idea, save) {
     people,
   ];
   people.className = 'wide';
+  const chooser = el('div', null, 'wide');
+  const selected = trip ? () => ({}) : preferences.setupSelection(chooser);
+  if (chooser.hasChildNodes()) inputs.push(chooser);
   const title = trip ? 'Edit trip' : idea ? 'Save an idea' : 'Create my trip';
   const submit = trip ? 'Save changes' : idea ? 'Save idea' : 'Create trip';
   editor(title, submit, inputs, data => {
@@ -28,17 +34,8 @@ export function tripForm(trip, idea, save) {
       currency, budgetMinor: data.budget.trim() ? parseAmount(data.budget, currency) : null,
       participants: parts(data.travelers),
     };
-    return save(trip ? updateTrip(trip, input) : createTrip(input));
+    return save(trip ? updateTrip(trip, input) : createTrip(input), 0, selected());
   });
-}
-
-function visitForm(trip, day, save) {
-  const zone = field('Time zone', 'timeZone');
-  zone.querySelector('input').setAttribute('list', 'zones');
-  editor('Add activity', 'Save activity', [
-    field('Activity name', 'name', '', { required: true, maxLength: 200 }),
-    field('Location', 'location'), field('City', 'city'), zone,
-  ], data => save(addVisit(trip, day.dayId, data)));
 }
 
 function expenseForm(trip, day, save) {
@@ -60,7 +57,7 @@ function section(heading, action) {
   return panel;
 }
 
-export function showTrip(container, trip, index, { home, save, remove, download }) {
+export function showTrip(container, trip, index, { home, save, remove, download, preferences }) {
   const day = trip.days[index];
   const destination = trip.destinations.join(' · ');
   const people = new Map(personNames(trip));
@@ -70,6 +67,7 @@ export function showTrip(container, trip, index, { home, save, remove, download 
   const actions = el('div', null, 'actions tools');
   actions.append(button('My trips', home, 'quiet back'),
     button('Edit trip', () => tripForm(trip, false, save)),
+    button('Trip preferences', () => preferences.editTrip(trip.tripId), 'quiet'),
     button('Download backup', download, 'quiet'),
     button('Delete trip', () => editor('Delete trip?', 'Confirm deletion', [
       el('p', 'This removes the trip and all its activities and expenses from this browser.', 'wide'),
@@ -82,7 +80,7 @@ export function showTrip(container, trip, index, { home, save, remove, download 
 
   const picker = select('Trip day', 'day', trip.days.map(d => [d.offset, 'Day ' + (d.offset + 1) + ' · ' + d.date]), index);
   picker.querySelector('select').onchange = e => {
-    showTrip(container, trip, Number(e.target.value), { home, save, remove, download });
+    showTrip(container, trip, Number(e.target.value), { home, save, remove, download, preferences });
     container.querySelector('select[name=day]').focus();
   };
   picker.className = 'picker';
@@ -91,14 +89,22 @@ export function showTrip(container, trip, index, { home, save, remove, download 
   const grid = el('div', null, 'agenda');
   const visits = section('Itinerary', button('Add activity', () => visitForm(trip, day, persist), ''));
   const stops = el('ol');
-  for (const visit of day.visits) {
+  let previous;
+  for (const visit of upcomingVisits(trip, day)) {
     const row = el('li');
     const label = el('div');
     label.append(el('strong', visit.name), el('small', [visit.location, visit.city, visit.timeZone].filter(Boolean).join(' · ')));
+    if (previous || visit.mode) {
+      label.append(renderDirections(visit, previous, trip,
+        mode => persist(editVisit(trip, visit.visitId, { mode }))));
+    }
+    label.append(renderVisitTools(trip, day, visit, save));
+    previous = visit;
     row.append(label);
     stops.append(row);
   }
   visits.append(stops.children.length ? stops : el('p', 'This day is open.'));
+  visits.append(renderPending(trip, day, save));
   const expenses = section('Expenses', trip.currency && button('Add expense', () => expenseForm(trip, day, persist)));
   const charges = el('ul');
   for (const expense of trip.expenses.filter(item => item.dayId === day.dayId)) {

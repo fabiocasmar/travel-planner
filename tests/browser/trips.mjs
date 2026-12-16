@@ -142,3 +142,100 @@ test('one and three day trips keep independent dates, travelers and currencies',
   }
   assert.equal(await page.locator('#trips li').count(), 0);
 });
+test('only selected preferences reach the draft and a backup cannot disclose the profile', async t => {
+  const { page, click, fill, fits } = await open(t, 375);
+  await click('Traveler profile');
+  await fill('Pace', 'Slow');
+  await fill('Interests', 'Garden walks');
+  await fits();
+  await click('Save profile');
+  await click('Save an idea');
+  await fill('Trip name', 'A weekend');
+  await page.getByText('Choose profile fields', { exact: true }).click();
+  await page.getByRole('checkbox', { name: /Pace/ }).check();
+  await click('Save idea');
+  await click('Trip preferences');
+  assert.equal(await page.getByLabel('Pace', { exact: true }).inputValue(), 'Slow');
+  assert.equal(await page.getByLabel('Interests', { exact: true }).inputValue(), '');
+  await fill('Pace', 'Fast');
+  await click('Save preferences');
+  const download = page.waitForEvent('download');
+  await click('Download backup');
+  assert.doesNotMatch(readFileSync(await (await download).path(), 'utf8'), /Slow|Fast|Garden walks/);
+  await click('My trips');
+  await page.reload();
+  await click('Traveler profile');
+  assert.equal(await page.getByLabel('Pace', { exact: true }).inputValue(), 'Slow');
+  await page.keyboard.press('Escape');
+  await click('A weekend');
+  await click('Trip preferences');
+  assert.equal(await page.getByLabel('Pace', { exact: true }).inputValue(), 'Fast');
+});
+
+test('restoring an imported driving leg normalizes it and allows local corrections', async t => {
+  const { createTrip, addVisit, toBackup } = await import('../../src/domain/trips.mjs');
+  const { page, click, fits } = await open(t, 360);
+  let trip = createTrip({ title: 'Day out', startDate: '2032-08-01', endDate: '2032-08-01' });
+  for (const name of ['Harbor', 'Market', 'Park']) {
+    trip = addVisit(trip, trip.days[0].dayId, { name, location: name, city: 'Bay' });
+  }
+  const data = toBackup(trip);
+  data.trip.days[0].visits[1].mode = 'driving';
+  data.trip.days[0].visits[2].mode = 'unrecognized';
+  await page.locator('#library').waitFor();
+  await page.locator('#restore-file').setInputFiles({
+    name: 'plan.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(data)),
+  });
+  const link = page.getByRole('link', { name: 'Vehicle directions' });
+  await link.waitFor();
+  assert.equal(new URL(await link.getAttribute('href')).searchParams.get('travelmode'), 'driving');
+  const mode = page.getByLabel('Travel mode to Park');
+  assert.equal(await mode.inputValue(), 'unrecognized');
+  await mode.selectOption('walking');
+  await page.getByRole('link', { name: 'Walking directions' }).waitFor();
+  await fits();
+  const download = page.waitForEvent('download');
+  await click('Download backup');
+  const backup = JSON.parse(readFileSync(await (await download).path(), 'utf8'));
+  assert.deepEqual(backup.trip.days[0].visits.map(v => v.mode), ['', 'vehicle', 'walking']);
+  assert.equal(backup.trip.routeRevision, trip.routeRevision + 1);
+  await click('Undo last change');
+  await click('Undo change');
+  await page.getByRole('dialog').waitFor({ state: 'detached' });
+  assert.equal(await mode.inputValue(), 'unrecognized');
+});
+
+test('moving, completing early and undoing preserve actuals on disk', async t => {
+  const { page, click, fill, visible, fits } = await open(t, 375);
+  await click('Create my trip');
+  await fill('Trip name', 'Art tour');
+  await fill('Start date', '2032-05-01');
+  await fill('End date', '2032-05-03');
+  await click('Create trip');
+  await click('Add activity');
+  await fill('Activity name', 'Gallery');
+  await fill('Note', 'See sketches');
+  await click('Save activity');
+  await click('Move');
+  await page.getByLabel('Move to day').selectOption({ index: 2 });
+  await click('Move activity');
+  await page.locator('select[name=day] option:checked', { hasText: 'Day 3' }).waitFor({ state: 'attached' });
+  await click('Done today');
+  await fill('Actual date', '2032-05-02');
+  await fill('Visit note', 'Favorite room');
+  await click('Confirm visit');
+  await click('Undo last change');
+  await click('Undo change');
+  await page.getByRole('dialog').waitFor({ state: 'detached' });
+  await fits();
+  await page.reload();
+  await click('Art tour');
+  await page.getByText(/Favorite room/).first().waitFor({ state: 'attached' });
+  assert.equal(await page.getByRole('button', { name: 'Done today' }).count(), 0);
+  const download = page.waitForEvent('download');
+  await click('Download backup');
+  const backup = JSON.parse(readFileSync(await (await download).path(), 'utf8'));
+  assert.equal(backup.trip.days[0].visits[0].note, 'See sketches');
+  assert.equal(backup.trip.visitFacts[0].actualDate, '2032-05-02');
+  assert.equal(backup.trip.factsRevision, 1);
+});

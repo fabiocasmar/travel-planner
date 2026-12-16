@@ -22,6 +22,20 @@ Select **Create my trip** to enter destinations and dates, or **Save an idea** f
 title-only draft. Select a day and add an activity. Choose a base currency to record
 expenses. A blank traveler field creates a solo trip. Separate names with commas.
 
+Edit or move activities within and across days. Review fixed times and overlaps before
+confirming a change. **Done today** records an actual date and note. **Postpone** keeps
+an activity in the trip. **Undo last change** retains payments and confirmed visits.
+
+Choose a travel mode on the second stop or a later one. Add locations to both stops
+to enable directions. Only opening an external link shares the route with the
+provider. Configure train, ferry and cable car operator links for an explicit city.
+See [transport settings](docs/transport.md).
+
+**Traveler profile** is optional. Preview and select individual fields when creating
+a trip. Edit **Trip preferences** to change that copy independently. Both stay in
+local browser storage and are excluded from trip backups. Open the profile again to
+review, change or delete it. Existing copies remain independent.
+
 Changes are stored in this browser using IndexedDB. Reopen the same file in the
 same browser profile. Before moving the client, clearing site data or switching
 devices, use **Download backup** on each trip. Keep these JSON files private.
