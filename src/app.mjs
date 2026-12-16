@@ -1,3 +1,5 @@
+import { forecastExport } from './domain/forecast.mjs';
+import { tripLegs } from './domain/routes.mjs';
 import { clearWeather } from './storage/weather.mjs';
 import { createWishlist } from './ui/wishlist.mjs';
 import { requireFields } from './domain/validation.mjs';
@@ -101,6 +103,23 @@ async function save(next, index = 0, selected = {}, reuseExisting = false) {
   }
 }
 
+async function downloadTrip(id, kind) {
+  try {
+    const latest = await storage.loadTrip(id);
+    if (!latest) return reportError('This trip was deleted. Return to My trips.');
+    const report = kind === 'forecast';
+    const data = report ? forecastExport(latest, { legs: tripLegs(latest) }) : toBackup(latest);
+    const file = new Blob([JSON.stringify(data)], { type: 'application/json' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(file);
+    link.download = report ? 'spending-report.json' : 'trip-backup.json';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  } catch {
+    reportError('Could not export the latest saved trip. Reopen it and try again.');
+  }
+}
+
 function display(trip, index = 0) {
   showTrip(workspace, trip, index, {
     home, save, preferences, wishlist,
@@ -115,14 +134,7 @@ function display(trip, index = 0) {
         reportError('Trip deleted. Some local settings could not be removed.');
       }
     },
-    download: () => {
-      const file = new Blob([JSON.stringify(toBackup(trip))], { type: 'application/json' });
-      const link = document.createElement('a');
-      link.href = URL.createObjectURL(file);
-      link.download = 'trip-backup.json';
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-    },
+    download: kind => downloadTrip(trip.tripId, kind),
   });
   navigate(trip.title, true);
   if (workspace.dataset.active !== trip.tripId) window.scrollTo(0, 0);
