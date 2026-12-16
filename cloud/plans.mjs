@@ -23,7 +23,7 @@ function marker(trip) {
   return value;
 }
 
-async function read({ tx, trip }) {
+export async function readSharedPlan({ tx, trip }) {
   const header = await tx.get(trip);
   const snapshot = await tx.get(trip.collection('parts'));
   const parts = new Map(snapshot.docs.map(doc => [doc.id, doc.data()]));
@@ -118,19 +118,19 @@ export function createCloudTrips(access) {
       }, async scope => {
         const initial = await scope.tx.get(scope.trip.collection('versions').doc(copy.currentVersionId));
         check(initial.get('sourceHash') === fingerprint, 'This trip already exists.');
-        return { trip: (await read(scope)).value, role: scope.role, replayed: true };
+        return { trip: (await readSharedPlan(scope)).value, role: scope.role, replayed: true };
       });
     },
 
     async load(token, id) {
       return access.withTrip(token, id, 'read', async scope =>
-        ({ trip: (await read(scope)).value, role: scope.role }));
+        ({ trip: (await readSharedPlan(scope)).value, role: scope.role }));
     },
 
     async preview(token, id, proposal) {
       return access.withTrip(token, id, 'read', async scope => {
         check(scope.role !== 'viewer', 'Trip access denied.');
-        return previewProposal((await read(scope)).value, proposal, { canEdit: true, now: Date.now() });
+        return previewProposal((await readSharedPlan(scope)).value, proposal, { canEdit: true, now: Date.now() });
       });
     },
 
@@ -143,7 +143,7 @@ export function createCloudTrips(access) {
         const { tx, trip, role, uid } = scope;
         const receipt = trip.collection('requests').doc(digest([uid, request.key]));
         const previous = await tx.get(receipt);
-        const current = await read(scope);
+        const current = await readSharedPlan(scope);
         if (previous.exists) {
           check(previous.get('hash') === hash, 'Request key already used.');
           return { trip: current.value, role, replayed: true };
