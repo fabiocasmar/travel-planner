@@ -189,15 +189,17 @@ test('revocation, rejoining and another device editing all invalidate old pendin
   }
 });
 
-test('two isolated mobile viewports see exactly one change after explicit traveler approval', { timeout: 30000 }, async t => {
-  const { tripId, trip } = await fixture();
+async function mobilePair(t) {
+  const { tripId, trip, native } = await fixture();
   const http = createServer();
   http.listen(0, '127.0.0.1');
   await once(http, 'listening');
   const origin = 'http://127.0.0.1:' + http.address().port;
   let available = true;
+  const sessions = new Map([['phone=first', 'guest'], ['phone=second', 'owner']]);
   const handler = createSyncHandler({
-    origin, access, session: req => ({ token: req.headers.cookie === 'phone=first' ? 'guest' : 'owner', tripId }),
+    origin, access, session: req => ({ token: sessions.get(req.headers.cookie), tripId }),
+    signOut: req => sessions.delete(req.headers.cookie),
     extensions: {
       privateFiles: createPrivateFileHandler({ enabled: true, access }),
       remoteMcp: context => {
@@ -223,7 +225,11 @@ test('two isolated mobile viewports see exactly one change after explicit travel
   }
   const first = await device('first'), second = await device('second');
   const tap = name => first.getByRole('button', { name, exact: true }).tap();
-  await tap('Remote chat');
+  t.after(() => assert.deepEqual(errors, []));
+  return { first, second, tap, tripId, trip, native, disconnectChat() { available = false; } };
+}
+
+async function grantFromPhone({ first, tap, tripId }) {
   await first.getByLabel('Allow proposals').check();
   await tap('Preview chat access');
   await first.locator('#extensions pre').waitFor();
@@ -231,7 +237,14 @@ test('two isolated mobile viewports see exactly one change after explicit travel
   await tap('Grant chat access');
   await first.getByRole('button', { name: 'Revoke chat access' }).waitFor();
   const claims = await server.authorization({ token: 'guest', tripId, clientId: 'phone' });
-  const token = await sign(claims);
+  return sign(claims);
+}
+
+test('two isolated mobile viewports see exactly one change after explicit traveler approval', { timeout: 30000 }, async t => {
+  const phones = await mobilePair(t);
+  const { first, second, tap, tripId, trip, disconnectChat } = phones;
+  await tap('Remote chat');
+  const token = await grantFromPhone(phones);
   await pending(token);
   await tap('Check for proposals');
   await first.getByRole('button', { name: 'Review chat proposal' }).waitFor();
@@ -263,14 +276,151 @@ test('two isolated mobile viewports see exactly one change after explicit travel
   assert.equal(await days.first().locator('article').count(), 0);
   assert.equal(await days.nth(1).locator('article').count(), 1);
   assert.equal((await plans.load('owner', tripId)).trip.revision, trip.revision + 1);
-  available = false;
+  disconnectChat();
   await second.getByRole('button', { name: 'Remote chat', exact: true }).tap();
   await second.getByText(/Continue planning manually/).waitFor();
   await second.getByRole('button', { name: 'Add activity for day 1' }).tap();
   await second.getByLabel('Activity name').fill('Walk');
   await second.getByRole('button', { name: 'Save activity' }).tap();
   await first.locator('#plan').getByText('Walk', { exact: true }).waitFor();
-  assert.deepEqual(errors, []);
+});
+
+async function reviewFromPhone(phones) {
+  const token = await grantFromPhone(phones);
+  await pending(token);
+  await phones.tap('Check for proposals');
+  await phones.tap('Review chat proposal');
+  await phones.first.getByRole('button', { name: 'Approve chat proposal' }).waitFor();
+  return token;
+}
+
+async function renameFromSecondPhone({ second, first }, before, after) {
+  const tap = name => second.getByRole('button', { name, exact: true }).tap();
+  await tap('Rename ' + before);
+  await second.getByLabel('Activity name').fill(after);
+  await tap('Save activity');
+  await first.locator('#plan').getByText(after, { exact: true }).waitFor();
+}
+
+test('a shared edit discards an open chat review and requires a new grant and proposal', async t => {
+  const phones = await mobilePair(t);
+  const { first, tap, second, tripId, trip, native } = phones;
+  const chat = first.locator('#extensions');
+  let grants = 0;
+  first.on('request', req => {
+    if (req.method() !== 'POST') return;
+    const body = req.postDataJSON();
+    if (body.action === 'extension' && body.input.name === 'remoteMcp' && body.input.input.action === 'grant') {
+      grants++;
+    }
+  });
+  await tap('Remote chat');
+  const oldToken = await reviewFromPhone(phones);
+  const { pendingId, impactDigest } = await native('review');
+  assert.match(await chat.innerText(), /Harbor/);
+  await renameFromSecondPhone(phones, 'Harbor', 'East pier');
+  const notice = chat.getByRole('status').filter({ hasText: /shared plan changed/i });
+  await notice.waitFor();
+  assert.match(await notice.innerText(), /Grant chat access.*new proposal/i);
+  assert.doesNotMatch(await chat.innerText(), /Harbor|Canary|Approve chat proposal|Review chat proposal/);
+  assert.doesNotMatch(await second.locator('#extensions').innerText(), /shared plan changed/i);
+  await assert.rejects(tool(oldToken, read));
+  await assert.rejects(native('approve', { pendingId, impactDigest, key: 'old-review' }));
+  await tap('Remote chat');
+  await first.getByLabel('Allow proposals').waitFor();
+  assert.ok(await notice.isVisible());
+  assert.ok(await first.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  assert.equal(await first.getByLabel('Allow proposals').isChecked(), false);
+  assert.equal(await chat.locator('input:checked').count(), 0);
+  assert.equal(grants, 1);
+  await assert.rejects(server.authorization({ token: 'guest', tripId, clientId: 'phone' }));
+  const updated = await reviewFromPhone(phones);
+  assert.equal(grants, 2);
+  assert.equal(await notice.count(), 0);
+  assert.match(await chat.innerText(), /East pier/);
+  assert.doesNotMatch(await chat.innerText(), /Harbor|Private/);
+  assert.equal((await plans.load('owner', tripId)).trip.days[1].visits.length, 0);
+
+  // The listener can deliver our committed revision before HTTP acknowledges it.
+  const ack = Promise.withResolvers();
+  await first.route('**/shared/api', async route => {
+    const data = route.request().postDataJSON();
+    if (data.action !== 'extension' || data.input.input.action !== 'approve') return route.continue();
+    const response = await route.fetch();
+    await ack.promise;
+    return route.fulfill({ response });
+  });
+  const reply = first.waitForResponse(res => res.request().postDataJSON()?.input?.input?.action === 'approve');
+  try {
+    await tap('Approve chat proposal');
+    await first.getByText('Revision ' + (trip.revision + 2), { exact: true }).waitFor();
+    assert.equal(await notice.count(), 0);
+  } finally { ack.resolve(); }
+  assert.equal((await reply).status(), 200);
+  await second.locator('#plan section').nth(1).getByText('East pier', { exact: true }).waitFor();
+  assert.equal(await notice.count(), 0);
+  await assert.rejects(tool(updated, read));
+  assert.equal((await plans.load('owner', tripId)).trip.revision, trip.revision + 2);
+  assert.deepEqual(await first.evaluate(() => [localStorage.length, sessionStorage.length]), [0, 0]);
+});
+
+test('a competing edit during an approval request explains how to recover after rejection', async t => {
+  const phones = await mobilePair(t);
+  const { first, tap, trip, tripId } = phones;
+  await tap('Remote chat');
+  await reviewFromPhone(phones);
+  const release = Promise.withResolvers();
+  const isApproval = req => req.postDataJSON()?.input?.input?.action === 'approve';
+  const waiting = first.waitForRequest(isApproval);
+  await first.route('**/shared/api', async route => {
+    if (isApproval(route.request())) await release.promise;
+    await route.continue();
+  });
+  try {
+    await tap('Approve chat proposal');
+    await waiting;
+    await renameFromSecondPhone(phones, 'Harbor', 'West pier');
+  } finally { release.resolve(); }
+  const chat = first.locator('#extensions');
+  await chat.getByText(/shared plan changed/i).waitFor();
+  assert.doesNotMatch(await chat.innerText(), /Harbor|Canary|Approve chat proposal/);
+  const saved = (await plans.load('owner', tripId)).trip;
+  assert.equal(saved.revision, trip.revision + 1);
+  assert.equal(saved.days[0].visits[0].name, 'West pier');
+  assert.deepEqual(saved.days[1].visits, []);
+});
+
+test('chat conflict hints and private reviews disappear on revocation or sign-out', async t => {
+  const phones = await mobilePair(t);
+  const { first, tap } = phones;
+  const chat = first.locator('#extensions');
+  await tap('Remote chat');
+  const revoked = await reviewFromPhone(phones);
+  await tap('Revoke chat access');
+  await first.getByText('Chat access revoked.').waitFor();
+  assert.doesNotMatch(await chat.innerText(), /Harbor|Canary|Approve chat proposal/);
+  await assert.rejects(tool(revoked, read));
+  await renameFromSecondPhone(phones, 'Harbor', 'Pier');
+  assert.doesNotMatch(await chat.innerText(), /shared plan changed/i);
+  await tap('Remote chat');
+  await reviewFromPhone(phones);
+  await tap('Close chat settings');
+  await renameFromSecondPhone(phones, 'Pier', 'Bay');
+  await chat.getByText(/shared plan changed/i).waitFor();
+  assert.doesNotMatch(await chat.innerText(), /Pier|Canary/);
+  await tap('Sign out');
+  await first.getByText('Signed out', { exact: true }).waitFor();
+  assert.doesNotMatch(await first.locator('body').innerText(), /shared plan changed|Pier|Bay|Canary|Remote chat/i);
+});
+
+test('membership removal clears the chat review instead of inviting a new grant', async t => {
+  const phones = await mobilePair(t);
+  const { first, tap, tripId } = phones;
+  await tap('Remote chat');
+  await reviewFromPhone(phones);
+  await access.revoke('owner', tripId, 'guest');
+  await first.getByText('Access ended', { exact: true }).waitFor();
+  assert.doesNotMatch(await first.locator('body').innerText(), /shared plan changed|Harbor|Canary|Remote chat|grant chat access/i);
 });
 
 test('a consented brief can add relative days without sharing a private title or accepting direct writes', async () => {

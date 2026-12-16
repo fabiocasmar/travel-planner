@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { rehearsal } from '../rehearsal/checkouts.mjs';
+
+function checkout(t, tag) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'planner-version-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: 'pipe' }).trim();
+  git('init', '-q');
+  git('config', 'user.name', 'Fixture');
+  git('config', 'user.email', ['fixture', 'users.noreply.github.com'].join('@'));
+  git('config', 'commit.gpgsign', 'false');
+  for (const name of ['firebase-admin', 'jose']) {
+    const folder = join(root, 'cloud/node_modules', name);
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, 'package.json'), '{}');
+  }
+  writeFileSync(join(root, '.gitignore'), 'node_modules/\n');
+  writeFileSync(join(root, 'cloud/private-host.mjs'), 'throw new Error("Do not execute preflight fixtures");');
+  const commit = rules => {
+    writeFileSync(join(root, 'cloud/firestore.rules'), rules);
+    git('add', '.');
+    git('commit', '-qm', tag);
+    return git('rev-parse', 'HEAD');
+  };
+  return { root, commit, revision: commit('initial') };
+}
+
+test('the normal emulator run never chooses a rollback target implicitly', () => {
+  assert.equal(rehearsal('.', []), null);
+  for (const args of [['--rollback'], ['--rollback', ''], ['--rollback', '.', '.'], ['--other', '.']]) {
+    assert.throws(() => rehearsal('.', args), /exactly one/);
+  }
+});
+
+test('rollback requires clean, distinct server checkouts under the same rules', t => {
+  const first = checkout(t, 'baseline'), next = checkout(t, 'candidate');
+  const select = previous => rehearsal(next.root, ['--rollback', previous]);
+  assert.deepEqual(select(first.root), { previous: first.root, before: first.revision, after: next.revision });
+  assert.throws(() => select(next.root), /different commits/);
+  first.commit('changed');
+  assert.throws(() => select(first.root), /changed Firestore rules/);
+  writeFileSync(join(first.root, 'cloud/private-host.mjs'), 'changed');
+  assert.throws(() => select(first.root), /clean checkout/);
+  rmSync(join(next.root, 'cloud/node_modules/jose'), { recursive: true });
+  assert.throws(() => select(next.root), /locked cloud dependencies/);
+});
