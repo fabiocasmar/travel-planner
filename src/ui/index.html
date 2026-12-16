@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en" data-version="1" data-storage="memory" data-example="{{example}}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>My trips · Travel Planner</title>
+  <link rel="icon" href="./icon.svg">
+  <link rel="stylesheet" href="./styles.css">
+  <script defer src="./app.js"></script>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <div class="brand"><img src="./icon.svg" width="36" height="36" alt="">Travel Planner</div>
+      <div class="mode">
+        <svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="4" y="4" width="16" height="13" rx="2"/><path d="M2 20h20m-13-9 2 2 4-5"/>
+        </svg>
+        Local mode
+      </div>
+    </div>
+  </header>
+  <main class="wrap">
+    <h1>My trips</h1>
+    <p id="error" role="alert" hidden></p>
+    <noscript>Enable JavaScript to open Travel Planner.</noscript>
+    <div id="library" hidden>
+      <ul id="trips"></ul>
+      <section id="empty" aria-labelledby="empty-title">
+        <img class="scene" src="./landscape.svg" width="460" height="260" alt="">
+        <h2 id="empty-title">No trips yet</h2>
+        <p>Preview a sample itinerary from a local template.</p>
+        <div class="actions">
+          <button type="button" id="open">
+            <svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3 18V5a1 1 0 0 1 1-1h5l2 3h8a1 1 0 0 1 1 1v2M3 19l3-9h16l-3 9H3Z"/>
+            </svg>
+            Open template
+          </button>
+          <input type="file" hidden id="template" accept=".json,application/json" aria-label="Choose a template">
+          <button type="button" id="example" hidden>Preview example <span aria-hidden="true">→</span></button>
+        </div>
+      </section>
+    </div>
+  </main>
+  <dialog id="preview" aria-labelledby="title">
+    <form method="dialog">
+      <span class="eyebrow">Template preview</span>
+      <button aria-label="Close preview" autofocus>×</button>
+    </form>
+    <h2 id="title"></h2>
+    <p>Fictional estimates. This preview won’t save a trip.</p>
+    <div id="itinerary"></div>
+  </dialog>
+</body>
+</html>

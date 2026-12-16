@@ -1,0 +1,82 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { appendFileSync, existsSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { buildClient } from '../scripts/build.mjs';
+import { sample, workspace } from './client-fixture.mjs';
+
+function snapshot(dir) {
+  return Object.fromEntries(readdirSync(dir).sort().map(name => [name, readFileSync(join(dir, name), 'utf8')]));
+}
+
+test('builds byte-identical, allowlisted assets without any examples or private inputs', async t => {
+  const { root, dist } = workspace(t);
+  writeFileSync(join(root, 'src/extra.js'), 'not for distribution');
+  writeFileSync(join(root, '.env'), 'not for distribution');
+  await buildClient(root);
+  const plain = snapshot(dist);
+  assert.deepEqual(Object.keys(plain), ['app.js', 'icon.svg', 'index.html', 'landscape.svg', 'styles.css']);
+  assert.doesNotMatch(Object.values(plain).join(''), /not for distribution|new[- ]york|Waterfront/i);
+  const other = workspace(t);
+  other.putExample(sample);
+  await buildClient(other.root);
+  assert.deepEqual(snapshot(other.dist), plain);
+  await buildClient(other.root, { withExample: true });
+  const optional = snapshot(other.dist);
+  assert.match(optional['example.js'], /Waterfront/);
+  assert.equal(optional['app.js'], plain['app.js']);
+  assert.doesNotMatch(optional['index.html'], /Waterfront/);
+  await buildClient(other.root);
+  assert.deepEqual(snapshot(other.dist), plain);
+  rmSync(other.example);
+  assert.equal(await buildClient(other.root, { withExample: true }), false);
+  assert.deepEqual(snapshot(other.dist), plain);
+});
+
+test('rejects undeclared imports and symbolic links to other inputs', async t => {
+  const { root, dist } = workspace(t);
+  writeFileSync(join(root, 'src/extra.mjs'), 'console.log(1)');
+  appendFileSync(join(root, 'src/app.mjs'), "\nimport './extra.mjs';");
+  await assert.rejects(buildClient(root));
+  assert.equal(existsSync(dist), false);
+  const other = workspace(t);
+  const asset = join(other.root, 'src/ui/icon.svg');
+  rmSync(asset);
+  symlinkSync('landscape.svg', asset);
+  await assert.rejects(buildClient(other.root));
+});
+
+test('an unreviewed template field cannot enter the package', async t => {
+  const { root, dist, putExample } = workspace(t);
+  const changed = structuredClone(sample);
+  changed.days[0].stops[0].notes = 'not for distribution';
+  putExample(changed);
+  await assert.rejects(buildClient(root, { withExample: true }));
+  assert.equal(existsSync(dist), false);
+});
+
+for (const [kind, value] of [
+  ['destination', 'const city = "Lisbon"'],
+  ['example place', 'const title = "Central Park"'],
+  ['account', 'const accountId = "demo"'],
+  ['address', 'const user = "' + ['example', 'example.invalid'].join('@') + '"'],
+  ['date', 'const start = "2035-02-03"'],
+]) {
+  test(`blocks a fixed ${kind} in the engine even if the bundler removes it`, async t => {
+    const { root } = workspace(t);
+    appendFileSync(join(root, 'src/domain/validation.mjs'), '\n' + value + ';');
+    await assert.rejects(buildClient(root), /Hardcoded/);
+  });
+}
+
+for (const [kind, value] of [
+  ['email', ['sample', 'example.invalid'].join('@')],
+  ['booking', ['Booking', 'TEST123'].join(': ')],
+]) {
+  test(`blocks a private ${kind} in an allowed template label before writing files`, async t => {
+    const { root, dist, putExample } = workspace(t);
+    putExample({ ...sample, title: value });
+    await assert.rejects(buildClient(root, { withExample: true }), /Private data/);
+    assert.equal(existsSync(dist), false);
+  });
+}

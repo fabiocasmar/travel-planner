@@ -13,3 +13,11 @@ export function requiredText(value, maxLength) {
   }
   return value.trim();
 }
+
+export function requireFields(record, fields) {
+  if (!record || typeof record !== 'object' || Array.isArray(record)
+      || Object.keys(record).length !== fields.length
+      || fields.some(field => !Object.hasOwn(record, field))) {
+    throw new TypeError('Unexpected record fields.');
+  }
+}

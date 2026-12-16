@@ -4,9 +4,44 @@
 
 Start planning before you know where or when to go. Compare options, turn one into a trip, and keep routes and expenses up to date while you travel. The planner is designed for solo travelers, couples, families, and groups.
 
-**Project status** · This private repository contains a product plan and a working browser prototype. The goal is an open-source planner with optional AI assistance through your own compatible chat. Live AI, persistent storage, sync, and price monitoring are planned features.
+**Project status** · This private repository contains a local JavaScript client, a product plan and a separate browser prototype. The goal is an open-source planner with optional AI assistance through your own compatible chat. Live AI, persistent storage, sync, and price monitoring are planned features.
 
 [Prototype file](docs/product-plan.html) · [GitHub issues](https://github.com/fabiocasmar/travel-planner/issues) · [Milestones](https://github.com/fabiocasmar/travel-planner/milestones) · [Assistant workflow](docs/assistant-workflow.md) · [DayShift recovery](docs/dayshift.md)
+
+## Open the local client
+
+Use Node.js 22 or later and npm. From the repository root run
+
+```sh
+npm ci
+npm run build
+```
+
+Open **`dist/index.html`** directly in a modern browser. **My trips** starts empty.
+There is no server, key, cloud account or network requirement at runtime. Installing
+the pinned development tools requires a registry connection or a populated npm cache.
+Every successful build replaces `dist/`. Keep your own files elsewhere.
+
+**Open template** previews a local itinerary JSON file (up to 1 MiB). To include
+a one-click sample, run `npm run build -- --with-example` and select **Preview example**.
+The browser only loads the sample on request. A missing sample builds the empty client.
+Rebuild without the flag to remove the sample. Neither preview saves a trip.
+Trip creation, persistence and backups belong to #3. The prototype below demonstrates
+planned interactions separately.
+
+### Verify locally
+
+```sh
+npm test
+npm run privacy -- dist
+npx --no-install playwright-core install chromium
+npm run test:browser
+```
+
+The browser install is a one-time development step if Chromium is absent from the
+Playwright cache. The browser tests open temporary builds from disk with networking
+disabled. Run the privacy check from a full Git checkout after staging intended files.
+See the [privacy review](docs/privacy.md) and [client contracts](docs/architecture.md).
 
 ## Try the prototype
 
