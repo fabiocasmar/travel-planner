@@ -157,7 +157,12 @@ export function renderPending(trip, day, save, preferences, onReview) {
     const actions = el('div', null, 'actions tools');
     actions.append(recoveryButton(trip, visit, preferences, onReview), button('Schedule', () => moveForm(trip, day, visit, save)),
       button('Done today', () => doneForm(trip, day, visit, save), 'quiet'));
-    panel.append(el('strong', visit.name), el('small', details(trip, visit)), actions);
+    const name = el('strong', visit.name);
+    name.id = 'pending-' + visit.visitId;
+    actions.role = 'group';
+    actions.setAttribute('aria-labelledby', name.id);
+    for (const action of actions.children) action.setAttribute('aria-describedby', name.id);
+    panel.append(name, el('small', details(trip, visit)), actions);
   }
   if (trip.visitFacts?.length) {
     panel.append(el('h3', 'Completed visits'));
