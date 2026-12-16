@@ -48,7 +48,16 @@ function start(config) {
   home();
 }
 
+let statusTimer;
+function storageStatus(message = '') {
+  clearTimeout(statusTimer);
+  const status = byId('storage-status');
+  status.textContent = message;
+  if (message && message !== 'Saving…') statusTimer = setTimeout(() => storageStatus(), 4000);
+}
+
 function navigate(title, inTrip) {
+  storageStatus();
   reportError('');
   const heading = document.querySelector('h1');
   heading.textContent = title;
@@ -87,15 +96,19 @@ async function openTrip(id) {
 
 async function save(next, index = 0, selected = {}, reuseExisting = false) {
   let trip;
+  storageStatus('Saving…');
   try {
     trip = await storage.saveTrip(next, next.revision || null);
   } catch (error) {
+    storageStatus('Save failed');
     if (!reuseExisting || next.revision !== 0) throw error;
     const saved = await storage.loadTrip(next.tripId);
     if (!saved) throw error;
     return display(saved);
   }
   display(trip, index);
+  // saveTrip resolves on IndexedDB transaction completion, never on put success.
+  storageStatus('Saved locally');
   if (Object.keys(selected).length) {
     try {
       preferences.setTrip(trip.tripId, selected);

@@ -225,6 +225,14 @@ host, a separate OAuth issuer and explicit per-trip permission. Browser and
 emulator tests use synthetic identities. Mobile chat access with the owner's
 computer switched off still requires a hosted trial.
 
+## Mobile pilot
+
+The [pilot guide](docs/mobile-pilot/README.md) includes fictional trips, an
+unassisted task script and blank observation sheets. Automated touch and keyboard
+checks use Chromium and WebKit. A real-device trial remains open. To reproduce
+the mobile checks, install both engines with
+`npx --no-install playwright-core install chromium webkit` and run `npm run test:mobile`.
+
 ## Verify locally
 
 Use the version pinned in `.nvmrc` (currently Node.js 24.14.0) to reproduce pull

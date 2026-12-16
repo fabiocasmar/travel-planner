@@ -14,6 +14,11 @@ MCP server are needed.
   sample loads only on request, then checks a copy across New Year with its own dates,
   ordered meals and estimates, and no payments. Deleting that copy preserves an existing idea.
 
+The [mobile pilot](mobile-pilot/README.md) includes fictional test files, a
+moderator protocol and blank measurement sheets. Run `npm run test:mobile`
+separately with Chromium and WebKit installed. The [evidence record](mobile-pilot/evidence.md)
+separates automation results from checks requiring real travelers and devices.
+
 ## What the product tests check
 
 | Scenario | Observable result | Tests |

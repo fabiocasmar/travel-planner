@@ -1,0 +1,359 @@
+import assert from 'node:assert/strict';
+import { after, before, describe, test } from 'node:test';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { chromium, webkit } from 'playwright-core';
+import { buildClient } from '../../scripts/build.mjs';
+import { toBackup } from '../../src/domain/trips.mjs';
+import { workspace } from '../client-fixture.mjs';
+import { now as delayTime } from '../delay-fixture.mjs';
+import { pilotCases } from '../../scripts/pilot-fixtures.mjs';
+import { now as recoveryTime } from '../recovery-fixture.mjs';
+
+// No device or human performance claims. These are deterministic checks of
+// two browser engines in small touch viewports with all remote loads blocked.
+async function session(t, browser, width, clock) {
+  const { root, dist } = workspace(t);
+  await buildClient(root);
+  const context = await browser.newContext({
+    viewport: { width, height: 740 }, isMobile: true, hasTouch: true, locale: 'en-US', timezoneId: 'UTC',
+  });
+  const errors = [];
+  // WebKit also blocks local files in browser-wide offline mode.
+  await context.route('**/*', route => {
+    if (route.request().url().startsWith('file:')) return route.continue();
+    errors.push('Unexpected external request');
+    return route.abort();
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(4500);
+  page.on('pageerror', error => errors.push(error.name));
+  t.after(async () => {
+    await context.close();
+    assert.deepEqual(errors, []);
+  });
+  if (clock) await page.clock.setFixedTime(clock);
+  await page.goto(pathToFileURL(join(dist, 'index.html')).href);
+  await page.locator('#library').waitFor();
+  const button = name => page.getByRole('button', { name, exact: true });
+  const tap = name => button(name).tap();
+  const field = name => page.getByLabel(name, { exact: true });
+  const fill = (name, value) => field(name).fill(value);
+  const select = (name, value) => page.getByRole('combobox', { name, exact: true }).selectOption(value);
+  const heading = name => page.getByRole('heading', { name, exact: true, level: 1 }).waitFor();
+  const dialog = name => page.getByRole('dialog', { name, exact: true });
+  const fits = async () => {
+    const overflow = await page.evaluate(() =>
+      [document.documentElement, ...document.querySelectorAll('dialog[open]')]
+        .filter(node => node.scrollWidth > node.clientWidth + 1)
+        .map(node => [node.tagName, node.clientWidth, node.scrollWidth]));
+    assert.deepEqual(overflow, []);
+  };
+  const restore = async trip => {
+    await page.locator('#restore-file').setInputFiles({
+      name: 'synthetic.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(toBackup(trip))),
+    });
+    await heading(trip.title);
+    assert.equal(await button('Chat access').count(), 0);
+  };
+  const reopen = async title => {
+    await page.reload();
+    await tap(title);
+    await heading(title);
+  };
+  return { page, tap, button, field, fill, select, heading, dialog, fits, restore, reopen };
+}
+
+async function abortNextWrite(page) {
+  await page.evaluate(() => {
+    const storage = document.getElementById('storage-status');
+    window.commitLog = [];
+    const observer = new MutationObserver(() => {
+      if (storage.textContent === 'Saved locally') window.commitLog.push('saved');
+    });
+    observer.observe(storage, { childList: true });
+    const begin = IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction = function (...args) {
+      const tx = begin.apply(this, args);
+      if (tx.mode === 'readwrite' && tx.objectStoreNames.contains('trips')) {
+        tx.addEventListener('complete', () => window.commitLog.push('commit'));
+        tx.addEventListener('abort', () => window.commitLog.push('abort'));
+      }
+      return tx;
+    };
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) {
+      const request = put.apply(this, args);
+      if (this.name === 'trips') {
+        IDBObjectStore.prototype.put = put;
+        request.addEventListener('success', () => {
+          window.statusDuringWrite = document.getElementById('storage-status')?.textContent;
+          this.transaction.abort();
+        }, { once: true });
+      }
+      return request;
+    };
+  });
+}
+
+const parties = [
+  { type: 'solo', width: 320, names: ['Ari'] },
+  { type: 'couple', width: 375, names: ['Ari', 'Lee'] },
+  { type: 'group', width: 360, names: ['Ari', 'Lee', 'Jo', 'Kim'] },
+];
+
+for (const engine of [chromium, webkit]) describe(engine.name(), () => {
+  let browser;
+  before(async () => { browser = await engine.launch(); });
+  after(async () => browser?.close());
+
+  for (const { type, width, names } of parties) test(type + ' · move, purchase, interrupted save and closure at ' + width, async t => {
+    const { page, tap, button, field, fill, select, dialog, heading, fits, reopen } = await session(t, browser, width);
+    await tap('Create my trip');
+    await fill('Trip name', 'Short break');
+    await fill('Start date', '2032-02-28');
+    await fill('End date', '2032-02-27');
+    await fill('Currency', 'EUR');
+    await fill('Travelers', names.join(', '));
+    await fits();
+    await tap('Create trip');
+    const warning = page.getByRole('dialog').getByRole('alert');
+    await warning.waitFor();
+    assert.match(await warning.innerText(), /return date/);
+    assert.equal(await field('Trip name').inputValue(), 'Short break');
+    await fill('End date', '2032-02-29');
+    await tap('Create trip');
+    await heading('Short break');
+    const summary = await page.locator('.summary').innerText();
+    assert.ok(summary.includes(names.length === 1 ? '1 traveler' : names.length + ' travelers'));
+    await fits();
+    await tap('Add activity');
+    await fill('Activity name', 'Pier');
+    await tap('Save activity');
+    await tap('Move');
+    await select('Move to day', { index: 1 });
+    await tap('Move activity');
+    await page.locator('select[name=day] option:checked').filter({ hasText: '2032-02-29' }).waitFor({ state: 'attached' });
+    await tap('Edit activity');
+    await fill('Activity name', 'Pier walk');
+    await tap('Save activity');
+    await page.getByText('Pier walk', { exact: true }).first().waitFor();
+    await tap('Costs');
+    await tap('Add expense');
+    await fill('Description', 'Lunch');
+    await fill('Amount', '12.00');
+    const split = page.getByRole('combobox', { name: 'Split', exact: true });
+    assert.equal(await split.count(), names.length > 1 ? 1 : 0);
+    if (names.length > 1) {
+      await select('Split', 'equal');
+      for (const name of names) assert.ok(await field('Share with ' + name).isChecked());
+    }
+    await fits();
+    await abortNextWrite(page);
+    await tap('Save expense');
+    await warning.waitFor();
+    assert.match(await warning.innerText(), /storage/i);
+    assert.equal(await field('Amount').inputValue(), '12.00');
+    assert.equal(await page.evaluate(() => window.statusDuringWrite), 'Saving…');
+    assert.equal(await page.locator('#storage-status').textContent(), 'Save failed');
+    assert.equal(await warning.evaluate(node => node === document.activeElement), true);
+    await tap('Save expense');
+    await dialog('Add expense · EUR').waitFor({ state: 'detached' });
+    assert.equal(await page.locator('#storage-status').textContent(), 'Saved locally');
+    assert.deepEqual(await page.evaluate(() => window.commitLog), ['abort', 'commit', 'saved']);
+    const panel = page.getByRole('region', { name: 'Expenses', exact: true });
+    await panel.getByText(/Spent.*12\.00/).waitFor();
+    assert.equal(await panel.getByText('Lunch', { exact: true }).count(), 1);
+    await tap('Forecast');
+    await tap('Close day');
+    await tap('Confirm closure');
+    await button('Reopen day').waitFor();
+    await reopen('Short break');
+    await select('Trip day', '1');
+    await button('Reopen day').waitFor();
+    assert.equal(await panel.getByText('Lunch', { exact: true }).count(), 1);
+    const description = action => action.evaluate(node =>
+      document.getElementById(node.getAttribute('aria-describedby'))?.textContent);
+    assert.equal(await description(button('Move')), 'Pier walk');
+    assert.equal(await description(button('Edit expense')), 'Lunch');
+    const shares = await panel.getByText(/^Budgets/).innerText();
+    for (const name of names) assert.ok(shares.includes(name + ' EUR'));
+    assert.ok(shares.includes((12 / names.length).toFixed(2)));
+    await fits();
+    const small = await page.locator('#workspace button:visible').evaluateAll(nodes => nodes
+      .filter(node => node.offsetWidth < 44 || node.offsetHeight < 44).map(node => node.innerText));
+    assert.deepEqual(small, []);
+  });
+
+  test('keyboard idea and independently chosen alternative keep relative days', async t => {
+    const { page, tap, button, field, fill, heading, fits, reopen } = await session(t, browser, 360);
+    const key = value => page.keyboard.press(value);
+    const focused = locator => locator.evaluate(node => node === document.activeElement);
+    await button('Save an idea').focus();
+    await key('Enter');
+    assert.ok(await focused(field('Trip name')));
+    await page.keyboard.type('Unscheduled');
+    await key('Tab');
+    assert.ok(await focused(field('Destinations')));
+    await key('Shift+Tab');
+    assert.ok(await focused(field('Trip name')));
+    await key('Escape');
+    await page.locator('dialog[aria-label="Save an idea"]').waitFor({ state: 'detached' });
+    assert.ok(await focused(button('Save an idea')));
+    await key('Enter');
+    await fill('Trip name', 'Flexible');
+    await fill('Currency', 'EUR');
+    await field('Approximate days').focus();
+    await page.keyboard.type('2');
+    await key('Enter');
+    await heading('Flexible');
+    assert.equal(await button('Add expense').count(), 0);
+    assert.equal(await page.locator('select[name=day] option').count(), 2);
+    await button('Plan').focus();
+    await key('Enter');
+    const itinerary = page.getByRole('region', { name: 'Itinerary' });
+    assert.ok(await focused(itinerary.getByRole('heading', { name: 'Itinerary' })));
+    // Mac WebKit uses Option-Tab for links and buttons with default keyboard settings.
+    await key(engine === webkit && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab');
+    assert.ok(await focused(button('Add activity')));
+    await key('Enter');
+    await page.keyboard.type('Garden');
+    await key('Enter');
+    await button('Move').waitFor();
+    await page.waitForFunction(() => document.activeElement?.id === 'heading-plan');
+    assert.match(await itinerary.ariaSnapshot(), /button "Move"/);
+    await tap('Compare scenarios');
+    await tap('New scenario');
+    await fill('Scenario name', 'Greenway');
+    await fill('Destination', 'Riverside');
+    await fill('Package estimate', '100');
+    await tap('Save scenario');
+    await tap('Duplicate');
+    const other = page.getByRole('article', { name: 'Greenway (copy)' });
+    await other.getByRole('button', { name: 'Edit scenario' }).tap();
+    await fill('Scenario name', 'Three days');
+    await fill('Days', '3');
+    await fill('Start date', '2032-02-28');
+    await tap('Save scenario');
+    await fits();
+    await page.getByRole('article', { name: 'Three days' }).getByRole('button', { name: 'Promote' }).tap();
+    await tap('Create independent trip');
+    await heading('Three days');
+    assert.equal(await page.locator('select[name=day] option').count(), 3);
+    await reopen('Flexible');
+    assert.equal(await page.locator('select[name=day] option').count(), 2);
+    await page.getByText('Garden', { exact: true }).first().waitFor();
+  });
+
+  test('disconnected delay preview protects dinner, preserves a pending bookshop and undoes approval', async t => {
+    const { page, tap, button, fill, select, dialog, fits, restore, reopen } = await session(t, browser, 320, delayTime);
+    const { dinner: trip } = pilotCases(delayTime);
+    await restore(trip);
+    await tap('Compare after a delay');
+    const options = dialog('Compare after a delay');
+    await fill('Delay (min)', '50');
+    await select('Goal', 'walk');
+    assert.match(await options.innerText(), /18:10.*70 min available/);
+    assert.match(await options.innerText(), /Dinner starts at 19:30.*Arrive by 19:20/);
+    assert.match(await options.innerText(), /85 min.*15 min late/);
+    assert.match(await options.innerText(), /10 min left/);
+    assert.match(await options.innerText(), /60 min left/);
+    assert.doesNotMatch(await options.innerText(), /Private table|Family mode|kid-friendly/);
+    assert.equal(await options.getByRole('alert').count(), 0);
+    await fits();
+    await select('Goal', 'keep');
+    await tap('Review Keep one more stop');
+    await tap('Decline');
+    await tap('Close');
+    assert.equal(await button('Undo approved change').count(), 0);
+    await tap('Compare after a delay');
+    await tap('Review Keep one more stop');
+    const review = dialog('Review changes');
+    assert.match(await review.innerText(), /Pending.*Bookshop/);
+    await fits();
+    await tap('Approve changes');
+    await options.waitFor({ state: 'detached' });
+    await reopen(trip.title);
+    await page.getByRole('group', { name: 'Bookshop' }).getByRole('button', { name: 'Where else does it fit?' }).tap();
+    const search = dialog('Where else does it fit?');
+    assert.match(await search.innerText(), /5 min left/);
+    await search.getByLabel('Protect a 10-minute break').check();
+    assert.match(await search.innerText(), /No verified slot/);
+    await tap('Close');
+    await tap('Undo approved change');
+    await tap('Undo approval');
+    await button('Where else does it fit?').waitFor({ state: 'detached' });
+    assert.equal(await button('Move').count(), 3);
+    await reopen(trip.title);
+    assert.equal(await button('Move').count(), 3);
+    assert.match(await page.locator('#workspace').innerText(), /Dinner/);
+    await tap('Trip preferences');
+    await page.getByRole('checkbox', { name: 'Enable family suggestions' }).check();
+    await tap('Save preferences');
+    await tap('Compare after a delay');
+    await select('Family mode · kid-friendly stop', { label: 'Lookout' });
+    await tap('Close');
+    await tap('Trip preferences');
+    await page.getByRole('checkbox', { name: 'Enable family suggestions' }).uncheck();
+    await tap('Save preferences');
+    await tap('Compare after a delay');
+    assert.doesNotMatch(await options.innerText(), /Family mode|kid-friendly/);
+  });
+
+  test('a second local tab changes the delayed day and invalidates a pending approval', async t => {
+    const { page, tap, fill, dialog, restore, reopen } = await session(t, browser, 360, delayTime);
+    const { dinner: trip } = pilotCases(delayTime);
+    await restore(trip);
+    await tap('Compare after a delay');
+    await fill('Delay (min)', '50');
+    await tap('Review Keep one more stop');
+    const review = dialog('Review changes');
+    await review.waitFor();
+    const other = await page.context().newPage();
+    other.setDefaultTimeout(5000);
+    await other.goto(page.url());
+    const act = name => other.getByRole('button', { name, exact: true }).tap();
+    await act(trip.title);
+    await act('Compare after a delay');
+    await other.getByLabel('Delay (min)').fill('50');
+    await act('Review Walk less');
+    await act('Approve changes');
+    await other.getByRole('button', { name: 'Undo approved change' }).waitFor();
+    await other.close();
+    await tap('Approve changes');
+    await review.getByRole('alert').waitFor();
+    await tap('Decline');
+    await tap('Close');
+    await reopen(trip.title);
+    assert.equal(await page.getByRole('button', { name: 'Move', exact: true }).count(), 1);
+    await page.getByRole('group', { name: 'Lookout' }).waitFor();
+    await page.getByRole('group', { name: 'Bookshop' }).waitFor();
+  });
+
+  test('protected rest survives a shorter visit only after both consents, with reload and undo', async t => {
+    const { page, tap, button, dialog, fits, restore, reopen } = await session(t, browser, 360, recoveryTime);
+    const { rest: trip } = pilotCases(recoveryTime);
+    await restore(trip);
+    await tap('Where else does it fit?');
+    const search = dialog('Where else does it fit?');
+    await search.getByLabel('Protect a 10-minute break').check();
+    assert.match(await search.innerText(), /09:40/);
+    assert.match(await search.innerText(), /Tight fit/);
+    assert.ok(await button('Review this option').isDisabled());
+    await search.getByLabel('I agree to shorten this visit').check();
+    await tap('Review this option');
+    const review = dialog('Review changes');
+    assert.ok(await button('Approve changes').isDisabled());
+    assert.match(await review.innerText(), /10 min rest/);
+    await review.getByRole('checkbox', { name: /Shorten Café/ }).check();
+    await fits();
+    await tap('Approve changes');
+    await button('Undo approved change').waitFor();
+    await reopen(trip.title);
+    assert.equal(await button('Where else does it fit?').count(), 0);
+    await tap('Undo approved change');
+    await tap('Undo approval');
+    await button('Where else does it fit?').waitFor();
+    await fits();
+  });
+});

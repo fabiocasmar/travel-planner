@@ -83,12 +83,15 @@ function card(trip, option, recommended, choose) {
   update();
   const error = el('p', null, 'error');
   error.role = 'alert';
+  error.hidden = true;
   const submit = button('Review ' + label, async () => {
     submit.disabled = true;
+    error.hidden = true;
     try {
       await choose({ ...operation, move });
     } catch (cause) {
       error.textContent = cause.message;
+      error.hidden = false;
     } finally {
       submit.disabled = false;
     }
@@ -133,9 +136,8 @@ export function delayButton(trip, day, preferences, review) {
     ], entered.familyStopId);
     family.className = 'wide';
     controls.append(time, delay, goal, tired);
-    if (flexible.length) {
-      controls.append(family);
-      if (prefs?.familySuggestions) controls.append(el('small',
+    if (flexible.length && prefs?.familySuggestions) {
+      controls.append(family, el('small',
         'Choose a stop your family likes to prioritize it when it fits.', 'wide'));
     }
     dialog.append(header, el('p', [day.date, zone, rules.origin].filter(Boolean).join(' · ')),
@@ -146,7 +148,7 @@ export function delayButton(trip, day, preferences, review) {
       const current = ++generation;
       output.replaceChildren();
       entered = { baseTime: time.lastChild.value, delayMinutes: Number(delay.lastChild.value),
-        goal: goal.lastChild.value, tired: tired.lastChild.checked, familyStopId: family.lastChild.value };
+        goal: goal.lastChild.value, tired: tired.lastChild.checked, familyStopId: family.isConnected ? family.lastChild.value : '' };
       days.set(day.dayId, entered);
       try {
         const report = compareDelay(trip, day.dayId, { ...entered, now: Date.now() });
