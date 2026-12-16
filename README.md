@@ -270,3 +270,14 @@ Run `node --test tests/roadmap.test.mjs` from the repository root with Node.js 2
 ## Privacy
 
 Use fictional examples in issues, screenshots, and tests. Keep traveler identities, credentials, confirmation codes, financial records, and private documents out of the repository. Reusing profiles, sharing trips, and granting assistant access each require an explicit choice.
+
+## License
+
+Travel Planner is available under the [MIT License](LICENSE). Both client builds
+include this notice. Keep it with copies or substantial portions of the software.
+Your private trip records stay separate from the software distribution.
+
+The build uses esbuild (MIT) and browser tests use Playwright Core (Apache-2.0).
+Both are development tools. The client ships without either package, browser
+binaries, map tiles or a weather data feed. External direction links open the
+selected provider's service under its own terms.

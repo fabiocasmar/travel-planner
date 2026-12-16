@@ -55,6 +55,7 @@ export async function buildClient(directory, { withExample = false } = {}) {
   const root = realpathSync(directory);
   const src = join(root, 'src');
   const files = new Map();
+  files.set('LICENSE', checkCore(read(root, 'LICENSE')));
   for (const name of assets) files.set(name, checkCore(read(root, 'src/ui/' + name)));
 
   const result = await build({
