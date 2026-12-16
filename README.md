@@ -60,6 +60,13 @@ Reviewing a choice leaves the route and ledger unchanged. Use **Approve changes*
 to commit it or **Decline** to keep the current plan. See [proposal review](docs/proposals.md)
 for file previews, payment confirmation, retry protection and undo.
 
+Choose **Compare after a delay** on a dated day with a fixed commitment.
+Set the current start location and time zone in **Route settings** first.
+Enter the local departure time or add a delay to the displayed time. Compare
+walking, rests, remaining time and costs. Review an optional new slot for a
+skipped stop with the route. See [DayShift](docs/dayshift.md#compare-routes-after-a-delay)
+for an example and the limits of the comparison.
+
 **Route & meals** uses the current itinerary. Save the day's start, stop opening
 hours, accessibility constraints and directed travel times. The numbered map is
 schematic. Suggestions compare saved estimates, including breaks and entry buffers.

@@ -1,3 +1,4 @@
+import { delayButton } from './delay.mjs';
 import { scenariosButton } from './scenarios.mjs';
 import { chatControls } from './mcp.mjs';
 import { summaryButton } from './wrap-up.mjs';
@@ -129,6 +130,7 @@ export function showTrip(container, trip, index, { home, save, remove, download,
     stops.append(row);
   }
   visits.append(stops.children.length ? stops : el('p', 'This day is open.'));
+  if (day.date && stops.children.length) visits.append(delayButton(trip, day, preferences, review));
   visits.append(renderPending(trip, day, save, preferences, review.recover));
   const forecast = trip.currency ? renderForecast(trip, day, persist, { legs: tripLegs(trip), onExport: () => download('forecast') }) : null;
   const route = renderRoute(trip, day, save);
