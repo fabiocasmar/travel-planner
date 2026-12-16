@@ -10,7 +10,7 @@ import { parseAmount } from '../domain/trips.mjs';
 import { button, decimal, editor, el, field, money, select } from './controls.mjs';
 
 const parts = text => text ? text.split(',').map(value => value.trim()) : [];
-const personNames = trip => trip.participants.map(({ id, name }, i) => [id, name || 'Traveler ' + (i + 1)]);
+
 
 export function tripForm(trip, idea, save, preferences) {
   const currency = field('Currency', 'currency', trip?.currency, { maxLength: 3 });
@@ -57,21 +57,26 @@ function section(heading, action) {
 export function showTrip(container, trip, index, { home, save, remove, download, preferences, wishlist }) {
   const day = trip.days[index];
   const destination = trip.destinations.join(' · ');
-  const people = new Map(personNames(trip));
+  const people = trip.participants.length;
   const summary = [destination, trip.startDate ? trip.startDate + ' – ' + trip.endDate : 'No dates yet',
-    people.size === 1 ? '1 traveler' : people.size + ' travelers',
+    people === 1 ? '1 traveler' : people + ' travelers',
     trip.budgetMinor == null ? trip.currency : money(trip.budgetMinor, trip.currency) + ' budget'];
   const actions = el('div', null, 'actions tools');
-  actions.append(button('My trips', home, 'quiet back'),
-    button('Edit trip', () => tripForm(trip, false, save)),
+  const toolbar = el('div', null, 'row trip-toolbar');
+  toolbar.append(button('My trips', home, 'quiet back'), button('Edit trip', () => tripForm(trip, false, save)));
+  actions.append(
     button('Trip preferences', () => preferences.editTrip(trip.tripId), 'quiet'),
     button('Download backup', download, 'quiet'),
     button('Delete trip', () => editor('Delete trip?', 'Confirm deletion', [
       el('p', 'This removes the trip and all its activities and expenses from this browser.', 'wide'),
     ], remove), 'quiet danger'));
-  container.replaceChildren(actions, el('p', summary.filter(Boolean).join('  ·  '), 'summary'));
-  container.append(ideaPanel(trip, index, save, preferences));
-  if (!day) return;
+  const settings = ideaPanel(trip, index, save, preferences);
+  settings.append(actions);
+  container.replaceChildren(toolbar, el('p', summary.filter(Boolean).join('  ·  '), 'summary'));
+  if (!day) {
+    container.append(settings);
+    return;
+  }
 
   const picker = select('Trip day', 'day', trip.days.map(d => [d.offset, 'Day ' + (d.offset + 1) + (d.date ? ' · ' + d.date : '')]), index);
   picker.querySelector('select').onchange = e => {
@@ -79,7 +84,9 @@ export function showTrip(container, trip, index, { home, save, remove, download,
     container.querySelector('select[name=day]').focus();
   };
   picker.className = 'picker';
-  container.append(picker);
+  const nav = el('nav', null, 'sections');
+  nav.setAttribute('aria-label', 'Trip sections');
+  container.append(picker, nav);
   const persist = next => save(next, index);
   const grid = el('div', null, 'agenda');
   const visits = section('Itinerary', button('Add activity', () => visitForm(trip, day, persist), ''));
@@ -103,15 +110,32 @@ export function showTrip(container, trip, index, { home, save, remove, download,
   visits.append(stops.children.length ? stops : el('p', 'This day is open.'));
   visits.append(renderPending(trip, day, save));
   const forecast = trip.currency ? renderForecast(trip, day, persist, { legs: tripLegs(trip) }) : null;
-  if (!day.date) {
-    container.append(visits, renderRoute(trip, day, save));
-    if (forecast) container.append(forecast);
-    return;
+  const route = renderRoute(trip, day, save);
+  const sections = [['Plan', visits]];
+  if (day.date) {
+    const expenses = section('Expenses', trip.currency && button('Add expense', () => expenseForm(trip, day, persist)));
+    expenses.append(trip.currency ? renderLedger(trip, day, persist)
+      : el('p', 'Choose a currency in Edit trip to record expenses.'));
+    grid.append(visits, expenses);
+    container.append(grid);
+    sections.push(['Costs', expenses]);
+  } else {
+    container.append(visits);
   }
-  const expenses = section('Expenses', trip.currency && button('Add expense', () => expenseForm(trip, day, persist)));
-  expenses.append(trip.currency ? renderLedger(trip, day, persist)
-    : el('p', 'Choose a currency in Edit trip to record expenses.'));
-  grid.append(visits, expenses);
-  container.append(grid, renderRoute(trip, day, save));
-  if (forecast) container.append(forecast);
+  container.append(route);
+  sections.push(['Route', route]);
+  if (forecast) {
+    container.append(forecast);
+    sections.push(['Forecast', forecast]);
+  }
+  container.append(settings);
+  sections.push(['Trip', settings]);
+  for (const [label, panel] of sections) {
+    const heading = panel.querySelector('h2');
+    heading.tabIndex = -1;
+    nav.append(button(label, () => {
+      heading.focus({ preventScroll: true });
+      panel.scrollIntoView({ block: 'start' });
+    }, 'quiet'));
+  }
 }

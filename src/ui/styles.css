@@ -130,3 +130,38 @@ dialog .actions { justify-content: flex-end; flex-direction: row; }
 .panel + .panel { min-width: 0; }
 .panel details { margin-block: 14px; }
 .panel .row small { flex-basis: 100%; }
+
+.trip-toolbar { margin-top: 12px; }
+.trip-toolbar .back { padding-left: 0; }
+.sections {
+  display: flex;
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  gap: 4px;
+  margin-top: 12px;
+  padding-block: 6px;
+  background: #faf9f4;
+  border-bottom: 1px solid var(--line);
+}
+.sections .quiet { min-height: 44px; border-radius: 8px; padding: 9px 16px; }
+.sections .quiet:hover, .sections .quiet:focus-visible { background: var(--green); color: white; }
+#workspace .panel { scroll-margin-top: 72px; }
+#workspace .panel h2:focus-visible { outline: 2px solid #b85b2e; outline-offset: 4px; }
+#workspace .idea-panel > .tools { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 10px; }
+#workspace .panel ol > li { padding-block: 18px; }
+#workspace .panel ol > li > div { width: 100%; }
+#workspace .panel .actions { gap: 6px; }
+#workspace .panel .actions .quiet { padding: 7px 10px; min-height: 42px; font-size: 14px; background: #eff5ef; }
+#workspace .panel .actions .quiet:hover { background: #dbece2; }
+#workspace .panel .actions .danger { background: #fff1ea; }
+#workspace .panel .actions .secondary { font-size: 14px; padding-inline: 14px; }
+#workspace svg[role=img] { background: #f3f6ef; border-radius: 15px; margin-block: 12px; max-height: 600px; }
+@media (max-width: 580px) {
+  .sections { gap: 0; justify-content: space-between; }
+  .sections .quiet { padding: 8px 5px; font-size: 14px; }
+  .summary { font-size: 14px; }
+  .picker { max-width: none; margin-top: 8px; }
+  #workspace .agenda { margin-top: 16px; }
+  #workspace .trip-toolbar button { min-height: 42px; padding-block: 8px; }
+}
