@@ -119,3 +119,9 @@ test('a dated copy remaps meals, breaks and directed estimates without copying a
   assert.doesNotMatch(JSON.stringify(copy.routeData), new RegExp([first.visitId, second.visitId, dayId].join('|')));
   assert.equal(copy.proposalUndo, undefined);
 });
+
+test('a long brief asks for fewer days before building an oversized review', () => {
+  const trip = createTrip({ title: 'Extended leave' });
+  const request = createBriefRequest(trip, { brief: 'Slow travel', days: 101 });
+  assert.throws(() => offlineBrief(request), /shorter/i);
+});

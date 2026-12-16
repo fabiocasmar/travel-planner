@@ -1,5 +1,5 @@
 import { selectPreferences } from './preferences.mjs';
-import { makeProposal } from './proposals.mjs';
+import { makeProposal, maxReviewOperations } from './proposals.mjs';
 import { requireFields, requiredText } from './validation.mjs';
 
 function check(valid, message = 'Invalid itinerary response.') {
@@ -55,6 +55,8 @@ function themes(text) {
 
 // This is a local rules-based starting point, never a claim about a real venue.
 export function offlineBrief(request) {
+  // Reserve one operation for extending an undated plan and two for each day.
+  check(request.days * 2 + 1 <= maxReviewOperations, 'Choose a shorter brief for one review.');
   const { requestId, brief, refinement, destination, currency, mealEstimateMinor, preferences } = request;
   const focus = [refinement, brief, preferences.interests].join(' ');
   const relaxed = /slow|relax|easy|gentle|rest|break/i.test([focus, preferences.pace].join(' '));
