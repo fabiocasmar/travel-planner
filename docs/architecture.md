@@ -12,7 +12,7 @@ Install versions are pinned in the lockfile. Generated output stays out of Git.
 | --- | --- |
 | `src/app.mjs` | Validate startup fields, select storage and connect user actions to views. |
 | `src/domain/` | Check record keys, text, field lists and itinerary templates without the DOM or storage. |
-| `src/ui/` | Render My trips and a read-only preview. Treat template labels as text. |
+| `src/ui/` | Render My trips and a read-only preview with an explicit copy action. Treat template labels as text. |
 | `src/storage/` | IndexedDB and memory adapters implement asynchronous list, load, save and delete. The browser uses IndexedDB. |
 | `src/integrations/` | Read a file the user selected or load the optional packaged example after a click. |
 | `examples/` | Optional fictional inputs. Only the explicitly listed template can enter a sample build. |
@@ -28,13 +28,15 @@ Days contain `offset`, `area` and `stops`. Stops contain `kind` (visit or meal),
 `name` and `estimateMinor`. The builder validates and checks the optional JSON for
 private text before serializing it as a local script. The browser validates both
 input paths before displaying anything. Only use scripts from a trusted build.
-A user-selected file is parsed as JSON. There is no template import or copy action yet.
+A user-selected file is parsed as JSON. The optional example label belongs to the
+build manifest. Copying creates a new trip and new identifiers, preserves stop order
+and meal estimates, and excludes actual payments, visit facts and personal fields.
 
 ## Shared contracts
 
 The trip module owns draft creation, local calendar days, visits, expenses and
-validated backups. The route, forecast and assistant workflow below are reserved
-for later issues. The location path scopes file-based storage. On a web origin,
+validated backups. The route validator and forecast are shared by manual changes and previews.
+Assistant approval and synchronization are separate modules. The location path scopes file-based storage. On a web origin,
 all pages on that origin share the database. A browser that blocks storage shows
 an error instead of silently switching to temporary data.
 

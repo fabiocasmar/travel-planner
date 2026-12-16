@@ -22,6 +22,10 @@ Select **Create my trip** to enter destinations and dates, or **Save an idea** f
 title-only draft. Select a day and add an activity. Choose a base currency to record
 expenses. A blank traveler field creates a solo trip. Separate names with commas.
 
+The shortcuts under **Trip day** jump to the itinerary, costs, route, forecast and
+trip settings while keeping the day selected. Use **Trip** for preferences, stage,
+backup and deletion. Undated plans omit expenses.
+
 Give an idea an approximate length to start arranging relative days. Choose **Add dates**
 to preview the calendar and create a separate trip. Repeating the same conversion
 opens the saved copy. Set a stage explicitly or archive a plan from its trip screen.
@@ -35,6 +39,11 @@ hours, accessibility constraints and directed travel times. The numbered map is
 schematic. Suggestions compare saved estimates, including breaks and entry buffers.
 The search checks every permutation of up to six flexible visits and a bounded set
 of swaps on longer routes. Review missing inputs and confirm any proposed reorder.
+
+**Weather & clothing** appears for a dated stop with saved coordinates and a time zone.
+Enter a local weather estimate manually and choose what you packed. Older entries
+are marked as saved data. These readings stay outside backups. There is no automatic
+weather feed or change to the itinerary.
 
 The forecast separates actual payments, unpaid commitments and remaining estimates.
 A missing price keeps the forecast incomplete. Choose a cutoff and cash buffer,
@@ -71,9 +80,10 @@ the pinned development tools requires a registry connection or a populated npm c
 Every successful build replaces `dist/`. Keep your own files elsewhere.
 
 **Open template** previews a local itinerary JSON file (up to 1 MiB). To include
-a one-click sample, run `npm run build -- --with-example` and select **Preview example**.
+a one-click sample, run `npm run build -- --with-example` and select **View New York example**.
 The browser only loads the sample on request. A missing sample builds the empty client.
-Rebuild without the flag to remove the sample. Neither preview saves a trip.
+Rebuild without the flag to remove the sample. A preview leaves your trips unchanged. Choose **Use this template** to set your dates
+and travelers. The copy starts with no payments or completed activities.
 The prototype below demonstrates planned interactions separately.
 
 ### Verify locally

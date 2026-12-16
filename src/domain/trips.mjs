@@ -331,16 +331,20 @@ function findDay(trip, dayId) {
   return day;
 }
 
-export function addVisit(trip, dayId, input) {
-  const next = structuredClone(trip);
-  const { visits } = findDay(next, dayId);
-  visits.push({
+export function createVisit(input) {
+  return {
     visitId: newId(), placeId: input.placeId ?? newId(), name: requiredText(input.name, 200),
     location: label(input.location ?? '', 300), city: label(input.city ?? ''),
     timeZone: label(input.timeZone ?? '', 100), mode: normalizeMode(label(input.mode ?? '', 60)),
     time: input.time ?? '', durationMinutes: input.durationMinutes ?? null, fixed: input.fixed ?? false,
     estimateMinor: input.estimateMinor ?? null, note: label(input.note ?? '', 2000),
-  });
+  };
+}
+
+export function addVisit(trip, dayId, input) {
+  const next = structuredClone(trip);
+  const { visits } = findDay(next, dayId);
+  visits.push(createVisit(input));
   advanceRoute(next, { visitId: visits.at(-1).visitId, dayId, index: visits.length - 1, previous: null });
   return validateTrip(next);
 }

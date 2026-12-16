@@ -1,3 +1,4 @@
+import { copyTemplateForm } from './copy-template.mjs';
 import { planningOf, stages } from '../domain/trips.mjs';
 import { button, el, money } from './controls.mjs';
 
@@ -50,19 +51,24 @@ export function showTrips(trips, { onFile, onExample, onOpen }) {
   byId('library').hidden = false;
 }
 
-export function showPreview({ title, currency, days }) {
+export function showPreview(template, save) {
+  const { title, currency, days } = template;
+  const preview = byId('preview');
   byId('title').textContent = title;
   const itinerary = byId('itinerary');
-  itinerary.replaceChildren();
+  const actions = el('div', null, 'actions');
+  actions.append(button('Use this template', () => copyTemplateForm(template, save, preview), ''));
+  itinerary.replaceChildren(el('p', 'Check current opening hours and prices before visiting.'), actions);
   for (const { offset, area, stops } of days) {
     itinerary.append(el('h3', `Day ${offset + 1} · ${area}`));
     const list = document.createElement('ol');
     for (const stop of stops) {
       const row = document.createElement('li');
-      row.append(el('span', stop.name), el('span', money(stop.estimateMinor, currency)));
+      const label = stop.kind === 'meal' ? 'Meal · ' + stop.name : stop.name;
+      row.append(el('span', label), el('span', money(stop.estimateMinor, currency)));
       list.append(row);
     }
     itinerary.append(list);
   }
-  byId('preview').showModal();
+  preview.showModal();
 }

@@ -80,3 +80,14 @@ for (const [kind, value] of [
     assert.equal(existsSync(dist), false);
   });
 }
+
+test('the optional city name is visible before opening the sample and absent from the core', async t => {
+  const { root, dist, putExample } = workspace(t);
+  putExample(sample);
+  await buildClient(root, { withExample: true });
+  const labeled = snapshot(dist);
+  assert.match(labeled['index.html'], /View New York example/);
+  assert.doesNotMatch(labeled['app.js'], /new[- ]york/i);
+  await buildClient(root);
+  assert.doesNotMatch(Object.values(snapshot(dist)).join(''), /new[- ]york/i);
+});
