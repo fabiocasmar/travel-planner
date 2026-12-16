@@ -1,0 +1,67 @@
+# Use a local MCP client
+
+The planner works offline with MCP off. To connect one trusted client, let the client start a local Node process over standard input and output. Keep the planner open in a browser on the same computer. No Firebase project, planner account, model keys or chat credentials are required in the planner. A chat provider may process or retain anything you share with its client.
+
+## Start the planner
+
+1. Use Node 22 or later and follow the repository's development setup. Run `npm run build` from the checkout. Keep the built files and the source checkout together.
+2. Choose **one** client configuration below. Replace `/absolute/path/to/travel-planner` with the checkout path on this computer. Configure the server locally in your client. If the client cannot find Node, use its absolute executable path. Keep credentials and machine-specific paths out of this repository.
+3. Start the MCP client. It launches the process and keeps its standard streams open. Check its server status and confirm the process started without a port conflict. Open [the loopback planner](http://127.0.0.1:43851/) in a trusted browser profile. Only use this address while your own planner process is running.
+4. Save an idea or open a local trip. Choose **Chat access** and verify the client label. Keep **Read only** or choose **Read, preview and propose**. Select any additional fields. Expand **Preview outgoing context**, inspect the exact context, then choose **Grant access**.
+5. Review submissions in **Review chat proposal**. Inspect both days, estimates, warnings and constraints before **Approve changes** or **Decline**. Approval uses the ordinary planner save and undo path. Reopen the trip to check the saved result. Choose **Revoke access** at any time while connected. Stop the client to end the process.
+
+**Codex CLI** uses a TOML server entry.
+
+```toml
+[mcp_servers.travel_planner]
+command = "node"
+args = ["/absolute/path/to/travel-planner/scripts/mcp.mjs", "--client", "codex"]
+```
+
+**Claude Code** uses a JSON server entry.
+
+```json
+{
+  "mcpServers": {
+    "travel-planner": {
+      "command": "node",
+      "args": ["/absolute/path/to/travel-planner/scripts/mcp.mjs", "--client", "claude"]
+    }
+  }
+}
+```
+
+The browser origin includes the port. Keep the same browser profile, host and port to find your trips again. Opening the static `file:` package uses separate browser storage. There is no automatic migration or sync. A private backup can transfer a trip between origins if you explicitly choose to do so. Protect that file and keep it out of chat.
+
+Only one process can use a port at a time. To switch clients on the same draft, stop the first process, launch the second with the same port, reload the page and grant access again. To use a different port, append `"--port", "43852"` to the arguments and open the matching address. That creates a separate storage origin. Never forward the port, expose it on a network or reuse the same origin for unrelated local applications. Another application serving this exact browser origin could access its storage.
+
+## What the client receives
+
+Each process accepts a single consenting tab. The client label is a local configuration choice. It cannot authenticate an account or distinguish conversations sharing that process. Use a dedicated session and only a trusted client. Requests arrive over stdio. The loopback server serves the built planner, checks the host and validates the origin, session and tab for browser requests. No trip database is kept on the server. Its diagnostic output contains the local address or a generic failure.
+
+The standard context contains the access level, an opaque base revision, relative day order, aliases for days, upcoming and pending visits, and fixed status. Calendar dates, visit times and durations, and estimates with currency each require an extra selection. Previews return proposed order, feasibility and incomplete information. The same time and cost choices control travel, walking, slack and forecast changes. A first plan marks new stops as `new` until approved. The traveler sees the actual places in the local review.
+
+The outbound projection omits raw record IDs, names, destinations, free text, notes, coordinates, account data, operator settings, attachments, reservation references, identities and ledger rows. Combinations of dates, times and prices may still identify a trip. Send only public place descriptions and non-sensitive instructions in chat. The server rejects additional fields and the planner screens common contact and booking patterns in proposed text. Free-form text can still contain sensitive details. Revocation cannot retract anything already shared with a client.
+
+## Exercise the three tools
+
+Use fictional data. Read permission allows only `get_trip_context` with an empty object. Proposal permission also allows the following sequence.
+
+1. Ask for a two-day first plan on an empty idea. Read the context and use `preview_trip_changes` with its `baseRevision` and `brief` containing `{"text":"Two easy days in Bay"}`. This uses the planner's local brief rules. Treat sample venues, fares, walking times and hours as unverified.
+2. Choose a returned candidate. Call `submit_trip_proposal` with exactly that `baseRevision`, its `candidateId` and a new `idempotencyKey`. Reuse the same key and candidate only for a retry. A pending result means the traveler can review the proposal in the planner. It makes no changes.
+3. Approve locally and grant fresh access. Request the new context. To move the first stop to day two, preview the new revision with `operations` containing one `moveVisit` object. Supply `type`, the first stop's `visitId` and the second day's `dayId` from the new context. Compare before and after, submit the chosen preview and review again locally.
+4. For a pending stop, use `recovery` with its `visitId` instead of a brief or operations. The same local search as manual recovery offers up to 16 verified choices tied for least extra travel. `unresolved` signals incomplete information, and `truncated` means more ties exist. The planner rechecks the selected option. If no feasible choice is returned, keep the stop pending. Review constraints and any changes to other visit durations manually in the planner.
+
+The three tools cannot approve, save, undo, record purchases, book, cancel, pay or message anyone. A grant expires after 15 minutes at most. Saving, leaving the trip, reloading, revocation or loss of the process ends access. A preview lasts two minutes. Only one proposal can wait for review. The latest saved trip and permissions are checked before review and approval. Changed revisions, unknown choices and malformed requests fail without applying the proposal. An unanswered request or lost browser heartbeat ends the session after about ten seconds. Continue manually or reconnect and obtain a fresh grant, context and preview. An expired or revoked session cannot retry.
+
+## Local evidence
+
+Checks on 2026-12-16 used local storage with cloud sync off. No model, login, real account or real travel data was used.
+
+| Client or harness | Connection and permissions | Observed result |
+| --- | --- | --- |
+| Codex CLI 0.162.1 | Local stdio, no trip grant | App-server `mcpServerStatus/list` enumerated all three tools. |
+| Claude Code 2.1.150 | Local stdio, no trip grant | `claude mcp list` reported the server connected using temporary configuration. |
+| Node 26.0.0 harness and Chromium | Real stdio child process and loopback UI, read and proposal grants | Verified denial, revocation, first plan, local approval and reload, moving a stop and reopening, missed-visit recovery, a conflicting edit in another tab and loss of the connection during approval. |
+
+Run `node --test tests/mcp-*.test.mjs tests/browser/mcp.mjs` after installing the project's test dependencies and Chromium. The harness uses the two local configuration labels and synthetic trips. The CLI checks establish connectivity only. Full conversations and end-to-end tool invocation in the two live clients remain unverified. Desktop variants, other versions, mobile clients, remote access and provider-specific data handling are outside these checks.

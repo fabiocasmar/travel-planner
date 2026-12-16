@@ -1,3 +1,4 @@
+import { disconnectChat } from './ui/mcp.mjs';
 import { forecastExport } from './domain/forecast.mjs';
 import { tripLegs } from './domain/routes.mjs';
 import { clearWeather } from './storage/weather.mjs';
@@ -57,6 +58,7 @@ function navigate(title, inTrip) {
 }
 
 async function home() {
+  disconnectChat();
   try {
     const trips = await storage.listTrips();
     showTrips(trips, {
