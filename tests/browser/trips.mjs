@@ -1,0 +1,144 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright-core';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { readFileSync } from 'node:fs';
+import { buildClient } from '../../scripts/build.mjs';
+import { workspace } from '../client-fixture.mjs';
+
+let browser;
+before(async () => { browser = await chromium.launch(); });
+after(() => browser?.close());
+
+async function open(t, width = 1280) {
+  const { root, dist } = workspace(t);
+  await buildClient(root);
+  const page = await browser.newPage({ offline: true, viewport: { width, height: 800 }, hasTouch: width < 500 });
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.name));
+  page.on('request', r => { if (!r.url().startsWith('file:')) errors.push('Unexpected network request'); });
+  page.setDefaultTimeout(3000);
+  await page.goto(pathToFileURL(join(dist, 'index.html')).href);
+  const click = name => page.getByRole('button', { name, exact: true }).click();
+  const fill = (name, value) => page.getByLabel(name, { exact: true }).fill(value);
+  const visible = text => page.getByText(text, { exact: true }).first().waitFor();
+  const fits = async () => assert.ok(await page.evaluate(() =>
+    document.documentElement.scrollWidth <= innerWidth && (!document.querySelector('dialog[open]') ||
+      document.querySelector('dialog[open]').scrollWidth <= innerWidth)));
+  t.after(async () => { await page.close(); assert.deepEqual(errors, []); });
+  return { page, click, fill, visible, fits };
+}
+
+for (const width of [360, 1280]) {
+  test(`a multi-city trip survives a day 16 expense, reload, failed restores and recovery at ${width}px`, async t => {
+    const { page, click, fill, visible, fits } = await open(t, width);
+    await click('Create my trip');
+    await fill('Trip name', 'Across the coast');
+    await fill('Destinations', 'Harbor, Bay');
+    await fill('Start date', '2030-08-01');
+    await fill('End date', '2030-08-21');
+    await fill('Currency', 'EUR');
+    await fill('Budget', '1250.50');
+    await fill('Travelers', 'One, Two');
+    await fits();
+    await click('Create trip');
+    await page.getByLabel('Trip day').selectOption('15');
+    await click('Add activity');
+    await fill('Activity name', 'Pier');
+    await fill('Location', 'North Pier');
+    await fill('Time zone', 'Europe/Paris');
+    await click('Save activity');
+    await visible('Pier');
+    await click('Add expense');
+    await fill('Description', 'Lunch');
+    await fill('Amount', '12.34');
+    await page.getByLabel('Paid by').selectOption({ label: 'Two' });
+    await click('Save expense');
+    await visible('Lunch');
+    await fits();
+    await click('Edit trip');
+    await fill('End date', '2030-08-02');
+    await click('Save changes');
+    await page.getByRole('dialog').getByRole('alert').waitFor();
+    await fill('End date', '2030-08-21');
+    await fill('Trip name', 'Summer');
+    await click('Save changes');
+    await page.getByRole('heading', { name: 'Summer' }).waitFor();
+    await page.reload();
+    await click('Summer');
+    await page.getByLabel('Trip day').selectOption('15');
+    await visible('Pier');
+    await visible('Lunch');
+    const download = page.waitForEvent('download');
+    await click('Download backup');
+    const json = JSON.parse(readFileSync(await (await download).path(), 'utf8'));
+    assert.equal(json.trip.expenses[0].amountMinor, 1234);
+    assert.equal(json.trip.expenses[0].payerId, json.trip.participants[1].id);
+    assert.equal(json.trip.expenses[0].budgetOwnerId, json.trip.participants[0].id);
+    assert.equal(json.trip.days[15].visits[0].name, 'Pier');
+    assert.equal(json.trip.days[15].visits[0].timeZone, 'Europe/Paris');
+    await click('My trips');
+    await click('Save an idea');
+    await fill('Trip name', 'Later');
+    await click('Save idea');
+    await page.getByRole('heading', { name: 'Later' }).waitFor();
+    assert.equal(await page.getByLabel('Trip day').count(), 0);
+    await click('My trips');
+    const restore = data => page.locator('#restore-file').setInputFiles({
+      name: 'trip.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(data)),
+    });
+    await page.getByRole('heading', { name: 'My trips' }).waitFor();
+    await restore(json);
+    await page.getByRole('alert').waitFor();
+    await click('Summer');
+    await click('Delete trip');
+    await click('Confirm deletion');
+    await page.getByRole('heading', { name: 'My trips' }).waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Summer' }).count(), 0);
+    await restore({ ...json, schemaVersion: 99 });
+    await page.getByRole('alert').waitFor();
+    assert.equal(await page.locator('#trips > li').count(), 1);
+    await restore(json);
+    await page.getByRole('heading', { name: 'Summer' }).waitFor();
+    await page.getByLabel('Trip day').selectOption('15');
+    await visible('Lunch');
+    await visible('Pier');
+    await click('My trips');
+    await click('Later');
+    await page.getByRole('heading', { name: 'Later' }).waitFor();
+  });
+}
+
+test('one and three day trips keep independent dates, travelers and currencies', async t => {
+  const { page, click, fill } = await open(t);
+  for (const [name, days] of [['Solo', 1], ['Group', 3]]) {
+    await click('Create my trip');
+    await fill('Trip name', name);
+    await fill('Start date', '2031-04-01');
+    await fill('End date', '2031-04-0' + days);
+    if (days === 3) {
+      await fill('Travelers', 'First, Second');
+      await fill('Currency', 'JPY');
+    }
+    await click('Create trip');
+    await click('My trips');
+  }
+  await page.locator('#library').waitFor();
+  await page.reload();
+  for (const [name, days] of [['Group', 3], ['Solo', 1]]) {
+    await click(name);
+    await page.getByLabel('Trip day').waitFor();
+    assert.equal(await page.locator('select[name=day] option').count(), days);
+    assert.equal(await page.getByRole('button', { name: 'Add expense' }).count(), days === 1 ? 0 : 1);
+    assert.match(await page.locator('.summary').innerText(), days === 1 ? /1 traveler$/ : /2 travelers.*JPY/);
+    await click('Edit trip');
+    await fill('Trip name', name + ' edited');
+    await click('Save changes');
+    await page.getByRole('heading', { name: name + ' edited' }).waitFor();
+    await click('Delete trip');
+    await click('Confirm deletion');
+    await page.locator('#library').waitFor();
+  }
+  assert.equal(await page.locator('#trips li').count(), 0);
+});

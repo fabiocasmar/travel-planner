@@ -20,6 +20,7 @@ async function open(t, dist, width = 1280) {
   page.on('request', request => requests.push(request.url()));
   page.on('pageerror', error => errors.push(error.name));
   await page.goto(pathToFileURL(join(dist, 'index.html')).href);
+  await page.locator('#library:visible, #error:visible').first().waitFor();
   t.after(() => {
     assert.deepEqual(errors, []);
     assert.ok(requests.every(url => url.startsWith('file:')));
@@ -38,7 +39,7 @@ for (const width of [360, 1280]) {
     assert.equal(await page.locator('#trips > *').count(), 0);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     assert.ok(await page.evaluate(() => [...document.images].every(img => img.naturalWidth)));
-    const input = page.locator('input[type=file]');
+    const input = page.locator('#template');
     await input.setInputFiles({ name: 'invalid.json', mimeType: 'application/json', buffer: Buffer.from('{}') });
     await page.getByRole('alert').waitFor();
     const template = structuredClone(sample);
@@ -91,7 +92,7 @@ for (const attribute of ['data-storage="remote"', 'data-unexpected="hidden"']) {
     const { root, dist } = workspace(t);
     await buildClient(root);
     const file = join(dist, 'index.html');
-    writeFileSync(file, readFileSync(file, 'utf8').replace('data-storage="memory"', attribute));
+    writeFileSync(file, readFileSync(file, 'utf8').replace('data-storage="local"', attribute));
     const { page } = await open(t, dist);
     assert.match(await page.getByRole('alert').innerText(), /unsupported configuration/i);
     assert.equal(await page.getByRole('button').count(), 0);
