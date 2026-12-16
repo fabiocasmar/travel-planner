@@ -137,6 +137,11 @@ Playwright cache. The browser tests open temporary builds from disk with network
 disabled. Run the privacy check from a full Git checkout after staging intended files.
 See the [privacy review](docs/privacy.md) and [client contracts](docs/architecture.md).
 
+Run `npm run test:without-examples` to repeat the product tests and builds in a
+temporary copy without destination data. Stage new test files first. With the
+optional sample installed, `npm run test:example` checks that specific itinerary
+separately. See [product test cases and failure classifications](docs/product-tests.md).
+
 ## Try the prototype
 
 Download [product-plan.html](docs/product-plan.html) and open it in your browser. Use fictional data. The prototype runs in memory and clears your changes when you reload or close the tab.

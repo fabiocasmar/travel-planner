@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
 import { validateTemplate } from '../src/domain/template.mjs';
 import { sample } from './client-fixture.mjs';
 
@@ -21,10 +20,4 @@ test('a preview rejects unsupported shapes, versions, offsets, currency and amou
     change(input);
     assert.throws(() => validateTemplate(input), TypeError);
   }
-});
-
-const example = new URL('../examples/new-york/template.json', import.meta.url);
-test('the optional three-day example matches the preview format', { skip: !existsSync(example) }, () => {
-  const template = validateTemplate(JSON.parse(readFileSync(example, 'utf8')));
-  assert.deepEqual(template.days.map(d => d.stops.length), [4, 3, 3]);
 });
