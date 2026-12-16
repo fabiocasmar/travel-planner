@@ -67,6 +67,7 @@ export function offlineStore(storage, clock = Date.now) {
     }
   }
   function save(input, dayId) {
+    check(!read()?.pending);
     const snapshot = project(input, dayId);
     storage.setItem(storageKey, JSON.stringify({ savedAt: clock(), dayId, snapshot, pending: null }));
   }
@@ -76,14 +77,15 @@ export function offlineStore(storage, clock = Date.now) {
       const previous = read();
       if (!previous) return;
       if (previous.snapshot.scope !== input.scope || previous.snapshot.trip.tripId !== input.trip.tripId) return clear();
-      if (input.trip.revision < previous.snapshot.trip.revision) return;
+      if (previous.pending || input.trip.revision < previous.snapshot.trip.revision) return;
       if (!input.trip.days.some(day => day.dayId === previous.dayId)) return clear();
       save(input, previous.dayId);
     },
-    queue(input, scope) {
+    queue(input, scope, acknowledgedKey) {
       const current = read();
       if (!current || current.snapshot.scope !== scope) return;
       const { savedAt, dayId, snapshot } = current;
+      if (current.pending && current.pending.key !== (input?.key ?? acknowledgedKey)) return;
       const pending = allowed(input, snapshot);
       if (input && !pending) return;
       storage.setItem(storageKey, JSON.stringify({ savedAt, dayId, snapshot, pending }));

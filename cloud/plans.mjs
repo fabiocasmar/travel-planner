@@ -153,13 +153,14 @@ export function createCloudTrips(access) {
       });
     },
 
-    async apply(token, id, input) {
+    async apply(token, id, input, expectedScope) {
       const request = structuredClone(input);
       requireFields(request, ['key', 'base', 'operation']);
       validateId(request.key);
       const hash = digest(request);
       return access.withTrip(token, id, 'edit', async scope => {
-        const { tx, trip, role, uid } = scope;
+        const { tx, trip, role, uid, membershipVersion } = scope;
+        check(expectedScope === undefined || expectedScope === digest([uid, id, membershipVersion]), 'Trip access denied.');
         const receipt = trip.collection('requests').doc(digest([uid, request.key]));
         const previous = await tx.get(receipt);
         const current = await readSharedPlan(scope);
