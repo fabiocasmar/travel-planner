@@ -28,6 +28,21 @@ review. Separate local evidence from live provider checks. Use a private Git
 relay identity for author and committer metadata. Avoid mixing feature changes,
 history edits, release tags and deployments.
 
+## Link issues to pull requests
+
+Use the GitHub issue number from the [roadmap](README.md) in the pull
+request description. The T ID can differ from the issue number.
+
+- For a pull request into `main`, write `Closes #N` for each issue whose
+  acceptance criteria have all been verified. Replace `N` with the GitHub
+  number. Include the tests and results that support closure.
+- If any criterion still needs review, a device trial or another check,
+  write `Related to #N`. Describe the outstanding check and how to run it.
+  Leave that issue open even if the implementation is merged.
+
+Evaluate each issue separately when one pull request covers several.
+See [GitHub's linking rules](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/linking-a-pull-request-to-an-issue).
+
 ## Protect travelers
 
 - Use synthetic fixtures. Never commit backups, credentials, exact personal

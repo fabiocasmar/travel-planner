@@ -1,6 +1,16 @@
 ## Change
 
-Describe the traveler-visible behavior and related task.
+Describe the traveler-visible behavior.
+
+## Related issues
+
+<!--
+Use the GitHub issue number, which may differ from the T ID.
+In the PR description, write Closes #N for each issue whose acceptance
+criteria are all verified and which this merge into main should close.
+For partial work, write Related to #N and list the remaining checks below.
+Replace N with the issue number. Put each reference outside this comment.
+-->
 
 ## Verification
 
