@@ -10,6 +10,7 @@ const modules = [
   'storage/trips.mjs', 'integrations/templates.mjs', 'domain/trips.mjs',
   'domain/visits.mjs', 'ui/visits.mjs',
   'domain/weather.mjs', 'ui/weather.mjs', 'storage/weather.mjs',
+  'domain/copy-template.mjs', 'ui/copy-template.mjs',
   'domain/route-data.mjs', 'domain/routes.mjs', 'ui/routes.mjs',
   'domain/ledger.mjs', 'ui/ledger.mjs',
   'domain/forecast.mjs', 'ui/forecast.mjs',
@@ -20,7 +21,10 @@ const modules = [
   'ui/controls.mjs', 'ui/trips.mjs',
 ];
 const assets = ['index.html', 'icon.svg', 'landscape.svg', 'styles.css'];
-const examplePath = 'examples/new-york/template.json';
+const example = {
+  path: 'examples/new-york/template.json',
+  label: 'View New York example',
+};
 
 function read(root, name) {
   const path = join(root, name);
@@ -63,15 +67,17 @@ export async function buildClient(directory, { withExample = false } = {}) {
   });
   files.set('app.js', checkCore(result.outputFiles[0].text));
 
-  const included = withExample && existsSync(join(root, examplePath));
+  const included = withExample && existsSync(join(root, example.path));
   if (included) {
-    const data = validateTemplate(JSON.parse(read(root, examplePath)));
+    const data = validateTemplate(JSON.parse(read(root, example.path)));
     const json = JSON.stringify(data);
     if (privateCategories(json).length) throw new Error('Private data in example.');
     // Classic scripts load from disk without a server or cross-origin fetch.
     files.set('example.js', 'document.currentScript.template = ' + json + ';\n');
   }
-  files.set('index.html', files.get('index.html').replace('{{example}}', String(included)));
+  files.set('index.html', files.get('index.html')
+    .replace('{{example}}', String(included))
+    .replace('{{exampleLabel}}', included ? example.label : ''));
 
   const output = join(root, 'dist');
   rmSync(output, { force: true, recursive: true });

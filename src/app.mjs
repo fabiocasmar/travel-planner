@@ -63,6 +63,8 @@ async function home() {
     });
     workspace.replaceChildren();
     navigate('My trips', false);
+    delete workspace.dataset.active;
+    window.scrollTo(0, 0);
   } catch {
     reportError('Could not read local storage. Allow browser storage and reload to try again.');
   }
@@ -121,12 +123,14 @@ function display(trip, index = 0) {
     },
   });
   navigate(trip.title, true);
+  if (workspace.dataset.active !== trip.tripId) window.scrollTo(0, 0);
+  workspace.dataset.active = trip.tripId;
 }
 
 async function preview(load) {
   reportError('');
   try {
-    showPreview(await load());
+    showPreview(await load(), save);
   } catch {
     reportError('Could not open this template. Choose an available version 1 itinerary file.');
   }
