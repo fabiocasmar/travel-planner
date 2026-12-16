@@ -1,3 +1,4 @@
+import { reconciliationTools } from './reconciliation.mjs';
 import { addExpense, expenseCategories, parseAmount } from '../domain/trips.mjs';
 import {
   allocationsOf, correctExpense, ledgerSummary, setPersonalBudgets, sharedFund, splitEqually,
@@ -73,11 +74,15 @@ export function expenseForm(trip, day, save, expense) {
   const payer = select('Paid by', 'payerId', payers, expense?.payerId);
   const owner = select('Budget owner', 'budgetOwnerId', payers, expense?.budgetOwnerId);
   const reimburse = choice('Track repayments to the payer', 'reimburse', !!expense?.reimburse);
+  const reconciled = !!expense && !!trip.reconciliation?.some(item => item.expenseId === expense.expenseId);
   const fields = [
     field('Description', 'description', expense?.description, { required: true, maxLength: 300 }),
-    field('Amount', 'amount', decimal(expense?.amountMinor, currency), { required: true, inputMode: 'decimal' }),
-    payer, field('Payment date', 'date', expense?.date ?? day.date, { type: 'date', required: true }),
+    field('Amount', 'amount', decimal(expense?.amountMinor, currency), { required: true, inputMode: 'decimal', readOnly: reconciled }),
+    payer, field('Payment date', 'date', expense?.date ?? day.date, { type: 'date', required: true, readOnly: reconciled }),
   ];
+  if (reconciled) {
+    fields.push(el('p', 'Use Reconcile charge to change the recorded amount or date.', 'wide'));
+  }
   const updateDebt = () => {
     const input = reimburse.querySelector('input');
     input.disabled = payer.querySelector('select').value === sharedFund
@@ -157,6 +162,7 @@ export function renderLedger(trip, day, save) {
   const remaining = value => value == null ? 'No limit' :
     money(Math.abs(value), currency) + (value < 0 ? ' over budget' : ' remaining');
   ledger.append(el('p', 'Spent · ' + money(totals.spentMinor, currency)), el('small', remaining(totals.remainingMinor)));
+  const receipts = reconciliationTools(trip, day, save, names);
   const charges = el('ul');
   for (const expense of trip.expenses.filter(item => item.dayId === day.dayId)) {
     const row = el('li', null, 'row');
@@ -173,9 +179,11 @@ export function renderLedger(trip, day, save) {
     if (expense.depositId) description.append(el('small', 'Applied deposit · ' + payments.get(expense.depositId)));
     row.append(description, el('span', money(expense.amountMinor, currency)),
       button('Edit expense', () => expenseForm(trip, day, save, expense), 'quiet'));
+    receipts.attach(expense, description, row);
     charges.append(row);
   }
   ledger.append(charges.children.length ? charges : el('p', 'No expenses for this day.'));
+  ledger.append(receipts.panel);
   const balances = el('ul');
   for (const person of totals.participants) {
     const row = el('li', null, 'row');

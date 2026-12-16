@@ -1,0 +1,188 @@
+import { syncRequest } from './client.mjs';
+import { offlineStore } from './offline.mjs';
+
+const shell = 'travel-planner-shared-shell-v1';
+const dayMs = 86400000;
+const element = (tag, text) => {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  return node;
+};
+
+async function install() {
+  const registration = await navigator.serviceWorker.register('./offline-worker.mjs', { scope: './' });
+  const worker = registration.installing ?? registration.waiting ?? registration.active;
+  if (!worker) throw new Error('Offline support unavailable.');
+  await new Promise((resolve, reject) => {
+    function check() {
+      if (worker.state === 'activated') resolve();
+      if (worker.state === 'redundant') reject(new Error('Offline support unavailable.'));
+    }
+    worker.addEventListener('statechange', check);
+    check();
+  });
+  const cache = await caches.open(shell);
+  if (!await cache.match(new URL('./', location.href))) throw new Error('Offline support unavailable.');
+}
+
+// Never use a snapshot captured before an asynchronous session check. A
+// different tab may have signed out, changed trips, or queued a completion.
+export async function resumeDay(store, request = syncRequest) {
+  const initial = store.read();
+  if (!initial) return {};
+  const { scope } = initial.snapshot;
+  let unreachable = false;
+  try {
+    const verified = await request('load', { scope }, AbortSignal.timeout(4000));
+    if (verified.scope !== scope || verified.role !== initial.snapshot.role) {
+      if (store.read()?.snapshot.scope === scope) store.clear();
+      return {};
+    }
+  } catch (error) {
+    if (error?.status >= 400 && error.status < 500) {
+      if (store.read()?.snapshot.scope === scope) store.clear();
+      return {};
+    }
+    unreachable = true;
+  }
+  const current = store.read();
+  if (!current || current.snapshot.scope !== scope || current.dayId !== initial.dayId) return {};
+  const snapshot = unreachable ? {
+    ...current.snapshot, trip: { ...current.snapshot.trip, expenses: [], offlineDay: true },
+  } : current.pending ? { scope } : undefined;
+  return { snapshot, pending: current.pending };
+}
+
+export async function createOfflineDay() {
+  let store;
+  try {
+    store = offlineStore(localStorage);
+    store.read();
+  } catch {
+    return {};
+  }
+  let resume;
+  try {
+    resume = await resumeDay(store);
+  } catch {
+    return {};
+  }
+  let state, client, timer, age, saving = false, closed = false;
+  const panel = element('div', '');
+  panel.id = 'offline-day';
+
+  function clear() {
+    clearInterval(timer);
+    store.clear();
+    panel.replaceChildren();
+  }
+
+  function followAge() {
+    clearInterval(timer);
+    timer = setInterval(() => {
+      const saved = store.read();
+      if (!saved) {
+        clear();
+        if (state?.trip?.offlineDay) client.close();
+        return;
+      }
+      if (age) age.textContent = describe(saved);
+    }, 15000);
+  }
+
+  function describe(saved) {
+    const time = new Date(saved.savedAt).toLocaleString();
+    return 'Saved day · Revision ' + saved.snapshot.trip.revision + ' · ' + time
+      + ' · ' + saved.ageMinutes + ' min ago · Expires ' + new Date(saved.savedAt + dayMs).toLocaleString();
+  }
+
+  function render() {
+    panel.replaceChildren();
+    const saved = store.read();
+    if (saved) {
+      age = element('small', describe(saved));
+      const remove = element('button', 'Remove offline copy');
+      remove.onclick = () => {
+        clear();
+        if (state.trip.offlineDay) client.close();
+        else render();
+      };
+      panel.append(age, remove);
+      followAge();
+    }
+    if (!navigator.serviceWorker || state.phase !== 'confirmed') return;
+    const days = state.trip.days.filter(d => d.date);
+    if (!days.length) return;
+    const details = element('details', '');
+    const picker = element('select', '');
+    const label = element('label', 'Day to keep offline');
+    for (const day of days) picker.add(new Option('Day ' + (day.offset + 1) + ' · ' + day.date, day.dayId));
+    if (saved) picker.value = saved.dayId;
+    label.append(picker);
+    const save = element('button', 'Save day offline');
+    const note = element('small', 'Personal devices only. Anyone using this browser can see the saved day, including locations. One completion can wait for reconnection. Local access can outlast a permission change until you reconnect or the copy expires after 24 hours.');
+    save.onclick = async () => {
+      const snapshot = state;
+      const selected = picker.value;
+      if (saving || snapshot.phase !== 'confirmed') return;
+      saving = save.disabled = true;
+      try {
+        await install();
+        if (closed || state !== snapshot) return;
+        store.save(snapshot, selected);
+        render();
+      } catch {
+        note.textContent = 'Could not save the day. Check browser storage and try again while connected.';
+      } finally {
+        saving = save.disabled = false;
+      }
+    };
+    details.append(element('summary', 'Offline access'), note, label, save);
+    panel.append(details);
+  }
+
+  function forgetOnExit(reason) {
+    closed = true;
+    clearInterval(timer);
+    if (reason === 'signedOut' || reason === 'denied') clear();
+  }
+
+  window.addEventListener('storage', event => {
+    if (closed || !state?.scope || !age) return;
+    const stored = store.read();
+    if (!stored || stored.snapshot.scope !== state.scope) client.close();
+  });
+  window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
+  function safely(action) {
+    try {
+      action();
+    } catch {
+      clearInterval(timer);
+      panel.replaceChildren(element('small', 'Offline storage unavailable. Keep this page open until changes are confirmed.'));
+    }
+  }
+  return {
+    ...resume,
+    canReplay(request, scope) {
+      if (request.key !== resume.pending?.key) return true;
+      try {
+        const latest = store.read();
+        return latest?.snapshot.scope === scope && latest.pending?.key === request.key;
+      } catch {
+        return false;
+      }
+    },
+    mount(container, context) {
+      client = context.client;
+      state = context.state;
+      if (!panel.isConnected) container.append(panel);
+      safely(render);
+    },
+    onConfirmed: snapshot => safely(() => {
+      store.refresh(snapshot);
+      render();
+    }),
+    onPending: (value, scope, key) => safely(() => store.queue(value, scope, key)),
+    onExit: forgetOnExit,
+  };
+}

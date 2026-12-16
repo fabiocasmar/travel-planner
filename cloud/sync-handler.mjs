@@ -7,6 +7,9 @@ import { baseOf, createCloudTrips } from './plans.mjs';
 import { digest } from './records.mjs';
 
 const assets = new Map([
+  ['/shared/offline.mjs', ['offline.mjs', 'text/javascript']],
+  ['/shared/offline-ui.mjs', ['offline-ui.mjs', 'text/javascript']],
+  ['/shared/offline-worker.mjs', ['offline-worker.mjs', 'text/javascript']],
   ['/shared/', ['index.html', 'text/html']],
   ['/shared/style.css', ['style.css', 'text/css']],
   ['/shared/start.mjs', ['start.mjs', 'text/javascript']],
@@ -124,8 +127,8 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
     const identity = await session(req);
     check(identity?.token && identity.tripId, 401);
     const { token, tripId } = identity;
-    return access.withTrip(token, tripId, 'read', ({ uid, db, trip, role }) => {
-      const scope = digest([uid, tripId]);
+    return access.withTrip(token, tripId, 'read', ({ uid, db, trip, role, membershipVersion }) => {
+      const scope = digest([uid, tripId, membershipVersion]);
       check(expected === undefined || expected === scope, 403);
       return { token, tripId, role, scope, trip, member: db.doc('tripAccess/' + tripId + '/members/' + uid) };
     });
@@ -157,7 +160,7 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
       case 'apply':
         check(role !== 'viewer', 403);
         validateOperation(input?.operation);
-        return { ...project(await plans.apply(token, tripId, input), scope), features };
+        return { ...project(await plans.apply(token, tripId, input, scope), scope), features };
       case 'extension':
         requireFields(input, ['name', 'input']);
         check(typeof input.name === 'string' && Object.hasOwn(extensions, input.name)

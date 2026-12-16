@@ -23,7 +23,7 @@ function change(before, after) {
 const denied = error => [401, 403].includes(error?.status);
 
 export function createSyncClient({
-  request = syncRequest, onChange = () => {}, onConfirmed = () => {}, onPending = () => {}, onExit = () => {},
+  request = syncRequest, canReplay = () => true, onChange = () => {}, onConfirmed = () => {}, onPending = () => {}, onExit = () => {},
 } = {}) {
   const lifetime = new AbortController();
   let channel, retryTimer, failures = 0;
@@ -49,7 +49,7 @@ export function createSyncClient({
     const pending = state.pending;
     const difference = change(state.trip, trip);
     update({ ...snapshot, phase: 'confirmed', pending: null, change: difference || state.change });
-    if (pending) onPending(null, scope);
+    if (pending) onPending(null, scope, pending.key);
     onConfirmed(snapshot);
     failures = 0;
   }
@@ -72,7 +72,7 @@ export function createSyncClient({
     if (denied(error)) return stop('denied');
     if (error?.status >= 400 && error.status < 500) {
       const hadWrite = state.pending !== null;
-      if (hadWrite) onPending(null, state.scope);
+      if (hadWrite) onPending(null, state.scope, state.pending.key);
       update({ pending: null, phase: error.status === 409 ? 'conflict' : 'rejected' });
       // A definitely rejected write leaves its draft for comparison. Never
       // silently rebase or automatically submit against a different revision.
@@ -91,6 +91,9 @@ export function createSyncClient({
     channel = new AbortController();
     const { signal } = channel;
     try {
+      if (state.pending && !canReplay(state.pending, state.scope)) {
+        update({ phase: 'loading', trip: undefined, pending: null, change: 'Offline copy expired or removed. Review the latest trip.' });
+      }
       const result = state.pending ? await rpc('apply', state.pending, signal) : await rpc('load', undefined, signal);
       if (signal.aborted) return;
       accept(result);
@@ -139,7 +142,7 @@ export function createSyncClient({
     close: () => stop('closed'),
     async signOut() {
       const { scope } = state;
-      const ending = stop('signedOut');
+      const ending = Promise.resolve().then(() => stop('signedOut'));
       await Promise.all([ending, request('signOut', { scope })]);
     },
   };

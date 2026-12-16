@@ -1,6 +1,7 @@
 import {
   recordRefund, removeReservation, reservationConflict, reservationPayment, saveReservation,
 } from '../domain/reservations.mjs';
+import { pasteConfirmation, providerTools, reminderControls } from './provider-review.mjs';
 import { paymentTargets } from '../domain/forecast.mjs';
 import { parseAmount } from '../domain/trips.mjs';
 import { button, decimal, editor, el, field, money, select } from './controls.mjs';
@@ -83,6 +84,9 @@ function reservationForm(trip, day, choices, save, current) {
     form.elements.fee.disabled = form.elements.status.value !== 'canceled';
     consent.lastChild.checked = false;
   };
+  form.oninput = event => {
+    if (event.target !== consent.lastChild) consent.lastChild.checked = false;
+  };
   form.elements.status.onchange();
   updatePayments(visit);
 }
@@ -115,9 +119,15 @@ export function renderReservations(trip, day, save) {
     el('small', 'Manual records only. No action here books, changes or cancels anything with a provider.'));
   const open = day.visits.filter(v => !records.some(r => r.visitId === v.visitId));
   if (!trip.currency) details.append(el('p', 'Set the trip currency before adding a reservation.'));
-  else if (open.length) details.append(button('Add reservation', () => reservationForm(trip, day, open, persist)));
+  else if (open.length) {
+    const actions = el('div', null, 'actions tools');
+    actions.append(button('Add reservation', () => reservationForm(trip, day, open, persist)),
+      button('Paste confirmation', () => pasteConfirmation(trip, day, open, persist)));
+    details.append(actions);
+  }
   else if (!records.length) details.append(el('p', 'Choose a day with an activity to link a reservation.'));
 
+  reminderControls(trip, details, persist);
   const price = n => money(n, trip.currency);
   for (const record of records) {
     const visit = all.find(v => v.visitId === record.visitId);
@@ -141,6 +151,7 @@ export function renderReservations(trip, day, save) {
     if (!record.refunds.length) tools.append(button('Remove reservation', () => editor('Remove local record?', 'Confirm removal', [
       el('p', 'This removes the local record and restores the activity estimate. Existing payments stay recorded. A provider booking remains active until you cancel it directly.', 'wide'),
     ], () => persist(removeReservation(trip, record.reservationId))), 'quiet danger'));
+    providerTools(trip, record, tools, persist);
     details.append(tools);
   }
   panel.append(details);

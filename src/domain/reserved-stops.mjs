@@ -32,7 +32,8 @@ export function validateReservations(trip, { register, midnight, dayIds, visits,
   for (const r of trip.reservations) {
     requireFields(r, ['reservationId', 'dayId', 'visitId', 'date', 'time', 'timeZone', 'deadline',
       'amountMinor', 'depositMinor', 'penaltyMinor', 'feeMinor', 'providerReference', 'attendeeIds',
-      'paymentIds', 'status', 'refunds']);
+      'paymentIds', 'status', 'refunds', ...('cancellationPlanned' in r ? ['cancellationPlanned'] : [])]);
+    if ('cancellationPlanned' in r) check(r.cancellationPlanned === true && r.status === 'confirmed');
     register(r.reservationId);
     check(dayIds.has(r.dayId) && visits.has(r.visitId) && !booked.has(r.visitId),
       'Choose an activity in this trip without another reservation.');
