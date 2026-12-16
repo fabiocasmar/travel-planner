@@ -123,6 +123,12 @@ function calendar(ctx, zone) {
   return clock;
 }
 
+// Compare explicit departures and deadlines in elapsed minutes using the same
+// date and zone conversion as route validation, including daylight saving.
+export function routeClock(trip, day, zone) {
+  return calendar(context(trip, day), zone);
+}
+
 function checkRoute(ctx, options) {
   const { order, stops, legs } = plan(ctx, options.order, options.omittedIds);
   const { rules } = ctx;

@@ -26,7 +26,14 @@ the same key has no effect. A different payload with that key is rejected.
 | `addVisit` | Add an activity at a zero-based offset with an optional duration, cost and protected break. |
 | `editVisit`, `moveVisit`, `postponeVisit` | Reference one visit by ID. Do not alter fixed commitments or completed occurrences. |
 | `recoverVisit` | Use one locally calculated candidate. Recheck the clock, route and costs. Confirm any shorter visit separately. |
+| `delayChoice` | Review one day, an absolute local start time, the optional retained visit and at most one verified move together. |
 | `recordExpense` | Review one actual purchase, possible duplicates, currency, payer and budget owner. Require a separate payment confirmation. |
+
+For `delayChoice`, the planner uses `dayId`, `startTime` in local HH:MM,
+`keepId` (a flexible visit ID or null) and `move` (null or a skipped
+`visitId`, target `dayId` and zero-based gap `index`). It recomputes the route,
+slot and costs from the current saved inputs. The delay is applied once
+before creating the operation. No booking reference enters the review.
 
 Use `previewProposal` for a read-only comparison. Only the planner calls
 `approveProposal` after review and checks the latest local snapshot. The storage

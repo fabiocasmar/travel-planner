@@ -1,6 +1,8 @@
 # DayShift · Recover a missed visit
 
-**Roadmap status** · These are planned behaviors and fictional acceptance cases. The browser prototype displays the issue specifications. Its scripted chat does not run a scheduling engine.
+The local planner supports missed visits and delay comparisons using saved travel times.
+The examples here use fictional stops and costs. The separate roadmap prototype
+displays the issue specifications and a scripted chat.
 
 A traveler misses a bookshop visit. From the pending list, they select **Where else does it fit?** The planner shows the best verified opening, the extra walking and cost, and how much time remains before the next commitment. Protecting a break updates the preview. If every option fails, the visit stays pending and the traveler can still edit the day manually.
 
@@ -51,6 +53,29 @@ In a **separate test**, change the hall deadline to 11:50. Day 3 then has six mi
 
 ### Compare routes after a delay
 
+On a dated day, record completed activities first. Save your current starting
+location under **Route settings**, along with the time zone and directed travel
+times to the possible next stops. Set a fixed time or confirm a reservation.
+Choose **Compare after a delay**. Enter the local departure time directly or
+add a delay to the time shown. Switching goals, closing the comparison or
+viewing another day in the same trip snapshot keeps these inputs in memory.
+Reloading discards unapproved inputs.
+
+The comparison keeps the order of the remaining stops. The first option skips
+flexible visits before the next commitment. The second keeps one of them.
+Visits with a protected rest stay on both routes. Later commitments,
+accessibility rules and the return trip still have to pass validation.
+A slower saved walking pace or **I’m tired** favors less walking by default.
+Choose an explicit goal to override that preference. Family mode can prioritize
+a stop you select among the feasible alternatives.
+
+For each skipped visit, the planner offers the shortest verified detour it
+finds after this commitment or on a later day. Missing times can affect that
+ranking. Pick up to one optional move with the route. Other skipped visits
+stay pending for separate review. Both affected days, pending stops and costs
+appear before approval. A late departure requires a fresh comparison.
+**Undo approved change** cannot displace a newly confirmed reservation.
+
 A 50-minute delay after the gallery moves the clock from 17:20 to 18:10. A dinner fixed at 19:30 requires arrival by 19:20. The traveler has 70 minutes. Switching between previews must never apply the delay twice.
 
 | Choice | Walk and visit times in minutes | Duration | Time left | Latest start |
@@ -60,6 +85,12 @@ A 50-minute delay after the gallery moves the clock from 17:20 to 18:10. A dinne
 | Keep one more stop via the lookout | 15 + 25 + 20 | 60 min | 10 min | 18:20 |
 
 Prefer the traveler’s explicit goal. With no preference, suggest the direct option to a tired traveler. Each choice can offer the bookshop once through the same search. If the lookout is skipped, it stays pending. Protect dinner in both options.
+
+Run `node --test tests/delay.test.mjs tests/browser/delay.mjs` after installing
+the [development tools](../README.md#verify-locally). The offline browser check
+covers a 360-pixel screen, dismissal, approval, reload and undo. The domain
+cases include the table above, ambiguous clocks, booking changes and costs
+for both days. No weather or transport provider supplies live times.
 
 ## Approval and recovery after a save
 
