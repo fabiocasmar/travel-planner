@@ -1,4 +1,4 @@
-import { addExpense, parseAmount } from '../domain/trips.mjs';
+import { addExpense, expenseCategories, parseAmount } from '../domain/trips.mjs';
 import {
   allocationsOf, correctExpense, ledgerSummary, setPersonalBudgets, sharedFund, splitEqually,
 } from '../domain/ledger.mjs';
@@ -96,6 +96,8 @@ export function expenseForm(trip, day, save, expense) {
   }
   if (people.length > 1) fields.push(benefits, reimburse);
 
+  fields.push(select('Expense category', 'category',
+    [['', 'Automatic'], ...expenseCategories.map(value => [value, value])], expense?.category));
   const items = plannedItems(trip);
   const planned = select('Planned item', 'plannedItemId', [['', 'Unlinked'], ...items], expense?.plannedItemId);
   if (items.length) fields.push(planned);
@@ -126,7 +128,7 @@ export function expenseForm(trip, day, save, expense) {
     const amountMinor = parseAmount(data.amount, currency);
     const beneficiaries = people.filter(([id]) => data['benefit-' + id]).map(([id]) => id);
     const values = {
-      expenseId, description: data.description, amountMinor, date: data.date, payerId: data.payerId,
+      category: data.category || undefined, expenseId, description: data.description, amountMinor, date: data.date, payerId: data.payerId,
       budgetOwnerId: data.budgetOwnerId, allocations: allocations(data, people, amountMinor, currency),
       beneficiaryIds: beneficiaries.length ? beneficiaries : undefined, reimburse: !!data.reimburse,
       plannedItemId: data.plannedItemId || undefined, isDeposit: data.type === 'deposit',

@@ -34,6 +34,10 @@ Choose **Compare destinations** to build a private shortlist on a trip or idea.
 Set strict criteria, check the sources for estimates and review any imported options.
 The shortlist stays outside backups. See [comparing destinations](docs/shortlist.md).
 
+Use **Compare scenarios** to explore independent routes, dates and group costs
+inside an idea. Review assumptions before creating a separate trip. See
+[scenarios and promotion](docs/scenarios.md) for currency and estimate handling.
+
 Choose **Plan from a brief** to try a first plan before dates are known. Pick the
 trip preferences you want to use, review assumptions and refine the plan. The
 built-in suggestions use local rules. The external assistant contract is optional.
@@ -104,9 +108,22 @@ devices, use **Download backup** on each trip. Keep these JSON files private.
 **Restore backup** inserts one validated trip. A duplicate ID leaves the saved trip
 unchanged. Deleting a trip requires confirmation. Backups are unencrypted.
 
-There is no server, key, cloud account or network requirement at runtime. Installing
+For optional local chat access, [configure a local MCP client](docs/local-mcp.md).
+Choose exactly what to share and approve changes inside the planner. The loopback
+session has separate browser storage from the file client. No connection is enabled
+in the default build opened from disk.
+
+The default file client requires no server, key, cloud account or network at runtime. Installing
 the pinned development tools requires a registry connection or a populated npm cache.
 Every successful build replaces `dist/`. Keep your own files elsewhere.
+
+Choose **Change stage** and select **Completed** to open **Trip summary**.
+Review planned costs and actual spending by category. Unlinked payments appear
+under Other unless you assign a category. Save a reflection in your private
+backup, send individual places to your wishlist or select stops in **Next adventure**.
+Late expenses and refunds update the summary. **Download places** previews the
+ordered itinerary without prices, notes, exact locations, dates, travelers or
+reservation records. Review names and cities before sharing a file.
 
 **Open template** previews a local itinerary JSON file (up to 1 MiB). To include
 a one-click sample, run `npm run build -- --with-example` and select **View New York example**.
@@ -128,6 +145,11 @@ The browser install is a one-time development step if Chromium is absent from th
 Playwright cache. The browser tests open temporary builds from disk with networking
 disabled. Run the privacy check from a full Git checkout after staging intended files.
 See the [privacy review](docs/privacy.md) and [client contracts](docs/architecture.md).
+
+Run `npm run test:without-examples` to repeat the product tests and builds in a
+temporary copy without destination data. Stage new test files first. With the
+optional sample installed, `npm run test:example` checks that specific itinerary
+separately. See [product test cases and failure classifications](docs/product-tests.md).
 
 ## Try the prototype
 
