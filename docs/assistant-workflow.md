@@ -33,6 +33,15 @@ Manual planning remains available without an assistant. Travelers authenticate i
 
 A read grant allows the selected context only. Preview and submission require proposal access. The planner owns approval, application, and undo. The assistant has no direct write access to the itinerary or ledger. Booking, canceling, paying, and messaging providers are outside these tools.
 
+## Recover a missed visit
+
+“Can we still visit the bookshop and keep our museum entry time?” is a request to preview a change. The [DayShift workflow](dayshift.md) uses the same three tools and trip permissions as other edits.
+
+1. With proposal access, request a search through `preview_trip_changes` for one pending visit. The local planner returns scoped candidate IDs, relevant neighboring stops, timing, extra travel, forecast changes and any blockers.
+2. Chat may explain the ranking or select among tied best fits. The planner verifies the selection. If no slot fits, keep the visit pending and explain the limiting constraint. A suggested change to a flexible stop needs its own consent.
+3. Use `submit_trip_proposal` to send the chosen candidate for review. Its base revision identifies the parent route and the route and visit-fact revisions. The planner checks all three again at approval. Expired choices require a new preview.
+4. If the assistant fails, retain the current plan. Allow a retry with valid permission or continue the same search manually. A new visit confirmation invalidates an earlier preview but still permits undo of an approved route when the route itself has not changed.
+
 ## Trust and recovery
 
 1. Authorize one client, one trip, selected fields, and an access level. Show the outbound context before sharing. Exclude attachments, credentials, personal identifiers, exact bank records, and private notes.
@@ -47,4 +56,4 @@ Record client name, version, connection type, test date, granted scopes, observe
 
 ## Related issues
 
-[T24](https://github.com/fabiocasmar/travel-planner/issues/24), [T26](https://github.com/fabiocasmar/travel-planner/issues/26), [T27](https://github.com/fabiocasmar/travel-planner/issues/27), [T28](https://github.com/fabiocasmar/travel-planner/issues/28), [T29](https://github.com/fabiocasmar/travel-planner/issues/29), [T36](https://github.com/fabiocasmar/travel-planner/issues/36).
+[T24](https://github.com/fabiocasmar/travel-planner/issues/24), [T26](https://github.com/fabiocasmar/travel-planner/issues/26), [T27](https://github.com/fabiocasmar/travel-planner/issues/27), [T28](https://github.com/fabiocasmar/travel-planner/issues/28), [T29](https://github.com/fabiocasmar/travel-planner/issues/29), [T36](https://github.com/fabiocasmar/travel-planner/issues/36), [T37](https://github.com/fabiocasmar/travel-planner/issues/37), [T38](https://github.com/fabiocasmar/travel-planner/issues/38).

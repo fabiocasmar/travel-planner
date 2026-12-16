@@ -66,12 +66,69 @@ test('the prototype includes all Markdown tasks, phases and live issue links', (
   }
 });
 
-test('each epic filter has matching tasks and a roadmap entry', () => {
+test('each epic lists the same tasks in the README and browser filters', () => {
   const options = [...plan.matchAll(/<option value="(\d+)">E(\d+) · /g)];
-  assert.ok(options.length > 0);
+  const cards = [...plan.matchAll(/data-epic="([^"]*)" id="(T\d+)"/g)];
+  const entries = new Map();
+  for (const line of decodeURIComponent(readme).split('\n')) {
+    const number = line.match(/^\| .*label:"E(\d+) · /)?.[1];
+    if (number) entries.set(number, new Set(line.match(/T\d{2}(?=\])/g)));
+  }
+  assert.ok(entries.size > 0);
+  assert.equal(options.length, entries.size);
+  assert.deepEqual(new Set(options.map(([, , number]) => number)), new Set(entries.keys()));
   for (const [, value, number] of options) {
     assert.equal(Number(number), Number(value));
-    assert.ok(plan.includes('data-epic="' + value + '"'), number);
-    assert.ok(decodeURIComponent(readme).includes('label:"E' + number + ' · '), number);
+    const matches = cards.filter(([, ids]) => ids.split(' ').includes(value)).map(([, , id]) => id);
+    assert.ok(matches.length > 0, number);
+    assert.deepEqual(new Set(matches), entries.get(number), number);
   }
+});
+
+test('missed visits stay local and delay comparisons reuse the same workflow', () => {
+  const visited = new Set();
+  function visit(id) {
+    if (visited.has(id)) return;
+    visited.add(id);
+    assert.equal(tasks.get(id).phase, 0, id);
+    assert.doesNotMatch(tasks.get(id).spec, /\x60Assistant\x60/, id);
+    for (const dependency of tasks.get(id).dependencies) visit(dependency);
+  }
+  visit('T37');
+  for (const id of ['T09', 'T10', 'T13', 'T26']) assert.ok(visited.has(id), id);
+  for (const id of ['T04', 'T24', 'T29', 'T38']) {
+    assert.ok(tasks.get(id).dependencies.includes('T37'), id);
+  }
+  assert.equal(tasks.get('T38').phase, 1);
+  assert.ok(tasks.get('T38').dependencies.includes('T24'));
+  assert.ok(tasks.get('T16').dependencies.includes('T38'));
+  const spec = read('docs/dayshift.md');
+  for (const [, id] of spec.matchAll(/\.\.\/issues\/(T\d+)\.md/g)) assert.ok(tasks.has(id), id);
+});
+
+test('issue counts and estimates agree in the roadmap and browser', () => {
+  const totals = [0, 0];
+  assert.ok(readme.includes('**' + tasks.size + ' issues**'));
+  assert.ok(plan.includes('>' + tasks.size + ' GitHub issues<'));
+  for (const phase of [0, 1, 2, 3]) {
+    const group = [...tasks.values()].filter(t => t.phase === phase);
+    const days = [0, 0];
+    for (const { spec } of group) {
+      const field = spec.match(/\*\*Initial estimate\*\* (.+)/)[1].trim();
+      if (phase === 3) {
+        assert.equal(field, 'To be assessed');
+        continue;
+      }
+      const range = field.match(/\d+/g).map(Number);
+      days[0] += range[0];
+      days[1] += range.at(-1);
+    }
+    const effort = phase === 3 ? 'To be assessed' : days.join('–') + ' days';
+    assert.ok(readme.split('### [P' + phase)[1].split('### [')[0].includes(group.length + ' issues · ' + effort));
+    assert.ok(plan.split('class="phase" data-p="' + phase + '"')[1].split('</button>')[0]
+      .includes(group.length + ' tasks &nbsp; / &nbsp; ' + effort));
+    totals[0] += days[0];
+    totals[1] += days[1];
+  }
+  for (const source of [plan, readme]) assert.ok(source.includes(totals.join('–') + ' working days'));
 });
