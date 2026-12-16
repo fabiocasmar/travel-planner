@@ -35,7 +35,7 @@ function review(panel, impact, currency) {
   for (const warning of impact.warnings) panel.append(el('small', warning));
 }
 
-export function mountRemoteChat(container, { client, state }) {
+export function mountRemoteChat(container, { client, state, onStatus, beginApproval }) {
   const panel = el('section');
   const body = el('div');
   const message = el('p');
@@ -98,6 +98,7 @@ export function mountRemoteChat(container, { client, state }) {
 
   const revoke = () => button('Revoke chat access', async () => {
     await command('revoke');
+    onStatus({ enabled: false });
     setup();
     message.textContent = 'Chat access revoked.';
   });
@@ -109,16 +110,26 @@ export function mountRemoteChat(container, { client, state }) {
     body.replaceChildren();
     review(body, impact, state.trip.currency);
     body.append(button('Approve chat proposal', async () => {
-      await command('approve', { pendingId, impactDigest, key });
+      const finish = beginApproval();
+      try {
+        await command('approve', { pendingId, impactDigest, key });
+      } catch (error) {
+        finish(false);
+        throw error;
+      }
+      finish(true);
       if (panel.isConnected) await client.retry();
     }), button('Decline chat proposal', async () => {
       await command('decline', { pendingId });
+      onStatus({ enabled: true, pending: false });
       await status();
     }), revoke());
   }
 
   async function status() {
     const result = await command('status');
+    if (!panel.isConnected) return;
+    onStatus(result);
     if (!result.enabled) return setup();
     body.replaceChildren(el('p', 'Chat access ends by ' + new Date(result.expires).toLocaleTimeString() + '.'),
       el('small', 'Connect this client through the operator’s sign-in page. Closing this panel keeps access active.'));
