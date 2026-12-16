@@ -67,9 +67,18 @@ export async function delegatedCall(scope, claims, call) {
   const propose = claims.scope.split(' ').includes('trip:propose');
   check(!propose || grant.fields.proposals);
   if (!call) return;
+  if (call.name !== read && !propose) throw Object.assign(new Error(), { code: 'scope' });
+  try {
+    return await runTool(ctx, grant, call, live, expires);
+  } catch {
+    throw Object.assign(new Error(), { code: 'tool' });
+  }
+}
+
+async function runTool(ctx, grant, call, live, expires) {
   const { name, args } = call;
   if (name === read) return session(ctx, grant).invoke(ctx.value, call);
-  check(propose && ctx.role !== 'viewer');
+  check(grant.fields.proposals && ctx.role !== 'viewer');
   if (name === preview) {
     check(!grant.pending || grant.offer.expires <= ctx.now());
     const id = randomUUID();
@@ -96,6 +105,7 @@ export async function delegatedCall(scope, claims, call) {
   check(!grant.pending && grant.receipts.length < 32);
   const impact = await restore(ctx, grant, grant.offer, args);
   check(live() && grant.offer.expires > ctx.now());
+  grant.offer.expires = Math.min(grant.offer.expires, expires);
   grant.pending = { id: randomUUID(), key, submission: args, impactDigest: digest(impact) };
   grant.receipts.push({ key, hash: digest(args), status: 'pending' });
   persist(ctx, ctx.record);
@@ -157,7 +167,7 @@ export function travelerActions(access, clients) {
       if (action === 'status') {
         fields();
         const enabled = Boolean(valid(ctx, active));
-        return { enabled, expires: enabled ? active.expires : null,
+        return { enabled, expires: enabled ? active.expires : null, proposals: Boolean(enabled && active.fields.proposals),
           pending: Boolean(enabled && active.pending && active.offer.expires > now()) };
       }
       if (action === 'preview') {

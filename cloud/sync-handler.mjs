@@ -110,8 +110,11 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
   check(origin === host.origin && (host.protocol === 'https:' ||
     (host.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(host.hostname))));
   check(access && plans && typeof session === 'function');
-  const features = ['privateFiles'].filter(name => typeof extensions[name] === 'function');
+  const features = ['privateFiles', 'remoteMcp'].filter(name => typeof extensions[name] === 'function');
   const available = new Map(assets);
+  if (features.includes('remoteMcp')) {
+    available.set('/shared/remote-chat.mjs', ['remote-chat.mjs', 'text/javascript']);
+  }
   if (features.includes('privateFiles')) {
     available.set('/shared/integrations/private-files.mjs', ['../../src/integrations/private-files.mjs', 'text/javascript']);
     available.set('/shared/ui/controls.mjs', ['../../src/ui/controls.mjs', 'text/javascript']);
