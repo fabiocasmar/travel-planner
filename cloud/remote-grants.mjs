@@ -1,0 +1,216 @@
+// All state belongs to one verified member, client and shared trip. No raw
+// credential, browser session, local library or copy of a trip is stored here.
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { createGrant } from '../src/domain/mcp-grant.mjs';
+import { previewProposal } from '../src/domain/proposals.mjs';
+import { canonical, requireFields, validateId } from '../src/domain/validation.mjs';
+import { applySharedRequest, baseOf, readSharedPlan } from './plans.mjs';
+import { digest } from './records.mjs';
+
+const minute = 60000;
+const read = 'get_trip_context';
+const preview = 'preview_trip_changes';
+const submit = 'submit_trip_proposal';
+
+function check(ok) {
+  if (!ok) throw new Error('Assistant access unavailable.');
+}
+
+async function open(scope, clientId) {
+  const { tx, trip, uid } = scope;
+  const ref = trip.collection('assistantGrants').doc(digest([uid, clientId]));
+  const record = (await tx.get(ref)).data() ?? {};
+  const { value } = await readSharedPlan(scope);
+  return { ...scope, value, ref, record, clientId };
+}
+
+function valid(ctx, item) {
+  return item && item.expires > ctx.now() && item.member === ctx.membershipVersion &&
+    (!item.fields.proposals || ctx.role !== 'viewer') && digest(baseOf(ctx.value)) === digest(item.base);
+}
+
+function persist(ctx, record) {
+  // A TTL policy on purgeAt is optional housekeeping. Expiry is enforced on
+  // every request independently of deletion by Firestore.
+  const expires = Math.max(record.active?.expires ?? 0, record.draft?.expires ?? 0, record.approved?.expires ?? 0);
+  ctx.tx.set(ctx.ref, { ...record, ownerUid: ctx.uid, purgeAt: new Date(expires) });
+}
+
+// Reconstruct the local grant using a server-only random seed. Aliases survive
+// a cold start, while each preview has an independent set of candidate IDs.
+function session(ctx, grant, offerId) {
+  let index = 0;
+  const issue = (kind, id) => createHmac('sha256', grant.seed)
+    .update(JSON.stringify(kind ? [kind, id] : ['preview', offerId, ++index])).digest('base64url');
+  return createGrant(ctx.value, grant.fields, ctx.now, issue);
+}
+
+async function restore(ctx, grant, offer, submission) {
+  check(offer && offer.expires > ctx.now() && valid(ctx, grant));
+  const local = session(ctx, grant, offer.id);
+  const recomputed = await local.invoke(ctx.value, { name: preview, args: JSON.parse(offer.request) });
+  check(digest(recomputed) === offer.hash);
+  await local.invoke(ctx.value, { name: submit, args: submission });
+  const proposal = local.pending();
+  check(proposal);
+  const impact = await previewProposal(ctx.value, proposal, { now: ctx.now(), canEdit: true });
+  check(!impact.replayed && !impact.blockers.length && !impact.expense && !impact.adjustment);
+  return impact;
+}
+
+export async function delegatedCall(scope, claims, call) {
+  const ctx = await open(scope, claims.client_id);
+  const grant = ctx.record.active;
+  const expires = claims.exp * 1000;
+  const live = () => expires > ctx.now() && valid(ctx, grant);
+  check(live() && grant.id === claims.grant_id);
+  const propose = claims.scope.split(' ').includes('trip:propose');
+  check(!propose || grant.fields.proposals);
+  if (!call) return;
+  const { name, args } = call;
+  if (name === read) return session(ctx, grant).invoke(ctx.value, call);
+  check(propose && ctx.role !== 'viewer');
+  if (name === preview) {
+    check(!grant.pending || grant.offer.expires <= ctx.now());
+    const id = randomUUID();
+    const result = await session(ctx, grant, id).invoke(ctx.value, call);
+    check(live());
+    delete grant.pending;
+    // Store only the bounded, validated client request and an impact hash.
+    // Recompute the planner's private recovery data instead of persisting it.
+    grant.offer = { id, request: canonical(args), hash: digest(result),
+      expires: Math.min(expires, grant.expires, ctx.now() + 2 * minute) };
+    persist(ctx, ctx.record);
+    return result;
+  }
+
+  check(name === submit);
+  requireFields(args, ['baseRevision', 'candidateId', 'idempotencyKey']);
+  const key = digest(validateId(args.idempotencyKey));
+  const prior = grant.receipts.find(item => item.key === key);
+  if (prior) {
+    check(prior.hash === digest(args));
+    if (prior.status === 'pending') check(grant.pending?.key === key && grant.offer.expires > ctx.now());
+    return { status: prior.status };
+  }
+  check(!grant.pending && grant.receipts.length < 32);
+  const impact = await restore(ctx, grant, grant.offer, args);
+  check(live() && grant.offer.expires > ctx.now());
+  grant.pending = { id: randomUUID(), key, submission: args, impactDigest: digest(impact) };
+  grant.receipts.push({ key, hash: digest(args), status: 'pending' });
+  persist(ctx, ctx.record);
+  return { status: 'pending' };
+}
+
+// Native traveler review receives a visual diff. No raw operations, receipt
+// keys, actor identities or credentials are returned to the planner client.
+function describe(impact, pending) {
+  const stops = route => (route?.visits ?? []).map((visit, index) => {
+    const { name, city, location, time, timeZone, mode, durationMinutes, fixed, estimateMinor, meal } = visit;
+    const leg = route.legs.find(item => item.toId === visit.visitId);
+    return { name, city, location, time, timeZone, mode, durationMinutes, fixed, estimateMinor, meal,
+      rest: route.timeline[index].breakMinutes, travel: leg?.minutes ?? null, fare: leg?.estimateMinor ?? null };
+  });
+  return {
+    pendingId: pending.id, impactDigest: pending.impactDigest,
+    days: impact.days.map(day => ({ offset: day.offset, date: day.date, before: stops(day.before), after: stops(day.after) })),
+    warnings: impact.warnings, incomplete: impact.forecast.incomplete, deltaMinor: impact.forecast.deltaMinor,
+  };
+}
+
+export function travelerActions(access, clients) {
+  function choose(clientId) {
+    check(clients.includes(clientId));
+  }
+
+  // Only a trusted authorization server can call this after authenticating the
+  // traveler and binding the registered OAuth client. No ID token is exported.
+  async function authorization({ token, tripId, clientId }) {
+    choose(clientId);
+    return access.withTrip(token, tripId, 'read', async scope => {
+      const ctx = await open(scope, clientId);
+      const grant = ctx.record.active;
+      check(valid(ctx, grant));
+      return { sub: ctx.uid, trip_id: tripId, client_id: clientId, grant_id: grant.id,
+        scope: grant.fields.proposals ? 'trip:read trip:propose' : 'trip:read' };
+    });
+  }
+
+  async function extension({ token, tripId, input }) {
+    const { action, clientId } = input;
+    if (action === 'clients') {
+      requireFields(input, ['action']);
+      return access.withTrip(token, tripId, 'read', () => ({ clients }));
+    }
+    choose(clientId);
+    const fields = (...names) => requireFields(input, ['action', 'clientId', ...names]);
+    const permission = ['review', 'approve', 'decline'].includes(action) ? 'edit' : 'consent';
+    return access.withTrip(token, tripId, permission, async scope => {
+      const ctx = await open(scope, clientId);
+      const { record, now, tx, ref } = ctx;
+      const { active, draft, approved } = record;
+      if (action === 'revoke') {
+        fields();
+        tx.delete(ref);
+        return { revoked: true };
+      }
+      if (action === 'status') {
+        fields();
+        const enabled = Boolean(valid(ctx, active));
+        return { enabled, expires: enabled ? active.expires : null,
+          pending: Boolean(enabled && active.pending && active.offer.expires > now()) };
+      }
+      if (action === 'preview') {
+        fields('fields');
+        requireFields(input.fields, ['dates', 'times', 'costs', 'proposals']);
+        check(Object.values(input.fields).every(value => typeof value === 'boolean'));
+        check(!input.fields.proposals || ctx.role !== 'viewer');
+        const selection = { id: randomUUID(), member: ctx.membershipVersion, base: baseOf(ctx.value),
+          seed: randomBytes(32).toString('hex'), fields: input.fields, expires: now() + 2 * minute };
+        persist(ctx, { ...record, draft: selection });
+        return { consentId: selection.id, context: session(ctx, selection).context };
+      }
+      if (action === 'grant') {
+        fields('consentId');
+        check(valid(ctx, draft) && draft.id === input.consentId);
+        const grant = { ...draft, id: randomUUID(), expires: now() + 15 * minute, receipts: [] };
+        persist(ctx, { active: grant });
+        return { expires: grant.expires };
+      }
+      if (action === 'approve') {
+        fields('pendingId', 'impactDigest', 'key');
+        validateId(input.key);
+        if (approved) {
+          check(approved.member === ctx.membershipVersion && approved.expires > now() && approved.hash === digest(input));
+          return { replayed: true, revision: approved.revision };
+        }
+      }
+      check(valid(ctx, active) && active.fields.proposals && active.pending);
+      const { pending, offer } = active;
+      if (action === 'decline') {
+        fields('pendingId');
+        check(input.pendingId === pending.id);
+        active.receipts.find(item => item.key === pending.key).status = 'declined';
+        delete active.offer;
+        delete active.pending;
+        persist(ctx, record);
+        return { declined: true };
+      }
+      const impact = await restore(ctx, active, offer, pending.submission);
+      check(digest(impact) === pending.impactDigest && offer.expires > now());
+      if (action === 'review') {
+        fields();
+        return describe(impact, pending);
+      }
+      check(action === 'approve' && input.pendingId === pending.id && input.impactDigest === pending.impactDigest);
+      const result = await applySharedRequest(scope, {
+        key: input.key, base: active.base, operation: { type: 'approve', preview: impact },
+      });
+      check(valid(ctx, active) && offer.expires > now());
+      persist(ctx, { approved: { hash: digest(input), member: ctx.membershipVersion,
+        expires: active.expires, revision: result.trip.revision } });
+      return { revision: result.trip.revision, replayed: result.replayed };
+    });
+  }
+  return { authorization, extension };
+}

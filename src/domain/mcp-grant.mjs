@@ -52,16 +52,16 @@ function shortest(trip, query, now) {
 
 // The tab owns every grant and alias. No raw trip IDs, visit labels, coordinates,
 // free-text warnings, payment rows, profiles or proposal payloads leave it.
-export function createGrant(trip, { dates, times, costs, proposals }, clock = Date.now) {
+export function createGrant(trip, { dates, times, costs, proposals }, clock = Date.now, issue = nonce) {
   const expires = clock() + 15 * minute;
-  const baseRevision = nonce();
+  const baseRevision = issue('base');
   const aliases = new Map(), originals = new Map(), offers = new Map(), receipts = new Map();
   let revoked = false, inbox = null;
   const active = latest => !revoked && clock() < expires && latest?.tripId === trip.tripId
     && latest.revision === trip.revision && latest.currentVersionId === trip.currentVersionId
     && latest.routeRevision === trip.routeRevision && latest.factsRevision === trip.factsRevision;
   function alias(id) {
-    const token = nonce();
+    const token = issue('alias', id);
     aliases.set(id, token);
     originals.set(token, id);
     return token;
@@ -88,7 +88,7 @@ export function createGrant(trip, { dates, times, costs, proposals }, clock = Da
   };
 
   function offer(proposal, query) {
-    const candidateId = nonce();
+    const candidateId = issue();
     if (offers.size >= 64) offers.delete(offers.keys().next().value);
     offers.set(candidateId, { proposal, query, expires: clock() + 2 * minute });
     return candidateId;
@@ -107,7 +107,7 @@ export function createGrant(trip, { dates, times, costs, proposals }, clock = Da
     const query = { ...recovery, visitId: resolve(recovery.visitId) };
     const { options, unresolved, needsAdjustment } = shortest(latest, query, clock());
     const candidates = options.slice(0, 16).map(candidate => {
-      const proposal = makeProposal(latest, [{ type: 'recoverVisit', candidate }], nonce());
+      const proposal = makeProposal(latest, [{ type: 'recoverVisit', candidate }], issue());
       return {
         candidateId: offer(proposal, query), dayId: aliases.get(candidate.dayId),
         previousId: aliases.get(candidate.previousId) ?? null, nextId: aliases.get(candidate.nextId) ?? null,
@@ -133,9 +133,9 @@ export function createGrant(trip, { dates, times, costs, proposals }, clock = Da
       publicText(brief.text);
       if ('refinement' in brief) publicText(brief.refinement);
       const request = createBriefRequest(latest, { brief: brief.text, refinement: brief.refinement, days: brief.days });
-      proposal = proposalFromBrief(latest, request, offlineBrief(request), nonce());
+      proposal = proposalFromBrief(latest, request, offlineBrief(request), issue());
     } else {
-      proposal = makeProposal(latest, scopedOperations(args.operations, resolve, costs), nonce());
+      proposal = makeProposal(latest, scopedOperations(args.operations, resolve, costs), issue());
     }
     const result = await previewProposal(latest, proposal, { now: clock(), canEdit: true });
     check(active(latest) && !result.replayed);

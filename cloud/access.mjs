@@ -68,6 +68,7 @@ function adapter(app, verifyIdToken, now) {
       for (const name of ['members', 'invitations']) {
         requireAccess((await tx.get(registry.collection(name).limit(1))).empty);
       }
+      requireAccess((await tx.get(trip.collection('assistantGrants').limit(1).select())).empty);
       requireAccess((await tx.get(trip.collection('privateFiles').limit(1).select())).empty);
       let result;
       if (work) result = await work(scope);
@@ -80,8 +81,7 @@ function adapter(app, verifyIdToken, now) {
 
   // Firebase Admin bypasses client rules. Read the current membership *inside*
   // the transaction protecting the business operation, including every retry.
-  async function withTrip(token, tripId, permission, work) {
-    const uid = await identify(token);
+  async function transact(uid, tripId, permission, work) {
     const { trip, registry, member } = refs(tripId, uid);
     return db.runTransaction(async tx => {
       const [marker, access, membership] = await tx.getAll(trip, registry, member);
@@ -89,10 +89,26 @@ function adapter(app, verifyIdToken, now) {
       const owner = access.get('ownerUid');
       const role = membership.get('role');
       requireAccess(validUid(owner) && (owner === uid ? role === 'owner' : shareable(role)));
-      requireAccess(permission === 'read' || (permission === 'edit' && role !== 'viewer')
+      requireAccess(permission === 'read' || permission === 'consent' || (permission === 'edit' && role !== 'viewer')
         || (permission === 'owner' && role === 'owner'));
-      return work({ db, tx, trip, uid, role, now });
+      // A new invitation or a role change must invalidate older assistant grants.
+      const version = membership.updateTime;
+      const membershipVersion = version.seconds + ':' + version.nanoseconds;
+      return work({ db, tx, trip, uid, role, now, membershipVersion });
     }, { readOnly: permission === 'read' });
+  }
+
+  async function withTrip(token, tripId, permission, work) {
+    return transact(await identify(token), tripId, permission, work);
+  }
+
+  // Bind the trusted resource server's verifier once, never a UID or verifier
+  // supplied by an HTTP request. Delegation cannot call the planner's edit API.
+  function delegated(verify) {
+    return async (token, work) => {
+      const claims = await verify(token);
+      return transact(claims.sub, claims.trip_id, 'consent', scope => work(scope, claims));
+    };
   }
 
   async function issueInvitation(token, tripId, input) {
@@ -135,13 +151,15 @@ function adapter(app, verifyIdToken, now) {
       const { member, invitation } = refs(tripId, recipientUid);
       // A later invitation must never reactivate a revoked member's files.
       const files = await tx.get(trip.collection('privateFiles').where('ownerUid', '==', recipientUid).select());
+      const grants = await tx.get(trip.collection('assistantGrants').where('ownerUid', '==', recipientUid).select());
       for (const file of files.docs) tx.delete(file.ref);
+      for (const grant of grants.docs) tx.delete(grant.ref);
       tx.delete(member);
       tx.delete(invitation);
     });
   }
 
-  return Object.freeze({ createTrip, withTrip, issueInvitation, redeemInvitation, revoke });
+  return Object.freeze({ createTrip, withTrip, delegated, issueInvitation, redeemInvitation, revoke });
 }
 
 export function createTripAccess({ enabled = false, app, projectId } = {}) {
