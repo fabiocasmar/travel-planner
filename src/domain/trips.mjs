@@ -240,15 +240,6 @@ export function addVisit(trip, dayId, input) {
   return validateTrip(next);
 }
 
-export function changeTravelMode(trip, visitId, mode) {
-  const next = structuredClone(trip);
-  const visit = next.days.flatMap(day => day.visits).find(stop => stop.visitId === visitId);
-  check(visit, 'Choose a visit in this trip.');
-  visit.mode = normalizeMode(label(mode, 60));
-  advanceRoute(next);
-  return validateTrip(next);
-}
-
 export function addExpense(trip, dayId, input) {
   const next = structuredClone(trip);
   const day = findDay(next, dayId);
@@ -271,6 +262,8 @@ export function fromBackup(envelope) {
   for (const day of trip.days) {
     for (const visit of day.visits) visit.mode = normalizeMode(visit.mode);
   }
+  for (const visit of trip.pendingVisits ?? []) visit.mode = normalizeMode(visit.mode);
+  if (trip.routeUndo?.previous) trip.routeUndo.previous.mode = normalizeMode(trip.routeUndo.previous.mode);
   trip.revision = 0;
   return trip;
 }

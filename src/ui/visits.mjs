@@ -1,3 +1,4 @@
+import { modes, normalizeMode } from '../domain/transport.mjs';
 import { addVisit, parseAmount } from '../domain/trips.mjs';
 import {
   confirmVisit, editVisit, moveVisit, pendingVisits, postponeVisit, previewCompletion,
@@ -39,10 +40,13 @@ function guardedEditor(title, submit, fields, warnings, save) {
 export function visitForm(trip, day, save, visit) {
   const zone = field('Time zone', 'timeZone', visit?.timeZone);
   zone.querySelector('input').setAttribute('list', 'zones');
+  const options = [['', 'Choose travel mode'], ...modes.map(({ id, label }) => [id, label])];
+  const mode = normalizeMode(visit?.mode);
+  if (!options.some(([id]) => id === mode)) options.push([mode, mode]);
   const fields = [
     field('Activity name', 'name', visit?.name, { required: true, maxLength: 200 }),
     field('Location', 'location', visit?.location, { maxLength: 300 }),
-    field('City', 'city', visit?.city), zone, field('Transport mode', 'mode', visit?.mode),
+    field('City', 'city', visit?.city), zone, select('Transport mode', 'mode', options, mode),
     field('Local time', 'time', visit?.time, { type: 'time' }),
     field('Duration in minutes', 'duration', visit?.durationMinutes ?? '', { type: 'number', min: 1, max: 1440 }),
     checkbox('Fixed time', 'fixed', visit?.fixed),
