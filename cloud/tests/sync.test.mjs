@@ -154,9 +154,35 @@ test('two phones update live, keep a conflicting draft, signal stale facts and c
   await b.tap('Recompute proposal');
   await a.tap('Move My draft');
   await a.tap('Review move');
-  await a.page.getByRole('button', { name: 'Approve move' }).waitFor();
+  const devices = [a, b];
   const prior = await versionCount();
-  await Promise.all([a.tap('Approve move'), b.tap('Approve move')]);
+  // A faster tap can commit and disable the other button before its request
+  // starts. Hold only approvals until both real clients submit the same base.
+  const ready = Promise.withResolvers();
+  const bases = [];
+  function approval(request) {
+    if (!request.url().endsWith('/shared/api') || request.method() !== 'POST') return false;
+    const { action, input } = request.postDataJSON();
+    return action === 'apply' && input.operation.type === 'approve';
+  }
+  for (const { page } of devices) {
+    await page.getByRole('button', { name: 'Approve move', disabled: false }).waitFor();
+    await page.route('**/shared/api', async route => {
+      if (approval(route.request())) {
+        bases.push(route.request().postDataJSON().input.base);
+        if (bases.length === 2) ready.resolve();
+        await ready.promise;
+      }
+      await route.continue();
+    });
+  }
+  const [responses] = await Promise.all([
+    Promise.all(devices.map(({ page }) => page.waitForResponse(res => approval(res.request())))),
+    Promise.all([a.tap('Approve move'), b.tap('Approve move')]),
+  ]);
+  assert.deepEqual(bases.map(base => base.revision), [4, 4]);
+  assert.deepEqual(bases[0], bases[1]);
+  assert.deepEqual(responses.map(res => res.status()).sort(), [200, 409]);
   for (const device of [a, b]) await device.text('Revision 5');
   assert.equal(await versionCount(), prior + 1);
   const { trip: saved } = await plans.load('host', trip.tripId);
