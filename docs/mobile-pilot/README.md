@@ -1,10 +1,9 @@
 # Mobile pilot for first-time travelers
 
-**Status** — Synthetic checks run locally. The live pilot is still open. No
-travelers were contacted, and there are no human timings or screen reader
-results. Use the blank [session sheet](sessions.md) and [task sheet](tasks.md)
-for the field study. The [automated evidence](evidence.md) records the
-separate engineering checks.
+**Status** — A first-time visitor completed the startup check on an iPhone.
+The wider pilot is still open. See the [field report](evidence.md#field-report)
+and [automated checks](evidence.md) for their separate scopes. Use the blank
+[session sheet](sessions.md) and [task sheet](tasks.md) for each new session.
 
 ## Prepare
 

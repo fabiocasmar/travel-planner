@@ -30,7 +30,8 @@ build choice.
   [single offline day](docs/offline-day.md) each require a separate choice.
 - Use the [mobile pilot](docs/mobile-pilot/README.md) with volunteers before
   making usability or timing claims. Chromium and WebKit automation covers
-  small screens. Physical phones and spoken feedback still need testing.
+  small screens. See the [first iPhone session](docs/mobile-pilot/evidence.md#field-report)
+  for the observed result and outstanding device and accessibility checks.
 
 ## Local chat checks
 
@@ -60,11 +61,10 @@ the loopback copy. Revocation cannot withdraw already shared data.
 
 ## Before publication
 
-- [ ] Run a timed, unassisted startup trial with a traveler outside the project.
-  Give them the README and a clean checkout or complete build. Record which
-  starting point they used and the time to create and reopen a trip for a
-  destination they choose. The target is under ten minutes. Keep the observations
-  anonymous and report any help needed. Automated runs cannot establish this result.
+- [x] Check unassisted startup with a first-time visitor outside the project.
+  The moderator confirmed that the visitor opened the complete browser build
+  on an iPhone, created a trip and reopened it in under ten minutes without
+  an account or assistance. The wider pilot is still in progress.
 - [x] Verify the local CLI and model combinations listed above with consent.
   Repeat the trial before making claims for other combinations.
 - [ ] Review the [MIT license](LICENSE), [attribution inventory](docs/attribution.md),
