@@ -137,6 +137,17 @@ export function showTrip(container, trip, index, { home, save, remove, download,
   visits.append(renderPending(trip, day, save, preferences, review.recover));
   const forecast = trip.currency ? renderForecast(trip, day, persist, { legs: tripLegs(trip), onExport: () => download('forecast') }) : null;
   const route = renderRoute(trip, day, save);
+  const map = route.querySelector('svg[role="img"]');
+  if (map) {
+    map.id = 'day-map';
+    map.setAttribute('tabindex', '-1');
+    const jump = button('Map', () => {
+      map.focus({ preventScroll: true });
+      map.scrollIntoView({ block: 'center' });
+    }, 'quiet');
+    jump.setAttribute('aria-controls', map.id);
+    toolbar.insertBefore(jump, toolbar.lastElementChild);
+  }
   const sections = [['Plan', visits]];
   if (day.date) {
     const expenses = section('Expenses', trip.currency && button('Add expense', () => expenseForm(trip, day, persist)));

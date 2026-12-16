@@ -191,7 +191,7 @@ function legView(trip, day, save, leg) {
     link.rel = 'noreferrer';
     link.target = '_blank';
     link.dataset.legId = leg.legId;
-    line.append(link);
+    line.append(el('small', origin.trim() + ' → ' + destination.trim()), link);
   } else {
     line.append(el('small', text), el('small', warning));
   }

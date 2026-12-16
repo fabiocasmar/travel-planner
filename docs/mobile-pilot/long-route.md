@@ -7,7 +7,7 @@ the phone in advance. Keep observation sheets outside the repository.
 1. Generate the test files with `node scripts/pilot-fixtures.mjs` and
    transfer only the synthetic `long-route.json` to the phone. Open the
    installed test client. Choose **Restore backup** and select the file.
-2. In **Waterfront walk**, open **Route & meals**. Ask the traveler to
+2. In **Waterfront walk**, choose **Map** in the top bar. Ask the traveler to
    compare the schematic map with the timeline from Gallery 1 to Gallery 16.
    Numbering follows the line across four rows, reversing at each row.
 3. Check all 15 walking links. Each leg runs from Pier N to Pier N+1. The
