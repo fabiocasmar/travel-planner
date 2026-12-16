@@ -48,11 +48,13 @@ export function editor(title, submitLabel, fields, save) {
   actions.append(button('Cancel', () => dialog.close()), submit);
   form.append(heading, grid, error, actions);
   dialog.append(form);
+  const cancel = actions.querySelector('button[type=button]');
+  dialog.oncancel = event => { if (cancel.disabled) event.preventDefault(); };
   dialog.onclose = () => dialog.remove();
   form.onsubmit = async event => {
     event.preventDefault();
     if (submit.disabled) return;
-    submit.disabled = true;
+    submit.disabled = cancel.disabled = true;
     try {
       await save(Object.fromEntries(new FormData(form)));
       dialog.close();
@@ -61,7 +63,7 @@ export function editor(title, submitLabel, fields, save) {
       error.hidden = false;
       error.scrollIntoView({ block: 'nearest' });
     } finally {
-      submit.disabled = false;
+      submit.disabled = cancel.disabled = false;
     }
   };
   document.body.append(dialog);

@@ -505,3 +505,46 @@ test('backup and report exports read committed payments from another tab', async
   assert.equal(trip.expenses.length, 1);
   assert.equal(trip.expenses[0].amountMinor, 450);
 });
+
+test('expense proposals require an additional decision and identical retries never charge twice', async t => {
+  const { createTrip, toBackup } = await import('../../src/domain/trips.mjs');
+  const trip = createTrip({ title: 'Visit', currency: 'EUR', startDate: '2031-01-01', endDate: '2031-01-01' });
+  const { page, click, fits } = await open(t, 375);
+  const upload = (selector, value) => page.locator(selector).setInputFiles({
+    name: 'sample.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(value)),
+  });
+  await page.locator('#library').waitFor();
+  await upload('#restore-file', toBackup(trip));
+  const id = trip.participants[0].id;
+  const proposal = {
+    schemaVersion: 1, tripId: trip.tripId, parentVersionId: trip.currentVersionId,
+    routeRevision: trip.routeRevision, factsRevision: trip.factsRevision, idempotencyKey: 'local-purchase',
+    operations: [{ type: 'recordExpense', dayId: trip.days[0].dayId, description: 'Postcards',
+      amountMinor: 450, payerId: id, budgetOwnerId: id, date: trip.startDate }],
+  };
+  await upload('#proposal-file', { ...proposal, tripId: 'wrong' });
+  await page.getByRole('alert').first().waitFor();
+  await upload('#proposal-file', proposal);
+  const confirm = page.getByRole('button', { name: 'Record expense', exact: true });
+  await confirm.waitFor();
+  assert.ok(await confirm.isDisabled());
+  await fits();
+  await click('Decline');
+  await page.locator('dialog[aria-label="Review purchase"]').waitFor({ state: 'detached' });
+  const declined = page.waitForEvent('download');
+  await click('Download backup');
+  const unchanged = JSON.parse(readFileSync(await (await declined).path(), 'utf8')).trip;
+  assert.equal(unchanged.expenses.length, 0);
+  await upload('#proposal-file', proposal);
+  await page.getByRole('checkbox', { name: /confirm this payment/i }).check();
+  await confirm.click();
+  await page.getByText('Postcards', { exact: true }).waitFor();
+  await upload('#proposal-file', proposal);
+  await page.getByText(/already applied/i).first().waitFor();
+  await page.keyboard.press('Escape');
+  const download = page.waitForEvent('download');
+  await click('Download backup');
+  const restored = JSON.parse(readFileSync(await (await download).path(), 'utf8')).trip;
+  assert.equal(restored.expenses.length, 1);
+  assert.equal(restored.expenses[0].amountMinor, 450);
+});
