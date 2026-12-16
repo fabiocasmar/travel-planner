@@ -64,6 +64,12 @@ A missing price keeps the forecast incomplete. Choose a cutoff and cash buffer,
 then close each finished day to see the final total. **Export forecast** saves a
 local cost summary, separate from a restorable backup.
 
+Open **Prepare for departure** on any idea or trip to add tasks, review suggestions
+and assign owners. Confirm the time zone for each deadline. Relative deadlines move
+with departure. A cancellation deadline stays fixed until edited in Reservations.
+Optional reminders show the owner and due time inside an open dated trip. They do
+not send notifications. Task details are included in your private backup.
+
 Track a **Reservations** entry for a dated activity with a currency. Verify
 the provider's status before recording it. Moving a visit cannot change an external
 booking. Link the original payment and record any refund separately. Backups preserve

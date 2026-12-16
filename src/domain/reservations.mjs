@@ -16,7 +16,13 @@ export function saveReservation(trip, input) {
   if (input.reservationId) {
     const record = find(next, input.reservationId);
     if (input.visitId !== record.visitId) throw new TypeError('Keep the original activity.');
+    const previous = [record.deadline, record.timeZone];
     Object.assign(record, structuredClone(input), { refunds: record.refunds });
+    const task = next.checklist?.find(t => t.reservationId === record.reservationId);
+    if (task) {
+      if (!record.deadline || record.status !== 'confirmed') next.checklist = next.checklist.filter(t => t !== task);
+      else if (previous[0] !== record.deadline || previous[1] !== record.timeZone) task.status = 'open';
+    }
   } else {
     const id = crypto.randomUUID();
     records.push({ ...structuredClone(input), reservationId: id, refunds: [] });
@@ -27,6 +33,7 @@ export function saveReservation(trip, input) {
 export function removeReservation(trip, id) {
   if (find(trip, id).refunds.length) throw new TypeError('Keep this record to preserve its refunds.');
   const next = structuredClone(trip);
+  if (next.checklist) next.checklist = next.checklist.filter(t => t.reservationId !== id);
   next.reservations = next.reservations.filter(r => r.reservationId !== id);
   return validateTrip(next);
 }

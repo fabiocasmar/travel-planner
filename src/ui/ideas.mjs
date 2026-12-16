@@ -1,3 +1,4 @@
+import { deadlinePreview } from './checklist.mjs';
 import { createTrip, updateTrip } from '../domain/trips.mjs';
 import { datedCopy, dateImpact, nextAdventure, planningOf, setPlanning, stages } from '../domain/ideas.mjs';
 import { button, editor, el, field, select } from './controls.mjs';
@@ -31,7 +32,7 @@ function reviewDates(before, after, apply) {
     if (day.fixed.length) info.push('Fixed stops · ' + day.fixed.join(', '));
     detail.append(el('li', info.join(' · ')));
   }
-  fields.push(detail);
+  fields.push(detail, ...deadlinePreview(before, after));
   if (days.some(day => day.fixed.length)) {
     fields.push(el('p', 'Check fixed stops before accepting their new dates.', 'wide'));
   }
