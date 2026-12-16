@@ -1,20 +1,98 @@
 import { requireFields } from './domain/validation.mjs';
-import { createMemoryStorage } from './storage/memory.mjs';
+import { fromBackup, toBackup } from './domain/trips.mjs';
+import { createTripStorage } from './storage/trips.mjs';
 import { loadExample, readTemplate } from './integrations/templates.mjs';
 import { showTrips, showPreview, reportError } from './ui/views.mjs';
+import { showTrip, tripForm } from './ui/trips.mjs';
 
-async function start(config) {
+const byId = id => document.getElementById(id);
+const storage = createTripStorage();
+const workspace = byId('workspace');
+const library = byId('library');
+
+function start(config) {
   requireFields(config, ['version', 'storage', 'example']);
-  if (config.version !== '1' || config.storage !== 'memory' || !['true', 'false'].includes(config.example)) {
+  if (config.version !== '1' || config.storage !== 'local' || !['true', 'false'].includes(config.example)) {
     throw new TypeError('Unsupported configuration.');
   }
+  for (const [id, type] of [['currencies', 'currency'], ['zones', 'timeZone']]) {
+    byId(id).append(...Intl.supportedValuesOf(type).map(value => new Option(value, value)));
+  }
+  byId('create').onclick = () => tripForm(null, false, save);
+  byId('idea').onclick = () => tripForm(null, true, save);
+  const input = byId('restore-file');
+  byId('restore').onclick = () => input.click();
+  input.onchange = async () => {
+    const [file] = input.files;
+    input.value = '';
+    if (!file) return;
+    reportError('');
+    try {
+      const trip = fromBackup(JSON.parse(await file.text()));
+      await save(trip);
+    } catch {
+      reportError('Restore failed. Check the backup version and contents. An existing trip cannot be overwritten.');
+    }
+  };
+  home();
+}
 
-  const storage = createMemoryStorage();
-  const trips = await storage.listTrips();
-  showTrips(trips, {
-    onFile: file => preview(() => readTemplate(file)),
-    onExample: config.example === 'true' ? () => preview(loadExample) : null,
+function navigate(title, inTrip) {
+  reportError('');
+  const heading = document.querySelector('h1');
+  heading.textContent = title;
+  library.hidden = inTrip;
+  workspace.hidden = !inTrip;
+  heading.focus({ preventScroll: true });
+}
+
+async function home() {
+  try {
+    const trips = await storage.listTrips();
+    showTrips(trips, {
+      onFile: file => preview(() => readTemplate(file)),
+      onExample: document.documentElement.dataset.example === 'true' ? () => preview(loadExample) : null,
+      onOpen: openTrip,
+    });
+    workspace.replaceChildren();
+    navigate('My trips', false);
+  } catch {
+    reportError('Could not read local storage. Allow browser storage and reload to try again.');
+  }
+}
+
+async function openTrip(id) {
+  try {
+    const trip = await storage.loadTrip(id);
+    if (!trip) return home();
+    display(trip);
+  } catch {
+    reportError('Could not open this trip. Reload to try again.');
+  }
+}
+
+async function save(next, index = 0) {
+  const trip = await storage.saveTrip(next, next.revision || null);
+  display(trip, index);
+}
+
+function display(trip, index = 0) {
+  showTrip(workspace, trip, index, {
+    home, save,
+    remove: async () => {
+      await storage.deleteTrip(trip.tripId, trip.revision);
+      await home();
+    },
+    download: () => {
+      const file = new Blob([JSON.stringify(toBackup(trip))], { type: 'application/json' });
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(file);
+      link.download = 'trip-backup.json';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    },
   });
+  navigate(trip.title, true);
 }
 
 async function preview(load) {
@@ -26,6 +104,8 @@ async function preview(load) {
   }
 }
 
-start(document.documentElement.dataset).catch(() => {
+try {
+  start(document.documentElement.dataset);
+} catch {
   reportError('Unsupported configuration. Open a supported local build of Travel Planner.');
-});
+}
