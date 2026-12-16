@@ -45,6 +45,22 @@ separate engineering checks.
    Ask what they expect to happen before an irreversible action. Never
    initiate purchases or contact providers.
 
+## Browser capabilities for a fictional trial
+
+Check the actual origin on a separate test profile before starting the
+timer. Some mobile browsers expose secure random bytes but omit
+`crypto.randomUUID` on a local HTTP origin. The bundled client uses those
+bytes to make version 4 UUIDs when needed and leaves browser APIs untouched.
+The [browser check](../../tests/mobile/local-start.mjs) covers local
+creation, a move, an expense, reload and backup on that origin.
+
+Use only fictional inputs on an isolated test network. A local HTTP trial
+does not provide transport security. Never use real trips or credentials
+there. For features requiring Web Crypto digests, including converting
+an idea or approving a proposal, use a supported secure context. The
+shared service requires a separate approved HTTPS host for phone tests.
+Mark unsupported tasks blocked and record the origin type.
+
 ## First launch and long route
 
 Before giving hints or running timed tasks, offer an outside volunteer only
