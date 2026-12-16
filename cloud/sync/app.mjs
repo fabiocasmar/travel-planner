@@ -65,10 +65,11 @@ function begin(fields) {
 
 function boundMove() {
   const { revision, currentVersionId, ...revisions } = draft.base;
+  const { visitId, dayId, index } = draft;
   return {
     schemaVersion: 1, tripId: state.trip.tripId, parentVersionId: currentVersionId, ...revisions,
     idempotencyKey: crypto.randomUUID(),
-    operations: [{ type: 'moveVisit', visitId: draft.visitId, dayId: draft.dayId }],
+    operations: [{ type: 'moveVisit', visitId, dayId, ...(index !== undefined && { index }) }],
   };
 }
 
@@ -215,13 +216,19 @@ function renderDelay(stale, waiting) {
 
 function renderDraft() {
   if (!draft) return clearDraft();
-  const { type, visitId, dayId, base } = draft;
+  const { type, visitId, dayId, base, index } = draft;
   const stale = draft.conflict || base.revision !== state.trip.revision;
   const waiting = Boolean(state.pending || draft.loading);
   const latest = state.trip.days.flatMap(d => d.visits).find(v => v.visitId === visitId);
   panel.hidden = false;
   panel.replaceChildren(el('h2', draft.title));
   if (type === 'delay') return renderDelay(stale, waiting);
+  const destination = type === 'move' ? state.trip.days.find(day => day.dayId === dayId) : undefined;
+  const position = destination?.visits.findIndex(visit => visit.visitId === visitId) ?? -1;
+  const delivered = position >= 0 && (index === undefined || position === index);
+  // moveVisit removes the source before inserting at the requested index.
+  const unavailable = index !== undefined &&
+    (!destination || index > destination.visits.length - (position >= 0 ? 1 : 0));
   let save, label;
   switch (type) {
     case 'edit':
@@ -235,12 +242,17 @@ function renderDraft() {
       };
       break;
     case 'move':
+      if (index !== undefined && destination) {
+        panel.append(el('p', 'Day ' + (destination.offset + 1) + ' · Position ' + (index + 1)));
+      }
       if (draft.preview) {
         comparison(draft.preview);
         label = 'Approve move';
         save = () => ({ type: 'approve', preview: draft.preview });
       } else {
-        input('Move to day', 'dayId', 'select', state.trip.days.map(d => [d.dayId, 'Day ' + (d.offset + 1)]));
+        if (index === undefined) {
+          input('Move to day', 'dayId', 'select', state.trip.days.map(d => [d.dayId, 'Day ' + (d.offset + 1)]));
+        }
         label = 'Review move';
       }
       break;
@@ -263,16 +275,20 @@ function renderDraft() {
       save = () => ({ type });
       break;
   }
-  if (draft.error) panel.append(el('p', draft.error, 'notice'));
+  if (draft.error && !unavailable && !(stale && delivered)) panel.append(el('p', draft.error, 'notice'));
+  if (unavailable) {
+    panel.append(el('p', 'Position ' + (index + 1) + ' is no longer available. Cancel this draft and review a revised proposal.', 'notice'));
+  }
   if (stale) {
     const message = latest ? ' Latest name · ' + latest.name : '';
     panel.append(el('p', 'The shared plan changed. Your draft has been kept.' + message, 'notice'));
-    const delivered = type === 'move' && state.trip.days.some(day =>
-      day.dayId === dayId && day.visits.some(visit => visit.visitId === visitId));
     const done = state.trip.visitFacts.some(fact => fact.visitId === visitId);
-    if (delivered || done) {
-      panel.append(el('small', delivered ? 'This visit is already on the chosen day.' : 'Visit already completed.'));
-    } else if (type !== 'undo') {
+    if (done) {
+      panel.append(el('small', 'Visit already completed.'));
+    } else if (delivered) {
+      panel.append(el('small', index === undefined ? 'This visit is already on the chosen day.'
+        : 'This visit is already in the requested position.'));
+    } else if (type !== 'undo' && !unavailable) {
       panel.append(action(type === 'move' ? 'Recompute proposal' : 'Compare with latest', () => {
         draft.base = baseOf(state.trip);
         draft.conflict = false;
@@ -294,7 +310,7 @@ function renderDraft() {
     }
   });
   submit.className = 'primary';
-  submit.disabled = Boolean(stale || draft.preview?.blockers.length);
+  submit.disabled = Boolean(stale || unavailable || draft.preview?.blockers.length);
   const row = el('div', null, 'line');
   row.append(submit, action('Cancel draft', () => { clearDraft(); render(); }));
   panel.append(row);
@@ -314,8 +330,9 @@ function reviewFile() {
       const proposal = JSON.parse(await source.text());
       if (proposal.tripId !== state.trip.tripId || proposal.operations?.length !== 1
         || proposal.operations[0]?.type !== 'moveVisit') throw new Error();
-      const { visitId, dayId } = proposal.operations[0];
-      begin({ type: 'move', title: 'Review move', visitId, dayId });
+      const { visitId, dayId, index } = proposal.operations[0];
+      if (index !== undefined && (!Number.isSafeInteger(index) || index < 0)) throw new Error();
+      begin({ type: 'move', title: 'Review move', visitId, dayId, index });
       await preview(proposal);
     } catch {
       wrapper.append(el('small', 'Choose a single move proposal for this trip.'));

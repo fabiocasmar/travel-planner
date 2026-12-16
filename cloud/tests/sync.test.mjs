@@ -91,9 +91,9 @@ async function fixture(t, { files = false, local = museumWeekend() } = {}) {
     const proposal = makeProposal(trip, [{
       type: 'moveVisit', visitId: trip.days[0].visits[0].visitId, dayId: trip.days[1].dayId,
     }], 'move-lookout');
-    const review = async (stale = false) => {
+    const review = async (stale = false, source = proposal) => {
       await page.getByLabel('Review proposal file').setInputFiles({
-        name: 'proposal.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(proposal)),
+        name: 'proposal.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(source)),
       });
       await page.getByRole('button', { name: stale ? 'Recompute proposal' : 'Approve move' }).waitFor();
     };
@@ -243,6 +243,74 @@ test('the same proposal goes stale on both devices and undo keeps newer facts un
   await a.tap('Sign out');
   await a.text('Signed out');
   assert.doesNotMatch(await a.page.locator('body').innerText(), /Skyline|Museum weekend/);
+});
+
+async function indexedMove(t, offset, index) {
+  const local = museumWeekend();
+  const { trip, phone } = await fixture(t, { local: addVisit(local, local.days[1].dayId, { name: 'Pier' }) });
+  const a = await phone('host'), b = await phone('partner');
+  const proposal = makeProposal(trip, [{
+    type: 'moveVisit', visitId: trip.days[0].visits[0].visitId, dayId: trip.days[offset].dayId, index,
+  }], 'positioned-lookout');
+  await a.review(false, proposal);
+  return { a, b, trip, proposal };
+}
+
+test('after another visit is confirmed a cross-day proposal keeps its first position', async t => {
+  const { a, b, trip } = await indexedMove(t, 1, 0);
+  await b.tap('Complete Gallery');
+  await b.tap('Confirm visit');
+  await a.text('Visit record changed');
+  await a.tap('Recompute proposal');
+  await a.page.getByRole('button', { name: 'Approve move', disabled: false }).waitFor();
+  assert.match(await a.page.locator('#draft').innerText(), /Pier → Lookout → Pier/);
+  await a.tap('Approve move');
+  for (const device of [a, b]) {
+    await device.text('Revision 3');
+    const second = device.page.locator('#plan section').nth(1);
+    assert.deepEqual(await second.locator('article strong').allTextContents(), ['Lookout', 'Pier']);
+  }
+  const saved = await plans.load('host', trip.tripId);
+  assert.equal(saved.trip.visitFacts[0].visitId, trip.days[0].visits[1].visitId);
+});
+
+test('reopening a same-day reorder compares the actual position, even after a rename', async t => {
+  const { a, b, proposal } = await indexedMove(t, 0, 1);
+  await b.tap('Rename Gallery');
+  await b.fill('Activity name', 'Atrium');
+  await b.tap('Save activity');
+  await a.text('Route changed');
+  assert.equal(await a.page.getByRole('button', { name: 'Recompute proposal' }).count(), 1);
+  await a.tap('Cancel draft');
+  await a.review(true, proposal);
+  await b.review(true, proposal);
+  await a.tap('Recompute proposal');
+  await a.page.getByRole('button', { name: 'Approve move', disabled: false }).waitFor();
+  assert.match(await a.page.locator('#draft').innerText(), /Lookout → Atrium → Atrium → Lookout/);
+  await a.tap('Approve move');
+  await b.text('Revision 3');
+  assert.deepEqual(await b.page.locator('#plan section').first().locator('article strong').allTextContents(),
+    ['Atrium', 'Lookout']);
+  assert.equal(await b.page.getByRole('button', { name: 'Recompute proposal' }).count(), 0);
+  const notice = await b.page.locator('#draft').innerText();
+  assert.match(notice, /already.*position/i);
+  assert.doesNotMatch(notice, /recompute/i);
+});
+
+test('a shorter destination blocks an out-of-range position without falling back to the end', async t => {
+  const { a, b, trip } = await indexedMove(t, 1, 1);
+  await b.tap('Move Pier');
+  await b.tap('Review move');
+  await b.tap('Approve move');
+  await a.text('Revision 2');
+  assert.match(await a.page.locator('#draft').innerText(), /position 2 is no longer available/i);
+  assert.equal(await a.page.getByRole('button', { name: 'Recompute proposal' }).count(), 0);
+  assert.ok(await a.page.getByRole('button', { name: 'Approve move' }).isDisabled());
+  await a.tap('Cancel draft');
+  const saved = await plans.load('host', trip.tripId);
+  assert.equal(saved.trip.revision, 2);
+  assert.deepEqual(saved.trip.days.map(day => day.visits.map(visit => visit.name)),
+    [['Lookout', 'Gallery', 'Pier'], []]);
 });
 
 test('a lost response stays pending and reconnect reuses the original expense request exactly once', async t => {
