@@ -30,6 +30,20 @@ operation on each.
 Undo keeps later visit confirmations and payments. Sign out to end the
 session and clear the view. Loss of access also clears the page.
 
+### Reopen a move after the plan changes
+
+Choose **Recompute proposal** in the draft, or reopen the file with
+**Review proposal file** and recompute. Check the new before and after
+order before approving. A file can specify a destination position with
+`index`. The first position is `0` in the file and **Position 1** on the
+page. The planner counts positions after removing the moving visit.
+
+Recomputing keeps that position even for a move within the same day. If
+another traveler already put the visit there, the draft reports that the
+position matches. If the destination has become too short, the planner
+blocks approval and explains which position is unavailable. Choose
+**Cancel draft** and review a revised proposal. No visit moves automatically.
+
 ### Recover from a timeout or rate limit
 
 Leave the page open. If a load, listener renewal or write receives HTTP 408
