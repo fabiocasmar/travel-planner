@@ -7,7 +7,7 @@ Offline saving is disabled until someone chooses a day on this device.
 1. On a **personal device**, open **Offline access** while connected. Select the dated day and **Save day offline**.
 2. Check the saved revision, save time, age in minutes and expiry. Closing and reopening the shared page without connectivity shows the saved day. A confirmed refresh updates the copy. It expires 24 hours after the last confirmed save.
 3. You can mark one visit on that day complete. The app stores its ID, actual date, request key and expected revision so the same operation can retry after a restart. Other pending changes in a normal connected session only live in memory. Wait for **Confirmed** before closing the page after other edits.
-4. Reconnect to check the server revision. The server verifies membership again and refuses stale changes. Reopen the day and confirm the intended status if another traveler edited the trip. Use **Remove offline copy** to forget the saved day.
+4. Reconnect to check the server revision. The server verifies membership again and refuses stale changes. A stale completion stays visible for review when the day changes. A replaced membership or a missing copy invalidates its pending request. Use **Remove offline copy** to forget the saved day.
 5. Sign out to discard the copy and any queued completion. If disconnected, also sign out of the hosting application when back online. Clearing browser data removes this device's copy.
 
 The day is unencrypted. People using this browser profile could see the trip title, stop names,

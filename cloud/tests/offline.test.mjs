@@ -49,7 +49,7 @@ test('offline storage keeps one opt-in day, a precise version and only an explic
   assert.deepEqual(saved.pending, pending);
   assert.equal(saved.snapshot.trip.currentVersionId, 'current');
   assert.equal(saved.ageMinutes, 3);
-  cache.queue(null, snapshot.scope);
+  cache.queue(null, snapshot.scope, pending.key);
   assert.equal(cache.read().pending, null);
   const changed = structuredClone(snapshot);
   changed.trip.revision++;
@@ -84,5 +84,69 @@ test('expired, invalid or foreign offline copies are discarded and cannot replay
   cache.queue(pending, snapshot.scope);
   assert.equal(cache.read().pending, null);
   tick(-200000);
+  assert.equal(cache.read(), null);
+});
+
+test('another tab cannot replace a pending visit while refreshing or acknowledging its own write', () => {
+  const { snapshot, pending, cache, reopen } = setup();
+  cache.save(snapshot, 'day0');
+  cache.queue(pending, snapshot.scope);
+  const other = reopen();
+  other.refresh(snapshot);
+  assert.deepEqual(cache.read().pending, pending);
+  other.queue(null, snapshot.scope, 'unrelated');
+  other.queue({ ...pending, key: 'another' }, snapshot.scope);
+  assert.deepEqual(cache.read().pending, pending);
+  cache.queue(null, snapshot.scope, pending.key);
+  assert.equal(cache.read().pending, null);
+});
+
+test('a stored visit cannot outlive a sign-out, change of account or expiry during the network check', async () => {
+  const { resumeDay } = await import('../sync/offline-ui.mjs');
+  for (const change of ['expire', 'remove', 'switch', 'denied']) {
+    const { snapshot, pending, cache, tick } = setup();
+    cache.save(snapshot, 'day0');
+    cache.queue(pending, snapshot.scope);
+    const result = await resumeDay(cache, async () => {
+      if (change === 'expire') tick(86400001);
+      if (change === 'remove') cache.clear();
+      if (change === 'switch') {
+        cache.clear();
+        cache.save({ ...snapshot, scope: 'c'.repeat(64) }, 'day1');
+      }
+      throw Object.assign(new Error('no access'), { status: change === 'denied' ? 403 : 503 });
+    });
+    assert.equal(result.snapshot, undefined);
+    assert.equal(result.pending, undefined);
+    if (change === 'switch') assert.equal(cache.read().dayId, 'day1');
+    else assert.equal(cache.read(), null);
+  }
+});
+
+test('a restored request must still exist at retry, and failed cleanup cannot cancel server sign-out', async () => {
+  const { createSyncClient } = await import('../sync/client.mjs');
+  const { snapshot, pending } = setup();
+  const calls = [];
+  let valid = true;
+  const client = createSyncClient({
+    request: async action => { calls.push(action); if (action !== 'signOut') throw new Error('offline'); },
+    canReplay: () => valid,
+    onExit: () => { throw new Error('storage disabled'); },
+  });
+  await client.start({ snapshot, pending });
+  valid = false;
+  await client.retry();
+  await assert.rejects(client.signOut());
+  assert.equal(calls.filter(value => value === 'apply').length, 1);
+  assert.ok(calls.includes('signOut'));
+});
+
+test('a read-only session preflight discards the pending editor write', async () => {
+  const { resumeDay } = await import('../sync/offline-ui.mjs');
+  const { snapshot, pending, cache } = setup();
+  cache.save(snapshot, 'day0');
+  cache.queue(pending, snapshot.scope);
+  const recovered = await resumeDay(cache, async () => ({ ...snapshot, role: 'viewer' }));
+  assert.equal(recovered.pending, undefined);
   assert.equal(cache.read(), null);
 });
