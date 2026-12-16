@@ -49,9 +49,16 @@ test('review pasted fields offline, opt out of reminders and distinguish intent 
   const submit = page.getByRole('button', { name: 'Save reservation' });
   const paste = async () => {
     await tap('Paste confirmation');
-    await label('Confirmation text').fill(details);
+    const input = label('Confirmation text');
+    await input.fill(details);
+    const source = await input.elementHandle();
     await tap('Read details');
     await review.waitFor();
+    // The source value must already be cleared. Removal of the old dialog
+    // runs on a separate close event and may finish after review appears.
+    assert.equal(await source.evaluate(area => area.value === ''), true);
+    await source.dispose();
+    await page.locator('textarea').waitFor({ state: 'detached' });
   };
   await open();
   await paste();
