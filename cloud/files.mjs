@@ -173,7 +173,7 @@ export function createPrivateFiles({ enabled = false, access } = {}) {
       const registry = db.collection('tripAccess').doc(tripId);
       const remove = [trip, registry];
       for (const [parent, collections] of [
-        [trip, ['parts', 'versions', 'requests', 'privateFiles']], [registry, ['members', 'invitations']],
+        [trip, ['parts', 'versions', 'requests', 'privateFiles', 'assistantGrants']], [registry, ['members', 'invitations']],
       ]) {
         for (const name of collections) {
           const snapshot = await tx.get(parent.collection(name).select());

@@ -220,6 +220,11 @@ On a personal device, [save one shared day offline](docs/offline-day.md).
 The saved copy shows its age and revision, expires after 24 hours and excludes
 documents and expenses. Sign out to remove it.
 
+The optional [remote MCP adapter](docs/remote-mcp.md) needs a trusted HTTPS
+host, a separate OAuth issuer and explicit per-trip permission. Browser and
+emulator tests use synthetic identities. Mobile chat access with the owner's
+computer switched off still requires a hosted trial.
+
 ## Verify locally
 
 Use the version pinned in `.nvmrc` (currently Node.js 24.14.0) to reproduce pull

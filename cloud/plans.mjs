@@ -155,31 +155,40 @@ export function createCloudTrips(access) {
 
     async apply(token, id, input, expectedScope) {
       const request = structuredClone(input);
-      requireFields(request, ['key', 'base', 'operation']);
-      validateId(request.key);
-      const hash = digest(request);
-      return access.withTrip(token, id, 'edit', async scope => {
-        const { tx, trip, role, uid, membershipVersion } = scope;
+      return access.withTrip(token, id, 'edit', scope => {
+        const { uid, membershipVersion } = scope;
         check(expectedScope === undefined || expectedScope === digest([uid, id, membershipVersion]), 'Trip access denied.');
-        const receipt = trip.collection('requests').doc(digest([uid, request.key]));
-        const previous = await tx.get(receipt);
-        const current = await readSharedPlan(scope);
-        if (previous.exists) {
-          check(previous.get('hash') === hash, 'Request key already used.');
-          return { trip: current.value, role, replayed: true };
-        }
-        check(digest(request.base) === digest(baseOf(current.value)), 'Shared trip changed. Review the latest plan.');
-        const next = await applyOperation(current.value, request.operation);
-        if (next === current.value) {
-          tx.create(receipt, { hash, revision: next.revision, versionId: next.currentVersionId });
-          return { trip: next, role, replayed: true };
-        }
-        next.revision = current.value.revision + 1;
-        checkTrip(next);
-        const result = write(scope, next, current, request.operation.type);
-        tx.create(receipt, { hash, revision: next.revision, versionId: next.currentVersionId });
-        return result;
+        return applySharedRequest(scope, request);
       });
     },
   };
+}
+
+// Native approval can consume a pending request atomically with the trip write.
+// This is a trusted transaction helper, never an additional MCP tool.
+export async function applySharedRequest(scope, input) {
+  check(scope.role === 'owner' || scope.role === 'editor', 'Trip access denied.');
+  const request = structuredClone(input);
+  requireFields(request, ['key', 'base', 'operation']);
+  validateId(request.key);
+  const hash = digest(request);
+  const { tx, trip, role, uid } = scope;
+  const receipt = trip.collection('requests').doc(digest([uid, request.key]));
+  const previous = await tx.get(receipt);
+  const current = await readSharedPlan(scope);
+  if (previous.exists) {
+    check(previous.get('hash') === hash, 'Request key already used.');
+    return { trip: current.value, role, replayed: true };
+  }
+  check(digest(request.base) === digest(baseOf(current.value)), 'Shared trip changed. Review the latest plan.');
+  const next = await applyOperation(current.value, request.operation);
+  if (next === current.value) {
+    tx.create(receipt, { hash, revision: next.revision, versionId: next.currentVersionId });
+    return { trip: next, role, replayed: true };
+  }
+  next.revision = current.value.revision + 1;
+  checkTrip(next);
+  const result = write(scope, next, current, request.operation.type);
+  tx.create(receipt, { hash, revision: next.revision, versionId: next.currentVersionId });
+  return result;
 }

@@ -19,7 +19,7 @@ The planner computes the impact from the current trip revision. It shows both af
 | Phase | Connection | Test before claiming support |
 | --- | --- | --- |
 | v0.1 | Optional local Model Context Protocol (MCP) server | Try one compatible Codex client and one compatible Claude client. Keep planner cloud sync off. Verify each client independently. |
-| v0.2 | Optional remote MCP server in the owner’s cloud deployment | With the host computer off, submit a proposal from a supported phone client. Verify approval and synchronization on a second device. |
+| v0.2 | [Optional remote MCP resource](remote-mcp.md) in the owner’s cloud deployment | With the host computer off, submit a proposal from a supported phone client. Verify approval and synchronization on a second device. |
 
 Manual planning remains available without an assistant. Travelers authenticate in their chosen client. A connection must never require pasting a chat password, session cookie, or model API key into the planner. Provider access, subscription coverage, external hosting costs, and mobile support require separate verification.
 

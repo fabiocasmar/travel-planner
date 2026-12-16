@@ -22,3 +22,6 @@ article .line { margin-top: 8px; }
 .notice, #status { padding: 12px; border-radius: 12px; }
 #status { background: #def1e6; }
 .notice, #status.waiting { background: #fff1d6; color: #70421e; }
+#extensions pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
+#extensions input[type=checkbox] { display: inline; min-height: 0; width: 18px; height: 18px; vertical-align: middle; margin-right: 8px; }
+#extensions button { margin: 4px 6px 4px 0; }
