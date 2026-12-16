@@ -91,7 +91,9 @@ function adapter(app, verifyIdToken, now) {
       requireAccess(validUid(owner) && (owner === uid ? role === 'owner' : shareable(role)));
       requireAccess(permission === 'read' || (permission === 'edit' && role !== 'viewer')
         || (permission === 'owner' && role === 'owner'));
-      return work({ db, tx, trip, uid, role, now });
+      const version = membership.updateTime;
+      const membershipVersion = version.seconds + ':' + version.nanoseconds;
+      return work({ db, tx, trip, uid, role, now, membershipVersion });
     }, { readOnly: permission === 'read' });
   }
 

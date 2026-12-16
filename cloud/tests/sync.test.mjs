@@ -352,3 +352,55 @@ test('an online denial clears a previously selected day instead of opening stale
   assert.equal(await page.evaluate(() => localStorage.length), 0);
   assert.doesNotMatch(await page.locator('body').innerText(), /Museum weekend|Lookout/);
 });
+
+test('a rejected completion after an offline restart remains a draft for review', async t => {
+  const { phone, origin, trip } = await fixture(t);
+  const a = await phone('partner');
+  await a.page.getByText('Offline access', { exact: true }).click();
+  await a.tap('Save day offline');
+  await a.page.getByText(/Saved day · Revision 1/).waitFor();
+  await a.context.setOffline(true);
+  await a.tap('Complete Lookout');
+  await a.tap('Confirm visit');
+  await a.text('Pending · waiting for confirmation');
+  await a.page.close();
+  await plans.apply('host', trip.tripId, { key: 'basis', base: baseOf(trip),
+    operation: { type: 'add', dayId: trip.days[0].dayId, visit: { name: 'Extra stop' } } });
+  await a.context.setOffline(false);
+  const page = await a.context.newPage();
+  page.setDefaultTimeout(6000);
+  await page.goto(origin + '/shared/');
+  await page.getByText('Conflict · draft not saved', { exact: true }).waitFor();
+  assert.equal(await page.getByLabel('Actual date').inputValue(), trip.days[0].date);
+  assert.equal(await page.getByRole('button', { name: 'Confirm visit' }).isDisabled(), true);
+  assert.equal((await plans.load('host', trip.tripId)).trip.visitFacts?.length ?? 0, 0);
+});
+
+test('a new invitation cannot revive an old client scope even for the same role', async t => {
+  const { post, trip } = await fixture(t);
+  const original = await (await post('partner', { action: 'load' })).json();
+  await access.revoke('host', trip.tripId, 'partner');
+  const grant = await access.issueInvitation('host', trip.tripId, { recipientUid: 'partner', role: 'editor' });
+  await access.redeemInvitation('partner', trip.tripId, grant.code);
+  const renewed = await (await post('partner', { action: 'load' })).json();
+  assert.notEqual(renewed.scope, original.scope);
+  const input = { key: 'prior', base: baseOf(trip), operation: { type: 'complete',
+    visitId: trip.days[0].visits[0].visitId, actualDate: trip.startDate } };
+  assert.equal((await post('partner', { action: 'apply', scope: original.scope, input })).status, 403);
+  await assert.rejects(plans.apply('partner', trip.tripId, input, original.scope), /access denied/i);
+});
+
+test('a browser storage failure never interrupts the server write', async t => {
+  const { phone } = await fixture(t);
+  const a = await phone('host');
+  await a.page.getByText('Offline access', { exact: true }).click();
+  await a.tap('Save day offline');
+  await a.page.getByText(/Saved day · Revision 1/).waitFor();
+  await a.page.evaluate(() => {
+    Storage.prototype.setItem = () => { throw new DOMException('Full', 'QuotaExceededError'); };
+  });
+  await a.tap('Complete Lookout');
+  await a.tap('Confirm visit');
+  await a.page.getByText(/Lookout · visited/).waitFor();
+  await a.page.getByText(/Offline storage unavailable/).waitFor();
+});

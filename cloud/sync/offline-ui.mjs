@@ -25,6 +25,34 @@ async function install() {
   if (!await cache.match(new URL('./', location.href))) throw new Error('Offline support unavailable.');
 }
 
+// Never use a snapshot captured before an asynchronous session check. A
+// different tab may have signed out, changed trips, or queued a completion.
+export async function resumeDay(store, request = syncRequest) {
+  const initial = store.read();
+  if (!initial) return {};
+  const { scope } = initial.snapshot;
+  let unreachable = false;
+  try {
+    const verified = await request('load', { scope }, AbortSignal.timeout(4000));
+    if (verified.scope !== scope || verified.role !== initial.snapshot.role) {
+      if (store.read()?.snapshot.scope === scope) store.clear();
+      return {};
+    }
+  } catch (error) {
+    if (error?.status >= 400 && error.status < 500) {
+      if (store.read()?.snapshot.scope === scope) store.clear();
+      return {};
+    }
+    unreachable = true;
+  }
+  const current = store.read();
+  if (!current || current.snapshot.scope !== scope || current.dayId !== initial.dayId) return {};
+  const snapshot = unreachable ? {
+    ...current.snapshot, trip: { ...current.snapshot.trip, expenses: [], offlineDay: true },
+  } : current.pending ? { scope } : undefined;
+  return { snapshot, pending: current.pending };
+}
+
 export async function createOfflineDay() {
   let store;
   try {
@@ -33,7 +61,12 @@ export async function createOfflineDay() {
   } catch {
     return {};
   }
-  const initial = store.read();
+  let resume;
+  try {
+    resume = await resumeDay(store);
+  } catch {
+    return {};
+  }
   let state, client, timer, age, saving = false, closed = false;
   const panel = element('div', '');
   panel.id = 'offline-day';
@@ -120,36 +153,36 @@ export async function createOfflineDay() {
     if (!stored || stored.snapshot.scope !== state.scope) client.close();
   });
   window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
-  // Network interfaces can report online while the service is unreachable.
-  // Prefer a real session check. Never fall back on an authorization failure.
-  let savedDay = false;
-  if (initial) {
+  function safely(action) {
     try {
-      await syncRequest('load', { scope: initial.snapshot.scope }, AbortSignal.timeout(4000));
-    } catch (error) {
-      if (error?.status >= 400 && error.status < 500) {
-        clear();
-        return {};
-      }
-      savedDay = !!store.read();
+      action();
+    } catch {
+      clearInterval(timer);
+      panel.replaceChildren(element('small', 'Offline storage unavailable. Keep this page open until changes are confirmed.'));
     }
   }
-  // When online, present no data from a previous sign-in while checking scope.
-  // Only a saved completion needs the prior scope to retry with its original key.
-  const snapshot = savedDay ? {
-    ...initial.snapshot,
-    trip: { ...initial.snapshot.trip, expenses: [], offlineDay: true },
-  } : initial?.pending ? { scope: initial.snapshot.scope } : undefined;
   return {
-    snapshot, pending: initial?.pending,
+    ...resume,
+    canReplay(request, scope) {
+      if (request.key !== resume.pending?.key) return true;
+      try {
+        const latest = store.read();
+        return latest?.snapshot.scope === scope && latest.pending?.key === request.key;
+      } catch {
+        return false;
+      }
+    },
     mount(container, context) {
       client = context.client;
       state = context.state;
       if (!panel.isConnected) container.append(panel);
-      if (state.phase === 'confirmed' && !state.trip.offlineDay) store.refresh(state);
-      render();
+      safely(render);
     },
-    onPending: (value, scope) => store.queue(value, scope),
+    onConfirmed: snapshot => safely(() => {
+      store.refresh(snapshot);
+      render();
+    }),
+    onPending: (value, scope, key) => safely(() => store.queue(value, scope, key)),
     onExit: forgetOnExit,
   };
 }
