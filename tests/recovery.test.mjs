@@ -137,3 +137,11 @@ test('a shorter visit can release time absorbed by an opening wait, without doub
   assert.equal(option.extraElapsedMinutes, 30);
   assert.equal(option.adjustment.toMinutes, 25);
 });
+
+test('small savings display as negative minor units even below a whole currency unit', async () => {
+  const { decimal, money } = await import('../src/ui/controls.mjs');
+  assert.equal(decimal(-1, 'EUR'), '-0.01');
+  assert.equal(decimal(-6, 'JPY'), '-6');
+  assert.equal(decimal(-9, 'KWD'), '-0.009');
+  assert.doesNotMatch(money(-1, 'EUR'), /NaN/);
+});
