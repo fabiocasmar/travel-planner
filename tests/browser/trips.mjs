@@ -340,3 +340,36 @@ test('a saved place can seed an undated idea without sharing its private note', 
   await click('Slow travel');
   await visible('Gardens');
 });
+
+test('the route, operator link and forecast use the same two stops and fare', async t => {
+  const { createTrip, addVisit, toBackup } = await import('../../src/domain/trips.mjs');
+  const { configureRoute } = await import('../../src/domain/routes.mjs');
+  let trip = createTrip({ title: 'Across the river', startDate: '2031-03-15', endDate: '2031-03-15', currency: 'EUR' });
+  const dayId = trip.days[0].dayId;
+  for (const name of ['Market', 'Gallery']) {
+    trip = addVisit(trip, dayId, { name, location: name, city: 'Bay', estimateMinor: 100, mode: 'ferry', durationMinutes: 15 });
+  }
+  const [first, last] = trip.days[0].visits;
+  trip = configureRoute(trip, {
+    days: [{ dayId, startTime: '09:00', timeZone: 'Europe/Paris' }],
+    stops: [first, last].map(({ visitId }) => ({ visitId, alwaysOpen: true })),
+    legs: [{ dayId, fromId: first.visitId, toId: last.visitId, mode: 'ferry', minutes: 10, walkingMinutes: 0, estimateMinor: 250 }],
+  });
+  const { page, click, fill, fits } = await open(t, 375);
+  await page.locator('#library').waitFor();
+  await page.locator('#restore-file').setInputFiles({
+    name: 'plan.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(toBackup(trip))),
+  });
+  await page.getByRole('heading', { name: 'Route & meals' }).waitFor();
+  assert.equal(await page.locator('svg g[data-visit-id]').count(), 2);
+  await page.locator('summary').filter({ hasText: 'Ferry operator' }).click();
+  await fill('Operator URL for Bay', 'https://bay.example.invalid/ferry');
+  await click('Save link');
+  await page.locator('a[data-leg-id]').waitFor();
+  assert.equal(await page.locator('a[data-leg-id]').getAttribute('href'), 'https://bay.example.invalid/ferry');
+  const download = page.waitForEvent('download');
+  await click('Export forecast');
+  const report = JSON.parse(readFileSync(await (await download).path(), 'utf8'));
+  assert.equal(report.forecastMinor, 450);
+  await fits();
+});

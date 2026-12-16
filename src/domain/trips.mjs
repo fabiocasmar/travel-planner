@@ -1,3 +1,4 @@
+import { validateRouteData } from './route-data.mjs';
 import { validateForecastSettings } from './forecast.mjs';
 import { normalizeMode } from './transport.mjs';
 import { requiredText, requireFields, validateId } from './validation.mjs';
@@ -169,7 +170,7 @@ export function validateTrip(trip) {
   requireFields(trip, [
     'tripId', 'revision', 'title', 'destinations', 'startDate', 'endDate', 'currency', 'budgetMinor',
     'participants', 'days', 'expenses', 'currentVersionId', 'routeRevision', 'factsRevision',
-    ...present(trip, ['visitFacts', 'pendingVisits', 'routeUndo', 'planning', 'forecastSettings']),
+    ...present(trip, ['visitFacts', 'pendingVisits', 'routeUndo', 'planning', 'forecastSettings', 'routeData']),
   ]);
   // Version 1 backups written before idea planning have no planning record.
   if (Object.hasOwn(trip, 'planning')) {
@@ -226,6 +227,7 @@ export function validateTrip(trip) {
     for (const visit of trip.pendingVisits) registerVisit(visit);
   }
   validateVisitHistory(trip, visits, dayIds);
+  if ('routeData' in trip) validateRouteData(trip, dayIds, visits);
   for (const id of places) register(id);
   check(Array.isArray(trip.expenses));
   const payments = new Map(trip.expenses.map(item => [item.expenseId, item]));
@@ -288,6 +290,7 @@ export function updateTrip(trip, input) {
       .every(person => person.budgetMinor == null), 'Clear the affected personal budgets before removing travelers.');
   }
   if (next.currency !== trip.currency) {
+    check(!trip.routeData?.legs.some(leg => leg.estimateMinor != null), 'Keep the currency used for travel estimates.');
     const estimates = [...trip.days.flatMap(day => day.visits), ...(trip.pendingVisits ?? []), trip.routeUndo?.previous];
     check(!estimates.some(visit => visit?.estimateMinor != null), 'Keep the currency used for activity estimates.');
   }
@@ -313,6 +316,10 @@ export function updateTrip(trip, input) {
     dayId: trip.days[offset]?.dayId ?? newId(), offset, date: dateAt(start, offset),
     visits: next.days[offset]?.visits ?? [],
   }));
+  if (next.routeData && length < trip.days.length) {
+    const kept = new Set(next.days.map(day => day.dayId));
+    for (const key of ['days', 'legs']) next.routeData[key] = next.routeData[key].filter(item => kept.has(item.dayId));
+  }
   if (trip.title && (trip.days.length !== length || trip.startDate !== next.startDate || trip.endDate !== next.endDate
       || JSON.stringify(trip.destinations) !== JSON.stringify(next.destinations))) advanceRoute(next);
   return validateTrip(next);
