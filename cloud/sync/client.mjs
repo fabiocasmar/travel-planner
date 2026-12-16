@@ -1,0 +1,146 @@
+// One authenticated trip per client. A request stays immutable through retries,
+// including the case where a commit succeeds but the connection drops.
+export function baseOf({ revision, currentVersionId, routeRevision, factsRevision }) {
+  return { revision, currentVersionId, routeRevision, factsRevision };
+}
+
+export async function syncRequest(action, { input, scope } = {}, signal) {
+  const response = await fetch('/shared/api', {
+    method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal,
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, input, scope }),
+  });
+  if (!response.ok) throw Object.assign(new Error('Shared request failed.'), { status: response.status });
+  return response.json();
+}
+
+function change(before, after) {
+  if (!before) return '';
+  if (after.routeRevision !== before.routeRevision) return 'Route changed';
+  if (after.factsRevision !== before.factsRevision) return 'Visit record changed';
+  return after.revision !== before.revision ? 'Shared records changed' : '';
+}
+
+const denied = error => [401, 403].includes(error?.status);
+
+export function createSyncClient({
+  request = syncRequest, onChange = () => {}, onConfirmed = () => {}, onPending = () => {}, onExit = () => {},
+} = {}) {
+  const lifetime = new AbortController();
+  let channel, retryTimer, failures = 0;
+  let state = { phase: 'loading', pending: null, change: '' };
+  const update = patch => {
+    state = { ...state, ...patch };
+    onChange(state);
+  };
+  const rpc = (action, input, signal = lifetime.signal) => request(action, { scope: state.scope, input }, signal);
+  function stop(reason) {
+    if (lifetime.signal.aborted) return;
+    lifetime.abort();
+    channel?.abort();
+    clearTimeout(retryTimer);
+    const previous = state.scope;
+    state = {};
+    update({ phase: reason });
+    return onExit(reason, previous);
+  }
+  function accept(result) {
+    const { scope, trip, role } = result;
+    const snapshot = { scope, trip, role, features: result.features ?? [] };
+    const pending = state.pending;
+    const difference = change(state.trip, trip);
+    update({ ...snapshot, phase: 'confirmed', pending: null, change: difference || state.change });
+    if (pending) onPending(null, scope);
+    onConfirmed(snapshot);
+    failures = 0;
+  }
+
+  async function listen(signal) {
+    try {
+      while (!signal.aborted) {
+        const hint = await rpc('watch', { revision: state.trip.revision, role: state.role }, signal);
+        if (!signal.aborted && hint.changed) {
+          const next = await rpc('load', undefined, signal);
+          if (!signal.aborted) accept(next);
+        }
+      }
+    } catch (error) {
+      if (!signal.aborted) failure(error);
+    }
+  }
+
+  function failure(error) {
+    if (denied(error)) return stop('denied');
+    if (error?.status >= 400 && error.status < 500) {
+      const hadWrite = state.pending !== null;
+      if (hadWrite) onPending(null, state.scope);
+      update({ pending: null, phase: error.status === 409 ? 'conflict' : 'rejected' });
+      // A definitely rejected write leaves its draft for comparison. Never
+      // silently rebase or automatically submit against a different revision.
+      if (hadWrite) void retry();
+      return;
+    }
+    update({ phase: state.pending ? 'pending' : 'offline' });
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(retry, Math.min(30000, 1000 * 2 ** failures++));
+  }
+
+  async function retry() {
+    if (lifetime.signal.aborted) return;
+    clearTimeout(retryTimer);
+    channel?.abort();
+    channel = new AbortController();
+    const { signal } = channel;
+    try {
+      const result = state.pending ? await rpc('apply', state.pending, signal) : await rpc('load', undefined, signal);
+      if (signal.aborted) return;
+      accept(result);
+      void listen(signal);
+    } catch (error) {
+      if (!signal.aborted) failure(error);
+    }
+  }
+
+  async function auxiliary(action, input) {
+    if (!state.scope || lifetime.signal.aborted) throw new Error('Reopen this trip.');
+    try {
+      const result = await rpc(action, input);
+      if (lifetime.signal.aborted) throw new Error('Session ended.');
+      return result;
+    } catch (error) {
+      if (denied(error)) stop('denied');
+      throw error;
+    }
+  }
+
+  return {
+    start({ snapshot, pending = null } = {}) {
+      if (channel || lifetime.signal.aborted || (pending && !snapshot?.scope)) throw new Error('Invalid sync state.');
+      update({ ...snapshot, pending, phase: pending ? 'pending' : snapshot ? 'offline' : 'loading' });
+      return retry();
+    },
+    retry,
+    disconnected() {
+      if (lifetime.signal.aborted) return;
+      channel?.abort();
+      clearTimeout(retryTimer);
+      update({ phase: state.pending ? 'pending' : 'offline' });
+    },
+    apply(operation, base = baseOf(state.trip)) {
+      if (!state.trip || state.role === 'viewer' || state.pending || lifetime.signal.aborted) {
+        throw new Error('Wait for a writable trip.');
+      }
+      const pending = structuredClone({ key: crypto.randomUUID(), base, operation });
+      update({ pending, phase: 'pending' });
+      onPending(structuredClone(pending), state.scope);
+      return retry();
+    },
+    preview: proposal => auxiliary('preview', proposal),
+    extension: (name, input) => auxiliary('extension', { name, input }),
+    close: () => stop('closed'),
+    async signOut() {
+      const { scope } = state;
+      const ending = stop('signedOut');
+      await Promise.all([ending, request('signOut', { scope })]);
+    },
+  };
+}

@@ -114,6 +114,10 @@ the provider's status before recording it. Moving a visit cannot change an exter
 booking. Link the original payment and record any refund separately. Backups preserve
 the reservation and payment records but omit provider confirmation codes.
 
+Use **Enter receipt** to review [tips and foreign-currency charges](docs/reconciliation.md).
+A pending authorization stays out of spending until you approve the final charge.
+Keep exchange rates and dates with your private backup.
+
 Expenses support a shared fund or individual payers. Split a purchase equally or
 enter exact shares. Check personal budgets, correct a payment, or link a deposit
 to the remaining amount paid. Only recorded transactions count as spending.
@@ -198,7 +202,20 @@ empty client.
 Cloud access is disabled by default. The [trip access guide](docs/cloud-access.md)
 covers the separate server package, verified membership, invitations and revocation.
 Use `npm run test:cloud` with the locked cloud dependencies and Java 21 to exercise
-Firestore rules on a local emulator. The standard client needs none of these tools.
+Firestore rules on a local emulator. See [versioned shared trips](docs/shared-trips.md) for migration, guarded writes and recovery. The standard client needs none of these tools.
+
+The [shared trip view](docs/device-sync.md) is a separate page for a trusted
+host with a signed-in session. It listens for saved changes, protects an open
+draft when another editor changes the trip and retries interrupted writes.
+Run the root install and Chromium setup before the shared browser tests.
+
+The host can separately enable [private files](docs/private-files.md). Only
+the uploader with current access can read a saved file. Expired files cannot
+be downloaded. Purge them to remove their stored bytes.
+
+On a personal device, [save one shared day offline](docs/offline-day.md).
+The saved copy shows its age and revision, expires after 24 hours and excludes
+documents and expenses. Sign out to remove it.
 
 ## Verify locally
 

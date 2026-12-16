@@ -112,3 +112,36 @@ test('an obsolete proposal cannot replace a new confirmed fact', async () => {
   }));
   assert.deepEqual((await plans.load('owner', tripId)).trip, latest);
 });
+
+test('malformed editor inputs never create a version or silently substitute a traveler', async () => {
+  const local = outline();
+  const { dayId, visits: [visit] } = local.days[0];
+  Object.assign(visit, { time: '10:00', durationMinutes: 60, fixed: true });
+  const { trip } = await plans.migrate('owner', local);
+  const send = operation => plans.apply('owner', trip.tripId, { key: 'once', base: baseOf(trip), operation });
+  const add = { type: 'add', dayId, visit: { name: 'Overlap', fixed: true, time: '10:15', durationMinutes: 10 } };
+  const expense = { expenseId: 'entry', amountMinor: 10, description: 'Entry' };
+  for (const changes of [true, [], {}, { mode: null }]) {
+    await assert.rejects(send({ type: 'edit', visitId: visit.visitId, changes }));
+  }
+  for (const patch of [{ payerId: null }, { date: null }, { budgetOwnerId: 0 }, { allocations: 'shared' }]) {
+    await assert.rejects(send({ type: 'expense', dayId, expense: { ...expense, ...patch } }));
+  }
+  await assert.rejects(send(add), /overlap/i);
+  assert.deepEqual((await plans.load('owner', trip.tripId)).trip, trip);
+  assert.equal((await send({ ...add, confirmed: true })).trip.days[0].visits.length, 2);
+});
+
+test('a duplicate domain event reserves the new request key without a second revision', async () => {
+  const { trip } = await plans.migrate('owner', outline());
+  const day = trip.days[0];
+  const operation = { type: 'complete', visitId: day.visits[0].visitId, actualDate: day.date };
+  const submit = req => plans.apply('owner', trip.tripId, req);
+  const done = (await submit({ key: 'done', base: baseOf(trip), operation })).trip;
+  const duplicate = { key: 'repeat', base: baseOf(done), operation };
+  assert.equal((await submit(duplicate)).trip.revision, done.revision);
+  const other = { type: 'add', dayId: day.dayId, visit: { name: 'Other place' } };
+  await assert.rejects(submit({ ...duplicate, operation: other }), /already used/i);
+  const changed = await submit({ ...duplicate, key: 'different', operation: other });
+  assert.deepEqual((await submit(duplicate)).trip, changed.trip);
+});

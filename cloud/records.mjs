@@ -1,17 +1,12 @@
 import { createHash } from 'node:crypto';
 import { toBackup, validateTrip } from '../src/domain/trips.mjs';
-import { requireFields } from '../src/domain/validation.mjs';
+import { canonical, requireFields } from '../src/domain/validation.mjs';
 import { tripLegs } from '../src/domain/routes.mjs';
 import { forecast } from '../src/domain/forecast.mjs';
 
 // Stable across Firestore's map key ordering. Values must be ordinary JSON.
 export function digest(value) {
-  return createHash('sha256').update(JSON.stringify(value, (_, item) => {
-    if (item && typeof item === 'object' && !Array.isArray(item)) {
-      return Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]]));
-    }
-    return item;
-  })).digest('hex');
+  return createHash('sha256').update(canonical(value)).digest('hex');
 }
 
 export function checkTrip(value) {
@@ -25,6 +20,10 @@ export function checkTrip(value) {
 export function sharedCopy(trip) {
   const copy = toBackup(trip).trip;
   for (const key of ['routeUndo', 'proposalUndo', 'proposalReceipts', 'wrapUp', 'checklist', 'reconciliation']) delete copy[key];
+  if (copy.forecastSettings) {
+    copy.forecastSettings.cashAvailableMinor = null;
+    copy.forecastSettings.cutoffDate = '';
+  }
   if (copy.planning) copy.planning.notes = '';
   for (const v of [...copy.days.flatMap(d => d.visits), ...(copy.pendingVisits ?? [])]) {
     if ('note' in v) v.note = '';
