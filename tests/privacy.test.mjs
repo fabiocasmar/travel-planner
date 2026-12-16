@@ -20,7 +20,7 @@ function fixture(t) {
   git('add', 'notes.md');
   git('commit', '-qm', 'Baseline');
   mkdirSync(join(cwd, 'package'));
-  const scan = () => spawnSync(process.execPath, [script, 'package'], { cwd, encoding: 'utf8' });
+  const scan = (...args) => spawnSync(process.execPath, [script, 'package', ...args], { cwd, encoding: 'utf8' });
   return { cwd, git, write, scan };
 }
 
@@ -70,4 +70,19 @@ test('checks filenames, private paths, credentials, links and commit messages wi
     assert.match(stderr, new RegExp(rule));
   }
   assert.doesNotMatch(stdout + stderr, /hidden-|ABC1234|receipt\.pdf/);
+});
+
+test('release checks refuse non-relay Git identities without printing addresses', t => {
+  const { scan, git } = fixture(t);
+  assert.equal(scan('--metadata').status, 0);
+  const address = ['synthetic', 'example.invalid'].join('@');
+  git('commit', '--allow-empty', '--author', 'Fixture <' + address + '>', '-qm', 'First change');
+  git('config', 'user.email', address);
+  git('commit', '--allow-empty', '-qm', 'Second change');
+  for (const args of [[], ['--metadata']]) {
+    const { stdout, stderr, status } = scan(...args);
+    assert.equal(status, args.length ? 1 : 0);
+    assert.match(stderr, /2 commits.*identity review/);
+    assert.doesNotMatch(stdout + stderr, /synthetic|example\.invalid/);
+  }
 });
