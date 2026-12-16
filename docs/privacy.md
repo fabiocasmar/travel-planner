@@ -26,7 +26,13 @@ planner. No data, assets, configuration, generator, tests or service bindings we
 3. Run `node scripts/privacy.mjs` from the full repository root. Pass extracted package
    directories as extra arguments to check **all** their contents, including untracked files.
    For example, run `node scripts/privacy.mjs dist` after a client build.
-4. Repeat on a clean clone. Stop on findings (exit 1) or incomplete inspection (exit 2).
+4. For publication, require a successful `node scripts/privacy.mjs --metadata dist`.
+   The normal source check also reports how many commits have an author or committer
+   outside the GitHub relay domains. The publication check fails on those records.
+   A hosted merge can introduce its own author address. Explicitly select a verified
+   private relay when merging and check the resulting commit. Never rewrite shared
+   history to change old identities without the owner's approval.
+5. Repeat on a clean clone. Stop on findings (exit 1) or incomplete inspection (exit 2).
    Review locally by scope and category. Never paste matches into reports or logs.
    Escalate historical findings privately before sharing or changing any history.
 

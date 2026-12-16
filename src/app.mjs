@@ -75,8 +75,16 @@ async function openTrip(id) {
   }
 }
 
-async function save(next, index = 0, selected = {}) {
-  const trip = await storage.saveTrip(next, next.revision || null);
+async function save(next, index = 0, selected = {}, reuseExisting = false) {
+  let trip;
+  try {
+    trip = await storage.saveTrip(next, next.revision || null);
+  } catch (error) {
+    if (!reuseExisting || next.revision !== 0) throw error;
+    const saved = await storage.loadTrip(next.tripId);
+    if (!saved) throw error;
+    return display(saved);
+  }
   display(trip, index);
   if (Object.keys(selected).length) {
     try {
