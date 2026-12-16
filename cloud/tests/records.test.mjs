@@ -26,3 +26,22 @@ test('a thirty-day migration keeps day identities and split payments separate fr
   parts.delete('day-' + dayId);
   assert.throws(() => joinTrip(parts));
 });
+
+test('migration retains posted base amounts but strips private exchange data and pending holds', async () => {
+  const { previewCharge, approveCharge } = await import('../../src/domain/reconciliation.mjs');
+  let local = createTrip({ title: 'Meal', currency: 'USD', startDate: '2031-03-10', endDate: '2031-03-10' });
+  const payerId = local.participants[0].id;
+  for (const [id, kind] of [['one', 'authorization'], ['two', 'final']]) {
+    const review = previewCharge(local, {
+      expenseId: id, payment: { dayId: local.days[0].dayId, description: kind, payerId, budgetOwnerId: payerId },
+      entry: { entryId: 'item-' + id, kind, currency: 'EUR', subtotalMinor: 100, tipMinor: 0, rate: '1.25',
+        rateDate: '2031-03-09', date: local.startDate },
+    });
+    local = approveCharge(local, review, { confirmed: true });
+  }
+  const shared = joinTrip(splitTrip(sharedCopy(local)));
+  assert.equal(local.reconciliation.length, 2);
+  assert.equal(shared.expenses.length, 1);
+  assert.equal(shared.expenses[0].amountMinor, 125);
+  assert.doesNotMatch(JSON.stringify(shared), /reconciliation|EUR|authorization|rateDate|tipMinor/);
+});
