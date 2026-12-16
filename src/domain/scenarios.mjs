@@ -1,3 +1,4 @@
+import { quoteReview, validateMonitors } from './quotes.mjs';
 import { setForecastSettings } from './forecast.mjs';
 import { knownMode, mergeData } from './route-data.mjs';
 import { createTrip, createVisit, endDateFor, validateTrip } from './trips.mjs';
@@ -93,7 +94,8 @@ export function emptyScenarios(tripId) {
 }
 
 export function validateScenarios(list) {
-  requireFields(list, ['tripId', 'revision', 'selected', 'scenarios']);
+  requireFields(list, ['tripId', 'revision', 'selected', 'scenarios',
+    ...(Object.hasOwn(list, 'monitors') ? ['monitors'] : [])]);
   validateId(list.tripId);
   if (list.revision !== null) validateId(list.revision);
   check(Array.isArray(list.scenarios));
@@ -110,6 +112,7 @@ export function validateScenarios(list) {
     validateId(list.selected.revisionId);
     check(list.scenarios.some(s => s.scenarioId === list.selected.scenarioId));
   }
+  validateMonitors(list);
   return list;
 }
 
@@ -126,6 +129,19 @@ export function upsertScenario(list, input, scenarioId) {
   const item = { ...structuredClone(input), scenarioId: scenarioId ?? id(), revisionId: id(), archived: false };
   return validateScenarios({ ...list, scenarios: current
     ? list.scenarios.map(s => s === current ? item : s) : [...list.scenarios, item] });
+}
+
+export function approveEstimate(list, approval, now = Date.now()) {
+  validateScenarios(list);
+  requireFields(approval, ['monitorId', 'scenarioRevision', 'quoteId', 'listRevision']);
+  const review = quoteReview(list, approval.monitorId, now);
+  check(review.approval && Object.keys(approval).every(key => approval[key] === review.approval[key]),
+    review.issues.join(' ') || 'Estimate changed. Review the latest scenario and quote.');
+  const monitor = list.monitors.find(m => m.monitorId === approval.monitorId);
+  const original = find(list, monitor.scenarioId);
+  const input = Object.fromEntries(fields.map(key => [key, original[key]]));
+  input.costs = { ...input.costs, [monitor.category]: review.latest.totalMinor };
+  return upsertScenario(list, input, monitor.scenarioId);
 }
 
 export function duplicateScenario(list, scenarioId) {

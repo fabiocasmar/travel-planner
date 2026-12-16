@@ -1,3 +1,4 @@
+import { openPriceTracker } from './quotes.mjs';
 import {
   archiveScenario, categoryLabels, compareScenarios, duplicateScenario, upsertScenario,
 } from '../domain/scenarios.mjs';
@@ -224,6 +225,7 @@ async function openComparison(trip, openTrip) {
       const controls = el('div', null, 'actions tools');
       controls.append(
         button('Edit scenario', () => scenarioForm(trip, list, save, s)),
+        button('Track prices', () => openPriceTracker(trip, list, s.scenarioId, render)),
         action('Duplicate', () => duplicateScenario(list, s.scenarioId)),
         action('Archive scenario', () => archiveScenario(list, s.scenarioId, true)),
         button('Promote', () => promote(list, row), ''),
