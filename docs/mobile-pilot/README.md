@@ -37,6 +37,9 @@ separate engineering checks.
    `fromBackup` from `src/domain/trips.mjs`, review that trip and migrate
    it once. Open the same copy on both devices as owner and editor. Use
    the shared page for H2 and the local planner for G, H and I.
+   For J and K, follow the [paired trial](shared.md). Generate its trip and
+   move proposal together with `node scripts/shared-pilot.mjs` and keep
+   them separate from the H2 trip.
 5. Use a moderator and a timekeeper where possible. Read only the prompts
    below, one at a time. Let the participant choose a route through the UI.
    Ask what they expect to happen before an irreversible action. Never
