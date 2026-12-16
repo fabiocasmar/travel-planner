@@ -48,6 +48,16 @@ test('the example is loaded only on request and copied as an independent trip', 
   const click = name => page.getByRole('button', { name, exact: true }).click();
   await page.getByText('No trips yet', { exact: true }).waitFor();
   assert.ok(!requests.some(url => url.pathname.endsWith('/example.js')));
+  await click('Save an idea');
+  await page.getByLabel('Trip name').fill('Existing plan');
+  await click('Save idea');
+  const snapshot = async () => {
+    const pending = page.waitForEvent('download');
+    await click('Download backup');
+    return JSON.parse(readFileSync(await (await pending).path(), 'utf8'));
+  };
+  const original = await snapshot();
+  await click('My trips');
   await click('View New York example');
   await click('Use this template');
   const form = page.getByRole('dialog', { name: 'Copy itinerary' });
@@ -57,6 +67,13 @@ test('the example is loaded only on request and copied as an independent trip', 
   await click('Download backup');
   const saved = JSON.parse(readFileSync(await (await download).path(), 'utf8'));
   checkCopy(fromBackup(saved));
+  assert.notEqual(original.trip.tripId, saved.trip.tripId);
+  await click('Delete trip');
+  await click('Confirm deletion');
+  await page.locator('#library').waitFor();
+  assert.equal(await page.locator('#trips > li').count(), 1);
+  await click('Existing plan');
+  assert.deepEqual(await snapshot(), original);
   assert.equal(requests.filter(url => url.pathname.endsWith('/example.js')).length, 1);
   assert.ok(requests.every(url => url.protocol === 'file:'));
 });
