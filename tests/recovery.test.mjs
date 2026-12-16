@@ -81,7 +81,8 @@ test('recovery preserves facts and payments, and rejects stale, foreign, forged 
   const { verified: [best] } = searchRecovery(paid, book, { now });
   const same = searchRecovery(paid, book, { now: now + 60000 }).verified[0];
   assert.equal(best.candidateId, same.candidateId);
-  const next = recoverySnapshot(paid, best, { now: now + 60000 });
+  const reordered = Object.fromEntries(Object.entries(best).reverse());
+  const next = recoverySnapshot(paid, reordered, { now: now + 60000 });
   assert.deepEqual(next.expenses, paid.expenses);
   assert.equal(next.routeRevision, paid.routeRevision);
   assert.equal(next.factsRevision, paid.factsRevision);

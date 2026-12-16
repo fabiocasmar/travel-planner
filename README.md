@@ -198,7 +198,7 @@ empty client.
 Cloud access is disabled by default. The [trip access guide](docs/cloud-access.md)
 covers the separate server package, verified membership, invitations and revocation.
 Use `npm run test:cloud` with the locked cloud dependencies and Java 21 to exercise
-Firestore rules on a local emulator. The standard client needs none of these tools.
+Firestore rules on a local emulator. See [versioned shared trips](docs/shared-trips.md) for migration, guarded writes and recovery. The standard client needs none of these tools.
 
 ## Verify locally
 

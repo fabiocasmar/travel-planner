@@ -2,7 +2,7 @@
 // client-supplied role, transaction callback, snapshot replacement or clock.
 import { requireFields, validateId } from '../src/domain/validation.mjs';
 import { addExpense, addVisit } from '../src/domain/trips.mjs';
-import { confirmVisit, editVisit, moveVisit, undoRoute } from '../src/domain/visits.mjs';
+import { confirmVisit, editVisit, moveVisit, undoRoute, visitWarnings } from '../src/domain/visits.mjs';
 import { approveProposal, previewProposal, undoProposal } from '../src/domain/proposals.mjs';
 import { checkTrip, digest, joinTrip, sharedCopy, splitTrip } from './records.mjs';
 
@@ -62,25 +62,37 @@ function fields(op, required, optional = []) {
   for (const key of ['confirmed', 'confirmExpense', 'confirmAdjustment']) {
     if (key in op) check(typeof op[key] === 'boolean');
   }
+  for (const key of ['dayId', 'visitId']) if (key in op) validateId(op[key]);
   if ('index' in op) check(Number.isSafeInteger(op.index) && op.index >= 0);
+}
+
+function validateVisitInput(input) {
+  const labels = ['name', 'location', 'city', 'timeZone', 'mode', 'time'];
+  const keys = [...labels, 'durationMinutes', 'fixed', 'estimateMinor'];
+  check(input && typeof input === 'object' && !Array.isArray(input) && Object.keys(input).length > 0);
+  check(Object.keys(input).every(key => keys.includes(key)));
+  for (const key of labels) if (key in input) check(typeof input[key] === 'string');
+  if ('fixed' in input) check(typeof input.fixed === 'boolean');
 }
 
 async function applyOperation(trip, op) {
   switch (op?.type) {
     case 'move':
       fields(op, ['visitId', 'dayId'], ['index', 'confirmed']);
-      validateId(op.dayId);
       return moveVisit(trip, op.visitId, op.dayId, { index: op.index, confirmed: op.confirmed });
     case 'edit':
       fields(op, ['visitId', 'changes'], ['confirmed']);
-      check(Object.keys(op.changes).every(k =>
-        ['name', 'location', 'city', 'timeZone', 'mode', 'time', 'durationMinutes', 'fixed', 'estimateMinor'].includes(k)));
+      validateVisitInput(op.changes);
       return editVisit(trip, op.visitId, op.changes, { confirmed: op.confirmed });
-    case 'add':
-      fields(op, ['dayId', 'visit']);
-      check(Object.keys(op.visit).every(k =>
-        ['name', 'location', 'city', 'timeZone', 'mode', 'time', 'durationMinutes', 'fixed', 'estimateMinor'].includes(k)));
-      return addVisit(trip, op.dayId, op.visit);
+    case 'add': {
+      fields(op, ['dayId', 'visit'], ['confirmed']);
+      validateVisitInput(op.visit);
+      const next = addVisit(trip, op.dayId, op.visit);
+      const visit = next.days.find(day => day.dayId === op.dayId).visits.at(-1);
+      const warning = visitWarnings(trip, op.dayId, visit);
+      check(!warning || op.confirmed === true, warning);
+      return next;
+    }
     case 'complete':
       fields(op, ['visitId', 'actualDate']);
       return confirmVisit(trip, op.visitId, { actualDate: op.actualDate });
@@ -90,6 +102,13 @@ async function applyOperation(trip, op) {
         'budgetOwnerId', 'category', 'allocations', 'beneficiaryIds', 'reimburse', 'plannedItemId',
         'isDeposit', 'depositId'].includes(k)));
       validateId(op.expense.expenseId);
+      if ('date' in op.expense) check(typeof op.expense.date === 'string');
+      if ('payerId' in op.expense) validateId(op.expense.payerId);
+      if ('allocations' in op.expense) {
+        check(Array.isArray(op.expense.allocations) && op.expense.allocations.length);
+        const owner = op.expense.allocations.length === 1 ? op.expense.allocations[0].budgetOwnerId : null;
+        if ('budgetOwnerId' in op.expense) check(op.expense.budgetOwnerId === owner);
+      } else if ('budgetOwnerId' in op.expense) validateId(op.expense.budgetOwnerId);
       return addExpense(trip, op.dayId, op.expense);
     case 'approve':
       fields(op, ['preview'], ['confirmExpense', 'confirmAdjustment']);
@@ -150,7 +169,10 @@ export function createCloudTrips(access) {
         }
         check(digest(request.base) === digest(baseOf(current.value)), 'Shared trip changed. Review the latest plan.');
         const next = await applyOperation(current.value, request.operation);
-        if (next === current.value) return { trip: next, role, replayed: true };
+        if (next === current.value) {
+          tx.create(receipt, { hash, revision: next.revision, versionId: next.currentVersionId });
+          return { trip: next, role, replayed: true };
+        }
         next.revision = current.value.revision + 1;
         checkTrip(next);
         const result = write(scope, next, current, request.operation.type);

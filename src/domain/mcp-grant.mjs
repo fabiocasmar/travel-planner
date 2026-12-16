@@ -2,7 +2,7 @@ import { createBriefRequest, offlineBrief, proposalFromBrief } from './brief.mjs
 import { activeReservation } from './reserved-stops.mjs';
 import { makeProposal, previewProposal } from './proposals.mjs';
 import { searchRecovery } from './recovery.mjs';
-import { requireFields, validateId } from './validation.mjs';
+import { canonical, requireFields, validateId } from './validation.mjs';
 import { pendingVisits, upcomingVisits } from './visits.mjs';
 
 const minute = 60000;
@@ -99,7 +99,7 @@ export function createGrant(trip, { dates, times, costs, proposals }, clock = Da
     if (!item.query) return true;
     const original = item.proposal.operations[0].candidate;
     return shortest(latest, item.query, clock()).options.some(choice =>
-      choice.candidateId === original.candidateId && JSON.stringify(choice) === JSON.stringify(original));
+      choice.candidateId === original.candidateId && canonical(choice) === canonical(original));
   }
 
   function recover(latest, recovery) {
