@@ -42,6 +42,24 @@ proposal is available through **Review chat proposal**. Recovery does not
 repeat a chat submission, grant access, renew a token or approve a change.
 If access expired, review the latest trip and start a fresh grant.
 
+## When an approval reply is lost
+
+**Approval unconfirmed** means the planner could not tell whether the
+change was saved. Wait for shared sync to show **Confirmed** and check the
+itinerary on both devices. If the change is there, no further approval is
+needed. The planner never retries a chat approval automatically.
+
+If the change is missing, choose **Check for proposals** or reopen **Remote
+chat** and select the same client. If the proposal is still pending, review
+the routes again before deciding whether to approve. A newer revision alone
+cannot tell you who changed the plan.
+
+If Firestore reports a closed approval transaction, the server checks once
+for a receipt from a competing worker in a fresh read-only transaction.
+It verifies the current editor or owner, membership version, client, exact
+approval request and receipt expiry. A missing or revoked receipt cannot
+confirm success. The server issues no second write in this recovery step.
+
 ## When the plan changes during review
 
 If someone updates the shared trip while a proposal is pending, the planner
@@ -55,9 +73,10 @@ only if you agree. Reconnect the client, request a fresh proposal for the
 current plan and review it before approving. You can keep planning manually
 without reconnecting.
 
-The notice uses only a temporary marker for a proposal seen in this page
-session. It contains no proposal details. Reloading, signing out or losing
-trip access clears the marker. Reopening chat does not restore permissions.
+Both notices use a temporary marker for the current session, revision and
+approval status. It contains no proposal details. Reloading, signing out or
+losing trip access clears the marker. Reopening chat does not restore
+permissions.
 
 ## Operator integration
 
@@ -138,8 +157,11 @@ a disposable emulator and two isolated 360-pixel Chromium contexts. They
 exercise consent, expired credentials, conflicting edits, removal and readmission,
 retries, cross-trip denial, the manual fallback and live arrival of an approved
 change on another simulated device. The two-session checks also cover a
-conflicting edit during review, explicit reauthorization, a rejected approval
-and a revision arriving before its own approval response.
+conflicting edit during review, explicit reauthorization and a rejected
+approval. They drop a successful approval reply both before and after the
+live update arrives and verify a single change on both screens. A separate
+case interrupts the request before it reaches the server and requires a
+fresh review before retrying.
 
 **Unverified** · No hosted deployment, external OAuth login, live model or
 physical phone was used. A Mac-off trial still needs an approved operator

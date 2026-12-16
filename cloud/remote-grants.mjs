@@ -16,17 +16,38 @@ function check(ok) {
   if (!ok) throw new Error('Assistant access unavailable.');
 }
 
-async function open(scope, clientId) {
+async function readGrant(scope, clientId) {
   const { tx, trip, uid } = scope;
   const ref = trip.collection('assistantGrants').doc(digest([uid, clientId]));
   const record = (await tx.get(ref)).data() ?? {};
+  return { ...scope, ref, record, clientId };
+}
+
+async function open(scope, clientId) {
+  const grant = await readGrant(scope, clientId);
   const { value } = await readSharedPlan(scope);
-  return { ...scope, value, ref, record, clientId };
+  return { ...grant, value };
+}
+
+function replayApproval(ctx, input) {
+  const { approved, ownerUid } = ctx.record;
+  check((ctx.role === 'owner' || ctx.role === 'editor') && ownerUid === ctx.uid
+    && approved && approved.member === ctx.membershipVersion && approved.expires > ctx.now()
+    && approved.hash === digest(input));
+  return { replayed: true, revision: approved.revision };
+}
+
+function authorized(ctx, item) {
+  return item && item.expires > ctx.now() && item.member === ctx.membershipVersion &&
+    (!item.fields.proposals || ctx.role !== 'viewer');
+}
+
+function samePlan(ctx, item) {
+  return digest(baseOf(ctx.value)) === digest(item.base);
 }
 
 function valid(ctx, item) {
-  return item && item.expires > ctx.now() && item.member === ctx.membershipVersion &&
-    (!item.fields.proposals || ctx.role !== 'viewer') && digest(baseOf(ctx.value)) === digest(item.base);
+  return authorized(ctx, item) && samePlan(ctx, item);
 }
 
 function persist(ctx, record) {
@@ -154,11 +175,17 @@ export function travelerActions(access, clients) {
     }
     choose(clientId);
     const fields = (...names) => requireFields(input, ['action', 'clientId', ...names]);
+    if (action === 'approve') {
+      fields('pendingId', 'impactDigest', 'key');
+      validateId(input.key);
+    }
     const permission = ['review', 'approve', 'decline'].includes(action) ? 'edit' : 'consent';
     return access.withTrip(token, tripId, permission, async scope => {
-      const ctx = await open(scope, clientId);
+      const ctx = await readGrant(scope, clientId);
       const { record, now, tx, ref } = ctx;
       const { active, draft, approved } = record;
+      if (action === 'approve' && approved) return replayApproval(ctx, input);
+      ctx.value = (await readSharedPlan(scope)).value;
       if (action === 'revoke') {
         fields();
         tx.delete(ref);
@@ -187,16 +214,14 @@ export function travelerActions(access, clients) {
         persist(ctx, { active: grant });
         return { expires: grant.expires };
       }
-      if (action === 'approve') {
-        fields('pendingId', 'impactDigest', 'key');
-        validateId(input.key);
-        if (approved) {
-          check(approved.member === ctx.membershipVersion && approved.expires > now() && approved.hash === digest(input));
-          return { replayed: true, revision: approved.revision };
-        }
-      }
-      check(valid(ctx, active) && active.fields.proposals && active.pending);
+      check(authorized(ctx, active) && active.fields.proposals && active.pending);
       const { pending, offer } = active;
+      if (!samePlan(ctx, active)) {
+        // Only a matching, unexpired native approval can reveal a revision conflict.
+        check(action === 'approve' && input.pendingId === pending.id &&
+          input.impactDigest === pending.impactDigest && offer?.expires > now());
+        throw Object.assign(new Error('Shared trip changed.'), { status: 409 });
+      }
       if (action === 'decline') {
         fields('pendingId');
         check(input.pendingId === pending.id);
@@ -220,6 +245,12 @@ export function travelerActions(access, clients) {
       persist(ctx, { approved: { hash: digest(input), member: ctx.membershipVersion,
         expires: active.expires, revision: result.trip.revision } });
       return { revision: result.trip.revision, replayed: result.replayed };
+    }).catch(error => {
+      // A competing worker may have committed while this transaction closed.
+      // Reauthenticate and read the receipt once. Never submit a second write.
+      if (action !== 'approve' || error.code !== 3 || error.details !== 'Transaction is invalid or closed.') throw error;
+      return access.withTrip(token, tripId, 'read', async scope =>
+        replayApproval(await readGrant(scope, clientId), input));
     });
   }
   return { authorization, extension };
