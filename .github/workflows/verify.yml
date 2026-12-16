@@ -47,6 +47,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Install the mobile test driver and Chromium
+        run: |
+          npm ci --no-audit --no-fund
+          npx --no-install playwright-core install --with-deps chromium
       - name: Install the optional adapter
         run: npm ci --prefix cloud --ignore-scripts --no-audit --no-fund
       - name: Run all cloud tests on the local Firestore emulator

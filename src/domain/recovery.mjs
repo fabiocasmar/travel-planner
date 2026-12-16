@@ -1,3 +1,4 @@
+import { canonical } from './validation.mjs';
 import { compareForecast } from './forecast.mjs';
 import { mergeData } from './route-data.mjs';
 import { dayRules, previewInsertion, stopRules, tripLegs } from './routes.mjs';
@@ -172,7 +173,7 @@ export function recoverySnapshot(trip, candidate, { now, confirmAdjustment = fal
   const { visitId, breakMinutes, preference } = candidate;
   const report = searchRecovery(trip, visitId, { now, breakMinutes, preference });
   const fresh = [...report.verified, ...report.adjustments].find(item => item.candidateId === candidate.candidateId);
-  if (!fresh || JSON.stringify(candidate) !== JSON.stringify(fresh)) {
+  if (!fresh || canonical(candidate) !== canonical(fresh)) {
     throw new Error('The slot or its impact changed. Review a fresh preview.');
   }
   if (fresh.adjustment && confirmAdjustment !== true) throw new Error('Confirm the shorter visit separately.');

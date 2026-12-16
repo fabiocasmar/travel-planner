@@ -11,7 +11,12 @@ test('a thirty-day migration keeps day identities and split payments separate fr
   trip = addExpense(trip, dayId, { description: 'Entry', amountMinor: 1250 });
   trip = confirmVisit(trip, trip.days[0].visits[0].visitId, { actualDate: trip.startDate, note: 'Personal fact' });
   trip = updateTrip(trip, { planning: { stage: 'Traveling', archived: false, timeWindow: '', notes: 'Personal note' } });
+  trip.forecastSettings = { currency: 'JPY', cutoffDate: '2034-10-01', bufferMinor: 0,
+    cashAvailableMinor: 50000, closedDayIds: [], items: [] };
   const safe = sharedCopy(trip);
+  assert.equal(safe.forecastSettings.cashAvailableMinor, null);
+  assert.equal(safe.forecastSettings.cutoffDate, '');
+  assert.equal(trip.forecastSettings.cashAvailableMinor, 50000);
   const parts = splitTrip(safe);
   assert.equal([...parts].filter(([id]) => id.startsWith('day-')).length, 30);
   assert.doesNotMatch(JSON.stringify([...parts]), /Personal/);

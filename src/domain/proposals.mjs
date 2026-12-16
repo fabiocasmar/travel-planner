@@ -7,7 +7,7 @@ import { knownMode, mergeData } from './route-data.mjs';
 import { dayRules, stopRules, tripLegs, validateRoute } from './routes.mjs';
 import { normalizeMode } from './transport.mjs';
 import { addExpense, advanceRoute, createVisit, updateTrip, validateTrip } from './trips.mjs';
-import { requireFields, requiredText, validateId } from './validation.mjs';
+import { canonical, requireFields, requiredText, validateId } from './validation.mjs';
 import { editVisit, moveVisit, postponeVisit, upcomingVisits } from './visits.mjs';
 
 function check(condition, message = 'Invalid proposal.') {
@@ -20,18 +20,6 @@ function freeze(value) {
     Object.freeze(value);
   }
   return value;
-}
-
-function canonical(value) {
-  return JSON.stringify(value, (_, item) => {
-    if (item && typeof item === 'object') {
-      if (Array.isArray(item)) return item;
-      check(Object.getPrototypeOf(item) === Object.prototype);
-      return Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]]));
-    }
-    check(item === null || ['string', 'boolean'].includes(typeof item) || Number.isFinite(item));
-    return item;
-  });
 }
 
 async function digestOf(proposal) {
