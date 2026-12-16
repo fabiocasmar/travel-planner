@@ -154,10 +154,17 @@ function validateVisitHistory(trip, visits, dayIds) {
   }
   if ('routeUndo' in trip) {
     const undo = trip.routeUndo;
-    requireFields(undo, ['versionId', 'routeRevision', 'visitId', 'dayId', 'index', 'previous']);
+    requireFields(undo, ['versionId', 'routeRevision', 'visitId', 'dayId', 'index', 'previous',
+      ...present(undo, ['previousRouteData'])]);
     check(undo.versionId === trip.currentVersionId && undo.routeRevision === trip.routeRevision);
     check(visits.has(undo.visitId) && nonnegative(undo.index));
     check(undo.dayId === null || dayIds.has(undo.dayId));
+    if (Object.hasOwn(undo, 'previousRouteData')) {
+      check(undo.previous !== null);
+      if (undo.previousRouteData !== null) {
+        validateRouteData({ routeData: undo.previousRouteData, currency: trip.currency }, dayIds, visits);
+      }
+    }
     if (undo.previous !== null) {
       validateVisit(undo.previous, trip.currency);
       check(undo.previous.visitId === undo.visitId && undo.previous.placeId === visits.get(undo.visitId).placeId);
@@ -290,7 +297,9 @@ export function updateTrip(trip, input) {
       .every(person => person.budgetMinor == null), 'Clear the affected personal budgets before removing travelers.');
   }
   if (next.currency !== trip.currency) {
-    check(!trip.routeData?.legs.some(leg => leg.estimateMinor != null), 'Keep the currency used for travel estimates.');
+    const routes = [trip.routeData, trip.routeUndo?.previousRouteData];
+    check(!routes.some(data => data?.legs.some(leg => leg.estimateMinor != null)),
+      'Keep the currency used for travel estimates.');
     const estimates = [...trip.days.flatMap(day => day.visits), ...(trip.pendingVisits ?? []), trip.routeUndo?.previous];
     check(!estimates.some(visit => visit?.estimateMinor != null), 'Keep the currency used for activity estimates.');
   }
