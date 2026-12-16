@@ -399,3 +399,37 @@ test('phone section shortcuts follow the selected day without losing the active 
   assert.equal(await navigation.count(), 0);
   assert.equal(await page.evaluate(() => scrollY), 0);
 });
+
+test('manual weather stays separate from the plan and expires without changing the route', async t => {
+  const { createTrip, addVisit, toBackup } = await import('../../src/domain/trips.mjs');
+  const { configureRoute } = await import('../../src/domain/routes.mjs');
+  const date = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10);
+  let trip = createTrip({ title: 'Outdoor day', startDate: date, endDate: date });
+  trip = addVisit(trip, trip.days[0].dayId, { name: 'Promenade', time: '10:00', timeZone: 'Europe/Paris' });
+  const visitId = trip.days[0].visits[0].visitId;
+  trip = configureRoute(trip, { stops: [{ visitId, latitude: 10.5, longitude: -27.2 }] });
+  const { page, click, fill, fits } = await open(t, 375);
+  await page.locator('#library').waitFor();
+  await page.locator('#restore-file').setInputFiles({
+    name: 'plan.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(toBackup(trip))),
+  });
+  await page.getByText('Weather & clothing', { exact: true }).click();
+  await click('Add weather');
+  await fill('Feels like (°C)', '7');
+  await fill('Wind (km/h)', '35');
+  await fill('Rain chance (%)', '80');
+  await fill('Forecast age (hours)', '1');
+  await page.getByLabel('Warm layer').check();
+  await click('Save weather');
+  await page.getByText(/Fresh manual entry/).first().waitFor();
+  await fits();
+  await click('Update weather');
+  await fill('Forecast age (hours)', '8');
+  await click('Save weather');
+  await page.getByText(/Last saved weather/).first().waitFor();
+  const download = page.waitForEvent('download');
+  await click('Download backup');
+  const backup = JSON.parse(readFileSync(await (await download).path(), 'utf8'));
+  assert.equal(backup.trip.routeRevision, trip.routeRevision);
+  assert.doesNotMatch(JSON.stringify(backup), /Warm layer|feelsLike/);
+});

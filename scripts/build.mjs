@@ -9,6 +9,7 @@ const modules = [
   'app.mjs', 'domain/validation.mjs', 'domain/template.mjs', 'ui/views.mjs',
   'storage/trips.mjs', 'integrations/templates.mjs', 'domain/trips.mjs',
   'domain/visits.mjs', 'ui/visits.mjs',
+  'domain/weather.mjs', 'ui/weather.mjs', 'storage/weather.mjs',
   'domain/copy-template.mjs', 'ui/copy-template.mjs',
   'domain/route-data.mjs', 'domain/routes.mjs', 'ui/routes.mjs',
   'domain/ledger.mjs', 'ui/ledger.mjs',

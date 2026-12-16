@@ -40,6 +40,11 @@ schematic. Suggestions compare saved estimates, including breaks and entry buffe
 The search checks every permutation of up to six flexible visits and a bounded set
 of swaps on longer routes. Review missing inputs and confirm any proposed reorder.
 
+**Weather & clothing** appears for a dated stop with saved coordinates and a time zone.
+Enter a local weather estimate manually and choose what you packed. Older entries
+are marked as saved data. These readings stay outside backups. There is no automatic
+weather feed or change to the itinerary.
+
 The forecast separates actual payments, unpaid commitments and remaining estimates.
 A missing price keeps the forecast incomplete. Choose a cutoff and cash buffer,
 then close each finished day to see the final total. **Export forecast** saves a

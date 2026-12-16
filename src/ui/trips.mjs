@@ -1,3 +1,4 @@
+import { renderWeather } from './weather.mjs';
 import { renderRoute } from './routes.mjs';
 import { tripLegs } from '../domain/routes.mjs';
 import { renderForecast } from './forecast.mjs';
@@ -117,7 +118,7 @@ export function showTrip(container, trip, index, { home, save, remove, download,
     expenses.append(trip.currency ? renderLedger(trip, day, persist)
       : el('p', 'Choose a currency in Edit trip to record expenses.'));
     grid.append(visits, expenses);
-    container.append(grid);
+    container.append(grid, renderWeather(trip, day, preferences));
     sections.push(['Costs', expenses]);
   } else {
     container.append(visits);
