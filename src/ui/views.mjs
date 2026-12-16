@@ -60,12 +60,12 @@ export function showPreview(template, save) {
   actions.append(button('Use this template', () => copyTemplateForm(template, save, preview), ''));
   itinerary.replaceChildren(el('p', 'Check current opening hours and prices before visiting.'), actions);
   for (const { offset, area, stops } of days) {
-    itinerary.append(el('h3', `Day ${offset + 1} · ${area}`));
+    itinerary.append(el('h3', `Day ${offset + 1}` + (area ? ' · ' + area : '')));
     const list = document.createElement('ol');
     for (const stop of stops) {
       const row = document.createElement('li');
       const label = stop.kind === 'meal' ? 'Meal · ' + stop.name : stop.name;
-      row.append(el('span', label), el('span', money(stop.estimateMinor, currency)));
+      row.append(el('span', label), el('span', currency ? money(stop.estimateMinor, currency) : stop.city));
       list.append(row);
     }
     itinerary.append(list);

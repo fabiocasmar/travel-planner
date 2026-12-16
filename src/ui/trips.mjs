@@ -1,3 +1,4 @@
+import { summaryButton } from './wrap-up.mjs';
 import { shortlistButton } from './shortlist.mjs';
 import { checklist } from './checklist.mjs';
 import { renderReservations } from './reservations.mjs';
@@ -82,6 +83,7 @@ export function showTrip(container, trip, index, { home, save, remove, download,
     button('Delete trip', () => editor('Delete trip?', 'Confirm deletion', [
       el('p', 'This removes the trip and its shortlist, activities and expenses from this browser.', 'wide'),
     ], remove), 'quiet danger'));
+  if (trip.planning?.stage === 'Completed') actions.prepend(summaryButton(trip, next => save(next, index), wishlist));
   const planning = el('div', null, 'actions tools');
   planning.append(shortlistButton(trip, preferences), briefButton(trip, preferences, review));
   settings.append(planning, actions, review.controls());
