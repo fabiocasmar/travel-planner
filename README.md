@@ -44,6 +44,11 @@ to enable directions. Only opening an external link shares the route with the
 provider. Configure train, ferry and cable car operator links for an explicit city.
 See [transport settings](docs/transport.md).
 
+**Wishlist** keeps places on this device. Save a place from a visit or add one
+directly. Choose an idea or trip day to add an independent activity. Removing the
+saved place leaves existing visits intact. A share preview omits private notes
+and URLs. The wishlist stays out of trip backups.
+
 **Traveler profile** is optional. Preview and select individual fields when creating
 a trip. Edit **Trip preferences** to change that copy independently. Both stay in
 local browser storage and are excluded from trip backups. Open the profile again to

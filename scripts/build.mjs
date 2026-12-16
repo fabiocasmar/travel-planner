@@ -12,6 +12,7 @@ const modules = [
   'domain/ledger.mjs', 'ui/ledger.mjs',
   'domain/forecast.mjs', 'ui/forecast.mjs',
   'domain/ideas.mjs', 'ui/ideas.mjs',
+  'domain/wishlist.mjs', 'ui/wishlist.mjs', 'storage/wishlist.mjs',
   'domain/transport.mjs', 'ui/transport.mjs',
   'domain/preferences.mjs', 'ui/preferences.mjs', 'storage/preferences.mjs',
   'ui/controls.mjs', 'ui/trips.mjs',

@@ -52,7 +52,7 @@ function section(heading, action) {
   return panel;
 }
 
-export function showTrip(container, trip, index, { home, save, remove, download, preferences }) {
+export function showTrip(container, trip, index, { home, save, remove, download, preferences, wishlist }) {
   const day = trip.days[index];
   const destination = trip.destinations.join(' · ');
   const people = new Map(personNames(trip));
@@ -73,7 +73,7 @@ export function showTrip(container, trip, index, { home, save, remove, download,
 
   const picker = select('Trip day', 'day', trip.days.map(d => [d.offset, 'Day ' + (d.offset + 1) + (d.date ? ' · ' + d.date : '')]), index);
   picker.querySelector('select').onchange = e => {
-    showTrip(container, trip, Number(e.target.value), { home, save, remove, download, preferences });
+    showTrip(container, trip, Number(e.target.value), { home, save, remove, download, preferences, wishlist });
     container.querySelector('select[name=day]').focus();
   };
   picker.className = 'picker';
@@ -91,7 +91,9 @@ export function showTrip(container, trip, index, { home, save, remove, download,
       label.append(renderDirections(visit, previous, trip,
         mode => persist(editVisit(trip, visit.visitId, { mode }))));
     }
-    label.append(renderVisitTools(trip, day, visit, save));
+    const tools = renderVisitTools(trip, day, visit, save);
+    tools.querySelector('.actions').append(button('Save place', () => wishlist.saveVisit(visit), 'quiet'));
+    label.append(tools);
     previous = visit;
     row.append(label);
     stops.append(row);
