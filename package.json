@@ -7,7 +7,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "test": "node --test tests/*.test.mjs",
-    "test:browser": "node --test tests/browser/startup.mjs",
+    "test:browser": "node --test tests/browser/*.mjs",
     "privacy": "node scripts/privacy.mjs"
   },
   "devDependencies": {

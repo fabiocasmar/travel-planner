@@ -13,11 +13,11 @@ Install versions are pinned in the lockfile. Generated output stays out of Git.
 | `src/app.mjs` | Validate startup fields, select storage and connect user actions to views. |
 | `src/domain/` | Check record keys, text, field lists and itinerary templates without the DOM or storage. |
 | `src/ui/` | Render My trips and a read-only preview. Treat template labels as text. |
-| `src/storage/` | The memory adapter implements the asynchronous `listTrips()` read and returns an empty list. |
+| `src/storage/` | IndexedDB and memory adapters implement asynchronous list, load, save and delete. The browser uses IndexedDB. |
 | `src/integrations/` | Read a file the user selected or load the optional packaged example after a click. |
 | `examples/` | Optional fictional inputs. Only the explicitly listed template can enter a sample build. |
 
-The root element accepts exactly `data-version="1"`, `data-storage="memory"` and
+The root element accepts exactly `data-version="1"`, `data-storage="local"` and
 `data-example` set to `true` or `false`. Other settings block startup with an alert.
 Only `--with-example` is supported on the build command. Invalid inputs fail the
 build. Discard any previous output after a failed build.
@@ -30,10 +30,13 @@ private text before serializing it as a local script. The browser validates both
 input paths before displaying anything. Only use scripts from a trusted build.
 A user-selected file is parsed as JSON. There is no template import or copy action yet.
 
-## Contracts reserved for implementation
+## Shared contracts
 
-These boundaries let features share one model. Only the read and preview described
-above are implemented.
+The trip module owns draft creation, local calendar days, visits, expenses and
+validated backups. The route, forecast and assistant workflow below are reserved
+for later issues. The location path scopes file-based storage. On a web origin,
+all pages on that origin share the database. A browser that blocks storage shows
+an error instead of silently switching to temporary data.
 
 - **Trip.** A stable `tripId` identifies a title-only idea or dated trip. Dates,
   destinations, participants, currency, budget and active trip selection are explicit.
@@ -49,12 +52,13 @@ above are implemented.
   remain separate from an actual transaction with its own ID and payment date.
   Link them by ID. `payerId` identifies the person or fund that paid. Each allocation
   has a `budgetOwnerId` and amount. Reconcile splits to the transaction exactly once.
-- **Storage.** Use asynchronous `listTrips()`, then add `loadTrip(tripId)`,
-  `saveTrip(snapshot, guard)` and `deleteTrip(tripId, guard)` in #3. Expose detached
+- **Storage.** Use asynchronous `listTrips()`, `loadTrip(tripId)`,
+  `saveTrip(snapshot, guard)` and `deleteTrip(tripId, guard)` for trips. Expose detached
   snapshots. Check the expected revision at write time and commit atomically.
-  Conflicts preserve the prior state. The local adapter must work independently.
+  A null guard inserts only. Compare the stored revision and update a monotonic
+  counter in one transaction. Conflicts preserve the prior state. The local adapter must work independently.
   A future optional Firebase adapter must pass the same contract tests.
-- **Backups.** Reserve a separate JSON envelope with `kind: "trip-backup"`,
+- **Backups.** Use a separate JSON envelope with `kind: "trip-backup"`,
   `schemaVersion: 1` and one `trip` snapshot. Validate the entire version, allowed
   fields, unique keys, references, dates and amounts before writing. Reject unknown
   versions or collisions without overwriting existing trips. Exclude profiles,

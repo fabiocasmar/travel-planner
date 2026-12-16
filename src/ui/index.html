@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-version="1" data-storage="memory" data-example="{{example}}">
+<html lang="en" data-version="1" data-storage="local" data-example="{{example}}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -22,7 +22,7 @@
     </div>
   </header>
   <main class="wrap">
-    <h1>My trips</h1>
+    <h1 tabindex="-1">My trips</h1>
     <p id="error" role="alert" hidden></p>
     <noscript>Enable JavaScript to open Travel Planner.</noscript>
     <div id="library" hidden>
@@ -30,9 +30,14 @@
       <section id="empty" aria-labelledby="empty-title">
         <img class="scene" src="./landscape.svg" width="460" height="260" alt="">
         <h2 id="empty-title">No trips yet</h2>
-        <p>Preview a sample itinerary from a local template.</p>
-        <div class="actions">
-          <button type="button" id="open">
+        <p>Start with a destination or just a name.</p>
+      </section>
+      <div class="actions primary">
+        <button type="button" id="create">Create my trip</button>
+        <button type="button" class="secondary" id="idea">Save an idea</button>
+      </div>
+      <div class="actions tools">
+          <button type="button" id="open" class="quiet">
             <svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M3 18V5a1 1 0 0 1 1-1h5l2 3h8a1 1 0 0 1 1 1v2M3 19l3-9h16l-3 9H3Z"/>
             </svg>
@@ -40,10 +45,15 @@
           </button>
           <input type="file" hidden id="template" accept=".json,application/json" aria-label="Choose a template">
           <button type="button" id="example" hidden>Preview example <span aria-hidden="true">→</span></button>
-        </div>
-      </section>
+          <button type="button" class="quiet" id="profile">Traveler profile</button>
+          <button type="button" class="quiet" id="restore">Restore backup</button>
+          <input type="file" hidden id="restore-file" accept=".json,application/json" aria-label="Choose backup">
+      </div>
     </div>
+    <section id="workspace" hidden></section>
   </main>
+  <datalist id="currencies"></datalist>
+  <datalist id="zones"></datalist>
   <dialog id="preview" aria-labelledby="title">
     <form method="dialog">
       <span class="eyebrow">Template preview</span>
