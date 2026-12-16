@@ -126,7 +126,7 @@ function display(trip, index = 0) {
 async function preview(load) {
   reportError('');
   try {
-    showPreview(await load());
+    showPreview(await load(), save);
   } catch {
     reportError('Could not open this template. Choose an available version 1 itinerary file.');
   }
