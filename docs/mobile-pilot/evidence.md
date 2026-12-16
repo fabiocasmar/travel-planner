@@ -34,6 +34,13 @@ original route and preserved the lunch payment. Additional checks rejected
 viewer access to comparisons, altered timing, another member’s candidate,
 a past departure and a candidate from a revoked membership after readmission.
 
+The [paired trial](shared.md) also runs against the generated trip and
+proposal in [two Chromium sessions](../../cloud/tests/field-pilot.test.mjs).
+Editing the lookout invalidated the pending move. Recomputing allowed
+approval, then undo kept the companion's later visit. Reconnecting after
+one offline lunch left both pages at revision 6 with one EUR 12 expense
+each showing the same shared record after reload.
+
 The [connector suite](../../tests/browser/mcp.mjs) under `npm run verify`
 checks that a lost local connection blocks an open approval and preserves the
 original plan. The [fixture generator](../../scripts/pilot-fixtures.mjs)
