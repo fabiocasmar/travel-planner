@@ -1,3 +1,4 @@
+import { briefButton } from './brief.mjs';
 import { createReview } from './proposals.mjs';
 import { renderWeather } from './weather.mjs';
 import { renderRoute } from './routes.mjs';
@@ -75,7 +76,7 @@ export function showTrip(container, trip, index, { home, save, remove, download,
       el('p', 'This removes the trip and all its activities and expenses from this browser.', 'wide'),
     ], remove), 'quiet danger'));
   const settings = ideaPanel(trip, index, save, preferences);
-  settings.append(actions, review.controls());
+  settings.append(briefButton(trip, preferences, review), actions, review.controls());
   container.replaceChildren(toolbar, el('p', summary.filter(Boolean).join('  ·  '), 'summary'));
   if (!day) {
     container.append(settings);
