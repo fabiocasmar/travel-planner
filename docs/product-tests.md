@@ -1,6 +1,7 @@
 # Offline product checks
 
-Use Node.js 22 or later and the [installed development tools](../README.md#verify-locally).
+Use the Node.js version in [`.nvmrc`](../.nvmrc) and the
+[installed development tools](../README.md#verify-locally) to reproduce CI.
 Run `npm test` and `npm run test:browser` for the product. Both use synthetic fixtures.
 File-client tests open temporary offline builds. Local connector tests launch a disposable
 stdio process on loopback. No model credentials, cloud account or preconfigured
@@ -18,6 +19,43 @@ The [mobile pilot](mobile-pilot/README.md) includes fictional test files, a
 moderator protocol and blank measurement sheets. Run `npm run test:mobile`
 separately with Chromium and WebKit installed. The [evidence record](mobile-pilot/evidence.md)
 separates automation results from checks requiring real travelers and devices.
+
+The [mobile tests](../tests/mobile/pilot.mjs) exercise both kinds of package in
+each engine at a 375-pixel touch viewport. The empty build imports a synthetic
+template through the file picker. The other build includes the same fixture
+behind the example button. Each case checks the packaged files, saves a
+two-day idea, copies the template, reopens the dated trip and checks its stops
+and empty ledger. After deleting the copy and reloading, the idea is the only
+trip and its entire backup must still match. Both engines block external
+requests. These checks require neither destination data nor a physical phone.
+
+## Verify an external pull request
+
+Local tests and same-repository pull requests cannot establish fork permissions.
+For an authorized external contribution, check the following before accepting
+the [pull request workflow](../.github/workflows/verify.yml) as evidence.
+
+1. Check that the contributor can already access the intended repository and
+   its history. **Verify planner** fetches the full history. Stop if it contains
+   material outside the approved scope. Never grant access to private history
+   just to exercise CI.
+2. Review the [fork workflow policy](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository#enabling-workflows-for-forks-of-private-repositories).
+   Private repositories must allow runs from forks and keep both write tokens
+   and secret forwarding disabled. If the policy is unavailable or unsafe,
+   leave this check pending.
+3. Inspect the diff in GitHub before approving a run. Use a small synthetic
+   change from an independent contributor's fork. Check the exact revision,
+   including any workflow or dependency changes. This check runs on the
+   GitHub-hosted runner. Keep credentials and deployment access out of it.
+4. Confirm the base repository received a `pull_request` event from that fork.
+   In each GitHub-hosted job's setup log, verify read-only token permissions
+   without deployment or identity-token access. Check that the workflow uses
+   no secrets or deployment environment. Do not print environment variables
+   or probe secret values.
+5. Record the run link, tested revision and results for **Verify planner**,
+   **Verify Firestore** and **Verify mobile**. Confirm the emulator ran every
+   test with zero skips and both mobile engines covered both packages. Keep
+   logs private. A merge, release or deployment is unnecessary for this check.
 
 ## What the product tests check
 
