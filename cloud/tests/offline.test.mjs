@@ -124,7 +124,24 @@ test('a stored visit cannot outlive a sign-out, change of account or expiry duri
   }
 });
 
-test('a restored request must still exist at retry, and failed cleanup cannot cancel server sign-out', async () => {
+test('a temporary preflight failure keeps the saved day and the exact pending visit', async () => {
+  const { resumeDay } = await import('../sync/offline-ui.mjs');
+  for (const status of [408, 429]) {
+    const { snapshot, pending, cache } = setup();
+    cache.save(snapshot, 'day0');
+    cache.queue(pending, snapshot.scope);
+    const result = await resumeDay(cache, async () => {
+      throw Object.assign(new Error('Try later'), { status, retryAfter: '60' });
+    });
+    assert.equal(result.wait, 60000);
+    assert.deepEqual(result.pending, pending);
+    assert.equal(result.snapshot.trip.offlineDay, true);
+    assert.deepEqual(cache.read().pending, pending);
+  }
+});
+
+test('a restored request must still exist at retry, and failed cleanup cannot cancel server sign-out', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
   const { createSyncClient } = await import('../sync/client.mjs');
   const { snapshot, pending } = setup();
   const calls = [];
@@ -136,6 +153,8 @@ test('a restored request must still exist at retry, and failed cleanup cannot ca
   });
   await client.start({ snapshot, pending });
   valid = false;
+  t.mock.timers.tick(1000);
+  assert.deepEqual(calls, ['apply', 'load']);
   await client.retry();
   await assert.rejects(client.signOut());
   assert.equal(calls.filter(value => value === 'apply').length, 1);

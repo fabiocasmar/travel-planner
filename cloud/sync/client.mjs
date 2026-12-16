@@ -9,7 +9,9 @@ export async function syncRequest(action, { input, scope } = {}, signal) {
     method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal,
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, input, scope }),
   });
-  if (!response.ok) throw Object.assign(new Error('Shared request failed.'), { status: response.status });
+  if (!response.ok) throw Object.assign(new Error('Shared request failed.'), {
+    status: response.status, retryAfter: response.headers.get('Retry-After'),
+  });
   return response.json();
 }
 
@@ -22,11 +24,32 @@ function change(before, after) {
 
 const denied = error => [401, 403].includes(error?.status);
 
+// A timeout may arrive after a commit. Neither it nor a temporary rate
+// limit establishes that the server rejected an edit or a saved day.
+export function rejected(error) {
+  const status = error?.status;
+  return status >= 400 && status < 500 && status !== 408 && status !== 429;
+}
+
+const maxBackoff = 30000;
+const maxServerWait = 5 * 60000;
+
+export function retryDelay(error, failures = 0) {
+  const hint = error?.retryAfter;
+  let delay = 0;
+  if (/^\d+$/.test(hint)) delay = Number(hint) * 1000;
+  else if (hint) {
+    const date = new Date(hint);
+    if (Number.isFinite(date.getTime()) && date.toUTCString() === hint) delay = date.getTime() - Date.now();
+  }
+  return Math.max(Math.min(maxServerWait, delay), Math.min(maxBackoff, 1000 * 2 ** failures));
+}
+
 export function createSyncClient({
   request = syncRequest, canReplay = () => true, onChange = () => {}, onConfirmed = () => {}, onPending = () => {}, onExit = () => {},
 } = {}) {
   const lifetime = new AbortController();
-  let channel, retryTimer, failures = 0;
+  let channel, retryTimer, failures = 0, retryAt = 0, paused = false, started = false;
   let state = { phase: 'loading', pending: null, change: '' };
   const update = patch => {
     state = { ...state, ...patch };
@@ -51,14 +74,16 @@ export function createSyncClient({
     update({ ...snapshot, phase: 'confirmed', pending: null, change: difference || state.change });
     if (pending) onPending(null, scope, pending.key);
     onConfirmed(snapshot);
-    failures = 0;
   }
 
   async function listen(signal) {
     try {
       while (!signal.aborted) {
         const hint = await rpc('watch', { revision: state.trip.revision, role: state.role }, signal);
-        if (!signal.aborted && hint.changed) {
+        if (signal.aborted) return;
+        // A successful reload alone does not mean the listener recovered.
+        failures = 0;
+        if (hint.changed) {
           const next = await rpc('load', undefined, signal);
           if (!signal.aborted) accept(next);
         }
@@ -70,23 +95,30 @@ export function createSyncClient({
 
   function failure(error) {
     if (denied(error)) return stop('denied');
-    if (error?.status >= 400 && error.status < 500) {
+    if (rejected(error)) {
       const hadWrite = state.pending !== null;
       if (hadWrite) onPending(null, state.scope, state.pending.key);
       update({ pending: null, phase: error.status === 409 ? 'conflict' : 'rejected' });
       // A definitely rejected write leaves its draft for comparison. Never
       // silently rebase or automatically submit against a different revision.
-      if (hadWrite) void retry();
+      if (hadWrite) void synchronize();
       return;
     }
+    retryAt = Date.now() + retryDelay(error, failures++);
     update({ phase: state.pending ? 'pending' : 'offline' });
-    clearTimeout(retryTimer);
-    retryTimer = setTimeout(retry, Math.min(30000, 1000 * 2 ** failures++));
+    void synchronize();
   }
 
-  async function retry() {
-    if (lifetime.signal.aborted) return;
+  async function synchronize() {
+    if (lifetime.signal.aborted || paused) return;
     clearTimeout(retryTimer);
+    const remaining = retryAt - Date.now();
+    if (remaining > 0) {
+      // Retry and online events must respect the same server deadline.
+      retryTimer = setTimeout(synchronize, Math.min(maxBackoff, remaining));
+      return;
+    }
+    retryAt = 0;
     channel?.abort();
     channel = new AbortController();
     const { signal } = channel;
@@ -116,14 +148,20 @@ export function createSyncClient({
   }
 
   return {
-    start({ snapshot, pending = null } = {}) {
-      if (channel || lifetime.signal.aborted || (pending && !snapshot?.scope)) throw new Error('Invalid sync state.');
+    start({ snapshot, pending = null, wait = 0 } = {}) {
+      if (started || lifetime.signal.aborted || (pending && !snapshot?.scope)) throw new Error('Invalid sync state.');
+      started = true;
+      retryAt = Date.now() + Math.min(maxServerWait, wait);
       update({ ...snapshot, pending, phase: pending ? 'pending' : snapshot ? 'offline' : 'loading' });
-      return retry();
+      return synchronize();
     },
-    retry,
+    retry() {
+      paused = false;
+      return synchronize();
+    },
     disconnected() {
       if (lifetime.signal.aborted) return;
+      paused = true;
       channel?.abort();
       clearTimeout(retryTimer);
       update({ phase: state.pending ? 'pending' : 'offline' });
@@ -135,7 +173,7 @@ export function createSyncClient({
       const pending = structuredClone({ key: crypto.randomUUID(), base, operation });
       update({ pending, phase: 'pending' });
       onPending(structuredClone(pending), state.scope);
-      return retry();
+      return synchronize();
     },
     preview: proposal => auxiliary('preview', proposal),
     delay: (base, query) => auxiliary('delay', { base, query }),

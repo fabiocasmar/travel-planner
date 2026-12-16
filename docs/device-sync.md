@@ -30,6 +30,24 @@ operation on each.
 Undo keeps later visit confirmations and payments. Sign out to end the
 session and clear the view. Loss of access also clears the page.
 
+### Recover from a timeout or rate limit
+
+Leave the page open. If a load, listener renewal or write receives HTTP 408
+or 429, the client keeps the last confirmed view and retries automatically.
+A pending write keeps its original revision, request key and payment ID.
+The optional [offline day](offline-day.md) also keeps its queued visit if the
+initial session check times out or is rate limited. Its expiry and account
+checks still apply.
+
+Retries start at one second and double up to 30 seconds. A longer
+`Retry-After` value in whole seconds or standard GMT HTTP date format
+extends that wait up to five minutes. The client checks the deadline in
+intervals of at most 30 seconds. Disconnecting pauses retries. Coming back
+online or selecting **Retry** resumes them without shortening the wait.
+Signing out, closing the page or receiving HTTP 401 or 403 ends this
+client session. Validation errors and revision conflicts require review.
+The client never automatically resubmits a rejected edit.
+
 ## Compare a delay on two devices
 
 Use a dated trip with a saved starting location, a time zone, a flexible
@@ -126,7 +144,9 @@ filter the response. Trip membership never grants assistant or file access.
 The optional [remote MCP resource](remote-mcp.md) registers as `remoteMcp`.
 Its controls load only for a confirmed shared trip with that feature enabled.
 The extension checks native approval independently from chat authorization.
-Unavailable chat leaves ordinary shared planning controls available.
+Unavailable chat leaves ordinary shared planning controls available. After
+reconnection, wait for **Confirmed** and reopen **Remote chat** to check
+for an existing proposal. Reconnecting cannot extend a grant.
 
 ## Local evidence
 
@@ -137,5 +157,9 @@ Firestore emulator transactions. It checks live changes, viewer restrictions,
 conflicting drafts, concurrent approvals, an obsolete file, lost acknowledgements,
 offline edits, undo and revocation. Both devices also compare the same delay.
 Only one concurrent approval commits. Reload and undo preserve a separately
-recorded expense. The suite needs no provider login. Physical phones,
+recorded expense. A separate exercise loses the first response after a payment
+commits, then rate limits its retry. Both devices see one expense. Run
+`node --test cloud/tests/sync-retry.test.mjs cloud/tests/offline.test.mjs`
+to check retry timing and the saved day without starting Firestore.
+The suite needs no provider login. Physical phones,
 external authentication and a hosted deployment remain unverified.

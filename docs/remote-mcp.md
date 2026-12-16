@@ -35,6 +35,13 @@ confirmed revision before trying again. A changed trip requires a new grant and
 preview. A candidate lasts at most two minutes, bounded by both the preview and
 submission credentials. Only one proposal can be pending per grant.
 
+If [shared planner sync](device-sync.md#recover-from-a-timeout-or-rate-limit)
+is interrupted, the chat controls disappear until the trip is confirmed
+again. Reopen **Remote chat** and select the same client. A still-valid
+proposal is available through **Review chat proposal**. Recovery does not
+repeat a chat submission, grant access, renew a token or approve a change.
+If access expired, review the latest trip and start a fresh grant.
+
 ## Operator integration
 
 This is an OAuth **protected resource**. The operator supplies the HTTPS host,
