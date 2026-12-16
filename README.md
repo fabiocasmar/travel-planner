@@ -113,6 +113,9 @@ Track a **Reservations** entry for a dated activity with a currency. Verify
 the provider's status before recording it. Moving a visit cannot change an external
 booking. Link the original payment and record any refund separately. Backups preserve
 the reservation and payment records but omit provider confirmation codes.
+**Paste confirmation** reads labeled text on this device. Review attendees, local
+time and charges before saving. **Plan to cancel** leaves the reservation active.
+See [confirmation review and reminder controls](docs/provider-review.md).
 
 Expenses support a shared fund or individual payers. Split a purchase equally or
 enter exact shares. Check personal budgets, correct a payment, or link a deposit
