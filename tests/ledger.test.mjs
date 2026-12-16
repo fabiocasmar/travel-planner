@@ -152,3 +152,50 @@ test('a linked payment stays on its actual day through a move, postponement and 
   assert.deepEqual(restored.expenses, paid.expenses);
   assert.equal(restored.days[1].visits[0].visitId, plannedItemId);
 });
+
+test('reordering and inserting travelers keeps each payment, allocation and budget with its original owner', () => {
+  const trip = group(['First', 'Second', 'Third']);
+  const [a, b, c] = trip.participants.map(person => person.id);
+  const paid = addExpense(setPersonalBudgets(trip, { [b]: 4500 }), trip.days[0].dayId, {
+    description: 'Passes', payerId: a, amountMinor: 2100, budgetOwnerId: b, beneficiaryIds: [c],
+  });
+  const reordered = updateTrip(paid, { participants: ['third', 'FIRST', 'Visitor', 'Second'] });
+  assert.deepEqual(reordered.participants.map(p => p.id).filter(id => [a, b, c].includes(id)), [c, a, b]);
+  assert.equal(reordered.participants[3].budgetMinor, 4500);
+  assert.equal(ledgerSummary(reordered).participants[1].paidMinor, 2100);
+  assert.equal(ledgerSummary(reordered).participants[3].remainingMinor, 2400);
+  const restored = fromBackup(toBackup(reordered));
+  assert.deepEqual(restored.expenses, paid.expenses);
+  const smaller = updateTrip(restored, { participants: ['First', 'Second', 'Third'] });
+  assert.deepEqual(smaller.participants, paid.participants);
+});
+
+test('removing a referenced traveler or combining a rename with a reorder cannot silently reassign spending', () => {
+  const trip = group(['A', 'B', 'C', 'D']);
+  const [a, b, c, d] = trip.participants.map(person => person.id);
+  const paid = addExpense(setPersonalBudgets(trip, { [d]: 4000 }), trip.days[0].dayId, {
+    description: 'Fare', payerId: a, amountMinor: 1000, allocations: splitEqually(1000, [b, d]), beneficiaryIds: [c],
+  });
+  for (const name of ['A', 'B', 'C', 'D']) {
+    const kept = trip.participants.map(p => p.name).filter(value => value !== name);
+    assert.throws(() => updateTrip(paid, { participants: kept }), /remov|keep|clear/i);
+  }
+  for (const names of [['B', 'New', 'C', 'D'], ['C', 'C', 'A', 'D'], ['New', 'B']]) {
+    assert.throws(() => updateTrip(paid, { participants: names }), /name|order/i);
+  }
+  const pair = group();
+  const purchase = addExpense(pair, pair.days[0].dayId, { description: 'Ride', amountMinor: 100 });
+  assert.throws(() => updateTrip(purchase, { participants: ['B'] }), /remov|keep/i);
+  const limit = setPersonalBudgets(pair, { [pair.participants[0].id]: 0 });
+  assert.throws(() => updateTrip(limit, { participants: ['B'] }), /budget/i);
+  assert.deepEqual(updateTrip(purchase, { participants: ['A'] }).participants, [pair.participants[0]]);
+});
+
+test('duplicate names require a distinct in-place rename before changing a group with spending', () => {
+  const trip = group(['Guest', 'Guest']);
+  const paid = addExpense(trip, trip.days[0].dayId, { description: 'Ride', amountMinor: 100 });
+  assert.deepEqual(updateTrip(paid, { participants: ['Guest', 'Guest'] }).participants, paid.participants);
+  assert.throws(() => updateTrip(paid, { participants: ['Guest'] }), /name|order/i);
+  const named = updateTrip(paid, { participants: ['One', 'Two'] });
+  assert.equal(named.participants[0].id, paid.expenses[0].payerId);
+});

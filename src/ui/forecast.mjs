@@ -1,5 +1,5 @@
 import {
-  forecast, forecastExport, forecastSettings, paidForItem, setCommitment, setDayClosed, setForecastSettings,
+  forecast, forecastExport, forecastSettings, paidForItem, paymentTargets, setCommitment, setDayClosed, setForecastSettings,
 } from '../domain/forecast.mjs';
 import { parseAmount } from '../domain/trips.mjs';
 import { button, decimal, editor, el, field, money, select } from './controls.mjs';
@@ -64,8 +64,8 @@ function commitmentForm(trip, day, persist, legs, item) {
     choice('Release unused estimate', 'released', item?.released ?? false),
     el('small', 'The commitment is what you still owe. Release the rest of the estimate if it is no longer needed.', 'wide'));
 
-  const used = new Set(settings.items.filter(other => other !== item).flatMap(entry => entry.paymentIds));
-  const payments = trip.expenses.filter(e => !e.plannedItemId && !used.has(e.expenseId));
+  const used = paymentTargets(trip, settings.items.filter(other => other !== item));
+  const payments = trip.expenses.filter(e => !used.get(e.expenseId) || item?.paymentIds.includes(e.expenseId));
   if (payments.length) {
     const details = el('details', null, 'wide');
     details.append(el('summary', 'Link payments already recorded'));

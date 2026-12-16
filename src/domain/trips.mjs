@@ -250,7 +250,7 @@ export function validateTrip(trip) {
       const deposit = payments.get(expense.depositId);
       check(!expense.isDeposit && deposit?.isDeposit === true && !appliedDeposits.has(expense.depositId),
         'Choose an existing deposit that has not been applied.');
-      check(!deposit.plannedItemId || deposit.plannedItemId === expense.plannedItemId,
+      check(!deposit.plannedItemId || !expense.plannedItemId || deposit.plannedItemId === expense.plannedItemId,
         'Link the payment and its deposit to the same activity.');
       appliedDeposits.add(expense.depositId);
     }
@@ -275,6 +275,40 @@ export function advanceRoute(trip, undo) {
   if (undo) trip.routeUndo = { ...undo, versionId: trip.currentVersionId, routeRevision: trip.routeRevision };
 }
 
+// The editor submits names. Once money is linked, preserve existing IDs on a
+// reorder and never guess which person was removed during a simultaneous rename.
+function updateParticipants(trip, input) {
+  const old = trip.participants;
+  const names = (input.length ? input : ['']).map(name => label(name, 100));
+  const byPosition = () => names.map((name, i) => ({ ...old[i], id: old[i]?.id ?? newId(), name }));
+  if (!trip.expenses.length && old.every(person => person.budgetMinor == null)) return byPosition();
+
+  const key = name => name.trim().normalize().toLowerCase();
+  const before = old.map(person => key(person.name));
+  const after = names.map(key);
+  const current = new Map(old.map((person, i) => [before[i], person]));
+  const kept = new Set(after);
+  const sameLength = before.length === after.length;
+  if (sameLength && after.every((name, i) => name === before[i])) return byPosition();
+
+  const distinct = 'Give travelers distinct names in their current order before changing the group.';
+  check(kept.size === names.length, distinct);
+  if (sameLength && after.every((name, i) => name === before[i] || !current.has(name))) return byPosition();
+  check(current.size === old.length, distinct);
+  check(before.every(name => kept.has(name)) || after.every(name => current.has(name)),
+    'Save name changes in the current order before adding, removing or reordering travelers.');
+
+  const removed = new Set(old.filter((_, i) => !kept.has(before[i])).map(person => person.id));
+  check(!old.some(person => removed.has(person.id) && person.budgetMinor != null),
+    'Clear personal budgets before removing those travelers.');
+  for (const expense of trip.expenses) {
+    check(!removed.has(expense.payerId) && !expense.beneficiaryIds?.some(id => removed.has(id))
+      && !allocationsOf(expense).some(part => removed.has(part.budgetOwnerId)),
+    'Keep travelers linked to payments. Edit the payer, shares and beneficiaries before removing anyone.');
+  }
+  return names.map((name, i) => ({ ...(current.get(after[i]) ?? { id: newId() }), name }));
+}
+
 export function updateTrip(trip, input) {
   const next = structuredClone(trip);
   if (input.destinations !== undefined) next.destinations = input.destinations.map(d => requiredText(d, 150));
@@ -286,19 +320,13 @@ export function updateTrip(trip, input) {
   check(!trip.expenses.length || next.currency === trip.currency, 'Keep the currency used for existing expenses.');
   if (trip.participants.some(person => person.budgetMinor != null)) {
     check(next.currency === trip.currency, 'Clear personal budgets before changing currency.');
-    check(!input.participants || trip.participants.slice(input.participants.length || 1)
-      .every(person => person.budgetMinor == null), 'Clear the affected personal budgets before removing travelers.');
   }
   if (next.currency !== trip.currency) {
     check(!trip.routeData?.legs.some(leg => leg.estimateMinor != null), 'Keep the currency used for travel estimates.');
     const estimates = [...trip.days.flatMap(day => day.visits), ...(trip.pendingVisits ?? []), trip.routeUndo?.previous];
     check(!estimates.some(visit => visit?.estimateMinor != null), 'Keep the currency used for activity estimates.');
   }
-  if (input.participants !== undefined) {
-    next.participants = (input.participants.length ? input.participants : ['']).map((name, index) => ({
-      ...trip.participants[index], id: trip.participants[index]?.id ?? newId(), name: label(name, 100),
-    }));
-  }
+  if (input.participants !== undefined) next.participants = updateParticipants(trip, input.participants);
 
   if (input.planning !== undefined) next.planning = structuredClone(input.planning);
   const { start, length } = calendar(next.startDate, next.endDate,
