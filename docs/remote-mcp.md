@@ -42,6 +42,23 @@ proposal is available through **Review chat proposal**. Recovery does not
 repeat a chat submission, grant access, renew a token or approve a change.
 If access expired, review the latest trip and start a fresh grant.
 
+## When the plan changes during review
+
+If someone updates the shared trip while a proposal is pending, the planner
+removes the old review and displays a notice next to **Remote chat**. Check
+the latest itinerary before retrying, especially if an approval was in
+progress. A confirmed approval ends that grant and does not prompt a retry.
+
+For a new proposal, open **Remote chat** and select the same client. Choose
+**Allow proposals** again, preview the fields and select **Grant chat access**
+only if you agree. Reconnect the client, request a fresh proposal for the
+current plan and review it before approving. You can keep planning manually
+without reconnecting.
+
+The notice uses only a temporary marker for a proposal seen in this page
+session. It contains no proposal details. Reloading, signing out or losing
+trip access clears the marker. Reopening chat does not restore permissions.
+
 ## Operator integration
 
 This is an OAuth **protected resource**. The operator supplies the HTTPS host,
@@ -120,12 +137,15 @@ The [remote tests](../cloud/tests/remote-mcp.test.mjs) use synthetic signing key
 a disposable emulator and two isolated 360-pixel Chromium contexts. They
 exercise consent, expired credentials, conflicting edits, removal and readmission,
 retries, cross-trip denial, the manual fallback and live arrival of an approved
-change on another simulated device.
+change on another simulated device. The two-session checks also cover a
+conflicting edit during review, explicit reauthorization, a rejected approval
+and a revision arriving before its own approval response.
 
 **Unverified** · No hosted deployment, external OAuth login, live model or
 physical phone was used. A Mac-off trial still needs an approved operator
 deployment and a compatible client. Record the phone OS, client version and
 grant scopes, turn the host computer off, submit a fictional move, approve it
 in the planner and check that exactly one new revision reaches a second phone.
-Revoke access and confirm the next read fails. Keep the evidence free of
-tokens, account names and real travel details.
+For a separate revocation check, grant read-only access, verify a read,
+then revoke access and confirm the next read fails. Keep the evidence free
+of tokens, account names and real travel details.
