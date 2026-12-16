@@ -85,6 +85,13 @@ modules. The handler receives `{ token, tripId, input, access, plans }` and
 returns JSON. It must verify its own permissions in the transaction and
 filter the response. Trip membership never grants assistant or file access.
 
+### Remote chat
+
+The optional [remote MCP resource](remote-mcp.md) registers as `remoteMcp`.
+Its controls load only for a confirmed shared trip with that feature enabled.
+The extension checks native approval independently from chat authorization.
+Unavailable chat leaves ordinary shared planning controls available.
+
 ## Local evidence
 
 With Node from `.nvmrc`, Java 21, both dependency sets and the matching

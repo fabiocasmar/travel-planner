@@ -153,9 +153,13 @@ export function createCloudTrips(access) {
       });
     },
 
-    async apply(token, id, input) {
+    async apply(token, id, input, expectedScope) {
       const request = structuredClone(input);
-      return access.withTrip(token, id, 'edit', scope => applySharedRequest(scope, request));
+      return access.withTrip(token, id, 'edit', scope => {
+        const { uid, membershipVersion } = scope;
+        check(expectedScope === undefined || expectedScope === digest([uid, id, membershipVersion]), 'Trip access denied.');
+        return applySharedRequest(scope, request);
+      });
     },
   };
 }

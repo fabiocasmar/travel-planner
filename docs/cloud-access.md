@@ -67,8 +67,9 @@ a transaction callback, arbitrary document path or required permission.
   orphaned memberships or invitations prevent a new claim.
 - `withTrip(token, tripId, permission, work)` reads the marker, owner and
   current member in the transaction that executes the operation. Use
-  `read` for a read-only transaction, `edit` for a validated plan edit
-  and `owner` for administration. All callbacks receive
+  `read` for a read-only transaction, `edit` for a validated plan edit,
+  `owner` for administration and `consent` only to manage a member's own
+  server-side chat grant. All callbacks receive
   `{ db, tx, trip, uid, role }`. Use `tx` for every read and write, scope
   paths to `trip` and keep callbacks free of external side effects because
   Firestore can retry them.
@@ -84,6 +85,13 @@ a transaction callback, arbitrary document path or required permission.
 - `revoke(token, tripId, recipientUid)` removes both the membership and any
   outstanding invitation. Revocation blocks subsequent server requests and
   marker reads. Previously downloaded copies cannot be recalled.
+
+The [remote chat adapter](remote-mcp.md) binds its OAuth verifier to
+`access.delegated` inside the trusted server. Never expose this binder, its
+callbacks or an arbitrary permission selector as a request parameter.
+Each request rechecks membership in the database transaction. Approval is
+reserved for the separate authenticated planner extension. Membership removal
+also deletes that member's private files and chat grants.
 
 Only verified current members can get a single `trips/{tripId}` revision
 marker. Its field list excludes the itinerary, names, financial data and

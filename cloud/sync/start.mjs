@@ -1,3 +1,4 @@
+import { createOfflineDay } from './offline-ui.mjs';
 import { mountSharedTrip } from './app.mjs';
 
 const files = document.createElement('div');
@@ -42,4 +43,57 @@ function mountFiles(container, { state, client }) {
   };
 }
 
-mountSharedTrip({ mount: mountFiles, onExit: closeFiles });
+const chat = document.createElement('div');
+let chatKey;
+
+function closeChat() {
+  chatKey = undefined;
+  chat.replaceChildren();
+  chat.remove();
+}
+
+function mountChat(container, { state, client }) {
+  if (state.phase !== 'confirmed' || !state.features?.includes('remoteMcp')) return closeChat();
+  const next = state.scope + ':' + state.role + ':' + state.trip.revision;
+  if (next === chatKey) return;
+  closeChat();
+  chatKey = next;
+  const open = document.createElement('button');
+  open.textContent = 'Remote chat';
+  const content = document.createElement('div');
+  chat.append(open, content);
+  container.append(chat);
+  open.onclick = async () => {
+    if (content.hasChildNodes()) {
+      content.replaceChildren();
+      open.textContent = 'Remote chat';
+      return;
+    }
+    open.disabled = true;
+    try {
+      const { mountRemoteChat } = await import('./remote-chat.mjs');
+      if (!open.isConnected || chatKey !== next) return;
+      mountRemoteChat(content, { state, client });
+      open.textContent = 'Close chat settings';
+    } catch {
+      open.textContent = 'Chat unavailable. Continue planning manually or retry.';
+    } finally {
+      open.disabled = false;
+    }
+  };
+}
+
+const offline = await createOfflineDay();
+mountSharedTrip({
+  ...offline,
+  mount(container, context) {
+    offline.mount?.(container, context);
+    mountFiles(container, context);
+    mountChat(container, context);
+  },
+  onExit(reason, scope) {
+    closeFiles();
+    closeChat();
+    offline.onExit?.(reason, scope);
+  },
+});

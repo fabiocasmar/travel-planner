@@ -18,6 +18,7 @@ export function saveReservation(trip, input) {
     if (input.visitId !== record.visitId) throw new TypeError('Keep the original activity.');
     const previous = [record.deadline, record.timeZone];
     Object.assign(record, structuredClone(input), { refunds: record.refunds });
+    if (record.status !== 'confirmed') delete record.cancellationPlanned;
     const task = next.checklist?.find(t => t.reservationId === record.reservationId);
     if (task) {
       if (!record.deadline || record.status !== 'confirmed') next.checklist = next.checklist.filter(t => t !== task);

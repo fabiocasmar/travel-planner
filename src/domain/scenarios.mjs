@@ -1,3 +1,4 @@
+import { convertMinor } from './exchange.mjs';
 import { quoteReview, validateMonitors } from './quotes.mjs';
 import { setForecastSettings } from './forecast.mjs';
 import { knownMode, mergeData } from './route-data.mjs';
@@ -29,22 +30,6 @@ function summary(scenario) {
   return { missing, knownMinor, totalMinor, remainingMinor };
 }
 
-function scale(currency) {
-  const digits = new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions().maximumFractionDigits;
-  return 10n ** BigInt(digits);
-}
-
-// The traveler quotes target major units for one source major unit. Round once
-// after converting the total, including the buffer, with integer arithmetic.
-function convert(value, currency, quote) {
-  const [whole, fraction = ''] = quote.rate.split('.');
-  const numerator = BigInt(value) * BigInt(whole + fraction) * scale(quote.currency);
-  const denominator = scale(currency) * (10n ** BigInt(fraction.length));
-  const result = Number((numerator * 2n + denominator) / (2n * denominator));
-  check(amount(result), 'Converted total is too large.');
-  return result;
-}
-
 function validateScenario(s) {
   requireFields(s, ['scenarioId', 'revisionId', 'archived', ...fields]);
   validateId(s.scenarioId);
@@ -69,11 +54,9 @@ function validateScenario(s) {
     const quote = s.conversion;
     requireFields(quote, ['currency', 'rate', 'date']);
     check(currencies.has(quote.currency) && quote.currency !== s.currency, 'Choose a different comparison currency.');
-    check(typeof quote.rate === 'string' && /^\d{1,12}(\.\d{1,12})?$/.test(quote.rate) && Number(quote.rate) > 0,
-      'Enter a positive exchange rate with up to 12 decimal places.');
     check(quote.date && endDateFor(quote.date, 1) <= new Date().toISOString().slice(0, 10),
       'Enter the date you checked the rate, today or earlier.');
-    convert(knownMinor, s.currency, quote);
+    convertMinor(knownMinor, s.currency, quote);
   }
   check(Array.isArray(s.stops));
   let previous = 0;
@@ -165,7 +148,7 @@ export function compareScenarios(list, baseCurrency) {
     const { totalMinor } = values;
     const convertedMinor = scenario.currency === target ? totalMinor
       : totalMinor !== null && scenario.conversion?.currency === target
-        ? convert(totalMinor, scenario.currency, scenario.conversion) : null;
+        ? convertMinor(totalMinor, scenario.currency, scenario.conversion) : null;
     return { scenario, ...values, convertedMinor, rank: null };
   });
   const reasons = [];

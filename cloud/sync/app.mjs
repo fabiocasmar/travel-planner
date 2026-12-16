@@ -227,7 +227,7 @@ function itinerary(day, editable) {
       row.append(el('strong', name), el('small', [time, location, fixed && 'Fixed'].filter(Boolean).join(' · ')));
       if (editable) {
         const tools = el('div', null, 'line');
-        tools.append(action('Rename', () => begin({ type: 'edit', title: 'Rename ' + name, visitId, name }), 'Rename ' + name));
+        if (!trip.offlineDay) tools.append(action('Rename', () => begin({ type: 'edit', title: 'Rename ' + name, visitId, name }), 'Rename ' + name));
         const target = trip.days.find(d => d.dayId !== dayId);
         if (target && !fixed) tools.append(action('Move', () => begin({
           type: 'move', title: 'Move ' + name, visitId, dayId: target.dayId,
@@ -247,7 +247,7 @@ function itinerary(day, editable) {
     line.append(el('span', item.description), el('strong', amount(item.amountMinor)));
     section.append(line);
   }
-  if (editable) {
+  if (editable && !trip.offlineDay) {
     const tools = el('div', null, 'line');
     tools.append(action('Add activity', () => begin({
       type: 'add', title: 'Day ' + number, dayId, name: '',
@@ -287,7 +287,7 @@ function render() {
   const scenario = trip.selectedScenario;
   if (scenario) summary.append(el('small', 'Scenario ' + scenario.scenarioId + ' · ' + scenario.revisionId));
   const editable = role !== 'viewer' && !state.pending && !draft;
-  if (editable) {
+  if (editable && !trip.offlineDay) {
     summary.append(reviewFile());
     if (trip.undo) {
       const title = trip.undo === 'approval' ? 'Undo approved change' : 'Undo last edit';
@@ -300,13 +300,23 @@ function render() {
 
 // Optional features are mounted by the host's shared entry module. The file
 // planner never imports this page or creates a connection.
-export function mountSharedTrip({ snapshot, pending, onChange, onConfirmed, onPending, onExit, mount } = {}) {
+export function mountSharedTrip({ snapshot, pending, canReplay, onChange, onConfirmed, onPending, onExit, mount } = {}) {
   if (client) throw new Error('A shared trip is already mounted.');
   const extensions = byId('extensions');
+  let rejectedCompletion;
   client = createSyncClient({
-    onConfirmed, onPending, onExit,
+    canReplay, onConfirmed, onPending, onExit,
     onChange(next) {
       if (state?.pending && next.phase === 'confirmed') clearDraft();
+      if (!draft && state?.pending?.operation.type === 'complete' && ['conflict', 'rejected'].includes(next.phase)) {
+        rejectedCompletion = state.pending;
+      }
+      if (rejectedCompletion && next.trip && next.phase === 'confirmed') {
+        const { operation, base } = rejectedCompletion;
+        const visit = next.trip.days.flatMap(d => d.visits).find(v => v.visitId === operation.visitId);
+        draft = { ...operation, base, title: 'Complete ' + (visit?.name || 'visit'), conflict: true };
+        rejectedCompletion = undefined;
+      }
       if (draft && next.phase === 'conflict') draft.conflict = true;
       if (draft && next.phase === 'rejected') draft.error = 'The change was rejected. Check your draft.';
       state = next;
@@ -317,7 +327,7 @@ export function mountSharedTrip({ snapshot, pending, onChange, onConfirmed, onPe
     },
   });
   signOut.onclick = () => client.signOut().catch(() => {
-    byId('status').textContent = 'Local data cleared. Sign out of the host to finish.';
+    byId('status').textContent = 'Sign-out incomplete. Sign out of the host and clear site data on this device.';
   });
   window.addEventListener('online', client.retry);
   window.addEventListener('offline', client.disconnected);

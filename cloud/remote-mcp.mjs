@@ -1,4 +1,5 @@
-import { createLocalJWKSet, jwtVerify } from 'jose';
+import { createHmac, hkdfSync } from 'node:crypto';
+import { CompactEncrypt, compactDecrypt, createLocalJWKSet, jwtVerify } from 'jose';
 import { tools, protocols } from '../scripts/mcp-tools.mjs';
 import { validateId } from '../src/domain/validation.mjs';
 import { delegatedCall, travelerActions } from './remote-grants.mjs';
@@ -32,30 +33,43 @@ async function payload(request) {
   return message;
 }
 
-function verifier({ resource, issuer, jwks, clients }) {
+// Signed OAuth access tokens are visible to their client. Bind a pseudonymous
+// subject to an encrypted, client-specific lookup instead of exposing record IDs.
+function subject(key, issuer, client, uid) {
+  const subjectKey = hkdfSync('sha256', key, issuer, 'planner-subject', 32);
+  return createHmac('sha256', subjectKey).update(JSON.stringify([issuer, client, uid])).digest('base64url');
+}
+
+function verifier({ resource, issuer, jwks, clients, bindingKey }) {
   check(Array.isArray(jwks?.keys) && jwks.keys.length && jwks.keys.every(key =>
     ['EC', 'RSA'].includes(key.kty) && !('d' in key)));
   const keys = createLocalJWKSet(jwks);
   return async token => {
     const { payload: claims } = await jwtVerify(token, keys, {
       issuer, audience: resource, typ: 'at+jwt', algorithms: ['ES256', 'RS256'],
-      requiredClaims: ['sub', 'iat', 'exp', 'jti', 'client_id', 'trip_id', 'grant_id', 'scope'],
+      requiredClaims: ['sub', 'iat', 'exp', 'jti', 'client_id', 'binding', 'grant_id', 'scope'],
     });
     const { sub, iat, exp, jti, scope } = claims;
     check(typeof sub === 'string' && typeof jti === 'string' && jti && claims.aud === resource);
     check(Number.isSafeInteger(iat) && Number.isSafeInteger(exp) && iat <= Date.now() / 1000 && exp - iat <= 300);
     check(clients.includes(claims.client_id));
-    validateId(claims.trip_id);
+    check(!Object.hasOwn(claims, 'trip_id'));
+    const { plaintext } = await compactDecrypt(claims.binding, bindingKey, {
+      keyManagementAlgorithms: ['dir'], contentEncryptionAlgorithms: ['A256GCM'],
+    });
+    const { uid, trip, client, grant } = JSON.parse(new TextDecoder().decode(plaintext));
+    check(client === claims.client_id && grant === claims.grant_id && sub === subject(bindingKey, issuer, client, uid));
+    validateId(trip);
     validateId(claims.grant_id);
     const permissions = scope.split(' ');
     check(permissions.includes(scopes[0]) && permissions.every(name => scopes.includes(name)));
-    return claims;
+    return { ...claims, sub: uid, trip_id: trip };
   };
 }
 
 // Stateless Streamable HTTP with JSON replies. The operator supplies a trusted
 // OAuth issuer and its pinned public signing keys. Never follow token URLs.
-export function createRemoteMcp({ enabled = false, issuer, resource, access, jwks, clients = [] } = {}) {
+export function createRemoteMcp({ enabled = false, issuer, resource, access, jwks, bindingKey, clients = [], trustedTlsEdge = false } = {}) {
   if (enabled !== true) return null;
   const endpoint = new URL(resource);
   const provider = new URL(issuer);
@@ -63,7 +77,16 @@ export function createRemoteMcp({ enabled = false, issuer, resource, access, jwk
   check(provider.protocol === 'https:' && !provider.username && !provider.password && !provider.search && !provider.hash);
   check(clients.length && Array.isArray(clients) && clients.every(id => validateId(id)));
   clients = [...new Set(clients)];
-  const authorize = access.delegated(verifier({ resource, issuer, jwks, clients }));
+  check(bindingKey instanceof Uint8Array && bindingKey.length === 32);
+  bindingKey = Buffer.from(bindingKey);
+  const authorize = access.delegated(verifier({ resource, issuer, jwks, clients, bindingKey }));
+  const traveler = travelerActions(access, clients);
+  async function authorization(input) {
+    const { sub: uid, trip_id: trip, grant_id: grant, client_id: client, scope } = await traveler.authorization(input);
+    const binding = await new CompactEncrypt(Buffer.from(JSON.stringify({ uid, trip, client, grant })))
+      .setProtectedHeader({ alg: 'dir', enc: 'A256GCM' }).encrypt(bindingKey);
+    return { scope, client_id: client, sub: subject(bindingKey, issuer, client, uid), grant_id: grant, binding };
+  }
   const metadata = endpoint.origin + '/.well-known/oauth-protected-resource/mcp';
   const challenge = { 'www-authenticate': 'Bearer resource_metadata="' + metadata + '", scope="trip:read"' };
 
@@ -104,11 +127,40 @@ export function createRemoteMcp({ enabled = false, issuer, resource, access, jwk
         if (!call) return error(-32601, 'Unknown method');
         return result({ content: [{ type: 'text', text: JSON.stringify(answer) }] });
       });
-    } catch {
+    } catch (failure) {
+      if (failure.code === 'scope') return response(403, undefined, {
+        'www-authenticate': 'Bearer error="insufficient_scope", scope="trip:read trip:propose", resource_metadata="' + metadata + '"',
+      });
+      if (failure.code === 'tool') return result({ isError: true, content: [
+        { type: 'text', text: 'Request unavailable. Check your consent and preview again.' },
+      ] });
       // Keep private labels, delegation identifiers and validation errors local.
       return response(401, undefined, challenge);
     }
   }
 
-  return { handle, ...travelerActions(access, clients) };
+  async function nodeHandler(req, res) {
+    res.setHeader('cache-control', 'no-store');
+    if ((!req.socket.encrypted && trustedTlsEdge !== true) || req.headers.host !== endpoint.host) {
+      res.writeHead(403).end();
+      return;
+    }
+    if (![endpoint.pathname, new URL(metadata).pathname].includes(req.url)) {
+      res.writeHead(404).end();
+      return;
+    }
+    try {
+      const request = new Request(endpoint.origin + req.url, {
+        method: req.method, headers: req.headers,
+        ...(req.method === 'POST' && { body: req.rawBody ?? req, duplex: 'half' }),
+      });
+      const reply = await handle(request);
+      const body = Buffer.from(await reply.arrayBuffer());
+      res.writeHead(reply.status, Object.fromEntries(reply.headers)).end(body);
+    } catch {
+      if (!res.headersSent) res.writeHead(400).end();
+    }
+  }
+
+  return { handle, nodeHandler, authorization, extension: traveler.extension };
 }
