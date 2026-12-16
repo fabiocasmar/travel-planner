@@ -1,3 +1,4 @@
+import { activeReservation } from '../domain/reserved-stops.mjs';
 import { recoveryButton } from './recovery.mjs';
 import { modes, normalizeMode } from '../domain/transport.mjs';
 import { addVisit, parseAmount } from '../domain/trips.mjs';
@@ -133,7 +134,8 @@ export function renderVisitTools(trip, day, visit, save) {
     button('Move', () => moveForm(trip, day, visit, save), 'quiet'),
     button('Done today', () => doneForm(trip, day, visit, save), 'quiet'),
     button('Postpone', () => editor('Postpone activity?', 'Save for later', [
-      el('p', (visit.fixed ? 'This moves a fixed activity. ' : '') + visit.name + ' will stay in this trip’s pending list.', 'wide'),
+      el('p', (visit.fixed ? 'This moves a fixed activity. ' : '') + visit.name + ' will stay in this trip’s pending list.' +
+        (activeReservation(trip, visit.visitId) ? ' Its reservation will stay active with the provider.' : ''), 'wide'),
     ], () => save(postponeVisit(trip, visit.visitId, { confirmed: true }), day.offset)), 'quiet'));
   const result = el('div');
   result.append(el('small', details(trip, visit)), tools);

@@ -147,6 +147,11 @@ export function renderLedger(trip, day, save) {
   const items = new Map(plannedItems(trip));
   const payments = new Map(trip.expenses.map(e => [e.expenseId, e.description]));
   const totals = ledgerSummary(trip);
+  const refunds = (trip.reservations ?? []).flatMap(record => record.refunds);
+  if (refunds.length) {
+    const credited = refunds.reduce((total, refund) => total + refund.amountMinor, 0);
+    ledger.append(el('small', 'Net spending includes refunds of ' + money(credited, currency) + '. Original charges appear below.'));
+  }
   const remaining = value => value == null ? 'No limit' :
     money(Math.abs(value), currency) + (value < 0 ? ' over budget' : ' remaining');
   ledger.append(el('p', 'Spent · ' + money(totals.spentMinor, currency)), el('small', remaining(totals.remainingMinor)));
@@ -159,6 +164,9 @@ export function renderLedger(trip, day, save) {
       el('small', 'Budgets · ' + shares.join(', ')));
     if (expense.beneficiaryIds) description.append(el('small', 'For ' + expense.beneficiaryIds.map(id => names.get(id)).join(', ')));
     if (expense.plannedItemId) description.append(el('small', items.get(expense.plannedItemId)));
+    for (const refund of refunds.filter(r => r.expenseId === expense.expenseId)) {
+      description.append(el('small', 'Refund · ' + refund.date + ' · ' + money(refund.amountMinor, currency)));
+    }
     if (expense.isDeposit) description.append(el('small', 'Deposit'));
     if (expense.depositId) description.append(el('small', 'Applied deposit · ' + payments.get(expense.depositId)));
     row.append(description, el('span', money(expense.amountMinor, currency)),
