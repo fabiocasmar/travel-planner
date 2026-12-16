@@ -82,13 +82,37 @@ Undo keeps the payment and the actual visit date. The completed hall stays off t
 
 ## Failure classification
 
-No private guide or historical failure log was supplied. These classifications cover
-the cases reproducible here. Keep any historical content checks in the private guide.
+The available final summary for the private guide records 104 tests. Of
+these, 103 passed, zero failed and one emulator check was skipped. A skip
+does not establish a pass or a defect. These are historical totals. The
+guide was not rerun, and the summary contains no case list for earlier runs.
+Keep original failures and data in the private guide. If an earlier failure
+is reported, review it there and record only its category and a fictional
+reproduction here.
 
-| Kind | Evidence and action |
-| --- | --- |
-| Historical data | A particular traveler's dinner, confirmation or price belongs in private checks. No individual historical report was reviewed. |
-| Rule change | Fixed stop counts and day prices describe the optional example. Only [its own suite](../tests/examples/new-york.mjs) checks those values. The product validates IDs and reconciles amounts for variable itineraries. |
-| Rule change | The [extraction record](privacy.md#extraction-record) identifies fixed day limits, payer lists and currency assumptions. [Trip tests](../tests/browser/trips.mjs) exercise day 16. The two-trip check varies party size and currency precision. |
-| Defect | Creating three undated days with a currency incorrectly produced a zero forecast before any prices were entered. [Draft tests](../tests/product.test.mjs) require unknown totals until a price is provided. Explicitly free activities still count as zero. |
-| Defect | [Route undo](../tests/route-undo.test.mjs) restores venue and transfer details. [Forecast tests](../tests/forecast.test.mjs) guard against double-counting deposit pairs. [Storage tests](../tests/trip-storage.test.mjs) reject stale writers after a restore. |
+### Data and rules
+
+| Kind | Case | Disposition |
+| --- | --- | --- |
+| Historical data | A particular traveler's dinner, confirmation or price | Keep these checks private. This is a classification rule, not a reported failure. |
+| Rule change | Fixed numbers of stops and exact daily totals | Only [the example suite](../tests/examples/new-york.mjs) checks those values. The [product suite](../tests/product.test.mjs) allows changes in itinerary size while rejecting duplicate visit IDs and allocation mismatches. |
+| Rule change | Fixed day limits, payer lists and currency assumptions found during [extraction](privacy.md#extraction-record) | [Trip tests](../tests/browser/trips.mjs) exercise day 16. The [two-trip check](../tests/browser/product.mjs) varies party size and currency precision. |
+
+### Product regressions
+
+These checks use synthetic cases, independent of the historical run.
+
+| Defect | Expected result | Regression |
+| --- | --- | --- |
+| Adding three relative days to an idea with a currency showed a zero forecast before pricing | Missing amounts remain unknown. An explicitly free item still costs zero. | [Draft](../tests/product.test.mjs) |
+| Undo after a backup lost details of a venue or its transfers | Restore opening hours, map pins and directed fares without removing later payments. | [Route undo](../tests/route-undo.test.mjs) |
+| An activity linked to a deposit and its settlement could receive duplicate credit | Credit both payments once whether the activity links to the deposit or the settlement. | [Forecast](../tests/forecast.test.mjs) |
+| A stale tab could replace a restored trip | Reject a save from a tab opened before deletion. | [Storage](../tests/trip-storage.test.mjs) |
+| Walking links on a long route were indistinguishable to assistive technology | Give each link both endpoints in route order. Check all 15 accessible names and destinations before and after reload. | [Mobile route](../tests/mobile/long-route.mjs) |
+
+With the [local dependencies](../README.md#verify-locally) and both mobile
+browser engines installed, replay these regressions from the repository root.
+
+```sh
+node --test tests/product.test.mjs tests/route-undo.test.mjs tests/forecast.test.mjs tests/trip-storage.test.mjs tests/mobile/long-route.mjs
+```
