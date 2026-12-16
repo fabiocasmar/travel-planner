@@ -1,3 +1,4 @@
+import { clearWeather } from './storage/weather.mjs';
 import { createWishlist } from './ui/wishlist.mjs';
 import { requireFields } from './domain/validation.mjs';
 import { fromBackup, toBackup } from './domain/trips.mjs';
@@ -109,8 +110,9 @@ function display(trip, index = 0) {
       try {
         preferences.deleteTrip(trip.tripId);
         clearOperators(trip.tripId);
+        clearWeather(trip.tripId);
       } catch {
-        reportError('Trip deleted. Could not remove local preferences or operator settings.');
+        reportError('Trip deleted. Some local settings could not be removed.');
       }
     },
     download: () => {
