@@ -1,3 +1,4 @@
+import { upcomingVisits } from './visits.mjs';
 import { createTrip, endDateFor, planningOf, updateTrip, validateTrip } from './trips.mjs';
 
 export { planningOf, stages } from './trips.mjs';
@@ -19,11 +20,6 @@ async function datedId(sourceId, startDate, endDate) {
   return 'dated-' + Array.from(hash, byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-function upcoming(trip, visits) {
-  const done = new Set(trip.visitFacts?.map(fact => fact.visitId));
-  return visits.filter(visit => !done.has(visit.visitId));
-}
-
 export async function datedCopy(idea, { startDate, endDate }) {
   if (idea.startDate || !startDate) throw new TypeError('Choose a start date for an undated idea.');
   const dates = { startDate, endDate: endDate || endDateFor(startDate, idea.days.length) };
@@ -38,7 +34,7 @@ export async function datedCopy(idea, { startDate, endDate }) {
   for (const [index, person] of idea.participants.entries()) {
     if (person.budgetMinor != null) copy.participants[index].budgetMinor = person.budgetMinor;
   }
-  const freshVisits = visits => upcoming(idea, visits).map(visit => ({
+  const freshVisits = visits => upcomingVisits(idea, { visits }).map(visit => ({
     ...structuredClone(visit), visitId: crypto.randomUUID(),
   }));
   for (const day of copy.days) day.visits = freshVisits(scheduled.days[day.offset].visits);
@@ -57,7 +53,7 @@ export function dateImpact(before, after) {
     const oldDay = before.days[offset];
     const newDay = after.days[offset];
     if (oldDay?.date === newDay?.date) continue;
-    const visits = upcoming(before, oldDay?.visits ?? []);
+    const visits = oldDay ? upcomingVisits(before, oldDay) : [];
     days.push({
       offset, before: oldDay?.date ?? null, after: newDay?.date ?? null,
       visits: visits.length, fixed: visits.filter(visit => visit.fixed).map(visit => visit.name),
