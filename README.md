@@ -134,6 +134,14 @@ The prototype below demonstrates planned interactions separately.
 
 ### Verify locally
 
+Use the version pinned in `.nvmrc` (currently Node.js 24.14.0) to reproduce pull
+request checks. After `npm ci` and the one-time Chromium install, run `npm run verify`
+from a full checkout. The [read-only workflow](.github/workflows/verify.yml) runs
+without deployment permissions or provider secrets. The separate local
+`npm run verify:release` also checks Git identities. Neither command publishes files.
+
+For individual checks, use the commands below.
+
 ```sh
 npm test
 npm run privacy -- dist
