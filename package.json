@@ -9,6 +9,7 @@
     "build": "node scripts/build.mjs",
     "test": "node --test tests/*.test.mjs",
     "test:cloud": "node cloud/test.mjs",
+    "test:rollback": "node cloud/test.mjs --rollback",
     "test:browser": "node --test tests/browser/*.mjs",
     "test:mobile": "node --test tests/mobile/*.mjs",
     "test:example": "node --test tests/examples/*.mjs",
