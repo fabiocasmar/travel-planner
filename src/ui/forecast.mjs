@@ -1,5 +1,5 @@
 import {
-  forecast, forecastExport, forecastSettings, paidForItem, setCommitment, setDayClosed, setForecastSettings,
+  forecast, forecastSettings, paidForItem, setCommitment, setDayClosed, setForecastSettings,
 } from '../domain/forecast.mjs';
 import { parseAmount } from '../domain/trips.mjs';
 import { button, decimal, editor, el, field, money, select } from './controls.mjs';
@@ -88,15 +88,6 @@ function commitmentForm(trip, day, persist, legs, item) {
   });
 }
 
-function download(trip, options) {
-  const json = JSON.stringify(forecastExport(trip, options), null, 2);
-  const link = el('a');
-  link.href = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
-  link.download = 'spending-report.json';
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-}
-
 export function renderForecast(trip, day, save, options = {}) {
   const panel = el('section', null, 'panel');
   const { currency } = trip;
@@ -160,7 +151,7 @@ export function renderForecast(trip, day, save, options = {}) {
         '. Close the day to release unused estimates. Unpaid commitments stay due, and you can record later corrections.', 'wide'),
     ], () => persist(setDayClosed(trip, day.dayId, true)))));
   }
-  actions.append(button('Export forecast', () => download(trip, options), 'quiet'));
+  if (options.onExport) actions.append(button('Export forecast', options.onExport, 'quiet'));
   panel.append(actions);
   return panel;
 }
