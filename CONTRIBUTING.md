@@ -18,6 +18,11 @@ planner useful with no account, server, destination or example data.
    `git diff --cached --check` and `npm run verify`. The test without examples
    copies files from the Git file list. Untracked inputs are absent from that copy.
 
+For the other two workflow jobs, install Chromium and WebKit, the locked
+cloud dependencies and Java 21. Run `npm run test:mobile` and `npm run test:cloud`.
+Follow the [private installation rehearsal](docs/private-installation.md)
+for the full setup. No hosted project is needed to run these tests.
+
 Describe the issue, traveler-visible change, tests and limitations when requesting
 review. Separate local evidence from live provider checks. Use a private Git
 relay identity for author and committer metadata. Avoid mixing feature changes,

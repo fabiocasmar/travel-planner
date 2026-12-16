@@ -10,7 +10,7 @@ const excluded = /(?:^|\/)(?:\.env(?:\..*)?|\.private|\.firebase|\.firebaserc|fi
 // Only these visually reviewed, synthetic Chromium captures belong in source.
 const screenshots = Object.freeze({
   'docs/screenshots/start.png': 'e6a843e3cf58cc48154a37c2dbb9d499b4883489cb6ca667c4ee554b89c481fa',
-  'docs/screenshots/day-plan.png': '53e947438460d9854a5aa41b65901e5dd8bdd6bea1fb1412c833b220457f4ec3',
+  'docs/screenshots/day-plan.png': '7501e473b5c4e1bbcbc21250b5040973fa2ec51f8a2f12a72f263cd062bd11da',
 });
 
 function scan(scope, name, data) {
@@ -18,7 +18,10 @@ function scan(scope, name, data) {
   if (excluded.test(name)) issues.add('excluded file');
   if (data === null) issues.add('link or special file');
   else if (scope !== 'package' && Object.hasOwn(screenshots, name)) {
-    if (createHash('sha256').update(data).digest('hex') !== screenshots[name]) {
+    const digest = createHash('sha256').update(data).digest('hex');
+    const archived = scope.startsWith('history ') && name === 'docs/screenshots/day-plan.png'
+      && digest === '53e947438460d9854a5aa41b65901e5dd8bdd6bea1fb1412c833b220457f4ec3';
+    if (digest !== screenshots[name] && !archived) {
       issues.add('unapproved screenshot');
     }
   } else if (data.includes(0) || !isUtf8(data)) issues.add('binary file');

@@ -16,7 +16,21 @@ The source package still carries its development version. See the [startup guide
 
 The file client runs offline. Its map is schematic. Route and weather estimates
 depend on entered values. The planner cannot perform transactions with providers.
-The file client never syncs automatically. The optional shared page requires an operator-configured host. An optional example is a separate build choice.
+The file client never syncs automatically. An optional example is a separate
+build choice.
+
+## Additional features in the development checkout
+
+- Compare [quotes](docs/quotes.md), review [reservation text](docs/provider-review.md)
+  or [reconcile a charge](docs/reconciliation.md) locally. You supply the values.
+  The planner does not monitor providers, open mailboxes or move money.
+- Rehearse a [private installation](docs/private-installation.md) with a
+  separate shared page, an emulator and fictional accounts. A hosted trial
+  requires a trusted server and real sign-in. Files, remote chat and a
+  [single offline day](docs/offline-day.md) each require a separate choice.
+- Use the [mobile pilot](docs/mobile-pilot/README.md) with volunteers before
+  making usability or timing claims. Chromium and WebKit automation covers
+  small screens. Physical phones and spoken feedback still need testing.
 
 ## Local chat checks
 
@@ -33,7 +47,8 @@ and approved it. Reopening showed one stop on day one and three on day two.
 Neither run used a live model or provider account. Conversation quality, provider
 policies, other client versions and desktop or phone variants remain unverified.
 The [local MCP guide](docs/local-mcp.md#local-evidence) records the method and limits.
-Remote phone access with the host computer off is [separate work](issues/T36.md).
+The [remote adapter](docs/remote-mcp.md) still needs a live phone check with
+the owner's computer switched off.
 
 **Turn chat off** by choosing **Revoke access** on the open trip, disabling or
 removing the planner server entry in your MCP client and stopping that client

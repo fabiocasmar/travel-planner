@@ -32,7 +32,9 @@ session and clear the view. Loss of access also clears the page.
 
 ## Host integration
 
-Mount [the Node handler](../cloud/sync-handler.mjs) only for the shared page
+The [private host](private-installation.md) mounts the shared page with
+optional private files and remote chat. To wire up the page directly,
+mount [the Node handler](../cloud/sync-handler.mjs) only for the shared page
 and its assets and API. Provide the exact HTTPS origin, the [trip access
 adapter](cloud-access.md), and trusted server callbacks. Plain HTTP is limited
 to loopback development. Never derive the expected origin from request headers.
