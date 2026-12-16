@@ -14,6 +14,7 @@ const modules = [
   'domain/route-data.mjs', 'domain/routes.mjs', 'ui/routes.mjs',
   'domain/recovery.mjs', 'ui/recovery.mjs',
   'domain/proposals.mjs',
+  'domain/quotes.mjs', 'ui/quotes.mjs',
   'domain/delay.mjs', 'ui/delay.mjs',
   'domain/scenarios.mjs', 'storage/scenarios.mjs', 'ui/scenarios.mjs',
   'domain/mcp-grant.mjs', 'ui/mcp.mjs',

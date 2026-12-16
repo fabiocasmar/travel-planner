@@ -58,6 +58,9 @@ temporary permission stays local and expires after ten minutes.
 Use **Compare scenarios** to explore independent routes, dates and group costs
 inside an idea. Review assumptions before creating a separate trip. See
 [scenarios and promotion](docs/scenarios.md) for currency and estimate handling.
+Choose **Track prices** on a scenario to compare manually recorded or imported
+flight and accommodation offers. [Quote tracking](docs/quotes.md) checks whether
+terms match and asks before changing an estimate. It never contacts a provider.
 
 Choose **Plan from a brief** to try a first plan before dates are known. Pick the
 trip preferences you want to use, review assumptions and refine the plan. The
