@@ -118,8 +118,10 @@ function validateOperation(op, count) {
   }
 }
 
+export const maxReviewOperations = 200;
+
 function readProposal(proposal) {
-  check(Array.isArray(proposal?.operations) && proposal.operations.length <= 200,
+  check(Array.isArray(proposal?.operations) && proposal.operations.length <= maxReviewOperations,
     'Review up to 200 operations at a time.');
   const copy = structuredClone(proposal);
   fields(copy, ['schemaVersion', 'tripId', 'parentVersionId', 'routeRevision', 'factsRevision', 'idempotencyKey', 'operations']);
