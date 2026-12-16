@@ -86,3 +86,12 @@ test('release checks refuse non-relay Git identities without printing addresses'
     assert.doesNotMatch(stdout + stderr, /synthetic|example\.invalid/);
   }
 });
+
+test('the publication gate rejects a private input even in an otherwise clean package', t => {
+  const { scan, write } = fixture(t);
+  write('package/.env', 'fictional');
+  const result = scan('--metadata');
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /package: excluded file/);
+  assert.doesNotMatch(result.stderr, /fictional/);
+});
