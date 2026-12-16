@@ -499,7 +499,10 @@ export function correctExpense(trip, expenseId, changes) {
 
 export function toBackup(trip) {
   const copy = structuredClone(validateTrip(trip));
-  for (const item of copy.reservations ?? []) item.providerReference = '';
+  for (const item of copy.reservations ?? []) {
+    item.providerReference = '';
+    delete item.cancellationPlanned;
+  }
   return { kind: 'trip-backup', schemaVersion: 1, trip: copy };
 }
 

@@ -20,6 +20,7 @@ const modules = [
   'domain/mcp-grant.mjs', 'ui/mcp.mjs',
   'domain/shortlist.mjs', 'storage/shortlist.mjs', 'ui/shortlist.mjs',
   'domain/reserved-stops.mjs', 'domain/reservations.mjs', 'ui/reservations.mjs',
+  'domain/provider-review.mjs', 'ui/provider-review.mjs',
   'domain/brief.mjs', 'ui/brief.mjs',
   'domain/history.mjs', 'ui/history.mjs',
   'domain/exchange.mjs', 'domain/receipts.mjs', 'domain/reconciliation.mjs', 'ui/reconciliation.mjs',
