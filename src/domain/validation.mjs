@@ -1,0 +1,15 @@
+// Stable record keys must work as both object keys and single path segments.
+export function validateId(id) {
+  if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(id)
+      || ['__proto__', 'constructor', 'prototype'].includes(id)) {
+    throw new TypeError('Invalid record ID.');
+  }
+  return id;
+}
+
+export function requiredText(value, maxLength) {
+  if (typeof value !== 'string' || value.length > maxLength || !value.trim()) {
+    throw new TypeError('Invalid text field.');
+  }
+  return value.trim();
+}
