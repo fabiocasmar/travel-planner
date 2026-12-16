@@ -14,6 +14,7 @@ export const sample = {
 export function workspace(t) {
   const root = mkdtempSync(join(tmpdir(), 'planner-client-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
+  cpSync(new URL('../LICENSE', import.meta.url), join(root, 'LICENSE'));
   cpSync(new URL('../src', import.meta.url), join(root, 'src'), { recursive: true });
   const example = join(root, 'examples/new-york/template.json');
   function putExample(value) {

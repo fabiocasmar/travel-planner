@@ -1,5 +1,7 @@
+import { validateTasks } from './checklist.mjs';
 import { validateRouteData } from './route-data.mjs';
-import { validateForecastSettings } from './forecast.mjs';
+import { validateReservations } from './reserved-stops.mjs';
+import { paymentTargets, validateForecastSettings } from './forecast.mjs';
 import { normalizeMode } from './transport.mjs';
 import { requiredText, requireFields, validateId } from './validation.mjs';
 
@@ -222,7 +224,7 @@ export function validateTrip(trip) {
   requireFields(trip, [
     'tripId', 'revision', 'title', 'destinations', 'startDate', 'endDate', 'currency', 'budgetMinor',
     'participants', 'days', 'expenses', 'currentVersionId', 'routeRevision', 'factsRevision',
-    ...present(trip, ['visitFacts', 'pendingVisits', 'routeUndo', 'planning', 'forecastSettings', 'routeData', 'proposalUndo', 'proposalReceipts']),
+    ...present(trip, ['visitFacts', 'pendingVisits', 'routeUndo', 'planning', 'forecastSettings', 'routeData', 'proposalUndo', 'proposalReceipts', 'reservations', 'checklist']),
   ]);
   // Version 1 backups written before idea planning have no planning record.
   if (Object.hasOwn(trip, 'planning')) {
@@ -308,6 +310,13 @@ export function validateTrip(trip) {
     }
     midnight(expense.date);
   }
+  if ('reservations' in trip) {
+    check(Array.isArray(trip.reservations));
+    if (trip.reservations.length) validateReservations(trip, {
+      register, midnight, dayIds, visits, people, payments, targets: paymentTargets(trip),
+    });
+  }
+  validateTasks(trip, register);
   validateForecastSettings(trip);
   validateProposalHistory(trip);
   return trip;
@@ -335,7 +344,7 @@ function updateParticipants(trip, input) {
   const old = trip.participants;
   const names = (input.length ? input : ['']).map(name => label(name, 100));
   const byPosition = () => names.map((name, i) => ({ ...old[i], id: old[i]?.id ?? newId(), name }));
-  if (!trip.expenses.length && old.every(person => person.budgetMinor == null)) return byPosition();
+  if (!trip.expenses.length && !trip.reservations?.length && !trip.checklist?.some(t => t.ownerId) && old.every(person => person.budgetMinor == null)) return byPosition();
 
   const key = name => name.trim().normalize().toLowerCase();
   const before = old.map(person => key(person.name));
@@ -371,6 +380,7 @@ export function updateTrip(trip, input) {
   }
   next.title = label(input.title ?? trip.title, 200) || next.destinations.join(', ');
   check(next.title, 'Add a trip title or destination.');
+  check(!trip.reservations?.length || next.currency === trip.currency, 'Keep the currency used for reservations.');
   check(!trip.expenses.length || next.currency === trip.currency, 'Keep the currency used for existing expenses.');
   if (trip.participants.some(person => person.budgetMinor != null)) {
     check(next.currency === trip.currency, 'Clear personal budgets before changing currency.');
@@ -474,7 +484,9 @@ export function correctExpense(trip, expenseId, changes) {
 }
 
 export function toBackup(trip) {
-  return { kind: 'trip-backup', schemaVersion: 1, trip: structuredClone(validateTrip(trip)) };
+  const copy = structuredClone(validateTrip(trip));
+  for (const item of copy.reservations ?? []) item.providerReference = '';
+  return { kind: 'trip-backup', schemaVersion: 1, trip: copy };
 }
 
 export function fromBackup(envelope) {

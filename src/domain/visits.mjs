@@ -1,3 +1,4 @@
+import { activeReservation } from './reserved-stops.mjs';
 import { invalidateVenue } from './route-data.mjs';
 import { advanceRoute, validateTrip } from './trips.mjs';
 
@@ -34,6 +35,10 @@ function minutes(time) {
 // Check local wall times for the editor. Travel feasibility belongs to the
 // shared route validator. Do not compare clocks in different time zones.
 export function visitWarnings(trip, dayId, candidate) {
+  const record = activeReservation(trip, candidate.visitId);
+  if (record && (dayId !== record.dayId || candidate.time !== record.time || candidate.timeZone !== record.timeZone)) {
+    return 'This changes a reserved visit. The provider reservation stays active at the confirmed time.';
+  }
   if (!candidate.time || dayId === null) return '';
   const target = trip.days.findIndex(day => day.dayId === dayId);
   if (target < 0) throw new TypeError('Select a day in this trip.');
@@ -139,7 +144,8 @@ export function undoRoute(trip, guard = trip.routeUndo) {
       next.routeData = next.routeUndo.previousRouteData;
     }
     slot(next, undo.dayId).splice(undo.index, 0, structuredClone(undo.previous));
-  } else if (next.visitFacts?.some(fact => fact.visitId === undo.visitId)
+  } else if (next.reservations?.some(item => item.visitId === undo.visitId)
+      || next.visitFacts?.some(fact => fact.visitId === undo.visitId)
       || next.expenses.some(payment => payment.plannedItemId === undo.visitId)
       || next.forecastSettings?.items.some(item => item.kind === 'visit' && item.itemId === undo.visitId)) {
     // The activity leaves the schedule, but actuals and commitments keep their

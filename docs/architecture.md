@@ -5,7 +5,7 @@
 The source of the client is `src/`. The product plan is a separate design prototype.
 The build reads an explicit set of modules and assets in [build.mjs](../scripts/build.mjs).
 It bundles browser JavaScript with esbuild so a local HTML file can load the client
-without an HTTP server. The package contains HTML, JavaScript, CSS and two SVGs.
+without an HTTP server. The package contains the MIT license, HTML, JavaScript, CSS and two SVGs.
 Install versions are pinned in the lockfile. Generated output stays out of Git.
 
 | Boundary | Current responsibility |
