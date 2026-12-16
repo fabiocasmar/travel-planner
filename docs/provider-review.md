@@ -17,9 +17,22 @@ The planner reads one English label and value per line, separated by a colon.
 The original text stays in the editor until extraction or dismissal. The planner
 does not store the source message. Unknown labels and links are ignored.
 Ambiguous fields stay blank. Check every value against the provider, including
-any missing penalty. Enter zero only when verified. The review shows who is
-attending, the amount due after linked payments and the possible charge.
-Changing a detail clears the approval. Saving never posts a payment.
+any missing penalty. Enter zero only when verified.
+
+## Link payments already recorded
+
+Choose the matching **Activity**. Under **Existing payments**, check the
+description, date and amount of each expense before selecting it. A deposit
+and its recorded balance appear together. Payments already linked to the
+activity count automatically. Payments for other items stay unavailable. The
+planner ignores payment IDs and paid amounts in pasted text.
+
+Review **Paid**, **Due**, attendees and the potential penalty before approving.
+Changing the activity clears new selections. Changing any detail clears approval.
+Saving replaces the activity estimate with the confirmed cost in the forecast.
+Only the unpaid balance remains committed. Expenses and splits stay unchanged.
+If a payment is missing, record it in **Expenses** and link it when editing
+the reservation.
 
 ## Reminders and cancellation
 

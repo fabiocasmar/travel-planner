@@ -1,12 +1,51 @@
 import {
   disableReservationReminders, planCancellation, readConfirmation, reviewConfirmation, setDeadlineReminder,
 } from '../domain/provider-review.mjs';
+import { paymentTargets } from '../domain/forecast.mjs';
 import { button, editor, el, field, money, select } from './controls.mjs';
 
 function toggle(label, name, checked = false) {
   const row = field(label, name, 'yes', { type: 'checkbox', checked });
   row.className = 'choice wide';
   return row;
+}
+
+// The ledger assigns a deposit and its balance to the same item. Show both
+// charges under one choice and preserve the original IDs when editing a link.
+export function paymentPicker(trip, current) {
+  const panel = el('div', null, 'wide');
+  const targets = paymentTargets(trip);
+  const balances = new Map(trip.expenses.filter(e => e.depositId).map(e => [e.depositId, e]));
+  const describe = e => [e.description, e.date, money(e.amountMinor, trip.currency)].join(' · ');
+  const choices = new Map();
+  let activity;
+  function selectVisit(visitId) {
+    if (visitId === activity) return;
+    activity = visitId;
+    choices.clear();
+    panel.replaceChildren(el('strong', 'Existing payments'));
+    for (const entry of trip.expenses) {
+      const linked = targets.get(entry.expenseId);
+      if (entry.depositId || (linked && linked !== visitId)) continue;
+      const balance = balances.get(entry.expenseId);
+      const group = balance ? [entry, balance] : [entry];
+      const detail = group.map(describe).join(' + ');
+      const ids = group.map(e => e.expenseId);
+      const existing = ids.filter(id => current?.paymentIds.includes(id));
+      if (linked && !existing.length) {
+        panel.append(el('small', 'Already linked · ' + detail));
+      } else {
+        const name = 'payment-' + entry.expenseId;
+        choices.set(name, existing.length ? existing : ids);
+        panel.append(toggle(detail, name, !!linked));
+      }
+    }
+    if (panel.children.length === 1) panel.append(el('small', 'No payments available to link.'));
+  }
+  function read(data) {
+    return [...choices].flatMap(([name, ids]) => data[name] === 'yes' ? ids : []);
+  }
+  return { panel, selectVisit, read };
 }
 
 function reviewForm(trip, day, visits, save, draft) {
@@ -16,6 +55,7 @@ function reviewForm(trip, day, visits, save, draft) {
   const summary = el('div', null, 'wide comparison');
   summary.setAttribute('aria-live', 'polite');
   const currency = trip.currency;
+  const payments = paymentPicker(trip);
   const zone = field('Time zone', 'zone', draft.timeZone, { required: true, maxLength: 100 });
   zone.lastChild.setAttribute('list', 'zones');
   const price = (label, name) => field(label, name, draft[name], { inputMode: 'decimal', required: true, maxLength: 40 });
@@ -32,19 +72,21 @@ function reviewForm(trip, day, visits, save, draft) {
     el('strong', 'Charges · ' + currency, 'wide'),
     el('small', 'Fill in missing or ambiguous amounts in the trip currency. Enter zero only if verified. The deposit is included in the total.', 'wide'),
     price('Total cost', 'total'), price('Deposit', 'deposit'), price('Potential penalty', 'penalty'),
-    summary, consent,
+    payments.panel, summary, consent,
   ], data => save(review(data).approve(data.verified === 'yes')));
   form.autocomplete = 'off';
   function review(data) {
     return reviewConfirmation(trip, day.dayId, {
       visitId: data.visit, date: data.date, time: data.time, timeZone: data.zone.trim(), deadline: data.deadline,
       attendeeIds: trip.participants.filter(p => data['person-' + p.id]).map(p => p.id),
+      paymentIds: payments.read(data),
       total: data.total, deposit: data.deposit, penalty: data.penalty, remind: !!data.remind,
     });
   }
   const submit = form.querySelector('button[type=submit]');
   function refresh(event) {
     if (event?.target !== consent.lastChild) consent.lastChild.checked = false;
+    payments.selectVisit(form.elements.visit.value);
     reminder.lastChild.disabled = !form.elements.deadline.value;
     if (reminder.lastChild.disabled) reminder.lastChild.checked = false;
     submit.disabled = true;
@@ -54,7 +96,11 @@ function reviewForm(trip, day, visits, save, draft) {
       summary.replaceChildren(el('strong', [form.elements.visit.selectedOptions[0].text, result.date,
         result.time, result.timeZone].join(' · ')), el('p', 'Attending · ' + result.attendees.join(', ')),
       el('p', 'Total ' + formatted(result.amountMinor) + ' · Deposit ' + formatted(result.depositMinor)),
-      el('p', 'Due ' + formatted(result.dueMinor) + ' · Potential penalty ' + formatted(result.penaltyMinor)));
+      el('p', 'Paid ' + formatted(result.paidMinor) + ' · Due ' + formatted(result.dueMinor)),
+      el('p', 'Potential penalty ' + formatted(result.penaltyMinor)));
+      if (result.paidMinor > result.amountMinor) {
+        summary.append(el('p', 'Linked payments exceed the total. Check the amounts and payment links.', 'notice'));
+      }
       if (result.deadline) summary.append(el('p', 'Cancel by ' + result.deadline.replace('T', ' ') + ' ' + result.timeZone));
       if (result.warning) summary.append(el('p', result.warning, 'notice'));
       submit.disabled = !consent.lastChild.checked;
