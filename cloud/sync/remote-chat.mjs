@@ -110,7 +110,7 @@ export function mountRemoteChat(container, { client, state }) {
     review(body, impact, state.trip.currency);
     body.append(button('Approve chat proposal', async () => {
       await command('approve', { pendingId, impactDigest, key });
-      await client.retry();
+      if (panel.isConnected) await client.retry();
     }), button('Decline chat proposal', async () => {
       await command('decline', { pendingId });
       await status();

@@ -234,6 +234,23 @@ test('two isolated mobile viewports see exactly one change after explicit travel
   const token = await sign(claims);
   await pending(token);
   await tap('Check for proposals');
+  await first.getByRole('button', { name: 'Review chat proposal' }).waitFor();
+  // A connection loss unmounts chat. Temporary limits during reconnection
+  // must not strand the page or force a second grant or submission.
+  await first.context().setOffline(true);
+  await first.getByText(/Offline · last confirmed plan/).waitFor();
+  assert.equal(await first.getByRole('button', { name: 'Review chat proposal' }).count(), 0);
+  const failures = [429, 408];
+  await first.route('**/shared/api', route => {
+    if (failures.length && route.request().postDataJSON().action === 'load') {
+      return route.fulfill({ status: failures.shift(), headers: { 'Retry-After': '1' } });
+    }
+    return route.continue();
+  });
+  await first.context().setOffline(false);
+  await first.getByText('Confirmed', { exact: true }).waitFor();
+  assert.equal(failures.length, 0);
+  await tap('Remote chat');
   await tap('Review chat proposal');
   await first.getByRole('button', { name: 'Approve chat proposal' }).waitFor();
   assert.match(await first.locator('#extensions').innerText(), /Harbor/);

@@ -280,6 +280,35 @@ test('a lost response stays pending and reconnect reuses the original expense re
   assert.doesNotMatch(await reader.page.locator('body').innerText(), /Tickets|Museum weekend/);
 });
 
+test('a timed-out commit followed by throttling reuses a single expense receipt', async t => {
+  const { phone, trip } = await fixture(t);
+  const editor = await phone('host'), other = await phone('partner');
+  const attempts = [];
+  await editor.page.route('**/shared/api', async route => {
+    const data = route.request().postDataJSON();
+    if (data.action === 'apply') {
+      attempts.push(data.input);
+      if (attempts.length === 1) {
+        await route.fetch();
+        return route.fulfill({ status: 408 });
+      }
+      if (attempts.length === 2) return route.fulfill({ status: 429 });
+    }
+    return route.continue();
+  });
+  await editor.tap('Add expense for day 1');
+  await editor.fill('Description', 'Ferry');
+  await editor.fill('Amount', '4.25');
+  await editor.tap('Save expense');
+  await editor.text('Pending · waiting for confirmation');
+  await other.text('Ferry');
+  await editor.text('Confirmed');
+  assert.deepEqual(attempts, [attempts[0], attempts[0], attempts[0]]);
+  const saved = await plans.load('host', trip.tripId);
+  assert.equal(saved.trip.revision, trip.revision + 1);
+  assert.deepEqual(saved.trip.expenses.map(e => e.amountMinor), [425]);
+});
+
 test('reopening an outdated proposal requires a fresh review, and a lost offline edit is never reported saved', async t => {
   const { trip, phone } = await fixture(t);
   const a = await phone('host'), b = await phone('partner');

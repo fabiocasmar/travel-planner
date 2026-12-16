@@ -1,4 +1,4 @@
-import { syncRequest } from './client.mjs';
+import { rejected, retryDelay, syncRequest } from './client.mjs';
 import { offlineStore } from './offline.mjs';
 
 const shell = 'travel-planner-shared-shell-v1';
@@ -31,7 +31,7 @@ export async function resumeDay(store, request = syncRequest) {
   const initial = store.read();
   if (!initial) return {};
   const { scope } = initial.snapshot;
-  let unreachable = false;
+  let unreachable = false, wait = 0;
   try {
     const verified = await request('load', { scope }, AbortSignal.timeout(4000));
     if (verified.scope !== scope || verified.role !== initial.snapshot.role) {
@@ -39,18 +39,19 @@ export async function resumeDay(store, request = syncRequest) {
       return {};
     }
   } catch (error) {
-    if (error?.status >= 400 && error.status < 500) {
+    if (rejected(error)) {
       if (store.read()?.snapshot.scope === scope) store.clear();
       return {};
     }
     unreachable = true;
+    if (error?.status) wait = retryDelay(error);
   }
   const current = store.read();
   if (!current || current.snapshot.scope !== scope || current.dayId !== initial.dayId) return {};
   const snapshot = unreachable ? {
     ...current.snapshot, trip: { ...current.snapshot.trip, expenses: [], offlineDay: true },
   } : current.pending ? { scope } : undefined;
-  return { snapshot, pending: current.pending };
+  return { snapshot, pending: current.pending, wait };
 }
 
 export async function createOfflineDay() {

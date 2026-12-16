@@ -425,7 +425,7 @@ function render() {
 
 // Optional features are mounted by the host's shared entry module. The file
 // planner never imports this page or creates a connection.
-export function mountSharedTrip({ snapshot, pending, canReplay, onChange, onConfirmed, onPending, onExit, mount } = {}) {
+export function mountSharedTrip({ snapshot, pending, wait, canReplay, onChange, onConfirmed, onPending, onExit, mount } = {}) {
   if (client) throw new Error('A shared trip is already mounted.');
   const extensions = byId('extensions');
   let rejectedCompletion;
@@ -460,6 +460,6 @@ export function mountSharedTrip({ snapshot, pending, canReplay, onChange, onConf
   window.addEventListener('online', client.retry);
   window.addEventListener('offline', client.disconnected);
   window.addEventListener('pagehide', client.close);
-  void client.start({ snapshot, pending });
+  void client.start({ snapshot, pending, wait });
   return client;
 }
