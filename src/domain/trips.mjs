@@ -165,12 +165,57 @@ function validateVisitHistory(trip, visits, dayIds) {
   }
 }
 
+function validateProposalHistory(trip) {
+  const keys = new Set();
+  if ('proposalReceipts' in trip) {
+    check(Array.isArray(trip.proposalReceipts));
+    for (const receipt of trip.proposalReceipts) {
+      requireFields(receipt, ['key', 'digest', 'versionId', 'routeRevision']);
+      check(!keys.has(validateId(receipt.key)));
+      keys.add(receipt.key);
+      validateId(receipt.versionId);
+      check(typeof receipt.digest === 'string' && /^[a-f0-9]{64}$/.test(receipt.digest));
+      check(nonnegative(receipt.routeRevision) && receipt.routeRevision <= trip.routeRevision);
+    }
+  }
+  if (!('proposalUndo' in trip)) return;
+  const undo = trip.proposalUndo;
+  requireFields(undo, ['parentVersionId', 'versionId', 'routeRevision', 'previous']);
+  check(!trip.routeUndo && undo.versionId === trip.currentVersionId && undo.routeRevision === trip.routeRevision);
+  check(trip.proposalReceipts?.some(receipt => receipt.versionId === undo.versionId &&
+    receipt.routeRevision === undo.routeRevision));
+  check(validateId(undo.parentVersionId) !== undo.versionId);
+  const prior = undo.previous;
+  requireFields(prior, ['days', ...present(prior, ['pendingVisits', 'routeData'])]);
+  // Reuse the versioned trip validator without nesting history, payments or
+  // references that might have been added after the previous route.
+  const previous = createTripForValidation(trip);
+  validateTrip({ ...previous, currentVersionId: undo.parentVersionId, ...prior });
+  check(prior.days.every((day, index) => day.dayId === trip.days[index]?.dayId));
+  const current = new Map([...trip.days.flatMap(day => day.visits), ...(trip.pendingVisits ?? [])]
+    .map(visit => [visit.visitId, visit]));
+  for (const visit of [...prior.days.flatMap(day => day.visits), ...(prior.pendingVisits ?? [])]) {
+    check(current.get(visit.visitId)?.placeId === visit.placeId);
+  }
+  const locked = route => [
+    ...route.days.flatMap(day => day.visits.filter(v => v.fixed).map(v => [day.dayId, v])),
+    ...(route.pendingVisits ?? []).filter(v => v.fixed).map(v => [null, v]),
+  ].map(([dayId, visit]) => [dayId, Object.entries(visit).sort(([a], [b]) => a.localeCompare(b))]);
+  check(JSON.stringify(locked(prior)) === JSON.stringify(locked(trip)));
+}
+
+function createTripForValidation(trip) {
+  const { tripId, title, destinations, startDate, endDate, currency, participants } = trip;
+  return { tripId, title, destinations, startDate, endDate, currency, participants,
+    revision: 0, routeRevision: 0, factsRevision: 0, expenses: [], budgetMinor: null };
+}
+
 // A backup must pass exactly the same checks as a write from the local editor.
 export function validateTrip(trip) {
   requireFields(trip, [
     'tripId', 'revision', 'title', 'destinations', 'startDate', 'endDate', 'currency', 'budgetMinor',
     'participants', 'days', 'expenses', 'currentVersionId', 'routeRevision', 'factsRevision',
-    ...present(trip, ['visitFacts', 'pendingVisits', 'routeUndo', 'planning', 'forecastSettings', 'routeData']),
+    ...present(trip, ['visitFacts', 'pendingVisits', 'routeUndo', 'planning', 'forecastSettings', 'routeData', 'proposalUndo', 'proposalReceipts']),
   ]);
   // Version 1 backups written before idea planning have no planning record.
   if (Object.hasOwn(trip, 'planning')) {
@@ -257,6 +302,7 @@ export function validateTrip(trip) {
     midnight(expense.date);
   }
   validateForecastSettings(trip);
+  validateProposalHistory(trip);
   return trip;
 }
 
@@ -272,6 +318,7 @@ export function advanceRoute(trip, undo) {
   trip.currentVersionId = newId();
   trip.routeRevision++;
   delete trip.routeUndo;
+  delete trip.proposalUndo;
   if (undo) trip.routeUndo = { ...undo, versionId: trip.currentVersionId, routeRevision: trip.routeRevision };
 }
 

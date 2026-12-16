@@ -13,6 +13,7 @@ const modules = [
   'domain/copy-template.mjs', 'ui/copy-template.mjs',
   'domain/route-data.mjs', 'domain/routes.mjs', 'ui/routes.mjs',
   'domain/recovery.mjs', 'ui/recovery.mjs',
+  'domain/proposals.mjs',
   'domain/ledger.mjs', 'ui/ledger.mjs',
   'domain/forecast.mjs', 'ui/forecast.mjs',
   'domain/ideas.mjs', 'ui/ideas.mjs',
