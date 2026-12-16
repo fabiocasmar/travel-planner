@@ -30,6 +30,10 @@ Give an idea an approximate length to start arranging relative days. Choose **Ad
 to preview the calendar and create a separate trip. Repeating the same conversion
 opens the saved copy. Set a stage explicitly or archive a plan from its trip screen.
 
+Choose **Compare destinations** to build a private shortlist on a trip or idea.
+Set strict criteria, check the sources for estimates and review any imported options.
+The shortlist stays outside backups. See [comparing destinations](docs/shortlist.md).
+
 Choose **Plan from a brief** to try a first plan before dates are known. Pick the
 trip preferences you want to use, review assumptions and refine the plan. The
 built-in suggestions use local rules. The external assistant contract is optional.
