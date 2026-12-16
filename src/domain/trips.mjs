@@ -49,8 +49,21 @@ export function parseAmount(text, currency) {
   return minor;
 }
 
-function validateVisit(visit) {
-  requireFields(visit, ['visitId', 'placeId', 'name', 'location', 'city', 'timeZone', 'mode']);
+function present(record, optional) {
+  return optional.filter(key => Object.hasOwn(record, key));
+}
+
+function validateVisit(visit, currency) {
+  requireFields(visit, ['visitId', 'placeId', 'name', 'location', 'city', 'timeZone', 'mode',
+    ...present(visit, ['time', 'durationMinutes', 'fixed', 'estimateMinor', 'note'])]);
+  if ('time' in visit) check(typeof visit.time === 'string' && (!visit.time || /^([01]\d|2[0-3]):[0-5]\d$/.test(visit.time)),
+    'Enter a valid local time.');
+  if (visit.durationMinutes != null) check(Number.isInteger(visit.durationMinutes)
+    && visit.durationMinutes > 0 && visit.durationMinutes <= 1440, 'Duration must be 1–1440 minutes.');
+  if ('fixed' in visit) check(typeof visit.fixed === 'boolean');
+  if (visit.fixed) check(visit.time && visit.durationMinutes, 'Set the time and duration of a fixed activity.');
+  if (visit.estimateMinor != null) check(currency && nonnegative(visit.estimateMinor), 'Enter a valid estimate.');
+  if ('note' in visit) label(visit.note, 2000);
   requiredText(visit.name, 200);
   label(visit.location, 300);
   label(visit.city);
@@ -66,11 +79,38 @@ function validateVisit(visit) {
   }
 }
 
+function validateVisitHistory(trip, visits, dayIds) {
+  if ('visitFacts' in trip) {
+    check(Array.isArray(trip.visitFacts));
+    const completed = new Set();
+    for (const fact of trip.visitFacts) {
+      requireFields(fact, ['visitId', 'actualDate', 'plannedDate', 'note']);
+      check(visits.has(fact.visitId) && !completed.has(fact.visitId));
+      completed.add(fact.visitId);
+      midnight(fact.actualDate);
+      if (fact.plannedDate !== '') midnight(fact.plannedDate);
+      label(fact.note, 2000);
+    }
+  }
+  if ('routeUndo' in trip) {
+    const undo = trip.routeUndo;
+    requireFields(undo, ['versionId', 'routeRevision', 'visitId', 'dayId', 'index', 'previous']);
+    check(undo.versionId === trip.currentVersionId && undo.routeRevision === trip.routeRevision);
+    check(visits.has(undo.visitId) && nonnegative(undo.index));
+    check(undo.dayId === null || dayIds.has(undo.dayId));
+    if (undo.previous !== null) {
+      validateVisit(undo.previous, trip.currency);
+      check(undo.previous.visitId === undo.visitId && undo.previous.placeId === visits.get(undo.visitId).placeId);
+    }
+  }
+}
+
 // A backup must pass exactly the same checks as a write from the local editor.
 export function validateTrip(trip) {
   requireFields(trip, [
     'tripId', 'revision', 'title', 'destinations', 'startDate', 'endDate', 'currency', 'budgetMinor',
     'participants', 'days', 'expenses', 'currentVersionId', 'routeRevision', 'factsRevision',
+    ...present(trip, ['visitFacts', 'pendingVisits', 'routeUndo']),
   ]);
   const ids = new Set();
   function register(id) {
@@ -99,16 +139,23 @@ export function validateTrip(trip) {
   check(Array.isArray(trip.days) && trip.days.length === length);
   const dayIds = new Set();
   const places = new Set();
+  const visits = new Map();
+  function registerVisit(visit) {
+    validateVisit(visit, trip.currency);
+    visits.set(register(visit.visitId), visit);
+    places.add(validateId(visit.placeId));
+  }
   for (const [offset, day] of trip.days.entries()) {
     requireFields(day, ['dayId', 'offset', 'date', 'visits']);
     dayIds.add(register(day.dayId));
     check(day.offset === offset && day.date === dateAt(start, offset) && Array.isArray(day.visits));
-    for (const visit of day.visits) {
-      validateVisit(visit);
-      register(visit.visitId);
-      places.add(validateId(visit.placeId));
-    }
+    for (const visit of day.visits) registerVisit(visit);
   }
+  if ('pendingVisits' in trip) {
+    check(Array.isArray(trip.pendingVisits));
+    for (const visit of trip.pendingVisits) registerVisit(visit);
+  }
+  validateVisitHistory(trip, visits, dayIds);
   for (const id of places) register(id);
   check(Array.isArray(trip.expenses));
   for (const expense of trip.expenses) {
@@ -133,9 +180,11 @@ export function createTrip(input) {
   }, input);
 }
 
-function advanceRoute(trip) {
+export function advanceRoute(trip, undo) {
   trip.currentVersionId = newId();
   trip.routeRevision++;
+  delete trip.routeUndo;
+  if (undo) trip.routeUndo = { ...undo, versionId: trip.currentVersionId, routeRevision: trip.routeRevision };
 }
 
 export function updateTrip(trip, input) {
@@ -147,6 +196,10 @@ export function updateTrip(trip, input) {
   next.title = label(input.title ?? trip.title, 200) || next.destinations.join(', ');
   check(next.title, 'Add a trip title or destination.');
   check(!trip.expenses.length || next.currency === trip.currency, 'Keep the currency used for existing expenses.');
+  if (next.currency !== trip.currency) {
+    const estimates = [...trip.days.flatMap(day => day.visits), ...(trip.pendingVisits ?? []), trip.routeUndo?.previous];
+    check(!estimates.some(visit => visit?.estimateMinor != null), 'Keep the currency used for activity estimates.');
+  }
   if (input.participants !== undefined) {
     next.participants = (input.participants.length ? input.participants : ['']).map((name, index) => ({
       id: trip.participants[index]?.id ?? newId(), name: label(name, 100),
@@ -174,12 +227,15 @@ function findDay(trip, dayId) {
 
 export function addVisit(trip, dayId, input) {
   const next = structuredClone(trip);
-  findDay(next, dayId).visits.push({
+  const { visits } = findDay(next, dayId);
+  visits.push({
     visitId: newId(), placeId: input.placeId ?? newId(), name: requiredText(input.name, 200),
     location: label(input.location ?? '', 300), city: label(input.city ?? ''),
     timeZone: label(input.timeZone ?? '', 100), mode: label(input.mode ?? '', 60),
+    time: input.time ?? '', durationMinutes: input.durationMinutes ?? null, fixed: input.fixed ?? false,
+    estimateMinor: input.estimateMinor ?? null, note: label(input.note ?? '', 2000),
   });
-  advanceRoute(next);
+  advanceRoute(next, { visitId: visits.at(-1).visitId, dayId, index: visits.length - 1, previous: null });
   return validateTrip(next);
 }
 
