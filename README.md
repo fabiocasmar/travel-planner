@@ -209,6 +209,10 @@ The host can separately enable [private files](docs/private-files.md). Only
 the uploader with current access can read a saved file. Expired files cannot
 be downloaded. Purge them to remove their stored bytes.
 
+On a personal device, [save one shared day offline](docs/offline-day.md).
+The saved copy shows its age and revision, expires after 24 hours and excludes
+documents and expenses. Sign out to remove it.
+
 ## Verify locally
 
 Use the version pinned in `.nvmrc` (currently Node.js 24.14.0) to reproduce pull
