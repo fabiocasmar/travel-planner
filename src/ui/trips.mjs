@@ -1,3 +1,5 @@
+import { renderRoute } from './routes.mjs';
+import { tripLegs } from '../domain/routes.mjs';
 import { renderForecast } from './forecast.mjs';
 import { ideaFields, ideaPanel, savePlan } from './ideas.mjs';
 import { expenseForm, renderLedger } from './ledger.mjs';
@@ -100,9 +102,9 @@ export function showTrip(container, trip, index, { home, save, remove, download,
   }
   visits.append(stops.children.length ? stops : el('p', 'This day is open.'));
   visits.append(renderPending(trip, day, save));
-  const forecast = trip.currency ? renderForecast(trip, day, persist) : null;
+  const forecast = trip.currency ? renderForecast(trip, day, persist, { legs: tripLegs(trip) }) : null;
   if (!day.date) {
-    container.append(visits);
+    container.append(visits, renderRoute(trip, day, save));
     if (forecast) container.append(forecast);
     return;
   }
@@ -110,6 +112,6 @@ export function showTrip(container, trip, index, { home, save, remove, download,
   expenses.append(trip.currency ? renderLedger(trip, day, persist)
     : el('p', 'Choose a currency in Edit trip to record expenses.'));
   grid.append(visits, expenses);
-  container.append(grid);
+  container.append(grid, renderRoute(trip, day, save));
   if (forecast) container.append(forecast);
 }

@@ -3,6 +3,17 @@ import { directions, modes, normalizeMode } from '../domain/transport.mjs';
 const scope = location.protocol === 'file:' ? location.pathname : location.origin;
 const prefix = tripId => 'travel-planner:operators:v1:' + scope + ':' + tripId + ':';
 
+export const operatorKey = (tripId, city, mode) => prefix(tripId) + JSON.stringify([city, mode]);
+
+export function servicesFor(tripId, city, mode) {
+  if (!city || !['train', 'ferry', 'cable-car'].includes(mode)) return {};
+  try {
+    return { [city]: { [mode]: localStorage.getItem(operatorKey(tripId, city, mode)) } };
+  } catch {
+    return {};
+  }
+}
+
 export function clearOperators(tripId) {
   for (const key of Object.keys(localStorage)) {
     if (key.startsWith(prefix(tripId))) localStorage.removeItem(key);
@@ -69,7 +80,7 @@ export function renderDirections(visit, previous, trip, changeMode) {
     if (!mode) return;
     const local = ['train', 'ferry', 'cable-car'].includes(mode);
     const key = local && city && origin && destination && trip.tripId
-      ? prefix(trip.tripId) + JSON.stringify([city, mode]) : null;
+      ? operatorKey(trip.tripId, city, mode) : null;
     currentKey = key;
     const route = address => directions({
       mode, origin, destination, city, services: { [city]: { [mode]: address } },

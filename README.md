@@ -30,6 +30,12 @@ Edit or move activities within and across days. Review fixed times and overlaps 
 confirming a change. **Done today** records an actual date and note. **Postpone** keeps
 an activity in the trip. **Undo last change** retains payments and confirmed visits.
 
+**Route & meals** uses the current itinerary. Save the day's start, stop opening
+hours, accessibility constraints and directed travel times. The numbered map is
+schematic. Suggestions compare saved estimates, including breaks and entry buffers.
+The search checks every permutation of up to six flexible visits and a bounded set
+of swaps on longer routes. Review missing inputs and confirm any proposed reorder.
+
 The forecast separates actual payments, unpaid commitments and remaining estimates.
 A missing price keeps the forecast incomplete. Choose a cutoff and cash buffer,
 then close each finished day to see the final total. **Export forecast** saves a

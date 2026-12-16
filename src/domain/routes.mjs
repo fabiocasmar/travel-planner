@@ -76,6 +76,10 @@ export function routeLegs(trip, day, order) {
   return plan(context(trip, day), order).legs;
 }
 
+export function tripLegs(trip) {
+  return trip.days.filter(day => day.visits.length).flatMap(day => routeLegs(trip, day));
+}
+
 const mins = clock => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3));
 const pad = n => String(n).padStart(2, '0');
 
