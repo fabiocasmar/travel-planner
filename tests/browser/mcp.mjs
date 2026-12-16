@@ -32,11 +32,11 @@ async function setup(t, client) {
     assert.ok(!result.isError, name);
     return JSON.parse(result.content[0].text);
   };
-  const grant = async (access = 'proposal') => {
+  const grant = async (access = 'proposal', { costs = true } = {}) => {
     await click('Chat access');
     await page.getByRole('combobox', { name: 'Permission' }).selectOption(access);
     await page.getByLabel('Travel and visit times').check();
-    await page.getByLabel('Estimates and forecast changes').check();
+    if (costs) await page.getByLabel('Estimates and forecast changes').check();
     await click('Grant access');
     await page.getByRole('button', { name: 'Revoke access' }).waitFor();
     return tool(read);
@@ -176,4 +176,46 @@ test('losing the local connection while the review is open preserves the origina
   await page.reload();
   await click('Canary draft');
   assert.equal(await page.locator('select[name=day]').count(), 0);
+});
+
+test('an undated Lisbon brief can be refined through MCP before the first save', { timeout: 30000 }, async t => {
+  const { page, click, call, tool, grant } = await setup(t, 'codex');
+  await click('Save an idea');
+  await page.getByLabel('Trip name').fill('Canary weekend');
+  await click('Save idea');
+  const original = await grant('proposal', { costs: false });
+  const { baseRevision } = original;
+  const text = 'Three relaxed days in Lisbon';
+  const initial = await tool(preview, { baseRevision, brief: { text } });
+  const revised = await tool(preview, { baseRevision, brief: { text, refinement: 'Less walking' } });
+  for (const result of [initial, revised]) {
+    assert.equal(result.candidates.length, 1);
+    const { days } = result.candidates[0];
+    assert.deepEqual(days.map(d => d.offset), [0, 1, 2]);
+    assert.deepEqual(days.map(d => d.after.length), [2, 2, 2]);
+    assert.ok(days.every(d => d.before.length === 0 && !('date' in d)));
+    assert.ok(!('deltaMinor' in result.candidates[0]));
+  }
+  assert.deepEqual(initial.candidates[0].days.map(d => d.walkingMinutes), [12, 12, 12]);
+  assert.deepEqual(revised.candidates[0].days.map(d => d.walkingMinutes), [4, 4, 4]);
+  assert.notEqual(initial.candidates[0].candidateId, revised.candidates[0].candidateId);
+  const response = await tool(submit, {
+    baseRevision, candidateId: revised.candidates[0].candidateId, idempotencyKey: 'lisbon-revision',
+  });
+  assert.equal(response.status, 'pending');
+  assert.deepEqual(await tool(read), original);
+  assert.equal(await page.locator('select[name=day]').count(), 0);
+  await click('Review chat proposal');
+  await click('Approve changes');
+  await page.locator('select[name=day]').waitFor();
+  await page.reload();
+  await click('Canary weekend');
+  await page.getByRole('button', { name: 'Add dates', exact: true }).waitFor();
+  assert.equal((await call(read)).isError, true);
+  const restored = await grant('read', { costs: false });
+  assert.deepEqual(restored.days.map(d => d.visits.length), [2, 2, 2]);
+  assert.ok(!('currency' in restored));
+  assert.ok(restored.days.every(d => !('date' in d) && d.visits.every(v => !('estimateMinor' in v))));
+  await click('Revoke access');
+  assert.equal((await call(read)).isError, true);
 });
