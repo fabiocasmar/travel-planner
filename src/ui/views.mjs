@@ -1,3 +1,4 @@
+import { planningOf, stages } from '../domain/trips.mjs';
 import { button, el, money } from './controls.mjs';
 
 const byId = id => document.getElementById(id);
@@ -9,13 +10,28 @@ export function reportError(message) {
 
 export function showTrips(trips, { onFile, onExample, onOpen }) {
   byId('empty').hidden = trips.length > 0;
-  byId('trips').replaceChildren(...trips.map(trip => {
-    const row = el('li');
-    const link = button(trip.title, () => onOpen(trip.tripId), 'trip-link');
-    const dates = trip.days.length ? trip.startDate + ' – ' + trip.endDate : 'Idea';
-    row.append(link, el('span', dates));
-    return row;
-  }));
+  const grouped = new Map([...stages, 'Archived'].map(stage => [stage, []]));
+  for (const trip of trips) {
+    const { stage, archived } = planningOf(trip);
+    grouped.get(archived ? 'Archived' : stage).push(trip);
+  }
+  const entries = [];
+  for (const [stage, group] of grouped) {
+    for (const [index, trip] of group.entries()) {
+      const item = el('li');
+      const content = el('div', null, 'stage-group');
+      if (!index) content.append(el('h3', stage));
+      const row = el('div', null, 'row');
+      const link = button(trip.title, () => onOpen(trip.tripId), 'trip-link');
+      const period = trip.startDate ? trip.startDate + ' – ' + trip.endDate
+        : ['Idea', planningOf(trip).timeWindow].filter(Boolean).join(' · ');
+      row.append(link, el('span', period));
+      content.append(row);
+      item.append(content);
+      entries.push(item);
+    }
+  }
+  byId('trips').replaceChildren(...entries);
   const input = byId('template');
   byId('open').onclick = () => input.click();
   input.onchange = () => {
