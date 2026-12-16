@@ -1,7 +1,8 @@
+import { expenseForm, renderLedger } from './ledger.mjs';
 import { visitForm, renderPending, renderVisitTools } from './visits.mjs';
 import { editVisit, upcomingVisits } from '../domain/visits.mjs';
 import { renderDirections } from './transport.mjs';
-import { addExpense, createTrip, parseAmount, updateTrip } from '../domain/trips.mjs';
+import { createTrip, parseAmount, updateTrip } from '../domain/trips.mjs';
 import { button, decimal, editor, el, field, money, select } from './controls.mjs';
 
 const parts = text => text ? text.split(',').map(value => value.trim()) : [];
@@ -36,16 +37,6 @@ export function tripForm(trip, idea, save, preferences) {
     };
     return save(trip ? updateTrip(trip, input) : createTrip(input), 0, selected());
   });
-}
-
-function expenseForm(trip, day, save) {
-  const people = personNames(trip);
-  editor('Add expense · ' + trip.currency, 'Save expense', [
-    field('Description', 'description', '', { required: true }),
-    field('Amount', 'amount', '', { required: true, inputMode: 'decimal' }),
-    select('Paid by', 'payerId', people), select('Budget owner', 'budgetOwnerId', people),
-    field('Payment date', 'date', day.date, { type: 'date', required: true }),
-  ], data => save(addExpense(trip, day.dayId, { ...data, amountMinor: parseAmount(data.amount, trip.currency) })));
 }
 
 function section(heading, action) {
@@ -106,17 +97,8 @@ export function showTrip(container, trip, index, { home, save, remove, download,
   visits.append(stops.children.length ? stops : el('p', 'This day is open.'));
   visits.append(renderPending(trip, day, save));
   const expenses = section('Expenses', trip.currency && button('Add expense', () => expenseForm(trip, day, persist)));
-  const charges = el('ul');
-  for (const expense of trip.expenses.filter(item => item.dayId === day.dayId)) {
-    const row = el('li');
-    const label = el('div');
-    label.append(el('strong', expense.description), el('small', 'Paid by ' + people.get(expense.payerId)
-      + ' · Budget of ' + people.get(expense.budgetOwnerId)));
-    row.append(label, el('span', money(expense.amountMinor, trip.currency)));
-    charges.append(row);
-  }
-  expenses.append(charges.children.length ? charges :
-    el('p', trip.currency ? 'No expenses for this day.' : 'Choose a currency in Edit trip to record expenses.'));
+  expenses.append(trip.currency ? renderLedger(trip, day, persist)
+    : el('p', 'Choose a currency in Edit trip to record expenses.'));
   grid.append(visits, expenses);
   container.append(grid);
 }

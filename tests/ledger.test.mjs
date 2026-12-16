@@ -134,3 +134,21 @@ test('invalid allocations, foreign links, missing participants and unsafe totals
   assert.throws(() => updateTrip(valid, { participants: ['One'] }));
   assert.throws(() => addExpense(valid, dayId, { description: 'Overflow', amountMinor: Number.MAX_SAFE_INTEGER }));
 });
+
+test('a linked payment stays on its actual day through a move, postponement and undo', async () => {
+  const { moveVisit, postponeVisit, undoRoute } = await import('../src/domain/visits.mjs');
+  const { addVisit, addExpense, createTrip, fromBackup, toBackup } = await import('../src/domain/trips.mjs');
+  const trip = createTrip({ title: 'Day pass', currency: 'EUR', startDate: '2032-05-01', endDate: '2032-05-02' });
+  const [first, second] = trip.days;
+  const planned = addVisit(trip, first.dayId, { name: 'Market' });
+  const plannedItemId = planned.days[0].visits[0].visitId;
+  const paid = addExpense(planned, first.dayId, { description: 'Pass', amountMinor: 200, plannedItemId });
+  assert.throws(() => undoRoute(paid), /linked/);
+  const moved = moveVisit(paid, plannedItemId, second.dayId);
+  const pending = fromBackup(toBackup(postponeVisit(moved, plannedItemId)));
+  assert.deepEqual(pending.expenses, paid.expenses);
+  assert.equal(pending.pendingVisits[0].visitId, plannedItemId);
+  const restored = undoRoute(pending);
+  assert.deepEqual(restored.expenses, paid.expenses);
+  assert.equal(restored.days[1].visits[0].visitId, plannedItemId);
+});

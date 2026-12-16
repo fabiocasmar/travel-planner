@@ -26,6 +26,10 @@ Edit or move activities within and across days. Review fixed times and overlaps 
 confirming a change. **Done today** records an actual date and note. **Postpone** keeps
 an activity in the trip. **Undo last change** retains payments and confirmed visits.
 
+Expenses support a shared fund or individual payers. Split a purchase equally or
+enter exact shares. Check personal budgets, correct a payment, or link a deposit
+to the remaining amount paid. Only recorded transactions count as spending.
+
 Choose a travel mode on the second stop or a later one. Add locations to both stops
 to enable directions. Only opening an external link shares the route with the
 provider. Configure train, ferry and cable car operator links for an explicit city.
