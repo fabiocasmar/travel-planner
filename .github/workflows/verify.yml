@@ -60,6 +60,10 @@ jobs:
     name: Verify mobile
     runs-on: ubuntu-24.04
     timeout-minutes: 12
+    # Update the tag and Linux amd64 digest with the playwright-core lock.
+    container:
+      image: mcr.microsoft.com/playwright:v1.62.1-noble@sha256:c091b21d9fae78c76e85cd4356431e9b018402f172a214fc7d7a5e9a7e29d8ac
+      options: --shm-size=1g
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -68,8 +72,7 @@ jobs:
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
-      - name: Install and run both mobile engines
-        run: |
-          npm ci --no-audit --no-fund
-          npx --no-install playwright-core install --with-deps chromium webkit
-          npm run test:mobile
+      - name: Install locked tools
+        run: npm ci --no-audit --no-fund
+      - name: Run the bundled Chromium and WebKit engines
+        run: npm run test:mobile

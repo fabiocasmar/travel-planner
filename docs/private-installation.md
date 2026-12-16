@@ -28,7 +28,7 @@ git status --short
 ```
 
 On a Linux test runner, install the Playwright system dependencies as described
-in [the workflow](../.github/workflows/verify.yml). The initial install needs
+in [the mobile setup guide](product-tests.md#mobile-runner). The initial install needs
 the npm packages, matching browsers and a checksum-verified Firestore emulator.
 A prepared cache can be reused with `npm ci --offline` for both installs.
 The emulator tests require no project login and reject skipped cases. They use
