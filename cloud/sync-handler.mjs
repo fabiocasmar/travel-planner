@@ -7,6 +7,9 @@ import { baseOf, createCloudTrips } from './plans.mjs';
 import { digest } from './records.mjs';
 
 const assets = new Map([
+  ['/shared/offline.mjs', ['offline.mjs', 'text/javascript']],
+  ['/shared/offline-ui.mjs', ['offline-ui.mjs', 'text/javascript']],
+  ['/shared/offline-worker.mjs', ['offline-worker.mjs', 'text/javascript']],
   ['/shared/', ['index.html', 'text/html']],
   ['/shared/style.css', ['style.css', 'text/css']],
   ['/shared/start.mjs', ['start.mjs', 'text/javascript']],

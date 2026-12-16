@@ -293,3 +293,62 @@ test('a host enables a private panel without putting its contents on a second de
   await a.text('Signed out');
   assert.equal(await a.page.getByRole('button', { name: 'Download file' }).count(), 0);
 });
+
+test('opt in to one day, restart without a network, replay one completion and clear on sign out', async t => {
+  const { phone, origin, trip } = await fixture(t, { files: true });
+  const a = await phone('host');
+  await a.page.getByText('Offline access', { exact: true }).click();
+  await a.tap('Save day offline');
+  await a.page.getByText(/Saved day · Revision 1.*min ago/).waitFor();
+  await a.page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+  const shell = await a.page.evaluate(async () => {
+    const cache = await caches.open('travel-planner-shared-shell-v1');
+    return (await cache.keys()).map(r => new URL(r.url).pathname);
+  });
+  assert.equal(shell.length, 7);
+  assert.ok(!shell.some(file => /api|private|files/.test(file)));
+  await a.context.setOffline(true);
+  await a.page.close();
+  const reopen = async () => {
+    const page = await a.context.newPage();
+    page.setDefaultTimeout(6500);
+    await page.goto(origin + '/shared/');
+    await page.getByText(/Saved day · Revision 1.*min ago/).waitFor();
+    return page;
+  };
+  let page = await reopen();
+  assert.equal(await page.getByRole('heading', { name: /Day 2/ }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'My private files' }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'Add expense for day 1' }).count(), 0);
+  const click = name => page.getByRole('button', { name, exact: true }).click();
+  await click('Complete Lookout');
+  await click('Confirm visit');
+  await page.getByText('Pending · waiting for confirmation', { exact: true }).waitFor();
+  await page.close();
+  page = await reopen();
+  await a.context.setOffline(false);
+  await page.getByText(/Lookout · visited/).waitFor();
+  await page.getByText(/Saved day · Revision 2/).waitFor();
+  assert.equal((await plans.load('host', trip.tripId)).trip.visitFacts.length, 1);
+  await click('Sign out');
+  await page.getByText('Signed out', { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => localStorage.length), 0);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Museum weekend|Lookout/);
+});
+
+test('an online denial clears a previously selected day instead of opening stale personal data', async t => {
+  const { phone, trip } = await fixture(t);
+  const a = await phone('partner');
+  assert.equal(await a.page.evaluate(() => localStorage.length), 0);
+  await a.page.getByText('Offline access', { exact: true }).click();
+  await a.tap('Save day offline');
+  await a.page.getByText(/Saved day · Revision 1/).waitFor();
+  await a.page.close();
+  await access.revoke('host', trip.tripId, 'partner');
+  const page = await a.context.newPage();
+  page.setDefaultTimeout(6000);
+  await page.goto((new URL('/shared/', a.page.url())).href);
+  await page.getByText('Access ended', { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => localStorage.length), 0);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Museum weekend|Lookout/);
+});

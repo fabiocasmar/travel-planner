@@ -1,3 +1,4 @@
+import { createOfflineDay } from './offline-ui.mjs';
 import { mountSharedTrip } from './app.mjs';
 
 const files = document.createElement('div');
@@ -42,4 +43,15 @@ function mountFiles(container, { state, client }) {
   };
 }
 
-mountSharedTrip({ mount: mountFiles, onExit: closeFiles });
+const offline = await createOfflineDay();
+mountSharedTrip({
+  ...offline,
+  mount(container, context) {
+    offline.mount?.(container, context);
+    mountFiles(container, context);
+  },
+  onExit(reason, scope) {
+    closeFiles();
+    offline.onExit?.(reason, scope);
+  },
+});

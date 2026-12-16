@@ -117,6 +117,10 @@ the reservation and payment records but omit provider confirmation codes.
 time and charges before saving. **Plan to cancel** leaves the reservation active.
 See [confirmation review and reminder controls](docs/provider-review.md).
 
+Use **Enter receipt** to review [tips and foreign-currency charges](docs/reconciliation.md).
+A pending authorization stays out of spending until you approve the final charge.
+Keep exchange rates and dates with your private backup.
+
 Expenses support a shared fund or individual payers. Split a purchase equally or
 enter exact shares. Check personal budgets, correct a payment, or link a deposit
 to the remaining amount paid. Only recorded transactions count as spending.
@@ -211,6 +215,10 @@ Run the root install and Chromium setup before the shared browser tests.
 The host can separately enable [private files](docs/private-files.md). Only
 the uploader with current access can read a saved file. Expired files cannot
 be downloaded. Purge them to remove their stored bytes.
+
+On a personal device, [save one shared day offline](docs/offline-day.md).
+The saved copy shows its age and revision, expires after 24 hours and excludes
+documents and expenses. Sign out to remove it.
 
 ## Verify locally
 
