@@ -116,3 +116,8 @@ dialog .actions { justify-content: flex-end; flex-direction: row; }
   .primary { margin-top: 18px; }
   .scene { margin-bottom: 10px; }
 }
+.panel li > div { min-width: 0; }
+.leg { margin-block: 10px; font-size: 14px; }
+.leg select { max-width: 100%; }
+.leg details button { display: inline-flex; margin-top: 8px; }
+.leg a { display: inline-block; margin-top: 8px; }

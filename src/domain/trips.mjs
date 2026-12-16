@@ -1,3 +1,4 @@
+import { normalizeMode } from './transport.mjs';
 import { requiredText, requireFields, validateId } from './validation.mjs';
 
 const currencies = new Set(Intl.supportedValuesOf('currency'));
@@ -231,11 +232,20 @@ export function addVisit(trip, dayId, input) {
   visits.push({
     visitId: newId(), placeId: input.placeId ?? newId(), name: requiredText(input.name, 200),
     location: label(input.location ?? '', 300), city: label(input.city ?? ''),
-    timeZone: label(input.timeZone ?? '', 100), mode: label(input.mode ?? '', 60),
+    timeZone: label(input.timeZone ?? '', 100), mode: normalizeMode(label(input.mode ?? '', 60)),
     time: input.time ?? '', durationMinutes: input.durationMinutes ?? null, fixed: input.fixed ?? false,
     estimateMinor: input.estimateMinor ?? null, note: label(input.note ?? '', 2000),
   });
   advanceRoute(next, { visitId: visits.at(-1).visitId, dayId, index: visits.length - 1, previous: null });
+  return validateTrip(next);
+}
+
+export function changeTravelMode(trip, visitId, mode) {
+  const next = structuredClone(trip);
+  const visit = next.days.flatMap(day => day.visits).find(stop => stop.visitId === visitId);
+  check(visit, 'Choose a visit in this trip.');
+  visit.mode = normalizeMode(label(mode, 60));
+  advanceRoute(next);
   return validateTrip(next);
 }
 
@@ -258,6 +268,9 @@ export function fromBackup(envelope) {
   requireFields(envelope, ['kind', 'schemaVersion', 'trip']);
   check(envelope.kind === 'trip-backup' && envelope.schemaVersion === 1, 'Unsupported trip backup.');
   const trip = structuredClone(validateTrip(envelope.trip));
+  for (const day of trip.days) {
+    for (const visit of day.visits) visit.mode = normalizeMode(visit.mode);
+  }
   trip.revision = 0;
   return trip;
 }
