@@ -35,6 +35,7 @@ function commitmentForm(trip, day, persist, legs, item) {
   const { currency } = trip;
   const settings = forecastSettings(trip);
   const locked = new Set(settings.items.map(entry => entry.itemId));
+  for (const record of trip.reservations ?? []) locked.add(record.visitId);
   const plans = new Map();
   const names = new Map(day.visits.map(visit => [visit.visitId, visit.name]));
   for (const visit of day.visits) {
@@ -131,6 +132,10 @@ export function renderForecast(trip, day, save, options = {}) {
   }
   panel.append(daily, el('h3', 'Day ' + (day.offset + 1) + (current.closed ? ' · Closed' : '')));
   for (const item of settings.items.filter(entry => entry.dayId === day.dayId)) {
+    if (trip.reservations?.some(record => record.visitId === item.itemId)) {
+      panel.append(el('small', item.label + ' · The reservation replaces this estimate. Review it in Reservations.'));
+      continue;
+    }
     const row = el('div', null, 'row');
     const remaining = Math.max(0, item.minimumMinor - paidForItem(trip, item));
     row.append(el('strong', item.label + ' · ' + display(remaining) + ' due'),

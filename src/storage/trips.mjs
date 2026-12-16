@@ -47,7 +47,9 @@ export function createMemoryTripStorage() {
   };
 }
 
-function openDatabase() {
+export const shortlistKey = id => 'shortlist:v1:' + validateId(id);
+
+export function openDatabase() {
   const scope = location.protocol === 'file:' ? location.pathname : location.origin;
   return new Promise((resolve, reject) => {
     const request = indexedDB.open('travel-planner:trips:' + scope, 1);
@@ -114,6 +116,7 @@ export function createTripStorage() {
       return transact(validateId(id), (store, current) => {
         guard(current, expectedRevision);
         store.delete(id);
+        store.transaction.objectStore('metadata').delete(shortlistKey(id));
       });
     },
   };

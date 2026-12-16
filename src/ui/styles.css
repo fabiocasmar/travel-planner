@@ -170,3 +170,8 @@ dialog .actions { justify-content: flex-end; flex-direction: row; }
 .comparison h3 { margin: 0; }
 .comparison small { display: block; margin-top: 10px; color: #47645c; }
 .notice { padding: 12px; color: #754327; background: #fff3df; border-radius: 10px; }
+dialog.shortlist { width: min(92%, 920px); }
+.shortlist .actions { justify-content: flex-start; margin-top: 16px; }
+.shortlist .comparison { background: #f5f5ef; }
+.shortlist .comparison h3 { font-size: 21px; }
+.shortlist button:disabled { cursor: not-allowed; }

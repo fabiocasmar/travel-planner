@@ -15,9 +15,13 @@ const modules = [
   'domain/recovery.mjs', 'ui/recovery.mjs',
   'domain/proposals.mjs',
   'domain/mcp-grant.mjs', 'ui/mcp.mjs',
+  'domain/shortlist.mjs', 'storage/shortlist.mjs', 'ui/shortlist.mjs',
+  'domain/reserved-stops.mjs', 'domain/reservations.mjs', 'ui/reservations.mjs',
   'domain/brief.mjs', 'ui/brief.mjs',
   'domain/ledger.mjs', 'ui/ledger.mjs',
   'domain/forecast.mjs', 'ui/forecast.mjs',
+  'domain/wrap-up.mjs', 'ui/wrap-up.mjs',
+  'domain/checklist.mjs', 'ui/checklist.mjs',
   'domain/ideas.mjs', 'ui/ideas.mjs',
   'domain/wishlist.mjs', 'ui/wishlist.mjs', 'storage/wishlist.mjs',
   'ui/proposals.mjs',
@@ -54,6 +58,7 @@ export async function buildClient(directory, { withExample = false } = {}) {
   const root = realpathSync(directory);
   const src = join(root, 'src');
   const files = new Map();
+  files.set('LICENSE', checkCore(read(root, 'LICENSE')));
   for (const name of assets) files.set(name, checkCore(read(root, 'src/ui/' + name)));
 
   const result = await build({
