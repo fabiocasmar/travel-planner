@@ -3,6 +3,7 @@ import { requiredText, requireFields, validateId } from './validation.mjs';
 
 const currencies = new Set(Intl.supportedValuesOf('currency'));
 const dayMs = 86_400_000;
+export const stages = Object.freeze(['Dreaming', 'Exploring', 'Planning', 'Preparing', 'Traveling', 'Completed']);
 const newId = () => crypto.randomUUID();
 const nonnegative = n => Number.isSafeInteger(n) && n >= 0;
 
@@ -24,17 +25,33 @@ function midnight(value) {
 }
 
 function dateAt(start, offset) {
+  if (start === undefined) return '';
   return new Date(start + offset * dayMs).toISOString().slice(0, 10);
 }
 
-function calendar(startDate, endDate) {
-  if (startDate === '' && endDate === '') return { length: 0 };
+export function endDateFor(startDate, length) {
+  check(nonnegative(length) && length > 0 && length <= 36600, 'Add an end date or choose an approximate length.');
+  return dateAt(midnight(startDate), length - 1);
+}
+
+function calendar(startDate, endDate, relativeDays = 0) {
+  if (startDate === '' && endDate === '') {
+    check(nonnegative(relativeDays) && relativeDays <= 36600, 'Choose a valid number of days.');
+    return { length: relativeDays };
+  }
   check(startDate && endDate, 'Choose both dates or leave both blank.');
   const start = midnight(startDate);
   const length = 1 + (midnight(endDate) - start) / dayMs;
   check(length >= 1, 'The return date cannot precede the start date.');
   check(length <= 36600, 'Choose a shorter date range.');
   return { start, length };
+}
+
+export function planningOf(trip) {
+  return trip?.planning ?? {
+    stage: trip?.startDate ? 'Planning' : 'Dreaming',
+    timeWindow: '', notes: '', archived: false,
+  };
 }
 
 export function parseAmount(text, currency) {
@@ -151,8 +168,15 @@ export function validateTrip(trip) {
   requireFields(trip, [
     'tripId', 'revision', 'title', 'destinations', 'startDate', 'endDate', 'currency', 'budgetMinor',
     'participants', 'days', 'expenses', 'currentVersionId', 'routeRevision', 'factsRevision',
-    ...present(trip, ['visitFacts', 'pendingVisits', 'routeUndo']),
+    ...present(trip, ['visitFacts', 'pendingVisits', 'routeUndo', 'planning']),
   ]);
+  // Version 1 backups written before idea planning have no planning record.
+  if (Object.hasOwn(trip, 'planning')) {
+    requireFields(trip.planning, ['stage', 'timeWindow', 'notes', 'archived']);
+    check(stages.includes(trip.planning.stage) && typeof trip.planning.archived === 'boolean');
+    label(trip.planning.timeWindow, 200);
+    label(trip.planning.notes, 4000);
+  }
   const ids = new Set();
   function register(id) {
     check(!ids.has(validateId(id)), 'Duplicate trip record ID.');
@@ -179,8 +203,9 @@ export function validateTrip(trip) {
     people.add(register(person.id));
     label(person.name, 100);
   }
-  const { start, length } = calendar(trip.startDate, trip.endDate);
-  check(Array.isArray(trip.days) && trip.days.length === length);
+  check(Array.isArray(trip.days));
+  const { start, length } = calendar(trip.startDate, trip.endDate, trip.days.length);
+  check(trip.days.length === length);
   const dayIds = new Set();
   const places = new Set();
   const visits = new Map();
@@ -270,15 +295,23 @@ export function updateTrip(trip, input) {
     }));
   }
 
-  const { start, length } = calendar(next.startDate, next.endDate);
+  if (input.planning !== undefined) next.planning = structuredClone(input.planning);
+  const { start, length } = calendar(next.startDate, next.endDate,
+    input.relativeDays === undefined ? trip.days.length : input.relativeDays);
   const paidDays = new Set(trip.expenses.map(item => item.dayId));
-  check(!trip.days.slice(length).some(day => day.visits.length || paidDays.has(day.dayId)),
-    'Shortening the trip would remove activities or expenses. Keep those days in the date range.');
+  const lost = trip.days.slice(length).filter(day => day.visits.length || paidDays.has(day.dayId));
+  if (lost.length) {
+    const days = lost.map(day => day.offset + 1).join(', ');
+    const fixed = lost.flatMap(day => day.visits.filter(v => v.fixed).map(v => v.name));
+    const warning = fixed.length ? ' Fixed stops include ' + fixed.join(', ') + '.' : '';
+    throw new TypeError('Shortening would remove activities or expenses on day(s) ' + days +
+      '.' + warning + ' Keep these days or move the affected items first.');
+  }
   next.days = Array.from({ length }, (_, offset) => ({
     dayId: trip.days[offset]?.dayId ?? newId(), offset, date: dateAt(start, offset),
     visits: next.days[offset]?.visits ?? [],
   }));
-  if (trip.title && (trip.startDate !== next.startDate || trip.endDate !== next.endDate
+  if (trip.title && (trip.days.length !== length || trip.startDate !== next.startDate || trip.endDate !== next.endDate
       || JSON.stringify(trip.destinations) !== JSON.stringify(next.destinations))) advanceRoute(next);
   return validateTrip(next);
 }

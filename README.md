@@ -22,6 +22,10 @@ Select **Create my trip** to enter destinations and dates, or **Save an idea** f
 title-only draft. Select a day and add an activity. Choose a base currency to record
 expenses. A blank traveler field creates a solo trip. Separate names with commas.
 
+Give an idea an approximate length to start arranging relative days. Choose **Add dates**
+to preview the calendar and create a separate trip. Repeating the same conversion
+opens the saved copy. Set a stage explicitly or archive a plan from its trip screen.
+
 Edit or move activities within and across days. Review fixed times and overlaps before
 confirming a change. **Done today** records an actual date and note. **Postpone** keeps
 an activity in the trip. **Undo last change** retains payments and confirmed visits.
