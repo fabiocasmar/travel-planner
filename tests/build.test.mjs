@@ -15,7 +15,9 @@ test('builds byte-identical, allowlisted assets without any examples or private 
   writeFileSync(join(root, '.env'), 'not for distribution');
   await buildClient(root);
   const plain = snapshot(dist);
-  assert.deepEqual(Object.keys(plain), ['app.js', 'icon.svg', 'index.html', 'landscape.svg', 'styles.css']);
+  assert.deepEqual(Object.keys(plain), ['LICENSE', 'app.js', 'icon.svg', 'index.html', 'landscape.svg', 'styles.css']);
+  assert.equal(plain.LICENSE, readFileSync(new URL('../LICENSE', import.meta.url), 'utf8'));
+  assert.match(plain.LICENSE, /^MIT License\n+Copyright \(c\) 2026 fabiocasmar\n/);
   assert.doesNotMatch(Object.values(plain).join(''), /not for distribution|new[- ]york|Waterfront/i);
   const other = workspace(t);
   other.putExample(sample);
@@ -24,6 +26,7 @@ test('builds byte-identical, allowlisted assets without any examples or private 
   await buildClient(other.root, { withExample: true });
   const optional = snapshot(other.dist);
   assert.match(optional['example.js'], /Waterfront/);
+  assert.equal(optional.LICENSE, plain.LICENSE);
   assert.equal(optional['app.js'], plain['app.js']);
   assert.doesNotMatch(optional['index.html'], /Waterfront/);
   await buildClient(other.root);
