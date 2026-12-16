@@ -18,11 +18,11 @@ function check(ok) {
   if (!ok) throw new TypeError('Check the route times, stops, modes and travel estimates.');
 }
 
-function rows(values, fields, key, defaults) {
+function rows(values, fields, key, defaults, optional = []) {
   check(Array.isArray(values));
   const ids = new Set();
   for (const row of values) {
-    requireFields(row, [...fields, ...Object.keys(defaults)]);
+    requireFields(row, [...fields, ...Object.keys(defaults), ...optional.filter(name => Object.hasOwn(row, name))]);
     check(!ids.has(key(row)));
     ids.add(key(row));
   }
@@ -36,7 +36,7 @@ export function validateRouteData({ routeData, currency }, dayIds, visits) {
   requireFields(routeData, ['days', 'stops', 'legs']);
   const { days, stops, legs } = routeData;
   rows(days, ['dayId'], item => item.dayId, dayDefaults);
-  rows(stops, ['visitId'], item => item.visitId, stopDefaults);
+  rows(stops, ['visitId'], item => item.visitId, stopDefaults, ['minimumMinutes']);
   rows(legs, ['dayId', 'fromId', 'toId', 'mode'], legKey, legDefaults);
   for (const day of days) {
     check(dayIds.has(day.dayId) && clock(day.startTime) && clock(day.returnBy));
@@ -53,6 +53,7 @@ export function validateRouteData({ routeData, currency }, dayIds, visits) {
     check(!stop.opens || !stop.closes || stop.opens < stop.closes);
     check(typeof stop.meal === 'boolean' && typeof stop.alwaysOpen === 'boolean' && access(stop.accessible));
     check(duration(stop.bufferMinutes) && duration(stop.breakMinutes));
+    if (stop.minimumMinutes != null) check(duration(stop.minimumMinutes) && stop.minimumMinutes > 0);
     check((stop.latitude === null && stop.longitude === null) ||
       (Number.isFinite(stop.latitude) && Math.abs(stop.latitude) <= 90 &&
        Number.isFinite(stop.longitude) && Math.abs(stop.longitude) <= 180));

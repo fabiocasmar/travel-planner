@@ -1,3 +1,4 @@
+import { recoveryButton } from './recovery.mjs';
 import { modes, normalizeMode } from '../domain/transport.mjs';
 import { addVisit, parseAmount } from '../domain/trips.mjs';
 import {
@@ -139,7 +140,7 @@ export function renderVisitTools(trip, day, visit, save) {
   return result;
 }
 
-export function renderPending(trip, day, save) {
+export function renderPending(trip, day, save, preferences, onReview) {
   const panel = el('div');
   if (trip.routeUndo) {
     const { dayId } = trip.routeUndo;
@@ -152,7 +153,7 @@ export function renderPending(trip, day, save) {
   if (pending.length) panel.append(el('h3', 'Pending visits'));
   for (const visit of pending) {
     const actions = el('div', null, 'actions tools');
-    actions.append(button('Schedule', () => moveForm(trip, day, visit, save)),
+    actions.append(recoveryButton(trip, visit, preferences, onReview), button('Schedule', () => moveForm(trip, day, visit, save)),
       button('Done today', () => doneForm(trip, day, visit, save), 'quiet'));
     panel.append(el('strong', visit.name), el('small', details(trip, visit)), actions);
   }

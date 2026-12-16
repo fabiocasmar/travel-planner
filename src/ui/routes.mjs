@@ -54,10 +54,13 @@ function stopForm(trip, visit, save) {
     duration('Entry buffer (min)', 'buffer', rule.bufferMinutes), duration('Protected rest after (min)', 'rest', rule.breakMinutes),
     field('Latitude', 'lat', rule.latitude ?? '', coordinate), field('Longitude', 'lon', rule.longitude ?? '', coordinate),
     toggle('Meal stop', 'meal', rule.meal),
+    duration('Minimum visit (min)', 'minimum', rule.minimumMinutes),
+    el('small', 'Only set a minimum if a shorter visit is acceptable. Any reduction needs separate approval.', 'wide'),
   ], data => save(configureRoute(trip, { stops: [{
     visitId: visit.visitId, opens: data.alwaysOpen ? '' : data.opens, closes: data.alwaysOpen ? '' : data.closes,
     alwaysOpen: Boolean(data.alwaysOpen), bufferMinutes: Number(data.buffer), breakMinutes: Number(data.rest),
     accessible: access(data.access), meal: Boolean(data.meal), latitude: optional(data.lat), longitude: optional(data.lon),
+    minimumMinutes: optional(data.minimum),
   }] })));
 }
 
@@ -127,7 +130,7 @@ function svg(tag, attributes) {
 
 // Fit all pins together. Use a numbered sequence when coordinates are absent,
 // repeated, or too close to distinguish on a phone.
-function mapView(trip, timeline) {
+export function mapView(trip, timeline) {
   const rules = timeline.map(row => stopRules(trip, row.visitId));
   const scale = (key, size) => {
     const values = rules.map(stop => stop[key]);
