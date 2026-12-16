@@ -33,6 +33,20 @@ function entries(data) {
   });
 }
 
+function auditIdentities(strict) {
+  const relay = /^(?:[a-z0-9_+.-]+@users\.noreply\.github\.com|noreply@github\.com)$/i;
+  // Raw identities matter even if a mailmap hides them in ordinary log views.
+  const records = git('log', '--all', '-z', '--format=%ae%x00%ce').toString().split('\0');
+  let count = 0;
+  for (let i = 0; i + 1 < records.length; i += 2) {
+    if (!relay.test(records[i]) || !relay.test(records[i + 1])) count++;
+  }
+  if (count) {
+    console.error(`${count} commits require Git identity review before publication.`);
+    if (strict) process.exitCode = 1;
+  }
+}
+
 function auditGit() {
   if (git('rev-parse', '--is-shallow-repository').toString().trim() !== 'false') {
     throw new Error('Full history required');
@@ -70,7 +84,9 @@ function auditPackage(directory, name = '') {
 
 try {
   auditGit();
-  for (const directory of process.argv.slice(2)) auditPackage(directory);
+  const args = process.argv.slice(2);
+  auditIdentities(args.includes('--metadata'));
+  for (const directory of args.filter(arg => arg !== '--metadata')) auditPackage(directory);
 } catch {
   console.error('Privacy review incomplete. Check the full checkout, tracked files and requested package directories.');
   process.exitCode = 2;
