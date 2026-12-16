@@ -87,7 +87,7 @@ export function showTrip(container, trip, index, { home, save, remove, download,
     ], remove), 'quiet danger'));
   if (trip.planning?.stage === 'Completed') actions.prepend(summaryButton(trip, next => save(next, index), wishlist));
   const planning = el('div', null, 'actions tools');
-  planning.append(shortlistButton(trip, preferences), scenariosButton(trip, openTrip), briefButton(trip, preferences, review));
+  planning.append(shortlistButton(trip, preferences), scenariosButton(trip, openTrip), briefButton(trip, preferences, review, storage));
   settings.append(planning, actions, review.controls(), ...chatControls(trip, storage, review));
   settings.append(checklist(trip, next => save(next, index), container));
   if (trip.reservations?.length) {

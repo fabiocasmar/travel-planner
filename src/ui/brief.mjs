@@ -1,3 +1,4 @@
+import { historyControls } from './history.mjs';
 import { createBriefRequest, offlineBrief, proposalFromBrief } from '../domain/brief.mjs';
 import { preferenceLabels } from '../domain/preferences.mjs';
 import { modes } from '../domain/transport.mjs';
@@ -16,7 +17,8 @@ function renderPlan(output, reply) {
         card.append(el('small', mode + ' · ' + visit.travelMinutes + ' min · ' +
           visit.walkingMinutes + ' min walking · ' + price(visit.fareMinor)));
       }
-      card.append(el('p', [visit.name, visit.city, visit.durationMinutes + ' min', price(visit.estimateMinor)]
+      const duration = visit.durationMinutes == null ? 'Duration unknown' : visit.durationMinutes + ' min';
+      card.append(el('p', [visit.name, visit.city, duration, price(visit.estimateMinor)]
         .filter(Boolean).join(' · ')));
       if (visit.breakMinutes) card.append(el('small', 'Rest · ' + visit.breakMinutes + ' min'));
     }
@@ -28,7 +30,7 @@ function renderPlan(output, reply) {
   for (const question of reply.questions) output.append(el('p', question));
 }
 
-function openBrief(trip, preferences, review) {
+function openBrief(trip, preferences, review, storage) {
   const dialog = el('dialog');
   dialog.setAttribute('aria-label', 'Plan from a brief');
   const form = el('form');
@@ -83,12 +85,13 @@ function openBrief(trip, preferences, review) {
   const actions = el('div', null, 'actions tools');
   const suggest = el('button', 'Suggest a plan');
   suggest.type = 'submit';
-  let proposal;
+  let proposal, allowed, generation = 0;
   const openReview = button('Review in planner', async () => {
     if (!proposal) return;
     openReview.disabled = true;
     try {
       await review.review(proposal, {
+        allowed,
         onDecision: decision => { if (decision === 'approved') dialog.close(); },
       });
     } catch (cause) {
@@ -99,15 +102,24 @@ function openBrief(trip, preferences, review) {
   });
   openReview.hidden = true;
   actions.append(suggest, openReview);
-  form.append(answers, result, revise, actions, error);
-
-  form.oninput = () => {
+  function invalidate() {
+    generation++;
     proposal = null;
+    allowed = undefined;
+    result.replaceChildren();
     openReview.hidden = true;
     error.hidden = true;
+  }
+
+  const history = historyControls(trip, storage, invalidate, report);
+  form.append(answers, history.panel, result, revise, actions, error);
+  form.oninput = event => {
+    invalidate();
+    history.changed(event.target);
   };
-  form.onsubmit = event => {
+  form.onsubmit = async event => {
     event.preventDefault();
+    const token = ++generation;
     const data = new FormData(form);
     try {
       const request = createBriefRequest(trip, {
@@ -116,7 +128,10 @@ function openBrief(trip, preferences, review) {
         mealEstimateMinor: data.get('meal') ? parseAmount(data.get('meal'), trip.currency) : null,
         preferences: selectedFields, selected: data.getAll('include'),
       });
-      const reply = offlineBrief(request);
+      const selection = history.selection();
+      const reply = selection ? await selection.grant.suggest(request, selection.selected) : offlineBrief(request);
+      if (token !== generation || !dialog.open) return;
+      allowed = selection?.grant.allowed;
       proposal = proposalFromBrief(trip, request, reply, crypto.randomUUID());
       renderPlan(result, reply);
       revise.hidden = false;
@@ -125,16 +140,18 @@ function openBrief(trip, preferences, review) {
       error.hidden = true;
       result.scrollIntoView({ block: 'start' });
     } catch (cause) {
+      if (token !== generation) return;
+      invalidate();
       report(cause);
     }
   };
   dialog.append(form);
-  dialog.onclose = () => dialog.remove();
+  dialog.onclose = () => { history.close(); dialog.remove(); };
   document.body.append(dialog);
   dialog.showModal();
   text.focus();
 }
 
-export function briefButton(trip, preferences, review) {
-  return button('Plan from a brief', () => openBrief(trip, preferences, review));
+export function briefButton(trip, preferences, review, storage) {
+  return button('Plan from a brief', () => openBrief(trip, preferences, review, storage));
 }
