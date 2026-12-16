@@ -1,5 +1,5 @@
 import { upcomingVisits } from './visits.mjs';
-import { createTrip, endDateFor, planningOf, updateTrip, validateTrip } from './trips.mjs';
+import { createTrip, createVisit, endDateFor, planningOf, updateTrip, validateTrip } from './trips.mjs';
 
 export { planningOf, stages } from './trips.mjs';
 
@@ -7,9 +7,16 @@ export function setPlanning(trip, changes) {
   return updateTrip(trip, { planning: { ...planningOf(trip), ...changes } });
 }
 
-export function nextAdventure(completed, title) {
+export function nextAdventure(completed, title, selected = []) {
   if (planningOf(completed).stage !== 'Completed') throw new TypeError('Choose a completed trip.');
-  return createTrip({ title });
+  if (!selected.length) return createTrip({ title });
+  const places = [...completed.days.flatMap(d => d.visits), ...(completed.pendingVisits ?? [])];
+  const chosen = new Set(selected);
+  const visits = places.filter(v => chosen.has(v.visitId));
+  if (chosen.size !== selected.length || visits.length !== chosen.size) throw new TypeError('Choose places from this trip.');
+  const idea = createTrip({ title, relativeDays: 1 });
+  idea.days[0].visits = visits.map(({ name, city }) => createVisit({ name, city }));
+  return validateTrip(idea);
 }
 
 // Retry identity depends on the original idea and the inclusive date range, even
@@ -63,6 +70,21 @@ export async function datedCopy(idea, { startDate, endDate }) {
       legs: legs.filter(l => dayIds.has(l.dayId) && visitIds.has(l.fromId) && visitIds.has(l.toId))
         .map(l => ({ ...l, dayId: dayIds.get(l.dayId), fromId: visitIds.get(l.fromId), toId: visitIds.get(l.toId) })),
     };
+  }
+  if (idea.selectedScenario) {
+    copy.selectedScenario = { ...idea.selectedScenario };
+    // Keep open scenario estimates with fresh IDs. Exclude guarantees, actual
+    // payments and their links when moving to the newly dated itinerary.
+    if (idea.forecastSettings) {
+      const { currency, bufferMinor, items } = idea.forecastSettings;
+      copy.forecastSettings = {
+        currency, bufferMinor, cutoffDate: '', cashAvailableMinor: null, closedDayIds: [],
+        items: items.filter(item => item.kind === 'manual' && !item.released && !item.minimumMinor
+          && !item.paymentIds.length && dayIds.has(item.dayId)).map(item => ({
+          ...item, dayId: dayIds.get(item.dayId), itemId: crypto.randomUUID(), paymentIds: [],
+        })),
+      };
+    }
   }
   return validateTrip(copy);
 }

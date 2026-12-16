@@ -13,7 +13,7 @@ function guard(current, expectedRevision) {
   }
 }
 
-function prepare(trip, expectedRevision) {
+export function prepareTrip(trip, expectedRevision) {
   const copy = structuredClone(validateTrip(trip));
   guard(copy, expectedRevision ?? 0);
   // A valid set of individual amounts can still overflow when combined.
@@ -33,7 +33,7 @@ export function createMemoryTripStorage() {
       return structuredClone(trips.get(validateId(id)));
     },
     async saveTrip(trip, expectedRevision = null) {
-      const copy = prepare(trip, expectedRevision);
+      const copy = prepareTrip(trip, expectedRevision);
       guard(trips.get(copy.tripId), expectedRevision);
       copy.revision = ++sequence;
       trips.set(copy.tripId, copy);
@@ -47,7 +47,10 @@ export function createMemoryTripStorage() {
   };
 }
 
-function openDatabase() {
+export const scenariosKey = id => 'scenarios:v1:' + validateId(id);
+export const shortlistKey = id => 'shortlist:v1:' + validateId(id);
+
+export function openDatabase() {
   const scope = location.protocol === 'file:' ? location.pathname : location.origin;
   return new Promise((resolve, reject) => {
     const request = indexedDB.open('travel-planner:trips:' + scope, 1);
@@ -102,7 +105,7 @@ export function createTripStorage() {
     listTrips: () => transact(),
     loadTrip: async id => transact(validateId(id)),
     async saveTrip(trip, expectedRevision = null) {
-      const copy = prepare(trip, expectedRevision);
+      const copy = prepareTrip(trip, expectedRevision);
       return transact(copy.tripId, (store, current, revision) => {
         guard(current, expectedRevision);
         copy.revision = revision;
@@ -114,6 +117,9 @@ export function createTripStorage() {
       return transact(validateId(id), (store, current) => {
         guard(current, expectedRevision);
         store.delete(id);
+        const metadata = store.transaction.objectStore('metadata');
+        metadata.delete(shortlistKey(id));
+        metadata.delete(scenariosKey(id));
       });
     },
   };

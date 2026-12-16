@@ -1,6 +1,6 @@
 # Planning in your own chat
 
-**Proposed integration.** The interactive prototype includes a scripted review with fictional data. It does not send messages or connect to a model. The server and live client integrations are still planned.
+The [optional local MCP server](local-mcp.md) supports scoped reads and traveler-reviewed proposals. The setup guide lists verified client connections and remaining live-client checks. The separate interactive prototype uses scripted fictional data.
 
 ## A trip can start as a question
 
@@ -14,7 +14,7 @@ If the traveler chooses a region, the assistant can sketch relative days, surfac
 
 The planner computes the impact from the current trip revision. It shows both affected days, the fixed visit, changed route legs, and the difference in estimated costs. An incomplete price stays unknown. Approving the change preserves actual charges and fixed commitments. The traveler can also decline it or ask for a revision.
 
-## Proposed connection model
+## Connection model
 
 | Phase | Connection | Test before claiming support |
 | --- | --- | --- |
@@ -23,13 +23,13 @@ The planner computes the impact from the current trip revision. It shows both af
 
 Manual planning remains available without an assistant. Travelers authenticate in their chosen client. A connection must never require pasting a chat password, session cookie, or model API key into the planner. Provider access, subscription coverage, external hosting costs, and mobile support require separate verification.
 
-## Proposed tool boundaries
+## Local tool boundaries
 
 | Tool | Input | Result |
 | --- | --- | --- |
-| `get_trip_context` | Authorized trip, selected fields, optional day | Filtered brief, local dates or relative days, revision, constraints and spending envelopes |
-| `preview_trip_changes` | An operation list and base revision | Validated differences, conflicts, changed costs, missing information and warnings |
-| `submit_trip_proposal` | A scoped proposal, revision and idempotency key | A pending change for the traveler to review in the planner |
+| `get_trip_context` | Empty object with a current grant | Opaque revision, day and visit aliases, fixed status and selected dates, times or estimates |
+| `preview_trip_changes` | A brief, operations or a recovery query and base revision | Scoped candidate IDs, proposed order, status and selected impact data |
+| `submit_trip_proposal` | A scoped candidate ID, revision and idempotency key | A pending change for the traveler to review in the planner |
 
 A read grant allows the selected context only. Preview and submission require proposal access. The planner owns approval, application, and undo. The assistant has no direct write access to the itinerary or ledger. Booking, canceling, paying, and messaging providers are outside these tools.
 
@@ -37,7 +37,7 @@ A read grant allows the selected context only. Preview and submission require pr
 
 “Can we still visit the bookshop and keep our museum entry time?” is a request to preview a change. The [DayShift workflow](dayshift.md) uses the same three tools and trip permissions as other edits.
 
-1. With proposal access, request a search through `preview_trip_changes` for one pending visit. The local planner returns scoped candidate IDs, relevant neighboring stops, timing, extra travel, forecast changes and any blockers.
+1. With proposal access, request a search through `preview_trip_changes` for one pending visit. The local planner returns scoped candidate IDs, relevant neighboring stops, selected timing and forecast changes, and whether information is missing.
 2. Chat may explain the ranking or select among tied best fits. The planner verifies the selection. If no slot fits, keep the visit pending and explain the limiting constraint. A suggested change to a flexible stop needs its own consent.
 3. Use `submit_trip_proposal` to send the chosen candidate for review. Its base revision identifies the parent route and the route and visit-fact revisions. The planner checks all three again at approval. Expired choices require a new preview.
 4. If the assistant fails, retain the current plan. Allow a retry with valid permission or continue the same search manually. A new visit confirmation invalidates an earlier preview but still permits undo of an approved route when the route itself has not changed.
@@ -46,7 +46,7 @@ A read grant allows the selected context only. Preview and submission require pr
 
 1. Authorize one client, one trip, selected fields, and an access level. Show the outbound context before sharing. Exclude attachments, credentials, personal identifiers, exact bank records, and private notes.
 2. Validate proposed operations against the schema and selected trip. Treat external notes and links as data. Reject unknown actions, foreign IDs, and stale revisions.
-3. Show the change in local time and base currency. When recording a purchase, require a distinct expense confirmation showing the payer, budget, and any duplicate candidates.
+3. Show the change in local time and base currency. The local MCP tools exclude purchases. Separate expense reviews in the planner require a distinct confirmation showing the payer, budget and any duplicate candidates.
 4. Recheck permissions and the revision at approval. Apply all changes together or preserve the original plan. A repeated request must have the same result.
 5. Allow undo for an accepted revision. Do not overwrite later independent edits. Revoke the connection immediately on request and invalidate its pending proposals. Revocation cannot retract data already sent to an external client.
 

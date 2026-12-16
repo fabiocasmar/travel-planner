@@ -185,11 +185,15 @@ export function forecast(trip, options = {}) {
     }
   }
 
+  // A blank outline has no prices yet. A known free activity, a paid item
+  // or a dated rest day can still produce a genuine zero.
+  const blankDraft = !trip.startDate && !counted.size && !settings.items.length && !trip.expenses.length;
+  if (blankDraft) for (const row of rows.values()) row.missing.push('Itinerary');
   const days = [...rows.values()].map(totals);
   const total = key => days.reduce((n, day) => sum(n, day[key]), 0);
-  const missing = days.flatMap(day => day.missing);
+  const missing = blankDraft ? [] : days.flatMap(day => day.missing);
   if (!trip.currency) missing.push('Currency');
-  if (!days.length) missing.push('Itinerary');
+  if (!days.length || blankDraft) missing.push('Itinerary');
   const result = totals({ paidMinor: total('paidMinor'), committedMinor: total('committedMinor'),
     estimatedMinor: total('estimatedMinor'), missing });
   const { bufferMinor, cashAvailableMinor } = settings;

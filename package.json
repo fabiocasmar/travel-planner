@@ -9,6 +9,10 @@
     "build": "node scripts/build.mjs",
     "test": "node --test tests/*.test.mjs",
     "test:browser": "node --test tests/browser/*.mjs",
+    "test:example": "node --test tests/examples/*.mjs",
+    "test:without-examples": "node scripts/test-without-examples.mjs",
+    "verify": "node scripts/verify.mjs",
+    "verify:release": "npm run verify && node scripts/privacy.mjs --metadata dist",
     "privacy": "node scripts/privacy.mjs"
   },
   "devDependencies": {

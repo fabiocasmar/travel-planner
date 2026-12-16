@@ -1,10 +1,11 @@
+import { requireFields, requiredText } from './validation.mjs';
 import { mergeData } from './route-data.mjs';
 import { validateTemplate } from './template.mjs';
 import { createTrip, createVisit, endDateFor, validateTrip } from './trips.mjs';
 
 // Local files bypass the build's privacy check. Reject obvious contact or
 // reservation details even when they appear inside an allowed label.
-function publicLabel(value) {
+export function publicLabel(value) {
   if (/\S+@\S+|(?:https?:\/\/|www\.)|(?:\d[\s().+-]*){9,}/i.test(value)
       || /\b(?:booking|reservation|confirmation|pnr)\s+(?=[a-z\d-]*\d)[a-z\d-]{5,}\b/i.test(value)
       || /\b(?:booking|reservation|confirmation|pnr)\s*(?:code|ref(?:erence)?|id|number)?\s*[:#=-]\s*[\w-]{4,}/i.test(value)) {
@@ -13,23 +14,46 @@ function publicLabel(value) {
   return value.trim();
 }
 
+// Version 1 is the priced fictional example. Version 2 accepts places only.
+export function validateCopy(input) {
+  if (input?.schemaVersion !== 2) return validateTemplate(input);
+  requireFields(input, ['schemaVersion', 'kind', 'title', 'days']);
+  if (input.kind !== 'itinerary-template' || input.title !== 'Saved itinerary' ||
+      !Array.isArray(input.days) || !input.days.length || input.days.length > 36600) {
+    throw new TypeError('Invalid place template.');
+  }
+  for (const [i, day] of input.days.entries()) {
+    requireFields(day, ['offset', 'stops']);
+    if (day.offset !== i || !Array.isArray(day.stops)) throw new TypeError('Invalid day order.');
+    for (const stop of day.stops) {
+      requireFields(stop, ['kind', 'name', 'city']);
+      if (!['meal', 'visit'].includes(stop.kind) || typeof stop.city !== 'string' || stop.city.length > 150) {
+        throw new TypeError('Invalid place.');
+      }
+      publicLabel(requiredText(stop.name, 200));
+      publicLabel(stop.city);
+    }
+  }
+  return input;
+}
+
 export function copyTemplate(input, { startDate, title, destination, participants }) {
-  const template = validateTemplate(input);
+  const template = validateCopy(input);
   const importedTitle = publicLabel(template.title);
   const city = destination?.trim();
   const trip = createTrip({
     title: title?.trim() || importedTitle,
     startDate, endDate: endDateFor(startDate, template.days.length),
-    currency: template.currency, participants, destinations: city ? [city] : [],
+    currency: template.currency ?? '', participants, destinations: city ? [city] : [],
   });
 
   // Populate a new unsaved trip in one pass. A copy has no route edit history.
   const meals = [];
   for (const { offset, area, stops } of template.days) {
-    const location = publicLabel(area);
+    const location = publicLabel(area ?? '');
     for (const stop of stops) {
       const visit = createVisit({
-        name: publicLabel(stop.name), location, city, estimateMinor: stop.estimateMinor,
+        name: publicLabel(stop.name), location, city: stop.city || city, estimateMinor: stop.estimateMinor,
       });
       trip.days[offset].visits.push(visit);
       if (stop.kind === 'meal') meals.push({ visitId: visit.visitId, meal: true });
