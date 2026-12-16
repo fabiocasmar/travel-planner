@@ -1,3 +1,4 @@
+import { activeReservation } from './reserved-stops.mjs';
 import { compareForecast } from './forecast.mjs';
 import { ledgerSummary } from './ledger.mjs';
 import { recoverySnapshot } from './recovery.mjs';
@@ -172,6 +173,11 @@ function applyOperations(trip, proposal, digest, now) {
       continue;
     }
     if (op.type === 'recoverVisit') {
+      if (activeReservation(next, op.candidate.visitId) ||
+        activeReservation(next, op.candidate.adjustment?.visitId)) {
+        blockers.push('A confirmed reservation prevents this change.');
+        continue;
+      }
       // Projection only. Approval separately requires consent to any adjustment.
       next = recoverySnapshot(next, op.candidate, { now, confirmAdjustment: true });
       adjustment = op.candidate.adjustment ?? null;
@@ -219,6 +225,10 @@ function applyOperations(trip, proposal, digest, now) {
     if (op.type === 'moveVisit') {
       check(next.days.some(day => day.dayId === op.dayId), 'Choose a day from this trip.');
       touched.add(op.dayId);
+    }
+    if (activeReservation(next, visit.visitId)) {
+      blockers.push('A confirmed reservation prevents this change.');
+      continue;
     }
     if (visit.fixed || next.visitFacts?.some(fact => fact.visitId === visit.visitId)) {
       blockers.push(visit.name + (visit.fixed ? ' is fixed.' : ' is already complete.'));
@@ -338,6 +348,7 @@ export function undoProposal(trip, { canEdit } = {}) {
   const retained = new Set(visits(next).map(visit => visit.visitId));
   const referenced = new Set([
     ...(trip.visitFacts ?? []).map(fact => fact.visitId),
+    ...(trip.reservations ?? []).map(record => record.visitId),
     ...trip.expenses.map(item => item.plannedItemId),
     ...(trip.forecastSettings?.items ?? []).filter(item => item.kind === 'visit').map(item => item.itemId),
   ]);

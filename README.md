@@ -64,6 +64,11 @@ A missing price keeps the forecast incomplete. Choose a cutoff and cash buffer,
 then close each finished day to see the final total. **Export forecast** saves a
 local cost summary, separate from a restorable backup.
 
+Track a **Reservations** entry for a dated activity with a currency. Verify
+the provider's status before recording it. Moving a visit cannot change an external
+booking. Link the original payment and record any refund separately. Backups preserve
+the reservation and payment records but omit provider confirmation codes.
+
 Expenses support a shared fund or individual payers. Split a purchase equally or
 enter exact shares. Check personal budgets, correct a payment, or link a deposit
 to the remaining amount paid. Only recorded transactions count as spending.

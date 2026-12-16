@@ -1,3 +1,4 @@
+import { netExpenses } from './reserved-stops.mjs';
 import { allocationsOf, sharedFund, validateTrip } from './trips.mjs';
 
 export { allocationsOf, correctExpense, sharedFund } from './trips.mjs';
@@ -33,7 +34,7 @@ export function ledgerSummary(trip) {
   const account = id => id === sharedFund ? fund : accounts.get(id);
   const debts = [];
   let spentMinor = 0;
-  for (const expense of trip.expenses) {
+  for (const expense of netExpenses(trip)) {
     spentMinor += expense.amountMinor;
     account(expense.payerId).paidMinor += expense.amountMinor;
     for (const { budgetOwnerId, amountMinor } of allocationsOf(expense)) {

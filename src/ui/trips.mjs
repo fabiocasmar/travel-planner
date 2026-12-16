@@ -1,3 +1,4 @@
+import { renderReservations } from './reservations.mjs';
 import { briefButton } from './brief.mjs';
 import { createReview } from './proposals.mjs';
 import { renderWeather } from './weather.mjs';
@@ -80,6 +81,9 @@ export function showTrip(container, trip, index, { home, save, remove, download,
       el('p', 'This removes the trip and all its activities and expenses from this browser.', 'wide'),
     ], remove), 'quiet danger'));
   settings.append(briefButton(trip, preferences, review), actions, review.controls());
+  if (trip.reservations?.length) {
+    settings.append(el('small', 'Backups preserve reservation status and payments. Provider confirmation codes stay in this browser.'));
+  }
   container.replaceChildren(toolbar, el('p', summary.filter(Boolean).join('  ·  '), 'summary'));
   if (!day) {
     container.append(settings);
@@ -125,7 +129,7 @@ export function showTrip(container, trip, index, { home, save, remove, download,
     expenses.append(trip.currency ? renderLedger(trip, day, persist)
       : el('p', 'Choose a currency in Edit trip to record expenses.'));
     grid.append(visits, expenses);
-    container.append(grid, renderWeather(trip, day, preferences));
+    container.append(grid, renderReservations(trip, day, save), renderWeather(trip, day, preferences));
     sections.push(['Costs', expenses]);
   } else {
     container.append(visits);
