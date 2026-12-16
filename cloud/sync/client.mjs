@@ -45,7 +45,7 @@ export function createSyncClient({
   }
   function accept(result) {
     const { scope, trip, role } = result;
-    const snapshot = { scope, trip, role };
+    const snapshot = { scope, trip, role, features: result.features ?? [] };
     const pending = state.pending;
     const difference = change(state.trip, trip);
     update({ ...snapshot, phase: 'confirmed', pending: null, change: difference || state.change });

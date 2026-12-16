@@ -7,6 +7,7 @@ import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { createEmulatorAccess } from '../access.mjs';
 import { createCloudTrips, baseOf } from '../plans.mjs';
+import { createPrivateFileHandler } from '../files.mjs';
 import { createSyncHandler } from '../sync-handler.mjs';
 import { addVisit, createTrip } from '../../src/domain/trips.mjs';
 import { makeProposal } from '../../src/domain/proposals.mjs';
@@ -21,7 +22,7 @@ const access = createEmulatorAccess({ app, verifyIdToken: async uid =>
   ({ uid, email_verified: true, firebase: { sign_in_provider: 'password' } }) });
 const plans = createCloudTrips(access);
 
-async function fixture(t) {
+async function fixture(t, { files = false } = {}) {
   let local = createTrip({ title: 'Museum weekend', startDate: '2038-04-01', endDate: '2038-04-02',
     currency: 'EUR', participants: ['Private traveler'] });
   local.selectedScenario = { scenarioId: 'relaxed', revisionId: 'autumn' };
@@ -46,7 +47,7 @@ async function fixture(t) {
   const handler = createSyncHandler({
     access, origin, session: request => sessions.get(who(request)),
     signOut: request => sessions.delete(who(request)),
-    extensions: { active: ({ tripId }) => ({ tripId }) },
+    extensions: { privateFiles: createPrivateFileHandler({ enabled: files, access }), active: ({ tripId }) => ({ tripId }) },
   });
   server.on('request', handler);
   let browser;
@@ -270,4 +271,25 @@ test('reopening an outdated proposal requires a fresh review, and a lost offline
   assert.deepEqual(await b.page.evaluate(async () => [
     localStorage.length, sessionStorage.length, (await indexedDB.databases()).length,
   ]), [0, 0, 0]);
+});
+
+test('a host enables a private panel without putting its contents on a second device', async t => {
+  const baseline = await fixture(t);
+  const plain = await baseline.phone('host');
+  assert.equal(await plain.page.getByRole('button', { name: 'My private files' }).count(), 0);
+  const { phone } = await fixture(t, { files: true });
+  const a = await phone('host');
+  await a.tap('My private files');
+  await a.page.getByLabel('Private attachment').setInputFiles({
+    name: 'sample.txt', mimeType: 'text/plain', buffer: Buffer.from('Fictional ticket'),
+  });
+  await a.tap('Save private file');
+  await a.page.getByRole('button', { name: 'Download file' }).waitFor();
+  const b = await phone('partner');
+  await b.tap('My private files');
+  await b.tap('List my files');
+  await b.text('No active files.');
+  await a.tap('Sign out');
+  await a.text('Signed out');
+  assert.equal(await a.page.getByRole('button', { name: 'Download file' }).count(), 0);
 });

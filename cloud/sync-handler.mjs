@@ -110,6 +110,12 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
   check(origin === host.origin && (host.protocol === 'https:' ||
     (host.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(host.hostname))));
   check(access && plans && typeof session === 'function');
+  const features = ['privateFiles'].filter(name => typeof extensions[name] === 'function');
+  const available = new Map(assets);
+  if (features.includes('privateFiles')) {
+    available.set('/shared/integrations/private-files.mjs', ['../../src/integrations/private-files.mjs', 'text/javascript']);
+    available.set('/shared/ui/controls.mjs', ['../../src/ui/controls.mjs', 'text/javascript']);
+  }
 
   async function authorize(req, expected) {
     const identity = await session(req);
@@ -134,7 +140,7 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
     const { token, tripId, scope, role } = context;
     switch (action) {
       case 'load':
-        return project(await plans.load(token, tripId), scope);
+        return { ...project(await plans.load(token, tripId), scope), features };
       case 'watch': {
         requireFields(input, ['revision', 'role']);
         const hint = await watch(res, context, input);
@@ -148,7 +154,7 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
       case 'apply':
         check(role !== 'viewer', 403);
         validateOperation(input?.operation);
-        return project(await plans.apply(token, tripId, input), scope);
+        return { ...project(await plans.apply(token, tripId, input), scope), features };
       case 'extension':
         requireFields(input, ['name', 'input']);
         check(typeof input.name === 'string' && Object.hasOwn(extensions, input.name)
@@ -166,8 +172,8 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     try {
       check(req.headers.host === host.host, 403);
-      if (req.method === 'GET' && assets.has(req.url)) {
-        const [file, type] = assets.get(req.url);
+      if (req.method === 'GET' && available.has(req.url)) {
+        const [file, type] = available.get(req.url);
         const data = await readFile(new URL('sync/' + file, import.meta.url));
         res.setHeader('Content-Type', type + '; charset=utf-8');
         res.end(data);

@@ -68,6 +68,7 @@ function adapter(app, verifyIdToken, now) {
       for (const name of ['members', 'invitations']) {
         requireAccess((await tx.get(registry.collection(name).limit(1))).empty);
       }
+      requireAccess((await tx.get(trip.collection('privateFiles').limit(1).select())).empty);
       let result;
       if (work) result = await work(scope);
       else tx.create(trip, { tripId });
@@ -90,7 +91,7 @@ function adapter(app, verifyIdToken, now) {
       requireAccess(validUid(owner) && (owner === uid ? role === 'owner' : shareable(role)));
       requireAccess(permission === 'read' || (permission === 'edit' && role !== 'viewer')
         || (permission === 'owner' && role === 'owner'));
-      return work({ db, tx, trip, uid, role });
+      return work({ db, tx, trip, uid, role, now });
     }, { readOnly: permission === 'read' });
   }
 
@@ -129,9 +130,12 @@ function adapter(app, verifyIdToken, now) {
   }
 
   async function revoke(token, tripId, recipientUid) {
-    return withTrip(token, tripId, 'owner', ({ tx, uid }) => {
+    return withTrip(token, tripId, 'owner', async ({ tx, trip, uid }) => {
       requireAccess(recipientUid !== uid);
       const { member, invitation } = refs(tripId, recipientUid);
+      // A later invitation must never reactivate a revoked member's files.
+      const files = await tx.get(trip.collection('privateFiles').where('ownerUid', '==', recipientUid).select());
+      for (const file of files.docs) tx.delete(file.ref);
       tx.delete(member);
       tx.delete(invitation);
     });

@@ -205,6 +205,10 @@ host with a signed-in session. It listens for saved changes, protects an open
 draft when another editor changes the trip and retries interrupted writes.
 Run the root install and Chromium setup before the shared browser tests.
 
+The host can separately enable [private files](docs/private-files.md). Only
+the uploader with current access can read a saved file. Expired files cannot
+be downloaded. Purge them to remove their stored bytes.
+
 ## Verify locally
 
 Use the version pinned in `.nvmrc` (currently Node.js 24.14.0) to reproduce pull
