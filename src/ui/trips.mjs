@@ -1,3 +1,4 @@
+import { shortlistButton } from './shortlist.mjs';
 import { briefButton } from './brief.mjs';
 import { createReview } from './proposals.mjs';
 import { renderWeather } from './weather.mjs';
@@ -77,9 +78,11 @@ export function showTrip(container, trip, index, { home, save, remove, download,
     button('Trip preferences', () => preferences.editTrip(trip.tripId), 'quiet'),
     button('Download backup', () => download('backup'), 'quiet'),
     button('Delete trip', () => editor('Delete trip?', 'Confirm deletion', [
-      el('p', 'This removes the trip and all its activities and expenses from this browser.', 'wide'),
+      el('p', 'This removes the trip and its shortlist, activities and expenses from this browser.', 'wide'),
     ], remove), 'quiet danger'));
-  settings.append(briefButton(trip, preferences, review), actions, review.controls());
+  const planning = el('div', null, 'actions tools');
+  planning.append(shortlistButton(trip, preferences), briefButton(trip, preferences, review));
+  settings.append(planning, actions, review.controls());
   container.replaceChildren(toolbar, el('p', summary.filter(Boolean).join('  ·  '), 'summary'));
   if (!day) {
     container.append(settings);
