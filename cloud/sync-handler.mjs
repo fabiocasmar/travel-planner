@@ -1,0 +1,187 @@
+// This handler is mounted explicitly by a trusted host. It never accepts a
+// trip ID, Firebase credential or role as a selector from the browser.
+import { readFile } from 'node:fs/promises';
+import { requireFields } from '../src/domain/validation.mjs';
+import { activeReservation } from '../src/domain/reserved-stops.mjs';
+import { baseOf, createCloudTrips } from './plans.mjs';
+import { digest } from './records.mjs';
+
+const assets = new Map([
+  ['/shared/', ['index.html', 'text/html']],
+  ['/shared/style.css', ['style.css', 'text/css']],
+  ['/shared/start.mjs', ['start.mjs', 'text/javascript']],
+  ['/shared/app.mjs', ['app.mjs', 'text/javascript']],
+  ['/shared/client.mjs', ['client.mjs', 'text/javascript']],
+]);
+
+function check(ok, status = 400) {
+  if (!ok) throw Object.assign(new Error('Request rejected.'), { status });
+}
+
+async function readRequest(req) {
+  check(req.headers['content-type']?.split(';')[0] === 'application/json', 415);
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    check(size <= 1024 * 1024, 413);
+    chunks.push(chunk);
+  }
+  let body;
+  try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { check(false); }
+  check(typeof body?.action === 'string');
+  requireFields(body, ['action', ...['scope','input'].filter(k => Object.hasOwn(body, k))]);
+  return body;
+}
+
+// Reveal only fields needed to display a shared day. In particular, no user
+// profiles, undo history, provider references or private notes leave the server.
+function project({ trip, role, replayed = false }, scope) {
+  const { tripId, title, currency, selectedScenario, days, expenses, visitFacts = [] } = trip;
+  return { scope, role, replayed, trip: {
+    tripId, title, currency, ...baseOf(trip), selectedScenario: selectedScenario ?? null,
+    undo: trip.proposalUndo ? 'approval' : trip.routeUndo ? 'edit' : null,
+    days: days.map(({ dayId, offset, date, visits }) => ({
+      dayId, offset, date, visits: visits.map(({ visitId, name, location, city, timeZone, time, durationMinutes, mode, fixed }) =>
+        ({ visitId, name, location, city, timeZone, time, durationMinutes, mode,
+          fixed: Boolean(fixed || activeReservation(trip, visitId)) })),
+    })),
+    visitFacts: visitFacts.map(({ visitId, actualDate }) => ({ visitId, actualDate })),
+    expenses: expenses.map(({ expenseId, dayId, description, amountMinor, date }) =>
+      ({ expenseId, dayId, description, amountMinor, date })),
+  } };
+}
+
+function validateMove(proposal) {
+  check(proposal?.operations?.length === 1 && proposal.operations[0].type === 'moveVisit');
+}
+
+// Keep the phone endpoint narrower than the trusted plan service. Route
+// moves must pass through preview, even for an owner.
+function validateOperation(op) {
+  switch (op?.type) {
+    case 'add': requireFields(op.visit, ['name']); break;
+    case 'edit': requireFields(op.changes, ['name']); break;
+    case 'complete':
+    case 'undo': break;
+    case 'expense': requireFields(op.expense, ['expenseId', 'description', 'amountMinor']); break;
+    case 'approve': validateMove(op.preview?.proposal); break;
+    default: check(false);
+  }
+}
+
+// A listener can only wake the client. It never forwards raw snapshots.
+// End the wait on membership changes, disconnect, or a short session renewal.
+function watch(res, { trip, member }, { revision, role }) {
+  return new Promise((resolve, reject) => {
+    const subscriptions = [];
+    function finish(changed, error) {
+      clearTimeout(timer);
+      res.off('close', closed);
+      for (const stop of subscriptions.splice(0)) stop();
+      if (error) reject(error);
+      else resolve({ changed });
+    }
+    const closed = () => finish(false);
+    const timer = setTimeout(closed, 15000);
+    res.once('close', closed);
+    if (res.destroyed) return closed();
+    try {
+      for (const [ref, field, expected] of [[trip, 'revision', revision], [member, 'role', role]]) {
+        subscriptions.push(ref.onSnapshot(snapshot => {
+          if (!snapshot.exists || snapshot.get(field) !== expected) finish(true);
+        }, error => finish(false, error)));
+      }
+    } catch (error) { finish(false, error); }
+  });
+}
+
+function responseStatus(error) {
+  if (Number.isInteger(error?.status) && error.status >= 400 && error.status < 500) return error.status;
+  if (/access denied/i.test(error?.message)) return 403;
+  if (/changed|already used|fresh preview|undo is unavailable/i.test(error?.message)) return 409;
+  if (/already completed|already postponed/i.test(error?.message)) return 409;
+  if (error instanceof TypeError || error instanceof RangeError) return 422;
+  return 503;
+}
+
+export function createSyncHandler({ origin, access, plans = createCloudTrips(access), session, signOut, extensions = {} }) {
+  const host = new URL(origin);
+  check(origin === host.origin && (host.protocol === 'https:' ||
+    (host.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(host.hostname))));
+  check(access && plans && typeof session === 'function');
+
+  async function authorize(req, expected) {
+    const identity = await session(req);
+    check(identity?.token && identity.tripId, 401);
+    const { token, tripId } = identity;
+    return access.withTrip(token, tripId, 'read', ({ uid, db, trip, role }) => {
+      const scope = digest([uid, tripId]);
+      check(expected === undefined || expected === scope, 403);
+      return { token, tripId, role, scope, trip, member: db.doc('tripAccess/' + tripId + '/members/' + uid) };
+    });
+  }
+
+  async function dispatch(req, res) {
+    const { action, input, scope: expected } = await readRequest(req);
+    const context = await authorize(req, expected);
+    check(action === 'load' || typeof expected === 'string', 403);
+    if (action === 'signOut') {
+      check(typeof signOut === 'function', 501);
+      await signOut(req, res);
+      return { ended: true };
+    }
+    const { token, tripId, scope, role } = context;
+    switch (action) {
+      case 'load':
+        return project(await plans.load(token, tripId), scope);
+      case 'watch': {
+        requireFields(input, ['revision', 'role']);
+        const hint = await watch(res, context, input);
+        if (!res.destroyed) await authorize(req, scope);
+        return hint;
+      }
+      case 'preview':
+        check(role !== 'viewer', 403);
+        validateMove(input);
+        return plans.preview(token, tripId, input);
+      case 'apply':
+        check(role !== 'viewer', 403);
+        validateOperation(input?.operation);
+        return project(await plans.apply(token, tripId, input), scope);
+      case 'extension':
+        requireFields(input, ['name', 'input']);
+        check(typeof input.name === 'string' && Object.hasOwn(extensions, input.name)
+          && typeof extensions[input.name] === 'function', 404);
+        return extensions[input.name]({ token, tripId, input: input.input, access, plans });
+      default: check(false);
+    }
+  }
+
+  return async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    try {
+      check(req.headers.host === host.host, 403);
+      if (req.method === 'GET' && assets.has(req.url)) {
+        const [file, type] = assets.get(req.url);
+        const data = await readFile(new URL('sync/' + file, import.meta.url));
+        res.setHeader('Content-Type', type + '; charset=utf-8');
+        res.end(data);
+        return;
+      }
+      check(req.url === '/shared/api' && req.method === 'POST', 404);
+      check(req.headers.origin === origin, 403);
+      const result = await dispatch(req, res);
+      if (!res.destroyed) res.end(JSON.stringify(result));
+    } catch (error) {
+      if (!res.destroyed) {
+        res.statusCode = responseStatus(error);
+        res.end('{}');
+      }
+    }
+  };
+}
