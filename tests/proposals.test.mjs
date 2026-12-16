@@ -233,3 +233,19 @@ test('malformed history cannot inject a different stop or change a fixed visit o
     assert.throws(() => fromBackup(backup));
   }
 });
+
+test('a reviewed payment cannot apply after its payer has been renamed in another tab', async () => {
+  const { trip, payment } = plan();
+  const proposal = makeProposal(trip, [payment], 'one-payment');
+  const preview = await previewProposal(trip, proposal, access);
+  const latest = structuredClone(trip);
+  latest.revision++;
+  latest.participants[0].name = 'Changed';
+  await assert.rejects(approveProposal(latest, preview, { ...access, confirmExpense: true }), /impact|changed/i);
+});
+
+test('oversized proposals fail before expanding their itinerary', () => {
+  const { trip, move } = plan();
+  assert.throws(() => makeProposal(trip, Array(1000).fill(move), 'oversized'));
+  assert.throws(() => makeProposal(trip, [{ type: 'extendDays', count: 30000 }], 'horizon'));
+});

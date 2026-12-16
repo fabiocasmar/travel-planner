@@ -1,3 +1,4 @@
+import { briefButton } from './brief.mjs';
 import { createReview } from './proposals.mjs';
 import { renderWeather } from './weather.mjs';
 import { renderRoute } from './routes.mjs';
@@ -59,7 +60,11 @@ function section(heading, action) {
 export function showTrip(container, trip, index, { home, save, remove, download, preferences, wishlist, storage }) {
   index = Math.max(0, Math.min(index, trip.days.length - 1));
   const day = trip.days[index];
-  const review = createReview({ trip, storage, save, index });
+  const settings = ideaPanel(trip, index, save, preferences);
+  const review = createReview({
+    trip, storage, save, index,
+    canEdit: () => container.dataset.active === trip.tripId && !container.hidden && settings.isConnected,
+  });
   const destination = trip.destinations.join(' · ');
   const people = trip.participants.length;
   const summary = [destination, trip.startDate ? trip.startDate + ' – ' + trip.endDate : 'No dates yet',
@@ -74,8 +79,7 @@ export function showTrip(container, trip, index, { home, save, remove, download,
     button('Delete trip', () => editor('Delete trip?', 'Confirm deletion', [
       el('p', 'This removes the trip and all its activities and expenses from this browser.', 'wide'),
     ], remove), 'quiet danger'));
-  const settings = ideaPanel(trip, index, save, preferences);
-  settings.append(actions, review.controls());
+  settings.append(briefButton(trip, preferences, review), actions, review.controls());
   container.replaceChildren(toolbar, el('p', summary.filter(Boolean).join('  ·  '), 'summary'));
   if (!day) {
     container.append(settings);

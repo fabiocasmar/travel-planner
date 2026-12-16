@@ -15,6 +15,7 @@ const modules = [
   'domain/recovery.mjs', 'ui/recovery.mjs',
   'domain/proposals.mjs',
   'domain/reserved-stops.mjs', 'domain/reservations.mjs', 'ui/reservations.mjs',
+  'domain/brief.mjs', 'ui/brief.mjs',
   'domain/ledger.mjs', 'ui/ledger.mjs',
   'domain/forecast.mjs', 'ui/forecast.mjs',
   'domain/ideas.mjs', 'ui/ideas.mjs',

@@ -34,11 +34,30 @@ export async function datedCopy(idea, { startDate, endDate }) {
   for (const [index, person] of idea.participants.entries()) {
     if (person.budgetMinor != null) copy.participants[index].budgetMinor = person.budgetMinor;
   }
-  const freshVisits = visits => upcomingVisits(idea, { visits }).map(visit => ({
-    ...structuredClone(visit), visitId: crypto.randomUUID(),
-  }));
-  for (const day of copy.days) day.visits = freshVisits(scheduled.days[day.offset].visits);
+  const dayIds = new Map();
+  const visitIds = new Map([[null, null]]); // Keep start and return endpoints.
+  const freshVisits = visits => upcomingVisits(idea, { visits }).map(visit => {
+    const visitId = crypto.randomUUID();
+    visitIds.set(visit.visitId, visitId);
+    return { ...structuredClone(visit), visitId };
+  });
+  for (const day of copy.days) {
+    const source = scheduled.days[day.offset];
+    dayIds.set(source.dayId, day.dayId);
+    day.visits = freshVisits(source.visits);
+  }
   if (idea.pendingVisits?.length) copy.pendingVisits = freshVisits(idea.pendingVisits);
+  // Carry only route inputs that still belong to the new schedule. Approved
+  // meals, breaks and directed estimates use the copy's new occurrence IDs.
+  if (scheduled.routeData) {
+    const { days, stops, legs } = scheduled.routeData;
+    copy.routeData = {
+      days: days.filter(d => dayIds.has(d.dayId)).map(d => ({ ...d, dayId: dayIds.get(d.dayId) })),
+      stops: stops.filter(s => visitIds.has(s.visitId)).map(s => ({ ...s, visitId: visitIds.get(s.visitId) })),
+      legs: legs.filter(l => dayIds.has(l.dayId) && visitIds.has(l.fromId) && visitIds.has(l.toId))
+        .map(l => ({ ...l, dayId: dayIds.get(l.dayId), fromId: visitIds.get(l.fromId), toId: visitIds.get(l.toId) })),
+    };
+  }
   return validateTrip(copy);
 }
 
