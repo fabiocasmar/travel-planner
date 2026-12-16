@@ -19,7 +19,7 @@ export function checkTrip(value) {
 // local records do not start a new collaboration. Never mutate the source.
 export function sharedCopy(trip) {
   const copy = toBackup(trip).trip;
-  for (const key of ['routeUndo', 'proposalUndo', 'proposalReceipts', 'wrapUp', 'checklist']) delete copy[key];
+  for (const key of ['routeUndo', 'proposalUndo', 'proposalReceipts', 'wrapUp', 'checklist', 'reconciliation']) delete copy[key];
   if (copy.forecastSettings) {
     copy.forecastSettings.cashAvailableMinor = null;
     copy.forecastSettings.cutoffDate = '';

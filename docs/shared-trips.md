@@ -14,7 +14,7 @@ Java 21 and the [local emulator checks](cloud-access.md#verify-without-an-accoun
    expenses, budget allocations, visit status, route details, reservation terms
    and the selected scenario reference. Review every free-text label. A venue
    or payment description may itself contain personal information.
-3. The copy omits provider codes, private notes, available cash, cutoff dates, wrap-up reflections, personal
+3. The copy omits provider codes, private notes, available cash, cutoff dates, receipt reconciliation details, wrap-up reflections, personal
    preparation tasks, prior undo snapshots and old proposal receipts. Private
    browser stores such as profiles, wishlists and shortlists are absent. An
    initial share resets the storage revision to one but preserves record IDs,

@@ -22,6 +22,7 @@ const modules = [
   'domain/reserved-stops.mjs', 'domain/reservations.mjs', 'ui/reservations.mjs',
   'domain/brief.mjs', 'ui/brief.mjs',
   'domain/history.mjs', 'ui/history.mjs',
+  'domain/exchange.mjs', 'domain/receipts.mjs', 'domain/reconciliation.mjs', 'ui/reconciliation.mjs',
   'domain/ledger.mjs', 'ui/ledger.mjs',
   'domain/forecast.mjs', 'ui/forecast.mjs',
   'domain/wrap-up.mjs', 'ui/wrap-up.mjs',

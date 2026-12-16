@@ -114,6 +114,10 @@ the provider's status before recording it. Moving a visit cannot change an exter
 booking. Link the original payment and record any refund separately. Backups preserve
 the reservation and payment records but omit provider confirmation codes.
 
+Use **Enter receipt** to review [tips and foreign-currency charges](docs/reconciliation.md).
+A pending authorization stays out of spending until you approve the final charge.
+Keep exchange rates and dates with your private backup.
+
 Expenses support a shared fund or individual payers. Split a purchase equally or
 enter exact shares. Check personal budgets, correct a payment, or link a deposit
 to the remaining amount paid. Only recorded transactions count as spending.
