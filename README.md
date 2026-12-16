@@ -34,6 +34,12 @@ Edit or move activities within and across days. Review fixed times and overlaps 
 confirming a change. **Done today** records an actual date and note. **Postpone** keeps
 an activity in the trip. **Undo last change** retains payments and confirmed visits.
 
+Select **Where else does it fit?** on a pending visit to compare remaining days.
+Save the relevant opening hours, duration, directed travel times and day settings
+first. The local preview shows why a gap works or what is missing. Try protecting
+a break. Shortening another visit requires a saved minimum and separate consent.
+Reviewing a choice leaves the route and ledger unchanged.
+
 **Route & meals** uses the current itinerary. Save the day's start, stop opening
 hours, accessibility constraints and directed travel times. The numbered map is
 schematic. Suggestions compare saved estimates, including breaks and entry buffers.

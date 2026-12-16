@@ -71,6 +71,7 @@ export function editor(title, submitLabel, fields, save) {
 
 export function decimal(minor, currency) {
   if (minor == null) return '';
+  if (minor < 0) return '-' + decimal(-minor, currency);
   const digits = new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions().maximumFractionDigits;
   const amount = String(minor).padStart(digits + 1, '0');
   return digits ? amount.slice(0, -digits) + '.' + amount.slice(-digits) : amount;
