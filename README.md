@@ -87,6 +87,10 @@ walking, rests, remaining time and costs. Review an optional new slot for a
 skipped stop with the route. See [DayShift](docs/dayshift.md#compare-routes-after-a-delay)
 for an example and the limits of the comparison.
 
+On a day with upcoming visits, choose **Map** between **My trips** and
+**Edit trip** to jump to its numbered route. Each directions link shows
+its start and end points in the list below the map.
+
 **Route & meals** uses the current itinerary. Save the day's start, stop opening
 hours, accessibility constraints and directed travel times. The numbered map is
 schematic. Suggestions compare saved estimates, including breaks and entry buffers.

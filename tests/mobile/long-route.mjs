@@ -36,6 +36,16 @@ for (const engine of [chromium, webkit]) {
         await page.reload();
         await page.getByRole('button', { name: trip.title, exact: true }).tap();
       }
+      const jump = page.getByRole('button', { name: 'Map', exact: true });
+      await jump.waitFor();
+      await jump.tap();
+      const map = page.getByRole('img', { name: 'Schematic route in visit order' });
+      assert.equal(await jump.getAttribute('aria-controls'), await map.getAttribute('id'));
+      assert.ok(await map.evaluate(node => {
+        const box = node.getBoundingClientRect();
+        const bar = document.querySelector('.sections').getBoundingClientRect();
+        return document.activeElement === node && box.top >= bar.bottom && box.bottom <= innerHeight;
+      }));
       const pins = page.locator('.agenda svg [data-visit-id]');
       await pins.first().waitFor();
       const list = page.locator('.agenda li[data-visit-id]');
@@ -47,6 +57,8 @@ for (const engine of [chromium, webkit]) {
       for (let i = 1; i < 16; i++) {
         const link = legs.nth(i - 1);
         const suffix = 'from Pier ' + i + ' to Pier ' + (i + 1);
+        const label = 'Pier ' + i + ' → Pier ' + (i + 1);
+        assert.ok(await list.nth(i).getByText(label, { exact: true }).isVisible());
         assert.ok((await link.getAttribute('aria-label'))?.endsWith(suffix), suffix);
         assert.equal(await page.getByRole('link', { name: 'Walking directions ' + suffix, exact: true }).count(), 1);
         const target = new URL(await link.getAttribute('href'));
