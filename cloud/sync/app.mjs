@@ -29,6 +29,7 @@ function input(label, key, type = 'text', options) {
   control.oninput = () => { draft[key] = control.value; };
   field.append(control);
   panel.append(field);
+  return control;
 }
 
 function amount(minor) {
@@ -102,6 +103,116 @@ function comparison(preview) {
   for (const text of [...preview.blockers, ...preview.warnings]) panel.append(el('small', text));
 }
 
+function focusDraft() {
+  const heading = panel.querySelector('h2');
+  heading.tabIndex = -1;
+  heading.focus();
+  panel.scrollIntoView({ block: 'start' });
+}
+
+async function compareDelay() {
+  const current = draft;
+  const { dayId, baseTime, delayMinutes } = current;
+  current.base = baseOf(state.trip);
+  current.query = { dayId, baseTime, delayMinutes: delayMinutes === '' ? null : Number(delayMinutes) };
+  current.loading = true;
+  current.error = '';
+  current.conflict = false;
+  current.report = current.selected = null;
+  renderDraft();
+  try {
+    current.report = await client.delay(current.base, current.query);
+  } catch (error) {
+    current.conflict = error.status === 409;
+    current.error = current.conflict ? 'The plan changed. Check the latest day before comparing again.'
+      : 'Cannot compare. Check the connection, upcoming departure, delay and saved route settings.';
+  } finally {
+    if (draft === current) {
+      current.loading = false;
+      renderDraft();
+      focusDraft();
+    }
+  }
+}
+
+function renderDelay(stale, waiting) {
+  const { report, selected, query, base } = draft;
+  const minutes = value => value == null ? 'Unknown' : value + ' min';
+  function route(title, option) {
+    const { slackMinutes } = option;
+    const margin = slackMinutes == null ? 'Unknown margin' : slackMinutes < 0 ? minutes(-slackMinutes) + ' late'
+      : slackMinutes === 0 ? 'Tight fit' : minutes(slackMinutes) + ' left';
+    const row = el('article');
+    row.append(el('h3', title), el('p', option.stops.join(' → ')),
+      el('strong', minutes(option.durationMinutes) + ' · ' + margin),
+      el('small', [minutes(option.walkingMinutes) + ' walking', minutes(option.travelMinutes) + ' total travel',
+        minutes(option.visitMinutes) + ' visiting', minutes(option.waitMinutes) + ' wait',
+        minutes(option.restMinutes) + ' rest'].join(' · ')));
+    if (option.latestStart) row.append(el('small', 'Latest start · ' + option.latestStart));
+    for (const warning of option.warnings) row.append(el('small', warning));
+    panel.append(row);
+    return row;
+  }
+  const cancel = action(report ? 'Decline' : 'Cancel draft', () => { clearDraft(); render(); });
+  const controls = el('div', null, 'line');
+  if (waiting) {
+    const status = el('p', draft.loading ? 'Comparing routes…' : 'Waiting for confirmation…');
+    status.role = 'status';
+    panel.append(status);
+  }
+  if (!report) {
+    panel.append(el('p', 'Use the saved starting location. Enter the local departure time or add a delay to it.'));
+    input('Local time · ' + draft.zone, 'baseTime', 'time');
+    Object.assign(input('Delay (min)', 'delayMinutes', 'number'), { min: 0, max: 1439 });
+    if (!stale) controls.append(action('Compare options', compareDelay));
+  } else {
+    const { startTime, zone, target, targetTime, targetZone, dueBy, availableMinutes, bufferMinutes } = report;
+    if (selected) panel.append(el('h3', 'Review shared changes'));
+    panel.append(el('p', 'Start at ' + startTime + ' ' + zone + ' · ' + minutes(availableMinutes) + ' available'),
+      el('p', target + ' starts at ' + targetTime + ' ' + targetZone + '. Arrive by ' + dueBy + ' ' + zone
+        + ' · ' + minutes(bufferMinutes) + ' entry buffer.'));
+    route('Original route', report.original);
+    for (const option of selected ? [selected] : report.options) {
+      const title = option.kind === 'walk' ? 'Walk less' : 'Keep one more stop';
+      const row = route(title, option);
+      const prefix = option.incomplete ? 'Incomplete prices · known change ' : 'Forecast change · ';
+      row.append(el('p', prefix + amount(option.knownDeltaMinor)));
+      if (option.pending.length) row.append(el('p', 'Pending · ' + option.pending.join(', ')));
+      if (!option.candidateId) row.append(el('small', 'This route cannot be verified.'));
+      else if (!selected) row.append(action('Review ' + title, () => {
+        draft.selected = option;
+        renderDraft();
+        focusDraft();
+      }));
+    }
+    if (selected) {
+      panel.append(el('p', 'Approval updates the shared itinerary. Skipped stops stay pending. Reservations stay unchanged.'));
+      const submit = action('Approve changes', () => {
+        void client.apply({ type: 'approveDelay', candidateId: selected.candidateId, query }, base);
+      });
+      submit.className = 'primary';
+      controls.append(submit);
+    }
+    controls.append(action(selected ? 'Back to options' : 'Change timing', () => {
+      if (selected) draft.selected = null;
+      else draft.report = null;
+      renderDraft();
+      focusDraft();
+    }));
+  }
+  panel.append(controls);
+  if (draft.error) panel.append(el('p', draft.error, 'notice'));
+  const offline = state.phase === 'offline';
+  if (stale || waiting || offline) {
+    for (const control of panel.querySelectorAll('button,input')) control.disabled = true;
+  }
+  if (stale) {
+    panel.append(el('p', 'Review the latest plan and departure time before approving.', 'notice'));
+    if (!waiting && !offline) controls.append(action('Recompute options', compareDelay));
+  }
+  if (!waiting) controls.append(cancel);
+}
+
 function renderDraft() {
   if (!draft) return clearDraft();
   const { type, visitId, dayId, base } = draft;
@@ -110,6 +221,7 @@ function renderDraft() {
   const latest = state.trip.days.flatMap(d => d.visits).find(v => v.visitId === visitId);
   panel.hidden = false;
   panel.replaceChildren(el('h2', draft.title));
+  if (type === 'delay') return renderDelay(stale, waiting);
   let save, label;
   switch (type) {
     case 'edit':
@@ -252,6 +364,13 @@ function itinerary(day, editable) {
     tools.append(action('Add activity', () => begin({
       type: 'add', title: 'Day ' + number, dayId, name: '',
     }), 'Add activity for day ' + number));
+    if (day.delay && state.phase === 'confirmed') {
+      tools.append(action('Compare after a delay', () => {
+        begin({ type: 'delay', title: 'Compare after a delay · Day ' + number, dayId,
+          zone: day.delay.zone, baseTime: day.delay.startTime, delayMinutes: '0' });
+        focusDraft();
+      }, 'Compare after a delay on day ' + number));
+    }
     if (date && trip.currency) tools.append(action('Add expense', () => begin({
       type: 'expense', title: 'Day ' + number, dayId, amount: '', description: '',
     }), 'Add expense for day ' + number));
@@ -295,6 +414,12 @@ function render() {
     }
   }
   for (const day of trip.days) plan.append(itinerary(day, editable));
+  if (trip.pendingVisits?.length) {
+    const pending = el('section');
+    pending.append(el('h2', 'Pending visits'));
+    for (const name of trip.pendingVisits) pending.append(el('p', name));
+    plan.append(pending);
+  }
   renderDraft();
 }
 
@@ -318,7 +443,10 @@ export function mountSharedTrip({ snapshot, pending, canReplay, onChange, onConf
         rejectedCompletion = undefined;
       }
       if (draft && next.phase === 'conflict') draft.conflict = true;
-      if (draft && next.phase === 'rejected') draft.error = 'The change was rejected. Check your draft.';
+      if (draft && next.phase === 'rejected') {
+        draft.error = 'The change was rejected. Check your draft.';
+        if (draft.type === 'delay') draft.conflict = true;
+      }
       state = next;
       render();
       if (state.trip) mount?.(extensions, { client, state });

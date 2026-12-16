@@ -11,6 +11,7 @@ import { createPrivateFileHandler } from '../files.mjs';
 import { createSyncHandler } from '../sync-handler.mjs';
 import { addVisit, createTrip } from '../../src/domain/trips.mjs';
 import { makeProposal } from '../../src/domain/proposals.mjs';
+import { pilotCases } from '../../scripts/pilot-fixtures.mjs';
 
 const projectId = process.env.GCLOUD_PROJECT;
 assert.equal(projectId, 'demo-planner-test');
@@ -18,16 +19,27 @@ assert.match(process.env.FIRESTORE_EMULATOR_HOST, /^127\.0\.0\.1:\d+$/);
 const app = initializeApp({ projectId }, 'device-sync');
 const db = getFirestore(app);
 after(() => deleteApp(app));
-const access = createEmulatorAccess({ app, verifyIdToken: async uid =>
-  ({ uid, email_verified: true, firebase: { sign_in_provider: 'password' } }) });
+const verifyIdToken = async uid => ({ uid, email_verified: true, firebase: { sign_in_provider: 'password' } });
+const access = createEmulatorAccess({ app, verifyIdToken });
 const plans = createCloudTrips(access);
 
-async function fixture(t, { files = false } = {}) {
+function museumWeekend() {
   let local = createTrip({ title: 'Museum weekend', startDate: '2038-04-01', endDate: '2038-04-02',
     currency: 'EUR', participants: ['Private traveler'] });
   local.selectedScenario = { scenarioId: 'relaxed', revisionId: 'autumn' };
   local = addVisit(local, local.days[0].dayId, { name: 'Lookout', note: 'Private diary', estimateMinor: 200 });
-  local = addVisit(local, local.days[0].dayId, { name: 'Gallery', estimateMinor: 0 });
+  return addVisit(local, local.days[0].dayId, { name: 'Gallery', estimateMinor: 0 });
+}
+
+function dinnerTrip() {
+  const { dinner } = pilotCases();
+  dinner.participants[0].name = 'Private traveler';
+  dinner.reservations[0].providerReference = 'Not a shared reference';
+  dinner.days[0].visits[1].note = 'Private diary';
+  return dinner;
+}
+
+async function fixture(t, { files = false, local = museumWeekend() } = {}) {
   const { trip } = await plans.migrate('host', local);
   const { tripId } = trip;
   const sessions = new Map();
@@ -60,9 +72,9 @@ async function fixture(t, { files = false } = {}) {
     method: 'POST', headers: { 'Content-Type': 'application/json', Origin: source, Cookie: 'session=' + uid },
     body: JSON.stringify(body),
   });
-  const phone = async uid => {
-    browser ??= await chromium.launch();
-    const context = await browser.newContext({ viewport: { width: 360, height: 800 }, hasTouch: true });
+  const phone = async (uid, isolatedBrowser) => {
+    const engine = isolatedBrowser ?? (browser ??= await chromium.launch());
+    const context = await engine.newContext({ viewport: { width: 360, height: 800 }, hasTouch: true });
     await context.addCookies([{ name: 'session', value: uid, httpOnly: true, sameSite: 'Strict', url: origin }]);
     const page = await context.newPage();
     const errors = [];
@@ -122,6 +134,35 @@ test('the shared handler binds a verified session to one trip and rejects cross-
   assert.equal((await fetch(origin + '/shared/access.mjs')).status, 404);
 });
 
+async function approveTogether(a, b, label, type) {
+  const devices = [a, b];
+  // A faster tap can commit and disable the other button before its request
+  // starts. Hold only approvals until both real clients submit the same base.
+  const ready = Promise.withResolvers();
+  const bases = [];
+  function approval(request) {
+    if (!request.url().endsWith('/shared/api') || request.method() !== 'POST') return false;
+    const { action, input } = request.postDataJSON();
+    return action === 'apply' && input.operation.type === type;
+  }
+  for (const { page } of devices) {
+    await page.getByRole('button', { name: label, disabled: false }).waitFor();
+    await page.route('**/shared/api', async route => {
+      if (approval(route.request())) {
+        bases.push(route.request().postDataJSON().input.base);
+        if (bases.length === 2) ready.resolve();
+        await ready.promise;
+      }
+      await route.continue();
+    });
+  }
+  const [responses] = await Promise.all([
+    Promise.all(devices.map(({ page }) => page.waitForResponse(res => approval(res.request())))),
+    Promise.all([a.tap(label), b.tap(label)]),
+  ]);
+  return { bases, responses };
+}
+
 test('two phones update live, keep a conflicting draft, signal stale facts and commit just one reviewed move', async t => {
   const { trip, phone } = await fixture(t);
   const a = await phone('host'), b = await phone('partner');
@@ -154,32 +195,8 @@ test('two phones update live, keep a conflicting draft, signal stale facts and c
   await b.tap('Recompute proposal');
   await a.tap('Move My draft');
   await a.tap('Review move');
-  const devices = [a, b];
   const prior = await versionCount();
-  // A faster tap can commit and disable the other button before its request
-  // starts. Hold only approvals until both real clients submit the same base.
-  const ready = Promise.withResolvers();
-  const bases = [];
-  function approval(request) {
-    if (!request.url().endsWith('/shared/api') || request.method() !== 'POST') return false;
-    const { action, input } = request.postDataJSON();
-    return action === 'apply' && input.operation.type === 'approve';
-  }
-  for (const { page } of devices) {
-    await page.getByRole('button', { name: 'Approve move', disabled: false }).waitFor();
-    await page.route('**/shared/api', async route => {
-      if (approval(route.request())) {
-        bases.push(route.request().postDataJSON().input.base);
-        if (bases.length === 2) ready.resolve();
-        await ready.promise;
-      }
-      await route.continue();
-    });
-  }
-  const [responses] = await Promise.all([
-    Promise.all(devices.map(({ page }) => page.waitForResponse(res => approval(res.request())))),
-    Promise.all([a.tap('Approve move'), b.tap('Approve move')]),
-  ]);
+  const { bases, responses } = await approveTogether(a, b, 'Approve move', 'approve');
   assert.deepEqual(bases.map(base => base.revision), [4, 4]);
   assert.deepEqual(bases[0], bases[1]);
   assert.deepEqual(responses.map(res => res.status()).sort(), [200, 409]);
@@ -429,4 +446,162 @@ test('a browser storage failure never interrupts the server write', async t => {
   await a.tap('Confirm visit');
   await a.page.getByText(/Lookout · visited/).waitFor();
   await a.page.getByText(/Offline storage unavailable/).waitFor();
+});
+
+test('delay comparison is read-only, filtered and bound to a member, trip revision and exact timing', async t => {
+  const { post, trip, phone } = await fixture(t, { local: dinnerTrip() });
+  const [day] = trip.days;
+  const load = async uid => (await post(uid, { action: 'load' })).json();
+  const { scope } = await load('host');
+  const partner = await load('partner');
+  const viewer = await load('reader');
+  const base = baseOf(trip);
+  const query = { dayId: day.dayId, baseTime: '17:20', delayMinutes: 50 };
+  const compare = (uid, scope, q = query) => post(uid, { action: 'delay', scope, input: { base, query: q } });
+  assert.equal((await compare('reader', viewer.scope)).status, 403);
+  assert.equal((await compare('host', scope, { ...query, keepId: null })).status, 422);
+  assert.equal((await compare('host', scope, { ...query, delayMinutes: -1 })).status, 422);
+  const response = await compare('host', scope);
+  assert.equal(response.status, 200);
+  const report = await response.json();
+  assert.doesNotMatch(JSON.stringify(report),
+    /Private|traveler|Not a shared|Reference|attendee|tripId|reservationId|visitId|routeData|expense|operation|notes/i);
+  assert.equal(report.startTime, '18:10');
+  assert.equal(report.availableMinutes, 70);
+  assert.equal(report.original.durationMinutes, 85);
+  assert.deepEqual(report.options.map(o => [o.kind, o.walkingMinutes, o.slackMinutes, o.pending]), [
+    ['walk', 10, 60, ['Lookout', 'Bookshop']], ['keep', 35, 10, ['Bookshop']],
+  ]);
+  const { candidateId } = report.options[1];
+  assert.match(candidateId, /^[a-f0-9]{64}$/);
+  assert.notEqual(candidateId, report.options[0].candidateId);
+  const blocked = await (await compare('host', scope, { ...query, delayMinutes: 115 })).json();
+  assert.ok(blocked.options.every(option => option.candidateId === null));
+  const choice = { type: 'approveDelay', candidateId, query };
+  const send = (uid, scope, operation = choice, expected = base) =>
+    post(uid, { action: 'apply', scope, input: { key: 'day-choice', base: expected, operation } });
+  assert.equal((await send('reader', viewer.scope)).status, 403);
+  assert.equal((await send('partner', partner.scope)).status, 409);
+  assert.equal((await send('host', scope, { ...choice, candidateId: 'a'.repeat(64) })).status, 409);
+  assert.equal((await send('host', scope, { ...choice, query: { ...query, delayMinutes: 51 } })).status, 409);
+  assert.equal((await send('host', scope, { ...choice, move: null })).status, 422);
+  const direct = makeProposal(trip, [{
+    type: 'delayChoice', dayId: day.dayId, startTime: '18:10', keepId: null, move: null,
+  }], 'raw-choice');
+  assert.equal((await post('host', { action: 'preview', scope, input: direct })).status, 400);
+  const ref = db.collection('trips').doc(trip.tripId);
+  assert.equal((await ref.collection('requests').get()).size, 0);
+  assert.equal((await ref.collection('versions').get()).size, 1);
+  assert.deepEqual((await plans.load('host', trip.tripId)).trip, trip);
+  const reader = await phone('reader');
+  assert.equal(await reader.page.getByRole('button', { name: /delay/i }).count(), 0);
+
+  const saved = await (await send('host', scope)).json();
+  assert.equal(saved.trip.revision, base.revision + 1);
+  assert.deepEqual(saved.trip.pendingVisits, ['Bookshop']);
+  assert.doesNotMatch(JSON.stringify(saved), /Private|Not a shared|providerReference|candidateId|reservationId|routeData/);
+  assert.equal((await (await send('host', scope)).json()).replayed, true);
+  assert.equal((await ref.collection('requests').get()).size, 1);
+  assert.equal((await ref.collection('versions').get()).size, 2);
+  assert.equal((await compare('host', scope)).status, 409);
+  const changedBase = baseOf(saved.trip);
+  assert.equal((await post('host', { action: 'apply', scope,
+    input: { key: 'different-key', base: changedBase, operation: choice } })).status, 409);
+  const latest = (await plans.load('host', trip.tripId)).trip;
+  assert.deepEqual(latest.reservations, trip.reservations);
+  assert.deepEqual(latest.expenses, trip.expenses);
+  assert.deepEqual(latest.visitFacts, trip.visitFacts);
+});
+
+test('a passed departure or replacement membership invalidates a shared delay candidate', async t => {
+  const { post, trip } = await fixture(t, { local: dinnerTrip() });
+  const { tripId } = trip;
+  const base = baseOf(trip);
+  const query = { dayId: trip.days[0].dayId, baseTime: '17:20', delayMinutes: 50 };
+  const load = async () => (await post('partner', { action: 'load' })).json();
+  const { scope } = await load();
+  const result = await post('partner', { action: 'delay', scope, input: { base, query } });
+  const { candidateId } = (await result.json()).options[1];
+  const input = { base, key: 'shared-choice', operation: { type: 'approveDelay', candidateId, query } };
+  const late = createCloudTrips(createEmulatorAccess({
+    app, verifyIdToken, now: () => Date.parse(trip.startDate + 'T18:11:00Z'),
+  }));
+  await assert.rejects(late.apply('partner', tripId, input, scope), /departure time has passed/i);
+  await access.revoke('host', tripId, 'partner');
+  assert.equal((await post('partner', { action: 'apply', scope, input })).status, 403);
+  const invite = await access.issueInvitation('host', tripId, { recipientUid: 'partner', role: 'editor' });
+  await access.redeemInvitation('partner', tripId, invite.code);
+  const renewed = await load();
+  assert.equal((await post('partner', { action: 'apply', scope: renewed.scope, input })).status, 409);
+  assert.deepEqual((await plans.load('host', tripId)).trip, trip);
+});
+
+test('two shared delay reviews reject stale choices, commit once, reload and undo without losing a payment', async t => {
+  const { phone, trip } = await fixture(t, { local: dinnerTrip() });
+  const secondBrowser = await chromium.launch();
+  t.after(() => secondBrowser.close());
+  const a = await phone('host'), b = await phone('partner', secondBrowser);
+  const compare = async device => {
+    await device.tap('Compare after a delay on day 1');
+    await device.fill('Delay (min)', '50');
+    await device.tap('Compare options');
+    await device.page.getByRole('button', { name: 'Review Keep one more stop' }).waitFor();
+    const summary = await device.page.locator('#draft').innerText();
+    assert.match(summary, /18:10.*70 min available/);
+    assert.match(summary, /Dinner.*19:30.*19:20/);
+    assert.match(summary, /85 min.*15 min late/);
+    assert.match(summary, /60 min left/);
+    assert.match(summary, /10 min left/);
+    assert.match(summary, /Forecast change/);
+    assert.doesNotMatch(summary, /Private|Not a shared/);
+    assert.ok(await device.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  };
+  await compare(a);
+  await a.tap('Review Walk less');
+  await a.tap('Decline');
+  assert.deepEqual((await plans.load('host', trip.tripId)).trip, trip);
+  await compare(a);
+  await a.tap('Review Keep one more stop');
+  await b.tap('Add expense for day 1');
+  await b.fill('Description', 'Lunch');
+  await b.fill('Amount', '12');
+  await b.tap('Save expense');
+  await a.text('Revision 2');
+  assert.ok(await a.page.getByRole('button', { name: 'Approve changes' }).isDisabled());
+  await a.tap('Recompute options');
+  await a.tap('Review Keep one more stop');
+  await compare(b);
+  await b.tap('Review Keep one more stop');
+  assert.match(await b.page.locator('#draft').innerText(), /Pending.*Bookshop/);
+  const { responses, bases } = await approveTogether(a, b, 'Approve changes', 'approveDelay');
+  assert.deepEqual(bases.map(base => base.revision), [2, 2]);
+  assert.deepEqual(responses.map(res => res.status()).sort(), [200, 409]);
+  for (const device of [a, b]) {
+    await device.text('Revision 3');
+    await device.page.reload({ waitUntil: 'domcontentloaded' });
+    await device.text('Revision 3');
+    await device.text('Pending visits');
+    await device.text('Bookshop');
+    await device.text('Lookout');
+    await device.text('Dinner');
+    await device.text('19:30 · Fixed');
+  }
+  const after = (await plans.load('host', trip.tripId)).trip;
+  assert.equal(after.routeRevision, trip.routeRevision + 1);
+  assert.equal(after.proposalReceipts.length, 1);
+  assert.deepEqual(after.pendingVisits.map(v => v.name), ['Bookshop']);
+  assert.equal(after.routeData.days[0].startTime, '18:10');
+  assert.deepEqual(after.reservations, trip.reservations);
+  await a.tap('Undo approved change');
+  await a.tap('Confirm undo');
+  for (const device of [a, b]) {
+    await device.text('Revision 4');
+    await device.text('Lunch');
+    assert.equal(await device.page.getByText('Pending visits', { exact: true }).count(), 0);
+  }
+  const restored = (await plans.load('host', trip.tripId)).trip;
+  assert.deepEqual(restored.days, trip.days);
+  assert.deepEqual(restored.routeData, trip.routeData);
+  assert.deepEqual(restored.visitFacts, trip.visitFacts);
+  assert.deepEqual(restored.expenses.map(e => e.amountMinor), [1200]);
 });

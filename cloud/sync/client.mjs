@@ -138,6 +138,7 @@ export function createSyncClient({
       return retry();
     },
     preview: proposal => auxiliary('preview', proposal),
+    delay: (base, query) => auxiliary('delay', { base, query }),
     extension: (name, input) => auxiliary('extension', { name, input }),
     close: () => stop('closed'),
     async signOut() {

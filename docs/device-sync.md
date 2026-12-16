@@ -9,7 +9,7 @@ device's local planner database.
 
 The header shows the current role, selected scenario and its revision, active
 route version, visit revision and shared revision. Owners and editors can add
-and rename activities, review a move, confirm an actual visit date, record an
+and rename activities, review a move or a delay, confirm a visit date, record an
 expense for the first traveler and undo the latest route change. Viewers can
 follow the plan. To try the same proposed move on two devices, open a local
 version 1 [proposal file](proposals.md) containing a single `moveVisit`
@@ -29,6 +29,40 @@ operation on each.
 
 Undo keeps later visit confirmations and payments. Sign out to end the
 session and clear the view. Loss of access also clears the page.
+
+## Compare a delay on two devices
+
+Use a dated trip with a saved starting location, a time zone, a flexible
+visit before a fixed stop or reservation, and the required travel times.
+Enter route details in the local planner before sharing. The
+[mobile pilot](mobile-pilot/README.md) uses the fictional dinner trip.
+
+1. As an owner or editor on a connected device, choose **Compare after a delay**
+   on the affected day. Check the departure time and zone, enter the delay in
+   minutes and choose **Compare options**. Use zero if the time already
+   includes the delay.
+2. Compare walking, travel, breaks, cost changes and the margin before the
+   next commitment. Only verified routes offer a review button. Check the
+   visits that would move to **Pending visits**. Choose **Decline** to leave
+   the shared plan intact.
+3. Review one option and select **Approve changes**. Wait for **Confirmed**.
+   The other device should show the same route, revision and pending names.
+   A competing edit requires **Recompute options** and a fresh review.
+   **Undo approved change** restores the previous route while retaining
+   payments and completed visits.
+
+The server computes both alternatives with the same timing and reservation
+checks as the local planner. Comparing and declining write nothing. Each
+choice has an opaque identifier bound to the member, trip revision, timing
+and displayed impact. Approval rebuilds the candidate in the write transaction.
+An expired departure or replaced membership invalidates the choice. The
+browser cannot submit a raw delay operation or choose a different result
+for the same identifier.
+
+This shared flow leaves skipped visits pending. It does not reschedule them,
+change a booking or grant chat access. The local planner also offers a search
+for another slot. Pending names and comparisons stay out of the optional
+offline day copy.
 
 ## Host integration
 
@@ -57,8 +91,8 @@ const shared = createSyncHandler({ origin, access, session, signOut });
   opaque scope to the verified user and trip, keeps responses uncached, and
   checks membership before dispatch. The plan service verifies the role and
   revisions again in the transaction. The server projects day details,
-  payments and visit dates without personal profiles, private notes, provider
-  references or undo snapshots.
+  payments, pending names and visit dates without personal profiles, private
+  notes, provider references or undo snapshots.
 - Firestore listeners on the marker and membership document wake one waiting
   request per page. A 15-second timeout renews the session check. The listener
   sends only a change hint. A new authorized read returns the actual plan.
@@ -80,7 +114,7 @@ has no offline storage, file service or assistant grant.
 
 If a host supplies a saved `snapshot` and `pending` request on startup, verify
 local consent, expiry and the intended user first. The server rejects a scope
-mismatch. The client exposes `apply`, `preview`, `retry`, `signOut` and `close`.
+mismatch. The client exposes `apply`, `preview`, `delay`, `retry`, `signOut` and `close`.
 A trusted extension can use `client.extension(name, input)`. Register its
 handler in `extensions[name]` and explicitly allowlist any additional static
 modules. The handler receives `{ token, tripId, input, access, plans }` and
@@ -101,5 +135,7 @@ Chromium installed, run `npm run test:cloud`. The [integration suite](../cloud/t
 uses separate 360-pixel Chromium contexts, disposable host sessions and
 Firestore emulator transactions. It checks live changes, viewer restrictions,
 conflicting drafts, concurrent approvals, an obsolete file, lost acknowledgements,
-offline edits, undo and revocation. It needs no provider login. Physical phones,
+offline edits, undo and revocation. Both devices also compare the same delay.
+Only one concurrent approval commits. Reload and undo preserve a separately
+recorded expense. The suite needs no provider login. Physical phones,
 external authentication and a hosted deployment remain unverified.

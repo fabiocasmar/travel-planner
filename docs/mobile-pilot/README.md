@@ -32,6 +32,11 @@ separate engineering checks.
    an approved test host with [two separate test sessions](../device-sync.md)
    for the same fictional trip. Never reuse personal logins. If unavailable,
    mark that task blocked. Two local tabs cannot demonstrate device sync.
+   For H2, use a separate, fresh [shared copy](../shared-trips.md) of
+   `dinner.json`. On the trusted host, read the synthetic backup with
+   `fromBackup` from `src/domain/trips.mjs`, review that trip and migrate
+   it once. Open the same copy on both devices as owner and editor. Use
+   the shared page for H2 and the local planner for G, H and I.
 5. Use a moderator and a timekeeper where possible. Read only the prompts
    below, one at a time. Let the participant choose a route through the UI.
    Ask what they expect to happen before an irreversible action. Never
@@ -71,6 +76,7 @@ Do not substitute automation durations for participant times.
 | F | Fresh editor. “The return date is earlier than departure. Try to save it, recover and finish with the correct dates.” Check that typed values remain available and no success is reported on failure. |
 | G | Restore the synthetic dinner file through Restore backup. “It is 17:20. You are fifty minutes behind. Keep dinner and see how much walking you can avoid. Compare that to keeping one more stop. Explain your decision.” |
 | H | Same preview. “Decline a change. Check the original plan. Now keep the lookout and leave the bookshop for later. Accept the plan, reopen it, find the bookshop, then undo the change.” |
+| H2 | Shared dinner on two devices, chat off. “You are fifty minutes behind a 17:20 departure. On phone A compare the routes, decline one option and review keeping the lookout. While that review is open, record EUR 12 for lunch on phone B. Explain what changed. Compare again on both phones, try to approve keeping the lookout together and find the bookshop after reloading. Undo the choice and check lunch on both devices.” |
 | I | Restore the synthetic rest file. “Explain where the bookshop could fit. Protect ten minutes to rest. Decide whether to shorten another visit, explain why and check the result after reopening. Undo any approval.” |
 | J | Two shared sessions. “One person moves the lookout while the other edits it. Compare the two views, recover from any conflict and verify the same final day.” |
 | K | Shared test page. “While offline, record one fictional purchase. Tell us when you think it has been saved.” Interrupt the test connection for about ten seconds, reconnect, then check both devices for one payment. Keep the page open while pending. |
@@ -101,9 +107,14 @@ which step they would change. Stop if personal data appears.
   margin cannot cover ten minutes of rest. Shortening the café by five minutes
   gives a 09:40 departure and 10:27 arrival, with no spare time. Require both
   consent steps. A participant can decline and leave the visit pending.
+- For H2 use the [shared delay controls](../device-sync.md#compare-a-delay-on-two-devices).
+  The lunch payment invalidates the open comparison. Recompute before
+  approving. Record whether both people submitted or one control became
+  unavailable first. Only one route revision should commit. On each phone,
+  check the confirmed revision, the pending bookshop and the dinner time
+  before undo. Check the original route and one lunch payment after undo.
+  Record a missing host or unavailable second phone as blocked.
 - For J and K, distinguish a local edit, a pending submission and a server
-  confirmation. The current shared page supports shared moves and expenses.
-  Record a cross-device DayShift comparison separately if available. If the
-  shared host lacks that capability, mark it blocked.
+  confirmation. Keep the shared page open while a purchase is pending.
 - Sign out, remove fictional data from test profiles and delete transferred
   files after the session. Retain only the agreed de-identified measurements.
