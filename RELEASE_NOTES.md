@@ -34,19 +34,21 @@ build choice.
 
 ## Local chat checks
 
-On 2026-12-16, both clients below used a temporary configuration and a fictional
-draft. Each called the three planner tools. In each run, a traveler approved a
-two-day first plan in the local browser, reopened it, reviewed a proposed move
-and approved it. Reopening showed one stop on day one and three on day two.
+On 2026-12-16 both clients used signed-in accounts with a fictional draft,
+local storage and cloud sync off. Each read a blank idea, compared two
+three-day proposals and submitted a revision for approval in the planner.
+After a second proposal moved one stop, reopening showed one, three and
+two visits across the three days. Each server denied a read after revocation.
 
-| Client | How the test drove the client | Scope |
+| Client | Live model | Approval |
 | --- | --- | --- |
-| Codex CLI 0.162.1 | App-server invoked MCP tools directly | Confirmed denial before consent and after revocation. |
-| Claude Code 2.1.150 | A local endpoint supplied a fixed sequence of requests | Connectivity and tool calls verified. Access revoked in the planner. |
+| Codex CLI 0.162.1 | `gpt-6.1-terra` | Automated in the planner UI |
+| Claude Code 2.1.150 | `claude-sonnet-4-6` | Automated in the planner UI |
 
-Neither run used a live model or provider account. Conversation quality, provider
-policies, other client versions and desktop or phone variants remain unverified.
-The [local MCP guide](docs/local-mcp.md#local-evidence) records the method and limits.
+The [local MCP guide](docs/local-mcp.md#local-evidence) distinguishes the
+live guided conversations from earlier scripted transport checks. Local rules
+calculated estimates. Human usability, provider policies, other versions and
+desktop or phone apps remain unverified.
 The [remote adapter](docs/remote-mcp.md) still needs a live phone check with
 the owner's computer switched off.
 
@@ -63,8 +65,8 @@ the loopback copy. Revocation cannot withdraw already shared data.
   starting point they used and the time to create and reopen a trip for a
   destination they choose. The target is under ten minutes. Keep the observations
   anonymous and report any help needed. Automated runs cannot establish this result.
-- [ ] Verify any intended live-model claims separately with appropriate consent.
-  The local CLI checks above cover transport, validation and approval.
+- [x] Verify the local CLI and model combinations listed above with consent.
+  Repeat the trial before making claims for other combinations.
 - [ ] Review the [MIT license](LICENSE), [attribution inventory](docs/attribution.md),
   screenshots and [privacy checklist](docs/privacy.md) on the final candidate.
   Inspect a clean full clone and both packages. Resolve outstanding historical Git

@@ -1,6 +1,6 @@
 # Planning in your own chat
 
-The [optional local MCP server](local-mcp.md) supports scoped reads and traveler-reviewed proposals. The setup guide lists verified client connections and remaining live-client checks. The separate interactive prototype uses scripted fictional data.
+The [optional local MCP server](local-mcp.md) supports scoped reads and traveler-reviewed proposals. The setup guide records the [two live CLI trials](local-mcp.md#live-local-conversations) and the limits of those checks. The separate interactive prototype uses scripted fictional data.
 
 ## A trip can start as a question
 

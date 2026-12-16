@@ -57,5 +57,7 @@ times, error or help rates, real keyboard hardware, VoiceOver, TalkBack or
 live mobile networks were tested. The accessibility checks inspect DOM focus
 and semantics. They cannot establish a screen reader's speech, comfort,
 readability or usability without help. Physical cross-device DayShift,
-hosted sign-in and a live assistant connection remain unverified. Neither
+hosted sign-in and a live assistant connection on physical phones remain
+unverified. The [local CLI trials](../local-mcp.md#live-local-conversations)
+used a browser operator automated on a computer. Neither
 human timing target has been demonstrated.
