@@ -3,6 +3,8 @@
 import { readFile } from 'node:fs/promises';
 import { requireFields } from '../src/domain/validation.mjs';
 import { activeReservation } from '../src/domain/reserved-stops.mjs';
+import { pendingVisits } from '../src/domain/visits.mjs';
+import { delaySettings } from './shared-delay.mjs';
 import { baseOf, createCloudTrips } from './plans.mjs';
 import { digest } from './records.mjs';
 
@@ -44,8 +46,11 @@ function project({ trip, role, replayed = false }, scope) {
   return { scope, role, replayed, trip: {
     tripId, title, currency, ...baseOf(trip), selectedScenario: selectedScenario ?? null,
     undo: trip.proposalUndo ? 'approval' : trip.routeUndo ? 'edit' : null,
-    days: days.map(({ dayId, offset, date, visits }) => ({
-      dayId, offset, date, visits: visits.map(({ visitId, name, location, city, timeZone, time, durationMinutes, mode, fixed }) =>
+    pendingVisits: pendingVisits(trip).map(visit => visit.name),
+    days: days.map(day => ({
+      dayId: day.dayId, offset: day.offset, date: day.date,
+      delay: role === 'viewer' ? null : delaySettings(trip, day),
+      visits: day.visits.map(({ visitId, name, location, city, timeZone, time, durationMinutes, mode, fixed }) =>
         ({ visitId, name, location, city, timeZone, time, durationMinutes, mode,
           fixed: Boolean(fixed || activeReservation(trip, visitId)) })),
     })),
@@ -65,6 +70,7 @@ function validateOperation(op) {
   switch (op?.type) {
     case 'add': requireFields(op.visit, ['name']); break;
     case 'edit': requireFields(op.changes, ['name']); break;
+    case 'approveDelay': requireFields(op, ['type', 'query', 'candidateId']); break;
     case 'complete':
     case 'undo': break;
     case 'expense': requireFields(op.expense, ['expenseId', 'description', 'amountMinor']); break;
@@ -153,6 +159,9 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
         if (!res.destroyed) await authorize(req, scope);
         return hint;
       }
+      case 'delay':
+        check(role !== 'viewer', 403);
+        return plans.delay(token, tripId, input, scope);
       case 'preview':
         check(role !== 'viewer', 403);
         validateMove(input);

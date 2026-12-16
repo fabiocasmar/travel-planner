@@ -4,6 +4,7 @@ import { requireFields, validateId } from '../src/domain/validation.mjs';
 import { addExpense, addVisit } from '../src/domain/trips.mjs';
 import { confirmVisit, editVisit, moveVisit, undoRoute, visitWarnings } from '../src/domain/visits.mjs';
 import { approveProposal, previewProposal, undoProposal } from '../src/domain/proposals.mjs';
+import { approveDelay, delayReport } from './shared-delay.mjs';
 import { checkTrip, digest, joinTrip, sharedCopy, splitTrip } from './records.mjs';
 
 function check(valid, message = 'Invalid shared operation.') {
@@ -75,7 +76,7 @@ function validateVisitInput(input) {
   if ('fixed' in input) check(typeof input.fixed === 'boolean');
 }
 
-async function applyOperation(trip, op) {
+async function applyOperation(trip, op, scope) {
   switch (op?.type) {
     case 'move':
       fields(op, ['visitId', 'dayId'], ['index', 'confirmed']);
@@ -110,6 +111,9 @@ async function applyOperation(trip, op) {
         if ('budgetOwnerId' in op.expense) check(op.expense.budgetOwnerId === owner);
       } else if ('budgetOwnerId' in op.expense) validateId(op.expense.budgetOwnerId);
       return addExpense(trip, op.dayId, op.expense);
+    case 'approveDelay':
+      fields(op, ['query', 'candidateId']);
+      return approveDelay(trip, op, scope);
     case 'approve':
       fields(op, ['preview'], ['confirmExpense', 'confirmAdjustment']);
       return approveProposal(trip, op.preview, {
@@ -153,6 +157,17 @@ export function createCloudTrips(access) {
       });
     },
 
+    async delay(token, id, input, expectedScope) {
+      requireFields(input, ['base', 'query']);
+      return access.withTrip(token, id, 'read', async scope => {
+        check(scope.role !== 'viewer' && expectedScope === digest([scope.uid, id, scope.membershipVersion]),
+          'Trip access denied.');
+        const { value } = await readSharedPlan(scope);
+        check(digest(input.base) === digest(baseOf(value)), 'Shared trip changed. Review the latest plan.');
+        return delayReport(value, input.query, scope);
+      });
+    },
+
     async apply(token, id, input, expectedScope) {
       const request = structuredClone(input);
       return access.withTrip(token, id, 'edit', scope => {
@@ -181,7 +196,7 @@ export async function applySharedRequest(scope, input) {
     return { trip: current.value, role, replayed: true };
   }
   check(digest(request.base) === digest(baseOf(current.value)), 'Shared trip changed. Review the latest plan.');
-  const next = await applyOperation(current.value, request.operation);
+  const next = await applyOperation(current.value, request.operation, scope);
   if (next === current.value) {
     tx.create(receipt, { hash, revision: next.revision, versionId: next.currentVersionId });
     return { trip: next, role, replayed: true };

@@ -21,8 +21,18 @@ The [shared suite](../../cloud/tests/sync.test.mjs) ran separately via
 `npm run test:cloud` on loopback with Firestore emulation and simulated
 identities. Two independent 360-pixel Chromium contexts saw live changes,
 preserved a conflicting draft, rejected stale proposals and reconciled a
-lost response without posting another expense. These shared checks use a
-move proposal. The delay conflict above used two tabs sharing local storage.
+lost response without posting another expense. The local tab exercise above
+remains separate from these shared checks.
+
+The shared dinner exercise used two independent Chromium processes.
+Declining left the trip unchanged. A lunch payment from the other session
+invalidated the first review. Both sessions then submitted a fresh approval
+against the same revision. The emulator
+committed one route change and rejected the other request as a conflict.
+Both sessions found the bookshop pending after reload. Undo restored the
+original route and preserved the lunch payment. Additional checks rejected
+viewer access to comparisons, altered timing, another member’s candidate,
+a past departure and a candidate from a revoked membership after readmission.
 
 The [connector suite](../../tests/browser/mcp.mjs) under `npm run verify`
 checks that a lost local connection blocks an open approval and preserves the
