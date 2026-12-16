@@ -1,0 +1,136 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { addExpense, addVisit, createTrip, fromBackup, toBackup, updateTrip } from '../src/domain/trips.mjs';
+import {
+  correctExpense, ledgerSummary, setPersonalBudgets, sharedFund, splitEqually,
+} from '../src/domain/ledger.mjs';
+
+function group(participants = ['A', 'B']) {
+  return createTrip({
+    title: 'Coast', currency: 'EUR', budgetMinor: 15000, participants,
+    startDate: '2040-05-01', endDate: '2040-05-03',
+  });
+}
+
+test('one purchase affects the overall balance once and each personal budget by its exact allocation', () => {
+  const original = group();
+  const [a, b] = original.participants.map(p => p.id);
+  const trip = setPersonalBudgets(original, { [a]: 5000, [b]: 6000 });
+  const paid = addExpense(trip, trip.days[0].dayId, {
+    amountMinor: 8530, description: 'Lunch', payerId: b, allocations: splitEqually(8530, [a, b]),
+    beneficiaryIds: [a], reimburse: true,
+  });
+  const totals = ledgerSummary(paid);
+  assert.equal(totals.spentMinor, 8530);
+  assert.equal(totals.remainingMinor, 6470);
+  assert.deepEqual(totals.participants.map(p => p.spentMinor), [4265, 4265]);
+  assert.deepEqual(totals.participants.map(p => p.remainingMinor), [735, 1735]);
+  assert.deepEqual(totals.participants.map(p => p.paidMinor), [0, 8530]);
+  assert.deepEqual(totals.debts, [{ fromId: a, toId: b, amountMinor: 4265 }]);
+  assert.equal(original.participants[0].budgetMinor, undefined);
+  assert.equal(trip.expenses.length, 0);
+  const renamed = updateTrip(paid, { participants: ['First', 'Second'] });
+  assert.equal(ledgerSummary(renamed).participants[1].remainingMinor, 1735);
+  assert.deepEqual(fromBackup(toBackup(renamed)), renamed);
+});
+
+test('paying a personal charge from the shared fund does not create a debt', () => {
+  const trip = group();
+  const owner = trip.participants[1].id;
+  const paid = addExpense(trip, trip.days[1].dayId, {
+    description: 'Souvenir', amountMinor: 450, budgetOwnerId: owner, payerId: sharedFund,
+  });
+  assert.equal(ledgerSummary(paid).participants[1].spentMinor, 450);
+  assert.equal(ledgerSummary(paid).sharedPaidMinor, 450);
+  assert.deepEqual(ledgerSummary(paid).debts, []);
+  assert.throws(() => correctExpense(paid, paid.expenses[0].expenseId, { reimburse: true }));
+});
+
+test('uneven equal shares account for every minor unit; solo and legacy records need no split', () => {
+  const trip = group(['A', 'B', 'C']);
+  const ids = trip.participants.map(p => p.id);
+  assert.deepEqual(splitEqually(8530, ids).map(a => a.amountMinor), [2844, 2843, 2843]);
+  assert.deepEqual(splitEqually(2, ids).map(a => a.amountMinor), [1, 1, 0]);
+  assert.throws(() => splitEqually(2, []));
+  assert.throws(() => splitEqually(2, [ids[0], ids[0]]));
+  const solo = updateTrip(group(['']), { currency: 'JPY', budgetMinor: null });
+  const paid = addExpense(solo, solo.days[0].dayId, { description: 'Train', amountMinor: 40 });
+  assert.equal(paid.expenses[0].allocations, undefined);
+  const totals = ledgerSummary(fromBackup(toBackup(paid)));
+  assert.equal(totals.participants[0].spentMinor, 40);
+  assert.equal(totals.remainingMinor, null);
+  assert.equal(totals.participants[0].remainingMinor, null);
+});
+
+test('retry keys and deposit links prevent duplicates while separate equal charges remain distinct', () => {
+  const trip = group();
+  const dayId = trip.days[0].dayId;
+  const route = addVisit(trip, dayId, { name: 'Museum' });
+  const plannedItemId = route.days[0].visits[0].visitId;
+  const deposit = { expenseId: 'advance', description: 'Advance', isDeposit: true, amountMinor: 1000, plannedItemId };
+  const prepaid = addExpense(route, dayId, deposit);
+  assert.deepEqual(addExpense(prepaid, dayId, deposit), prepaid);
+  assert.throws(() => addExpense(prepaid, dayId, { ...deposit, amountMinor: 2000 }));
+  const balance = {
+    expenseId: 'balance', description: 'Final payment', amountMinor: 2000, depositId: 'advance', plannedItemId,
+  };
+  const settled = addExpense(prepaid, dayId, balance);
+  assert.equal(ledgerSummary(settled).spentMinor, 3000);
+  assert.deepEqual(addExpense(settled, dayId, balance), settled);
+  assert.throws(() => addExpense(settled, dayId, { ...balance, expenseId: 'duplicate' }));
+  assert.throws(() => correctExpense(settled, 'advance', { isDeposit: false }));
+  const another = addExpense(settled, dayId, { description: 'Final payment', amountMinor: 2000 });
+  assert.equal(ledgerSummary(another).spentMinor, 5000);
+  assert.deepEqual(fromBackup(toBackup(another)), another);
+});
+
+test('correcting a payment keeps its ID and route, allows an actual date outside the trip and replaces all allocations', () => {
+  const trip = group();
+  const [a, b] = trip.participants.map(p => p.id);
+  const dayId = trip.days[1].dayId;
+  const paid = addExpense(trip, dayId, { description: 'Meal', amountMinor: 500 });
+  const id = paid.expenses[0].expenseId;
+  const change = {
+    amountMinor: 750, date: '2040-05-04',
+    allocations: [{ budgetOwnerId: a, amountMinor: 500 }, { budgetOwnerId: b, amountMinor: 250 }],
+  };
+  const corrected = correctExpense(paid, id, change);
+  assert.equal(corrected.expenses[0].expenseId, id);
+  assert.equal(corrected.expenses[0].date, '2040-05-04');
+  assert.equal(corrected.expenses[0].dayId, dayId);
+  assert.equal(corrected.currentVersionId, trip.currentVersionId);
+  assert.deepEqual(ledgerSummary(corrected).participants.map(p => p.spentMinor), [500, 250]);
+  assert.equal(ledgerSummary(corrected).spentMinor, 750);
+  assert.equal(ledgerSummary(paid).spentMinor, 500);
+  assert.deepEqual(correctExpense(corrected, id, change), corrected);
+  assert.throws(() => correctExpense(corrected, 'missing', change));
+});
+
+test('invalid allocations, foreign links, missing participants and unsafe totals never enter a ledger or backup', () => {
+  const trip = group();
+  const [a, b] = trip.participants.map(p => p.id);
+  const dayId = trip.days[0].dayId;
+  const valid = addExpense(trip, dayId, { description: 'Art', amountMinor: 700, allocations: splitEqually(700, [a, b]) });
+  for (const mutate of [
+    e => { e.allocations[0].amountMinor++; },
+    e => { e.allocations[0].amountMinor = -1; e.allocations[1].amountMinor = 701; },
+    e => { e.allocations[0].budgetOwnerId = b; },
+    e => { e.allocations[0].budgetOwnerId = 'other'; },
+    e => { e.allocations[0].unknown = true; },
+    e => { e.beneficiaryIds = ['other']; },
+    e => { e.beneficiaryIds = [b, b]; },
+    e => { e.isDeposit = 'yes'; },
+    e => { e.depositId = 'missing'; },
+    e => { e.plannedItemId = 'missing'; },
+    e => { e.reimburse = 'yes'; },
+  ]) {
+    const backup = toBackup(valid);
+    mutate(backup.trip.expenses[0]);
+    assert.throws(() => fromBackup(backup));
+  }
+  assert.throws(() => setPersonalBudgets(trip, { [a]: -1 }));
+  assert.throws(() => setPersonalBudgets(trip, { other: 10 }));
+  assert.throws(() => updateTrip(setPersonalBudgets(trip, { [b]: 200 }), { currency: 'JPY' }));
+  assert.throws(() => updateTrip(valid, { participants: ['One'] }));
+  assert.throws(() => addExpense(valid, dayId, { description: 'Overflow', amountMinor: Number.MAX_SAFE_INTEGER }));
+});

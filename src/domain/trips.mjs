@@ -66,6 +66,46 @@ function validateVisit(visit) {
   }
 }
 
+export const sharedFund = 'shared-fund';
+const expenseFields = ['expenseId', 'dayId', 'description', 'amountMinor', 'payerId', 'budgetOwnerId', 'date'];
+const extraExpenseFields = ['allocations', 'beneficiaryIds', 'reimburse', 'plannedItemId', 'isDeposit', 'depositId'];
+
+export function allocationsOf(expense) {
+  return expense.allocations ?? [{ budgetOwnerId: expense.budgetOwnerId, amountMinor: expense.amountMinor }];
+}
+
+function validatePayment(expense, people) {
+  const validOwner = id => people.has(id) || id === sharedFund;
+  check(validOwner(expense.payerId), 'Choose a valid payer.');
+  if (Object.hasOwn(expense, 'allocations')) {
+    check(Array.isArray(expense.allocations) && expense.allocations.length, 'Choose at least one budget.');
+    const owner = expense.allocations.length === 1 ? expense.allocations[0].budgetOwnerId : null;
+    check(expense.budgetOwnerId === owner);
+  }
+  const owners = new Set();
+  let allocated = 0;
+  for (const part of allocationsOf(expense)) {
+    requireFields(part, ['budgetOwnerId', 'amountMinor']);
+    check(validOwner(part.budgetOwnerId) && !owners.has(part.budgetOwnerId) && nonnegative(part.amountMinor),
+      'Each share needs a unique budget and a valid amount.');
+    owners.add(part.budgetOwnerId);
+    allocated += part.amountMinor;
+  }
+  check(allocated === expense.amountMinor, 'Shares must add up to the payment amount.');
+  if (Object.hasOwn(expense, 'beneficiaryIds')) {
+    const ids = expense.beneficiaryIds;
+    check(Array.isArray(ids) && ids.length && new Set(ids).size === ids.length && ids.every(id => people.has(id)),
+      'Choose valid travelers for this purchase.');
+  }
+  for (const key of ['isDeposit', 'reimburse']) {
+    if (Object.hasOwn(expense, key)) check(typeof expense[key] === 'boolean');
+  }
+  if (expense.reimburse) {
+    check(expense.payerId !== sharedFund && !owners.has(sharedFund),
+      'Shared funds do not create personal debts.');
+  }
+}
+
 // A backup must pass exactly the same checks as a write from the local editor.
 export function validateTrip(trip) {
   requireFields(trip, [
@@ -91,7 +131,10 @@ export function validateTrip(trip) {
   check(Array.isArray(trip.participants) && trip.participants.length);
   const people = new Set();
   for (const person of trip.participants) {
-    requireFields(person, ['id', 'name']);
+    const hasBudget = Object.hasOwn(person, 'budgetMinor');
+    requireFields(person, hasBudget ? ['id', 'name', 'budgetMinor'] : ['id', 'name']);
+    check(!hasBudget || (trip.currency && nonnegative(person.budgetMinor)), 'Enter a valid personal budget.');
+    check(person.id !== sharedFund);
     people.add(register(person.id));
     label(person.name, 100);
   }
@@ -111,15 +154,32 @@ export function validateTrip(trip) {
   }
   for (const id of places) register(id);
   check(Array.isArray(trip.expenses));
+  const payments = new Map(trip.expenses.map(item => [item.expenseId, item]));
+  const plannedItems = new Set(trip.days.flatMap(day => day.visits.map(visit => visit.visitId)));
+  for (const visit of trip.pendingVisits ?? []) plannedItems.add(visit.visitId);
+  const appliedDeposits = new Set();
+  let spent = 0;
   for (const expense of trip.expenses) {
-    requireFields(expense, ['expenseId', 'dayId', 'description', 'amountMinor', 'payerId', 'budgetOwnerId', 'date']);
+    requireFields(expense, [...expenseFields, ...extraExpenseFields.filter(key => Object.hasOwn(expense, key))]);
     register(expense.expenseId);
-    check(dayIds.has(expense.dayId));
+    check(dayIds.has(expense.dayId) && trip.startDate, 'Choose trip dates before recording a payment.');
     requiredText(expense.description, 300);
     check(trip.currency && nonnegative(expense.amountMinor) && expense.amountMinor > 0,
       'Choose a currency and enter a positive expense.');
-    check(people.has(expense.payerId) && people.has(expense.budgetOwnerId),
-      'An expense refers to a traveler who is missing.');
+    spent += expense.amountMinor;
+    check(nonnegative(spent), 'Total spending is too large.');
+    validatePayment(expense, people);
+    if (Object.hasOwn(expense, 'plannedItemId')) {
+      check(plannedItems.has(expense.plannedItemId), 'Keep the activity linked to this payment or unlink it first.');
+    }
+    if (Object.hasOwn(expense, 'depositId')) {
+      const deposit = payments.get(expense.depositId);
+      check(!expense.isDeposit && deposit?.isDeposit === true && !appliedDeposits.has(expense.depositId),
+        'Choose an existing deposit that has not been applied.');
+      check(!deposit.plannedItemId || deposit.plannedItemId === expense.plannedItemId,
+        'Link the payment and its deposit to the same activity.');
+      appliedDeposits.add(expense.depositId);
+    }
     midnight(expense.date);
   }
   return trip;
@@ -147,9 +207,14 @@ export function updateTrip(trip, input) {
   next.title = label(input.title ?? trip.title, 200) || next.destinations.join(', ');
   check(next.title, 'Add a trip title or destination.');
   check(!trip.expenses.length || next.currency === trip.currency, 'Keep the currency used for existing expenses.');
+  if (trip.participants.some(person => person.budgetMinor != null)) {
+    check(next.currency === trip.currency, 'Clear personal budgets before changing currency.');
+    check(!input.participants || trip.participants.slice(input.participants.length || 1)
+      .every(person => person.budgetMinor == null), 'Clear the affected personal budgets before removing travelers.');
+  }
   if (input.participants !== undefined) {
     next.participants = (input.participants.length ? input.participants : ['']).map((name, index) => ({
-      id: trip.participants[index]?.id ?? newId(), name: label(name, 100),
+      ...trip.participants[index], id: trip.participants[index]?.id ?? newId(), name: label(name, 100),
     }));
   }
 
@@ -183,14 +248,43 @@ export function addVisit(trip, dayId, input) {
   return validateTrip(next);
 }
 
+function payment(trip, dayId, input) {
+  const day = findDay(trip, dayId);
+  const record = {
+    expenseId: input.expenseId ?? newId(), dayId, description: requiredText(input.description, 300),
+    amountMinor: input.amountMinor, payerId: input.payerId ?? trip.participants[0].id,
+    budgetOwnerId: input.budgetOwnerId ?? trip.participants[0].id, date: input.date ?? day.date,
+  };
+  for (const key of extraExpenseFields) {
+    if (input[key] !== undefined) record[key] = structuredClone(input[key]);
+  }
+  if (record.allocations) {
+    record.budgetOwnerId = record.allocations.length === 1 ? record.allocations[0].budgetOwnerId : null;
+  }
+  return record;
+}
+
 export function addExpense(trip, dayId, input) {
+  const record = payment(trip, dayId, input);
+  const previous = trip.expenses.find(item => item.expenseId === record.expenseId);
+  if (previous) {
+    // A retry is identified by the stable payment ID, never by matching amounts.
+    const fields = [...expenseFields, ...extraExpenseFields];
+    check(JSON.stringify(previous, fields) === JSON.stringify(record, fields),
+      'This payment ID was already used. Edit the existing expense to correct it.');
+    return trip;
+  }
   const next = structuredClone(trip);
-  const day = findDay(next, dayId);
-  next.expenses.push({
-    expenseId: newId(), dayId, description: requiredText(input.description, 300), amountMinor: input.amountMinor,
-    payerId: input.payerId ?? trip.participants[0].id, budgetOwnerId: input.budgetOwnerId ?? trip.participants[0].id,
-    date: input.date ?? day.date,
-  });
+  next.expenses.push(record);
+  return validateTrip(next);
+}
+
+export function correctExpense(trip, expenseId, changes) {
+  const next = structuredClone(trip);
+  const index = next.expenses.findIndex(item => item.expenseId === expenseId);
+  check(index >= 0, 'Choose an existing payment.');
+  const original = next.expenses[index];
+  next.expenses[index] = payment(next, original.dayId, { ...original, ...changes, expenseId });
   return validateTrip(next);
 }
 
