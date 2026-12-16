@@ -1,0 +1,158 @@
+// Server-only. Neither the Admin app nor transaction callbacks cross the
+// application boundary. A request supplies an ID token, never a claimed role.
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { getAuth } from 'firebase-admin/auth';
+import { getFirestore } from 'firebase-admin/firestore';
+import { requireFields, validateId } from '../src/domain/validation.mjs';
+
+const dayMs = 24 * 60 * 60 * 1000;
+const shareable = role => role === 'editor' || role === 'viewer';
+
+function requireAccess(valid) {
+  if (!valid) throw new Error('Trip access denied.');
+}
+
+function validUid(uid) {
+  return typeof uid === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(uid) && !/^__.*__$/.test(uid);
+}
+
+function digest(tripId, recipientUid, code) {
+  return createHash('sha256').update([tripId, recipientUid, code].join('\0')).digest();
+}
+
+function adapter(app, verifyIdToken, now) {
+  const db = getFirestore(app);
+  async function identify(token) {
+    requireAccess(typeof token === 'string' && token.trim());
+    let claims;
+    try {
+      claims = await verifyIdToken(token, true);
+    } catch {
+      // Do not disclose an Admin exception, ID token or invitation to clients.
+      throw new Error('Trip access denied.');
+    }
+    const provider = claims?.firebase?.sign_in_provider;
+    requireAccess(validUid(claims?.uid) && claims.email_verified === true
+      && typeof provider === 'string' && provider && provider !== 'anonymous'
+      && !Object.hasOwn(claims.firebase, 'tenant')
+      && (claims.aud === undefined || claims.aud === app.options.projectId));
+    return claims.uid;
+  }
+
+  function refs(tripId, uid) {
+    validateId(tripId);
+    requireAccess(validUid(uid));
+    const registry = db.collection('tripAccess').doc(tripId);
+    return {
+      trip: db.collection('trips').doc(tripId), registry,
+      member: registry.collection('members').doc(uid),
+      invitation: registry.collection('invitations').doc(uid),
+    };
+  }
+
+  // Start the copy and its ACL together. A failed or repeated migration must
+  // never claim ownership of an existing itinerary or orphaned marker.
+  async function createTrip(token, tripId, work, workExisting) {
+    const uid = await identify(token);
+    const { trip, registry, member } = refs(tripId, uid);
+    return db.runTransaction(async tx => {
+      const [marker, access, membership] = await tx.getAll(trip, registry, member);
+      const scope = { db, tx, trip, uid, role: 'owner' };
+      if (marker.exists || access.exists || membership.exists) {
+        requireAccess(marker.get('tripId') === tripId && access.get('ownerUid') === uid && membership.get('role') === 'owner'
+          && typeof workExisting === 'function');
+        return workExisting(scope);
+      }
+      // Removing a Firestore parent does not remove subcollection documents.
+      // Never reactivate orphaned shares or codes by reusing a trip ID.
+      for (const name of ['members', 'invitations']) {
+        requireAccess((await tx.get(registry.collection(name).limit(1))).empty);
+      }
+      let result;
+      if (work) result = await work(scope);
+      else tx.create(trip, { tripId });
+      tx.create(registry, { ownerUid: uid });
+      tx.create(member, { role: 'owner' });
+      return result;
+    });
+  }
+
+  // Firebase Admin bypasses client rules. Read the current membership *inside*
+  // the transaction protecting the business operation, including every retry.
+  async function withTrip(token, tripId, permission, work) {
+    const uid = await identify(token);
+    const { trip, registry, member } = refs(tripId, uid);
+    return db.runTransaction(async tx => {
+      const [marker, access, membership] = await tx.getAll(trip, registry, member);
+      requireAccess(marker.get('tripId') === tripId);
+      const owner = access.get('ownerUid');
+      const role = membership.get('role');
+      requireAccess(validUid(owner) && (owner === uid ? role === 'owner' : shareable(role)));
+      requireAccess(permission === 'read' || (permission === 'edit' && role !== 'viewer')
+        || (permission === 'owner' && role === 'owner'));
+      return work({ db, tx, trip, uid, role });
+    }, { readOnly: permission === 'read' });
+  }
+
+  async function issueInvitation(token, tripId, input) {
+    requireFields(input, ['recipientUid', 'role', ...(Object.hasOwn(input, 'ttlMs') ? ['ttlMs'] : [])]);
+    const { recipientUid, role, ttlMs = dayMs } = input;
+    requireAccess(shareable(role) && Number.isSafeInteger(ttlMs) && ttlMs > 0 && ttlMs <= 7 * dayMs);
+    return withTrip(token, tripId, 'owner', ({ tx, uid }) => {
+      requireAccess(uid !== recipientUid);
+      const { invitation } = refs(tripId, recipientUid);
+      const code = randomBytes(32).toString('base64url');
+      const expiresAt = now() + ttlMs;
+      // One slot per recipient. Replacing it invalidates every older code.
+      tx.set(invitation, { role, expiresAt, digest: digest(tripId, recipientUid, code).toString('hex') });
+      return { code, expiresAt };
+    });
+  }
+
+  async function redeemInvitation(token, tripId, code) {
+    const uid = await identify(token);
+    requireAccess(typeof code === 'string' && /^[A-Za-z0-9_-]{43}$/.test(code));
+    const { trip, registry, member, invitation } = refs(tripId, uid);
+    return db.runTransaction(async tx => {
+      const [marker, access, pending] = await tx.getAll(trip, registry, invitation);
+      requireAccess(marker.get('tripId') === tripId);
+      const owner = access.get('ownerUid');
+      const offer = pending.data();
+      requireAccess(validUid(owner) && owner !== uid && shareable(offer?.role)
+        && Number.isSafeInteger(offer.expiresAt) && offer.expiresAt > now()
+        && /^[0-9a-f]{64}$/.test(offer.digest)
+        && timingSafeEqual(digest(tripId, uid, code), Buffer.from(offer.digest, 'hex')));
+      tx.set(member, { role: offer.role });
+      tx.delete(invitation);
+      return offer.role;
+    });
+  }
+
+  async function revoke(token, tripId, recipientUid) {
+    return withTrip(token, tripId, 'owner', ({ tx, uid }) => {
+      requireAccess(recipientUid !== uid);
+      const { member, invitation } = refs(tripId, recipientUid);
+      tx.delete(member);
+      tx.delete(invitation);
+    });
+  }
+
+  return Object.freeze({ createTrip, withTrip, issueInvitation, redeemInvitation, revoke });
+}
+
+export function createTripAccess({ enabled = false, app, projectId } = {}) {
+  if (enabled !== true) return null;
+  requireAccess(typeof projectId === 'string' && projectId.trim() && app?.options.projectId === projectId
+    && !process.env.FIRESTORE_EMULATOR_HOST && !process.env.FIREBASE_AUTH_EMULATOR_HOST);
+  const auth = getAuth(app);
+  return adapter(app, (token, checkRevoked) => auth.verifyIdToken(token, checkRevoked), Date.now);
+}
+
+// A fake verifier is available only for disposable loopback emulator tests.
+// The production factory does not accept a verifier, clock or database override.
+export function createEmulatorAccess({ app, verifyIdToken, now = Date.now }) {
+  requireAccess(/^127\.0\.0\.1:\d+$/.test(process.env.FIRESTORE_EMULATOR_HOST)
+    && process.env.GCLOUD_PROJECT === 'demo-planner-test' && app?.options.projectId === process.env.GCLOUD_PROJECT
+    && typeof verifyIdToken === 'function' && typeof now === 'function');
+  return adapter(app, verifyIdToken, now);
+}
