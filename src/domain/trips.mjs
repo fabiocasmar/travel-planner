@@ -1,3 +1,4 @@
+import { validateTasks } from './checklist.mjs';
 import { validateRouteData } from './route-data.mjs';
 import { validateReservations } from './reserved-stops.mjs';
 import { paymentTargets, validateForecastSettings } from './forecast.mjs';
@@ -223,7 +224,7 @@ export function validateTrip(trip) {
   requireFields(trip, [
     'tripId', 'revision', 'title', 'destinations', 'startDate', 'endDate', 'currency', 'budgetMinor',
     'participants', 'days', 'expenses', 'currentVersionId', 'routeRevision', 'factsRevision',
-    ...present(trip, ['visitFacts', 'pendingVisits', 'routeUndo', 'planning', 'forecastSettings', 'routeData', 'proposalUndo', 'proposalReceipts', 'reservations']),
+    ...present(trip, ['visitFacts', 'pendingVisits', 'routeUndo', 'planning', 'forecastSettings', 'routeData', 'proposalUndo', 'proposalReceipts', 'reservations', 'checklist']),
   ]);
   // Version 1 backups written before idea planning have no planning record.
   if (Object.hasOwn(trip, 'planning')) {
@@ -315,6 +316,7 @@ export function validateTrip(trip) {
       register, midnight, dayIds, visits, people, payments, targets: paymentTargets(trip),
     });
   }
+  validateTasks(trip, register);
   validateForecastSettings(trip);
   validateProposalHistory(trip);
   return trip;
@@ -342,7 +344,7 @@ function updateParticipants(trip, input) {
   const old = trip.participants;
   const names = (input.length ? input : ['']).map(name => label(name, 100));
   const byPosition = () => names.map((name, i) => ({ ...old[i], id: old[i]?.id ?? newId(), name }));
-  if (!trip.expenses.length && !trip.reservations?.length && old.every(person => person.budgetMinor == null)) return byPosition();
+  if (!trip.expenses.length && !trip.reservations?.length && !trip.checklist?.some(t => t.ownerId) && old.every(person => person.budgetMinor == null)) return byPosition();
 
   const key = name => name.trim().normalize().toLowerCase();
   const before = old.map(person => key(person.name));

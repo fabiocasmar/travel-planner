@@ -34,6 +34,12 @@ export async function datedCopy(idea, { startDate, endDate }) {
   for (const [index, person] of idea.participants.entries()) {
     if (person.budgetMinor != null) copy.participants[index].budgetMinor = person.budgetMinor;
   }
+  if (idea.checklist?.length) {
+    const owners = new Map(idea.participants.map((p, i) => [p.id, copy.participants[i].id]));
+    copy.checklist = idea.checklist.map(t => ({
+      ...t, taskId: crypto.randomUUID(), ownerId: owners.get(t.ownerId) ?? null,
+    }));
+  }
   const dayIds = new Map();
   const visitIds = new Map([[null, null]]); // Keep start and return endpoints.
   const freshVisits = visits => upcomingVisits(idea, { visits }).map(visit => {
