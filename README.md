@@ -4,7 +4,7 @@
 
 Start planning before you know where or when to go. Compare options, turn one into a trip, and keep routes and expenses up to date while you travel. The planner is designed for solo travelers, couples, families, and groups.
 
-**Project status** · This private repository contains a local JavaScript client, a product plan and a separate browser prototype. The goal is an open-source planner with optional AI assistance through your own compatible chat. Live AI, persistent storage, sync, and price monitoring are planned features.
+**Project status** · This private repository contains a local JavaScript client, a product plan and a separate browser prototype. The goal is an open-source planner with optional AI assistance through your own compatible chat. Live AI, sync, and price monitoring are planned features.
 
 [Prototype file](docs/product-plan.html) · [GitHub issues](https://github.com/fabiocasmar/travel-planner/issues) · [Milestones](https://github.com/fabiocasmar/travel-planner/milestones) · [Assistant workflow](docs/assistant-workflow.md) · [DayShift recovery](docs/dayshift.md)
 
@@ -17,7 +17,17 @@ npm ci
 npm run build
 ```
 
-Open **`dist/index.html`** directly in a modern browser. **My trips** starts empty.
+Open **`dist/index.html`** directly in a modern browser. **My trips** starts empty in a new browser.
+Select **Create my trip** to enter destinations and dates, or **Save an idea** for a
+title-only draft. Select a day and add an activity. Choose a base currency to record
+expenses. A blank traveler field creates a solo trip. Separate names with commas.
+
+Changes are stored in this browser using IndexedDB. Reopen the same file in the
+same browser profile. Before moving the client, clearing site data or switching
+devices, use **Download backup** on each trip. Keep these JSON files private.
+**Restore backup** inserts one validated trip. A duplicate ID leaves the saved trip
+unchanged. Deleting a trip requires confirmation. Backups are unencrypted.
+
 There is no server, key, cloud account or network requirement at runtime. Installing
 the pinned development tools requires a registry connection or a populated npm cache.
 Every successful build replaces `dist/`. Keep your own files elsewhere.
@@ -26,8 +36,7 @@ Every successful build replaces `dist/`. Keep your own files elsewhere.
 a one-click sample, run `npm run build -- --with-example` and select **Preview example**.
 The browser only loads the sample on request. A missing sample builds the empty client.
 Rebuild without the flag to remove the sample. Neither preview saves a trip.
-Trip creation, persistence and backups belong to #3. The prototype below demonstrates
-planned interactions separately.
+The prototype below demonstrates planned interactions separately.
 
 ### Verify locally
 
