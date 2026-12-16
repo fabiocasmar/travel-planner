@@ -208,7 +208,8 @@ empty client.
 
 Follow the [private installation rehearsal](docs/private-installation.md) to run
 the checks from a clean checkout. It covers hosting, sign-in, operating costs,
-access removal and rollback. Neither the build nor the tests deploy a service.
+access removal and [rollback between two commits](docs/private-installation.md#rehearse-a-rollback-between-two-commits).
+Neither the build nor the tests deploy a service.
 
 Cloud access is disabled by default. The [trip access guide](docs/cloud-access.md)
 covers the separate server package, verified membership, invitations and revocation.
