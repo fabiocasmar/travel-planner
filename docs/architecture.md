@@ -59,7 +59,10 @@ an error instead of silently switching to temporary data.
   snapshots. Check the expected revision at write time and commit atomically.
   A null guard inserts only. Compare the stored revision and update a monotonic
   counter in one transaction. Conflicts preserve the prior state. The local adapter must work independently.
-  A future optional Firebase adapter must pass the same contract tests.
+  For explicitly shared copies, the [Firestore service](shared-trips.md)
+  validates commands under a membership check in the same transaction.
+  The [private host](private-installation.md) binds this service to a session.
+  Local snapshots never start syncing on their own.
 - **Backups.** Use a separate JSON envelope with `kind: "trip-backup"`,
   `schemaVersion: 1` and one `trip` snapshot. Validate the entire version, allowed
   fields, unique keys, references, dates and amounts before writing. Reject unknown

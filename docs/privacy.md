@@ -49,7 +49,8 @@ cannot prove absence of private data.
 Only `docs/screenshots/start.png` and `docs/screenshots/day-plan.png` have a
 binary exception in source. Each exact path must match its reviewed SHA-256
 digest in [the scanner](../scripts/privacy.mjs). The rule applies to tracked
-files, the index and reachable history. Copying a file elsewhere, replacing
+files, the index and reachable history. Only the history check also accepts
+the earlier reviewed day view at its exact path. Copying a file elsewhere, replacing
 one byte or appending metadata fails the check. Packages have no such
 exception, even with identical paths and bytes.
 
