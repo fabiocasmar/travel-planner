@@ -30,6 +30,10 @@ Give an idea an approximate length to start arranging relative days. Choose **Ad
 to preview the calendar and create a separate trip. Repeating the same conversion
 opens the saved copy. Set a stage explicitly or archive a plan from its trip screen.
 
+Choose **Compare destinations** to build a private shortlist on a trip or idea.
+Set strict criteria, check the sources for estimates and review any imported options.
+The shortlist stays outside backups. See [comparing destinations](docs/shortlist.md).
+
 Choose **Plan from a brief** to try a first plan before dates are known. Pick the
 trip preferences you want to use, review assumptions and refine the plan. The
 built-in suggestions use local rules. The external assistant contract is optional.
@@ -64,6 +68,17 @@ A missing price keeps the forecast incomplete. Choose a cutoff and cash buffer,
 then close each finished day to see the final total. **Export forecast** saves a
 local cost summary, separate from a restorable backup.
 
+Open **Prepare for departure** on any idea or trip to add tasks, review suggestions
+and assign owners. Confirm the time zone for each deadline. Relative deadlines move
+with departure. A cancellation deadline stays fixed until edited in Reservations.
+Optional reminders show the owner and due time inside an open dated trip. They do
+not send notifications. Task details are included in your private backup.
+
+Track a **Reservations** entry for a dated activity with a currency. Verify
+the provider's status before recording it. Moving a visit cannot change an external
+booking. Link the original payment and record any refund separately. Backups preserve
+the reservation and payment records but omit provider confirmation codes.
+
 Expenses support a shared fund or individual payers. Split a purchase equally or
 enter exact shares. Check personal budgets, correct a payment, or link a deposit
 to the remaining amount paid. Only recorded transactions count as spending.
@@ -92,6 +107,14 @@ unchanged. Deleting a trip requires confirmation. Backups are unencrypted.
 There is no server, key, cloud account or network requirement at runtime. Installing
 the pinned development tools requires a registry connection or a populated npm cache.
 Every successful build replaces `dist/`. Keep your own files elsewhere.
+
+Choose **Change stage** and select **Completed** to open **Trip summary**.
+Review planned costs and actual spending by category. Unlinked payments appear
+under Other unless you assign a category. Save a reflection in your private
+backup, send individual places to your wishlist or select stops in **Next adventure**.
+Late expenses and refunds update the summary. **Download places** previews the
+ordered itinerary without prices, notes, exact locations, dates, travelers or
+reservation records. Review names and cities before sharing a file.
 
 **Open template** previews a local itinerary JSON file (up to 1 MiB). To include
 a one-click sample, run `npm run build -- --with-example` and select **View New York example**.
@@ -264,3 +287,14 @@ Run `node --test tests/roadmap.test.mjs` from the repository root with Node.js 2
 ## Privacy
 
 Use fictional examples in issues, screenshots, and tests. Keep traveler identities, credentials, confirmation codes, financial records, and private documents out of the repository. Reusing profiles, sharing trips, and granting assistant access each require an explicit choice.
+
+## License
+
+Travel Planner is available under the [MIT License](LICENSE). Both client builds
+include this notice. Keep it with copies or substantial portions of the software.
+Your private trip records stay separate from the software distribution.
+
+The build uses esbuild (MIT) and browser tests use Playwright Core (Apache-2.0).
+Both are development tools. The client ships without either package, browser
+binaries, map tiles or a weather data feed. External direction links open the
+selected provider's service under its own terms.

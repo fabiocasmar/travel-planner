@@ -1,3 +1,7 @@
+import { summaryButton } from './wrap-up.mjs';
+import { shortlistButton } from './shortlist.mjs';
+import { checklist } from './checklist.mjs';
+import { renderReservations } from './reservations.mjs';
 import { briefButton } from './brief.mjs';
 import { createReview } from './proposals.mjs';
 import { renderWeather } from './weather.mjs';
@@ -77,9 +81,16 @@ export function showTrip(container, trip, index, { home, save, remove, download,
     button('Trip preferences', () => preferences.editTrip(trip.tripId), 'quiet'),
     button('Download backup', () => download('backup'), 'quiet'),
     button('Delete trip', () => editor('Delete trip?', 'Confirm deletion', [
-      el('p', 'This removes the trip and all its activities and expenses from this browser.', 'wide'),
+      el('p', 'This removes the trip and its shortlist, activities and expenses from this browser.', 'wide'),
     ], remove), 'quiet danger'));
-  settings.append(briefButton(trip, preferences, review), actions, review.controls());
+  if (trip.planning?.stage === 'Completed') actions.prepend(summaryButton(trip, next => save(next, index), wishlist));
+  const planning = el('div', null, 'actions tools');
+  planning.append(shortlistButton(trip, preferences), briefButton(trip, preferences, review));
+  settings.append(planning, actions, review.controls());
+  settings.append(checklist(trip, next => save(next, index), container));
+  if (trip.reservations?.length) {
+    settings.append(el('small', 'Backups preserve reservation status and payments. Provider confirmation codes stay in this browser.'));
+  }
   container.replaceChildren(toolbar, el('p', summary.filter(Boolean).join('  ·  '), 'summary'));
   if (!day) {
     container.append(settings);
@@ -125,7 +136,7 @@ export function showTrip(container, trip, index, { home, save, remove, download,
     expenses.append(trip.currency ? renderLedger(trip, day, persist)
       : el('p', 'Choose a currency in Edit trip to record expenses.'));
     grid.append(visits, expenses);
-    container.append(grid, renderWeather(trip, day, preferences));
+    container.append(grid, renderReservations(trip, day, save), renderWeather(trip, day, preferences));
     sections.push(['Costs', expenses]);
   } else {
     container.append(visits);

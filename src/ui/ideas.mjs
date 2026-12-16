@@ -1,5 +1,7 @@
+import { adventureForm } from './wrap-up.mjs';
+import { deadlinePreview } from './checklist.mjs';
 import { createTrip, updateTrip } from '../domain/trips.mjs';
-import { datedCopy, dateImpact, nextAdventure, planningOf, setPlanning, stages } from '../domain/ideas.mjs';
+import { datedCopy, dateImpact, planningOf, setPlanning, stages } from '../domain/ideas.mjs';
 import { button, editor, el, field, select } from './controls.mjs';
 
 export function ideaFields(trip) {
@@ -31,7 +33,7 @@ function reviewDates(before, after, apply) {
     if (day.fixed.length) info.push('Fixed stops · ' + day.fixed.join(', '));
     detail.append(el('li', info.join(' · ')));
   }
-  fields.push(detail);
+  fields.push(detail, ...deadlinePreview(before, after));
   if (days.some(day => day.fixed.length)) {
     fields.push(el('p', 'Check fixed stops before accepting their new dates.', 'wide'));
   }
@@ -88,10 +90,7 @@ export function ideaPanel(trip, index, save, preferences) {
     actions.append(button('Add dates', () => addDates(trip, save, preferences)));
   }
   if (stage === 'Completed') {
-    actions.append(button('Next adventure', () => editor('Next adventure', 'Save idea', [
-      field('Trip name', 'title', '', { maxLength: 200, required: true }),
-      el('p', 'Start a separate idea with an empty itinerary and ledger.', 'wide'),
-    ], data => save(nextAdventure(trip, data.title)))));
+    actions.append(button('Next adventure', () => adventureForm(trip, save)));
   }
   const message = el('p', '', 'error');
   message.role = 'alert';

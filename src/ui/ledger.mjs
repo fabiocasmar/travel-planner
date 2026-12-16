@@ -1,4 +1,4 @@
-import { addExpense, parseAmount } from '../domain/trips.mjs';
+import { addExpense, expenseCategories, parseAmount } from '../domain/trips.mjs';
 import {
   allocationsOf, correctExpense, ledgerSummary, setPersonalBudgets, sharedFund, splitEqually,
 } from '../domain/ledger.mjs';
@@ -96,6 +96,8 @@ export function expenseForm(trip, day, save, expense) {
   }
   if (people.length > 1) fields.push(benefits, reimburse);
 
+  fields.push(select('Expense category', 'category',
+    [['', 'Automatic'], ...expenseCategories.map(value => [value, value])], expense?.category));
   const items = plannedItems(trip);
   const planned = select('Planned item', 'plannedItemId', [['', 'Unlinked'], ...items], expense?.plannedItemId);
   if (items.length) fields.push(planned);
@@ -126,7 +128,7 @@ export function expenseForm(trip, day, save, expense) {
     const amountMinor = parseAmount(data.amount, currency);
     const beneficiaries = people.filter(([id]) => data['benefit-' + id]).map(([id]) => id);
     const values = {
-      expenseId, description: data.description, amountMinor, date: data.date, payerId: data.payerId,
+      category: data.category || undefined, expenseId, description: data.description, amountMinor, date: data.date, payerId: data.payerId,
       budgetOwnerId: data.budgetOwnerId, allocations: allocations(data, people, amountMinor, currency),
       beneficiaryIds: beneficiaries.length ? beneficiaries : undefined, reimburse: !!data.reimburse,
       plannedItemId: data.plannedItemId || undefined, isDeposit: data.type === 'deposit',
@@ -147,6 +149,11 @@ export function renderLedger(trip, day, save) {
   const items = new Map(plannedItems(trip));
   const payments = new Map(trip.expenses.map(e => [e.expenseId, e.description]));
   const totals = ledgerSummary(trip);
+  const refunds = (trip.reservations ?? []).flatMap(record => record.refunds);
+  if (refunds.length) {
+    const credited = refunds.reduce((total, refund) => total + refund.amountMinor, 0);
+    ledger.append(el('small', 'Net spending includes refunds of ' + money(credited, currency) + '. Original charges appear below.'));
+  }
   const remaining = value => value == null ? 'No limit' :
     money(Math.abs(value), currency) + (value < 0 ? ' over budget' : ' remaining');
   ledger.append(el('p', 'Spent · ' + money(totals.spentMinor, currency)), el('small', remaining(totals.remainingMinor)));
@@ -159,6 +166,9 @@ export function renderLedger(trip, day, save) {
       el('small', 'Budgets · ' + shares.join(', ')));
     if (expense.beneficiaryIds) description.append(el('small', 'For ' + expense.beneficiaryIds.map(id => names.get(id)).join(', ')));
     if (expense.plannedItemId) description.append(el('small', items.get(expense.plannedItemId)));
+    for (const refund of refunds.filter(r => r.expenseId === expense.expenseId)) {
+      description.append(el('small', 'Refund · ' + refund.date + ' · ' + money(refund.amountMinor, currency)));
+    }
     if (expense.isDeposit) description.append(el('small', 'Deposit'));
     if (expense.depositId) description.append(el('small', 'Applied deposit · ' + payments.get(expense.depositId)));
     row.append(description, el('span', money(expense.amountMinor, currency)),

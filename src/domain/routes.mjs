@@ -1,3 +1,4 @@
+import { activeReservation } from './reserved-stops.mjs';
 import { dayDefaults, knownMode, legDefaults, legKey, mergeData, stopDefaults } from './route-data.mjs';
 import { normalizeMode } from './transport.mjs';
 import { advanceRoute, validateTrip } from './trips.mjs';
@@ -28,8 +29,12 @@ export function stopRules(trip, visitId) {
 function context(trip, day) {
   const current = trip.days.find(item => item.dayId === day.dayId);
   if (!current) throw new TypeError('Day is outside this trip.');
-  const stops = upcomingVisits(trip, current);
-  const pending = pendingVisits(trip);
+  const protect = visit => {
+    const record = activeReservation(trip, visit.visitId);
+    return record ? { ...visit, fixed: true, time: record.time, timeZone: record.timeZone } : visit;
+  };
+  const stops = upcomingVisits(trip, current).map(protect);
+  const pending = pendingVisits(trip).map(protect);
   return {
     trip, day: current, rules: dayRules(trip, current), stops, pending,
     byId: new Map([...stops, ...pending].map(visit => [visit.visitId, visit])),
@@ -159,6 +164,8 @@ function checkRoute(ctx, options) {
   for (const [i, visit] of stops.entries()) {
     const { visitId, name, fixed, durationMinutes } = visit;
     const stop = ctx.settings.get(visitId) ?? stopDefaults;
+    const record = activeReservation(ctx.trip, visitId);
+    if (record && record.date !== ctx.day.date) blockers.push('The confirmed reservation is on another day.');
     const clock = calendar(ctx, visit.timeZone || dayZone);
     const leg = incoming.get(visitId);
     transfer(leg, name);

@@ -1,3 +1,4 @@
+import { netExpenses, reservationCost } from './reserved-stops.mjs';
 import { requireFields, requiredText, validateId } from './validation.mjs';
 
 function check(valid, message = 'Invalid spending forecast settings.') {
@@ -31,6 +32,13 @@ export function paymentTargets(trip, items = forecastSettings(trip).items) {
     for (const id of item.paymentIds ?? []) {
       check(targets.has(id) && !targets.get(id), 'Each payment can cover only one planned item.');
       targets.set(id, item.itemId);
+    }
+  }
+  for (const record of trip.reservations ?? []) {
+    for (const id of record.paymentIds) {
+      check(targets.has(id) && (!targets.get(id) || targets.get(id) === record.visitId),
+        'This payment is already linked to a different item.');
+      targets.set(id, record.visitId);
     }
   }
   for (const { expenseId, depositId } of trip.expenses) {
@@ -93,7 +101,7 @@ export function setDayClosed(trip, dayId, closed) {
 
 export function paidForItem(trip, item) {
   const targets = paymentTargets(trip, [item]);
-  return trip.expenses.reduce((paid, e) => targets.get(e.expenseId) === item.itemId
+  return netExpenses(trip).reduce((paid, e) => targets.get(e.expenseId) === item.itemId
     ? sum(paid, e.amountMinor) : paid, 0);
 }
 
@@ -124,7 +132,7 @@ export function forecast(trip, options = {}) {
   }]));
   const payments = new Map();
   const targets = paymentTargets(trip);
-  for (const payment of trip.expenses) {
+  for (const payment of netExpenses(trip)) {
     // The itinerary day controls reporting, even for charges paid after midnight.
     const day = rows.get(payment.dayId);
     day.paidMinor = sum(day.paidMinor, payment.amountMinor);
@@ -132,8 +140,14 @@ export function forecast(trip, options = {}) {
     if (id) payments.set(id, sum(payments.get(id) ?? 0, payment.amountMinor));
   }
 
+  // The provider amount supersedes any manual estimate for the same visit.
+  const binding = new Map(settings.items.map(item => [item.itemId, item]));
+  for (const record of trip.reservations ?? []) {
+    binding.set(record.visitId, { itemId: record.visitId, dayId: record.dayId,
+      minimumMinor: reservationCost(record), released: true });
+  }
   const commitments = new Map();
-  for (const item of settings.items) {
+  for (const item of binding.values()) {
     const remaining = Math.max(0, item.minimumMinor - (payments.get(item.itemId) ?? 0));
     const day = rows.get(item.dayId);
     day.committedMinor = sum(day.committedMinor, remaining);
@@ -220,7 +234,7 @@ export function compareForecast(beforeTrip, afterTrip, { beforeLegs = [], afterL
 export function forecastExport(trip, options) {
   const report = forecast(trip, options);
   const allocations = new Map();
-  for (const e of trip.expenses) {
+  for (const e of netExpenses(trip)) {
     for (const { budgetOwnerId, amountMinor } of e.allocations ?? [e]) {
       allocations.set(budgetOwnerId, sum(allocations.get(budgetOwnerId) ?? 0, amountMinor));
     }

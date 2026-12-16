@@ -566,3 +566,144 @@ test('proposal review displays city, mode, cost and protected rest before approv
   for (const expected of [/Bay/, /cycling/i, /7\.50/, /15 min rest/]) assert.match(comparison, expected);
   await fits();
 });
+
+test('a local reservation retains its status on backup but keeps the provider code off the file', async t => {
+  const { createTrip, addVisit, toBackup } = await import('../../src/domain/trips.mjs');
+  let trip = createTrip({ title: 'Gallery trip', startDate: '2031-04-02', endDate: '2031-04-03', currency: 'EUR' });
+  trip = addVisit(trip, trip.days[0].dayId, { name: 'Gallery', timeZone: 'UTC', time: '10:00', durationMinutes: 30 });
+  const { page, click, fill, fits } = await open(t, 375);
+  await page.locator('#library').waitFor();
+  await page.locator('#restore-file').setInputFiles({
+    name: 'plan.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(toBackup(trip))),
+  });
+  await page.getByText('Reservations', { exact: true }).click();
+  await click('Add reservation');
+  await fill('Provider confirmation', 'Local reference');
+  await fill('Total cost', '55');
+  await page.getByLabel('I verified this status with the provider').check();
+  await fits();
+  await click('Save reservation');
+  await page.getByRole('dialog').waitFor({ state: 'detached' });
+  await page.reload();
+  await click('Gallery trip');
+  await page.getByText('Reservations', { exact: true }).click();
+  await click('Edit reservation');
+  assert.equal(await page.getByLabel('Provider confirmation').inputValue(), 'Local reference');
+  await page.keyboard.press('Escape');
+  const download = page.waitForEvent('download');
+  await click('Download backup');
+  const json = readFileSync(await (await download).path(), 'utf8');
+  assert.doesNotMatch(json, /Local reference/);
+  assert.equal(JSON.parse(json).trip.reservations[0].status, 'confirmed');
+});
+
+test('preparation tasks follow the traveler into a dated copy with private in-app reminders', async t => {
+  const { page, click, fill, visible, fits } = await open(t, 360);
+  await click('Save an idea');
+  await fill('Trip name', 'Spring trip');
+  await fill('Travelers', 'One, Two');
+  await fill('Approximate days', '3');
+  await click('Save idea');
+  const panel = page.locator('details').filter({ has: page.getByText('Prepare for departure', { exact: true }) });
+  await panel.locator('summary').click();
+  await click('Add task');
+  await fill('Task', 'Review documents');
+  await fill('Days before departure', '2');
+  await fill('Deadline time zone', 'Europe/Paris');
+  await page.getByLabel('Responsible traveler').selectOption({ label: 'Two' });
+  await page.getByLabel('Show an in-app reminder').check();
+  await fits();
+  await click('Save task');
+  await visible('Review documents');
+  assert.equal(await page.getByText(/Reminder ·/).count(), 0);
+  await click('Add dates');
+  await fill('Start date', '2030-04-05');
+  await click('Create dated trip');
+  await page.getByRole('dialog', { name: 'Review date changes' }).getByText(/2030-04-03 09:00 Europe\/Paris/).waitFor();
+  await click('Apply dates');
+  await visible('Reminder · Two · 2030-04-03 09:00 Europe/Paris');
+  await click('Edit trip');
+  await fill('Start date', '2030-04-06');
+  await fill('End date', '2030-04-08');
+  await click('Save changes');
+  await page.getByRole('dialog', { name: 'Review date changes' }).getByText(/2030-04-04 09:00 Europe\/Paris/).waitFor();
+  await click('Apply dates');
+  await visible('Reminder · Two · 2030-04-04 09:00 Europe/Paris');
+  if (!await panel.evaluate(element => element.open)) await panel.locator('summary').click();
+  await click('Edit task');
+  await page.getByLabel('Task status').selectOption('done');
+  await click('Save task');
+  await visible('Done · Two · 2030-04-04 09:00 Europe/Paris');
+  assert.equal(await page.getByText(/Reminder ·/).count(), 0);
+  await fits();
+});
+
+test('a completed trip can be restored in a clean browser, updated and reused without its private ledger', async t => {
+  const { addExpense, addVisit, createTrip, toBackup } = await import('../../src/domain/trips.mjs');
+  const { confirmVisit } = await import('../../src/domain/visits.mjs');
+  const { setPlanning } = await import('../../src/domain/ideas.mjs');
+  const { saveReservation } = await import('../../src/domain/reservations.mjs');
+  let trip = createTrip({ title: 'Museum week', startDate: '2033-06-01', endDate: '2033-06-02',
+    currency: 'EUR', participants: ['Companion'] });
+  const { dayId, date } = trip.days[0];
+  trip = addVisit(trip, dayId, { name: 'Art', estimateMinor: 900 });
+  trip = addVisit(trip, dayId, { name: 'Pier', city: 'Bay', note: 'Private note' });
+  const { visitId } = trip.days[0].visits[0];
+  trip = confirmVisit(trip, visitId, { actualDate: date });
+  trip = addExpense(trip, dayId, { description: 'Admission', amountMinor: 900, plannedItemId: visitId });
+  trip = saveReservation(trip, {
+    visitId, dayId, date, time: '12:00', timeZone: 'UTC', attendeeIds: [trip.participants[0].id],
+    status: 'confirmed', deadline: '', amountMinor: 900, depositMinor: 0, penaltyMinor: 0,
+    feeMinor: 0, providerReference: 'Private reference', paymentIds: [],
+  });
+  trip = setPlanning(trip, { stage: 'Completed', notes: 'Private trip notes' });
+  async function restore(page, buffer) {
+    await page.locator('#library').waitFor();
+    await page.locator('#restore-file').setInputFiles({ name: 'file.json', mimeType: 'application/json', buffer });
+    await page.getByRole('heading', { name: 'Museum week', exact: true }).waitFor();
+  }
+  const first = await open(t, 375);
+  await restore(first.page, Buffer.from(JSON.stringify(toBackup(trip))));
+  await first.click('Trip summary');
+  await first.fill('Private reflection', 'Repeat in spring');
+  await first.click('Save reflection');
+  const event = first.page.waitForEvent('download');
+  await first.click('Download backup');
+  const backup = readFileSync(await (await event).path());
+  const { page, click, visible, fits, fill } = await open(t, 375);
+  await restore(page, backup);
+  await visible('Private trip notes');
+  await page.getByText('Reservations', { exact: true }).click();
+  await visible('Art · Confirmed');
+  await click('Add expense');
+  await fill('Description', 'Late fare');
+  await fill('Amount', '5');
+  await page.getByLabel('Expense category').selectOption('Transport');
+  await click('Save expense');
+  await click('Trip summary');
+  assert.equal(await page.getByLabel('Private reflection').inputValue(), 'Repeat in spring');
+  await page.getByText(/Actual total · EUR\s*14.00/).waitFor();
+  await fits();
+  const downloaded = page.waitForEvent('download');
+  await click('Download places');
+  await click('Save template');
+  const places = readFileSync(await (await downloaded).path(), 'utf8');
+  assert.doesNotMatch(places, /Private|Companion|Repeat|Late fare|2033/);
+  await page.keyboard.press('Escape');
+  await click('Next adventure');
+  await fill('Trip name', 'Trip two');
+  await page.getByLabel('Bring Pier').check();
+  await click('Save idea');
+  await page.getByRole('heading', { name: 'Trip two', exact: true }).waitFor();
+  await visible('Pier');
+  assert.equal(await page.getByText('Art', { exact: true }).count(), 0);
+  await click('My trips');
+  await page.locator('#template').setInputFiles({ name: 'places.json', mimeType: 'application/json', buffer: Buffer.from(places) });
+  await click('Use this template');
+  await fill('Start date', '2035-06-01');
+  await click('Create trip');
+  await page.getByRole('heading', { name: 'Saved itinerary', exact: true, level: 1 }).waitFor();
+  await visible('Art');
+  await visible('Pier');
+  await fits();
+});

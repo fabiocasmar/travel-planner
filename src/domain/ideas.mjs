@@ -1,5 +1,5 @@
 import { upcomingVisits } from './visits.mjs';
-import { createTrip, endDateFor, planningOf, updateTrip, validateTrip } from './trips.mjs';
+import { createTrip, createVisit, endDateFor, planningOf, updateTrip, validateTrip } from './trips.mjs';
 
 export { planningOf, stages } from './trips.mjs';
 
@@ -7,9 +7,16 @@ export function setPlanning(trip, changes) {
   return updateTrip(trip, { planning: { ...planningOf(trip), ...changes } });
 }
 
-export function nextAdventure(completed, title) {
+export function nextAdventure(completed, title, selected = []) {
   if (planningOf(completed).stage !== 'Completed') throw new TypeError('Choose a completed trip.');
-  return createTrip({ title });
+  if (!selected.length) return createTrip({ title });
+  const places = [...completed.days.flatMap(d => d.visits), ...(completed.pendingVisits ?? [])];
+  const chosen = new Set(selected);
+  const visits = places.filter(v => chosen.has(v.visitId));
+  if (chosen.size !== selected.length || visits.length !== chosen.size) throw new TypeError('Choose places from this trip.');
+  const idea = createTrip({ title, relativeDays: 1 });
+  idea.days[0].visits = visits.map(({ name, city }) => createVisit({ name, city }));
+  return validateTrip(idea);
 }
 
 // Retry identity depends on the original idea and the inclusive date range, even
@@ -33,6 +40,12 @@ export async function datedCopy(idea, { startDate, endDate }) {
   copy.tripId = await datedId(idea.tripId, dates.startDate, dates.endDate);
   for (const [index, person] of idea.participants.entries()) {
     if (person.budgetMinor != null) copy.participants[index].budgetMinor = person.budgetMinor;
+  }
+  if (idea.checklist?.length) {
+    const owners = new Map(idea.participants.map((p, i) => [p.id, copy.participants[i].id]));
+    copy.checklist = idea.checklist.map(t => ({
+      ...t, taskId: crypto.randomUUID(), ownerId: owners.get(t.ownerId) ?? null,
+    }));
   }
   const dayIds = new Map();
   const visitIds = new Map([[null, null]]); // Keep start and return endpoints.
