@@ -64,7 +64,58 @@ The three tools cannot approve, save, undo, record purchases, book, cancel, pay 
 
 ## Local evidence
 
-Checks on 2026-12-16 used local storage with cloud sync off. No model, login, real account or real travel data was used.
+### Live local conversations
+
+On 2026-12-16 the two signed-in clients below each ran an authorized
+English-language trial on a new fictional idea. Each used a temporary
+configuration, a separate Chromium profile and the same three planner tools.
+Firebase and planner cloud sync were off. The planner browser was restricted
+to loopback. The clients contacted their own model providers.
+
+| Client | Model used in the successful run | Result after approval and reload |
+| --- | --- | --- |
+| Codex CLI 0.162.1 | `gpt-6.1-terra` | Three days with 2, 2, 2 visits, then 1, 3, 2 after the move |
+| Claude Code 2.1.150 | `claude-sonnet-4-6` | Three days with 2, 2, 2 visits, then 1, 3, 2 after the move |
+
+In each trial the client made eight calls in one guided conversation. A
+local relay passed the stdio frames between the real client and the planner
+process. It waited while the browser operator completed each planner review
+and refreshed access. The operator was automated with Playwright. Only the
+planner approved changes. Neither client received a file, an approval tool
+or access to another trip. The model chose the tool calls using the supplied
+task instructions. Local brief and route rules computed the estimates.
+
+To repeat manually, use a separate fictional idea and client process for
+each trial. Get authorization for any provider usage first. Run the prompts
+in sequence, pausing for review.
+
+1. Grant proposal access and **Travel and visit times**. Leave calendar dates
+   and price sharing off. Ask the chat to read the current idea and preview
+   “Three relaxed days in Lisbon” with dates and budget left open. Request
+   a second preview with the refinement “Less walking”. Ask it to compare
+   the previews and submit only the revision for review.
+2. Both previews showed days one through three. The estimated walking time
+   fell from 12 to 4 minutes each day. The initial draft was still empty.
+   Review and approve in the planner, reload, reopen the idea and grant
+   access again. Ask for a fresh read. Expect two visits on each day.
+3. Ask what changes if the first flexible visit moves to day two. Have the
+   client preview that single move with the new aliases and submit the
+   proposal. Check the order, approve in the planner, reload and reopen.
+   Grant access again and request the final visit counts. The third day
+   stayed unchanged. Both clients described the estimates and uncertainties.
+4. Revoke access. A subsequent read against the same server was denied
+   in both trials. End the client process and remove the test profile.
+
+The [offline regression](../tests/browser/mcp.mjs) replays the Lisbon brief
+without a model or a subscription. The [brief tests](../tests/brief.test.mjs)
+separately verify fixed stops. The live idea started empty. No travel facts,
+venues, fares or service availability were independently verified. Desktop
+apps, other versions, physical phones, remote authentication, unattended
+operation, provider retention and human usability were outside these runs.
+
+### Local transport tests
+
+Separate checks on 2026-12-16 used local storage with cloud sync off. No model, login, real account or real travel data was used.
 
 | Client or harness | Connection and permissions | Observed result |
 | --- | --- | --- |
@@ -72,4 +123,4 @@ Checks on 2026-12-16 used local storage with cloud sync off. No model, login, re
 | Claude Code 2.1.150 | Local stdio, isolated CLI configuration and browser | `claude mcp list` reported a connection. In a second run the CLI used all three tools. After traveler approval and reload the two days went from two stops each to one and three. Access was revoked in the UI. |
 | Node 24.14.0 and 26.0.0 harnesses with Chromium | Real stdio child process and loopback UI, read and proposal grants | Verified denial, revocation, first plan, local approval and reload, moving a stop and reopening, missed-visit recovery, a conflicting edit in another tab and loss of the connection during approval. |
 
-Run `node --test tests/mcp-*.test.mjs tests/browser/mcp.mjs` after installing the project's test dependencies and Chromium. The harness uses the two local configuration labels and synthetic trips. Codex used direct tool calls without a model turn. For Claude Code, a loopback-only test endpoint returned a fixed sequence of scripted tool requests. The real CLI handled MCP and the planner performed validation. The script had no built-in tools, credentials for an external provider or permissions beyond the three planner tools. Both checks used fresh client directories, temporary ports and Chromium to grant access, approve and reload the draft. Full conversations with live models remain unverified. Desktop variants, other versions, mobile clients, remote access and provider-specific data handling are outside these checks.
+Run `node --test tests/mcp-*.test.mjs tests/browser/mcp.mjs` after installing the project's test dependencies and Chromium. The harness uses the two local configuration labels and synthetic trips. Codex used direct tool calls without a model turn. For Claude Code, a loopback-only test endpoint returned a fixed sequence of scripted tool requests. The real CLI handled MCP and the planner performed validation. The script had no built-in tools, credentials for an external provider or permissions beyond the three planner tools. Both checks used fresh client directories, temporary ports and Chromium to grant access, approve and reload the draft.
