@@ -16,7 +16,7 @@ The source package still carries its development version. See the [startup guide
 
 The file client runs offline. Its map is schematic. Route and weather estimates
 depend on entered values. The planner cannot perform transactions with providers.
-There is no automatic synchronization. An optional example is a separate build choice.
+The file client never syncs automatically. The optional shared page requires an operator-configured host. An optional example is a separate build choice.
 
 ## Local chat checks
 
