@@ -1,3 +1,4 @@
+import { scenariosButton } from './scenarios.mjs';
 import { chatControls } from './mcp.mjs';
 import { summaryButton } from './wrap-up.mjs';
 import { shortlistButton } from './shortlist.mjs';
@@ -62,7 +63,7 @@ function section(heading, action) {
   return panel;
 }
 
-export function showTrip(container, trip, index, { home, save, remove, download, preferences, wishlist, storage }) {
+export function showTrip(container, trip, index, { home, save, remove, download, preferences, wishlist, storage, openTrip }) {
   index = Math.max(0, Math.min(index, trip.days.length - 1));
   const day = trip.days[index];
   const settings = ideaPanel(trip, index, save, preferences);
@@ -82,11 +83,11 @@ export function showTrip(container, trip, index, { home, save, remove, download,
     button('Trip preferences', () => preferences.editTrip(trip.tripId), 'quiet'),
     button('Download backup', () => download('backup'), 'quiet'),
     button('Delete trip', () => editor('Delete trip?', 'Confirm deletion', [
-      el('p', 'This removes the trip and its shortlist, activities and expenses from this browser.', 'wide'),
+      el('p', 'This removes the trip and its shortlist, scenarios, activities and expenses from this browser.', 'wide'),
     ], remove), 'quiet danger'));
   if (trip.planning?.stage === 'Completed') actions.prepend(summaryButton(trip, next => save(next, index), wishlist));
   const planning = el('div', null, 'actions tools');
-  planning.append(shortlistButton(trip, preferences), briefButton(trip, preferences, review));
+  planning.append(shortlistButton(trip, preferences), scenariosButton(trip, openTrip), briefButton(trip, preferences, review));
   settings.append(planning, actions, review.controls(), ...chatControls(trip, storage, review));
   settings.append(checklist(trip, next => save(next, index), container));
   if (trip.reservations?.length) {
@@ -100,7 +101,7 @@ export function showTrip(container, trip, index, { home, save, remove, download,
 
   const picker = select('Trip day', 'day', trip.days.map(d => [d.offset, 'Day ' + (d.offset + 1) + (d.date ? ' · ' + d.date : '')]), index);
   picker.querySelector('select').onchange = e => {
-    showTrip(container, trip, Number(e.target.value), { home, save, remove, download, preferences, wishlist, storage });
+    showTrip(container, trip, Number(e.target.value), { home, save, remove, download, preferences, wishlist, storage, openTrip });
     container.querySelector('select[name=day]').focus();
   };
   picker.className = 'picker';

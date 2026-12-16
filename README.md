@@ -34,6 +34,10 @@ Choose **Compare destinations** to build a private shortlist on a trip or idea.
 Set strict criteria, check the sources for estimates and review any imported options.
 The shortlist stays outside backups. See [comparing destinations](docs/shortlist.md).
 
+Use **Compare scenarios** to explore independent routes, dates and group costs
+inside an idea. Review assumptions before creating a separate trip. See
+[scenarios and promotion](docs/scenarios.md) for currency and estimate handling.
+
 Choose **Plan from a brief** to try a first plan before dates are known. Pick the
 trip preferences you want to use, review assumptions and refine the plan. The
 built-in suggestions use local rules. The external assistant contract is optional.

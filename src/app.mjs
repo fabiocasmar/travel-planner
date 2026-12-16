@@ -124,7 +124,7 @@ async function downloadTrip(id, kind) {
 
 function display(trip, index = 0) {
   showTrip(workspace, trip, index, {
-    home, save, preferences, wishlist, storage,
+    home, save, preferences, wishlist, storage, openTrip,
     remove: async () => {
       await storage.deleteTrip(trip.tripId, trip.revision);
       await home();
