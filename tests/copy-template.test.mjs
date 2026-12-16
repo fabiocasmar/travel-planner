@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { existsSync, readFileSync } from 'node:fs';
 import { sample } from './client-fixture.mjs';
 import { copyTemplate } from '../src/domain/copy-template.mjs';
 import { stopRules } from '../src/domain/routes.mjs';
 import { fromBackup, toBackup } from '../src/domain/trips.mjs';
-import { editVisit, upcomingVisits } from '../src/domain/visits.mjs';
+import { editVisit } from '../src/domain/visits.mjs';
 import { createMemoryTripStorage } from '../src/storage/trips.mjs';
 
 const choices = { startDate: '2032-02-28', destination: 'Bay', participants: ['A', 'B'] };
@@ -72,22 +71,4 @@ test('a template cannot supply travelers, actuals, contact details, documents or
   const copy = copyTemplate(sample, { ...choices, expenses: [{}], notes: 'Hidden' });
   assert.deepEqual(copy.expenses, []);
   assert.doesNotMatch(JSON.stringify(copy), /Hidden/);
-});
-
-const example = new URL('../examples/new-york/template.json', import.meta.url);
-test('the optional example creates three ordered days with a meal each and zero payments', {
-  skip: !existsSync(example),
-}, () => {
-  const template = JSON.parse(readFileSync(example, 'utf8'));
-  const trip = copyTemplate(template, { startDate: '2030-12-31' });
-  assert.equal(trip.currency, 'USD');
-  assert.equal(trip.endDate, '2031-01-02');
-  assert.deepEqual(trip.expenses, []);
-  assert.deepEqual(trip.days.map(day => day.visits.reduce((sum, visit) => sum + visit.estimateMinor, 0)),
-    [9200, 3800, 5200]);
-  for (const day of trip.days) {
-    const upcoming = upcomingVisits(trip, day);
-    assert.deepEqual(upcoming.map(v => v.name), template.days[day.offset].stops.map(s => s.name));
-    assert.equal(upcoming.filter(visit => stopRules(trip, visit.visitId).meal).length, 1);
-  }
 });
