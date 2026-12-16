@@ -18,6 +18,7 @@ const modules = [
   'domain/brief.mjs', 'ui/brief.mjs',
   'domain/ledger.mjs', 'ui/ledger.mjs',
   'domain/forecast.mjs', 'ui/forecast.mjs',
+  'domain/wrap-up.mjs', 'ui/wrap-up.mjs',
   'domain/checklist.mjs', 'ui/checklist.mjs',
   'domain/ideas.mjs', 'ui/ideas.mjs',
   'domain/wishlist.mjs', 'ui/wishlist.mjs', 'storage/wishlist.mjs',

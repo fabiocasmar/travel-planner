@@ -146,7 +146,7 @@ async function preview(load) {
   try {
     showPreview(await load(), save);
   } catch {
-    reportError('Could not open this template. Choose an available version 1 itinerary file.');
+    reportError('Could not open this template. Choose a priced example or a saved places template.');
   }
 }
 

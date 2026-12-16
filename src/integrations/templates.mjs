@@ -1,8 +1,9 @@
+import { validateCopy } from '../domain/copy-template.mjs';
 import { validateTemplate } from '../domain/template.mjs';
 
 export async function readTemplate(file) {
   if (file.size > 1024 * 1024) throw new RangeError('Template is too large.');
-  return validateTemplate(JSON.parse(await file.text()));
+  return validateCopy(JSON.parse(await file.text()));
 }
 
 export async function loadExample() {

@@ -104,6 +104,14 @@ There is no server, key, cloud account or network requirement at runtime. Instal
 the pinned development tools requires a registry connection or a populated npm cache.
 Every successful build replaces `dist/`. Keep your own files elsewhere.
 
+Choose **Change stage** and select **Completed** to open **Trip summary**.
+Review planned costs and actual spending by category. Unlinked payments appear
+under Other unless you assign a category. Save a reflection in your private
+backup, send individual places to your wishlist or select stops in **Next adventure**.
+Late expenses and refunds update the summary. **Download places** previews the
+ordered itinerary without prices, notes, exact locations, dates, travelers or
+reservation records. Review names and cities before sharing a file.
+
 **Open template** previews a local itinerary JSON file (up to 1 MiB). To include
 a one-click sample, run `npm run build -- --with-example` and select **View New York example**.
 The browser only loads the sample on request. A missing sample builds the empty client.

@@ -103,7 +103,8 @@ function validateVisit(visit, currency) {
 
 export const sharedFund = 'shared-fund';
 const expenseFields = ['expenseId', 'dayId', 'description', 'amountMinor', 'payerId', 'budgetOwnerId', 'date'];
-const extraExpenseFields = ['allocations', 'beneficiaryIds', 'reimburse', 'plannedItemId', 'isDeposit', 'depositId'];
+export const expenseCategories = ['Activities', 'Meals', 'Transport', 'Other'];
+const extraExpenseFields = ['category', 'allocations', 'beneficiaryIds', 'reimburse', 'plannedItemId', 'isDeposit', 'depositId'];
 
 export function allocationsOf(expense) {
   return expense.allocations ?? [{ budgetOwnerId: expense.budgetOwnerId, amountMinor: expense.amountMinor }];
@@ -111,6 +112,7 @@ export function allocationsOf(expense) {
 
 function validatePayment(expense, people) {
   const validOwner = id => people.has(id) || id === sharedFund;
+  if ('category' in expense) check(expenseCategories.includes(expense.category), 'Choose an expense category.');
   check(validOwner(expense.payerId), 'Choose a valid payer.');
   if (Object.hasOwn(expense, 'allocations')) {
     check(Array.isArray(expense.allocations) && expense.allocations.length, 'Choose at least one budget.');
@@ -224,7 +226,7 @@ export function validateTrip(trip) {
   requireFields(trip, [
     'tripId', 'revision', 'title', 'destinations', 'startDate', 'endDate', 'currency', 'budgetMinor',
     'participants', 'days', 'expenses', 'currentVersionId', 'routeRevision', 'factsRevision',
-    ...present(trip, ['visitFacts', 'pendingVisits', 'routeUndo', 'planning', 'forecastSettings', 'routeData', 'proposalUndo', 'proposalReceipts', 'reservations', 'checklist']),
+    ...present(trip, ['visitFacts', 'pendingVisits', 'routeUndo', 'planning', 'forecastSettings', 'routeData', 'proposalUndo', 'proposalReceipts', 'reservations', 'checklist', 'wrapUp']),
   ]);
   // Version 1 backups written before idea planning have no planning record.
   if (Object.hasOwn(trip, 'planning')) {
@@ -232,6 +234,10 @@ export function validateTrip(trip) {
     check(stages.includes(trip.planning.stage) && typeof trip.planning.archived === 'boolean');
     label(trip.planning.timeWindow, 200);
     label(trip.planning.notes, 4000);
+  }
+  if ('wrapUp' in trip) {
+    requireFields(trip.wrapUp, ['reflection']);
+    label(trip.wrapUp.reflection, 4000);
   }
   const ids = new Set();
   function register(id) {
