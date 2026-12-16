@@ -1,3 +1,4 @@
+import { chatControls } from './mcp.mjs';
 import { summaryButton } from './wrap-up.mjs';
 import { shortlistButton } from './shortlist.mjs';
 import { checklist } from './checklist.mjs';
@@ -86,7 +87,7 @@ export function showTrip(container, trip, index, { home, save, remove, download,
   if (trip.planning?.stage === 'Completed') actions.prepend(summaryButton(trip, next => save(next, index), wishlist));
   const planning = el('div', null, 'actions tools');
   planning.append(shortlistButton(trip, preferences), briefButton(trip, preferences, review));
-  settings.append(planning, actions, review.controls());
+  settings.append(planning, actions, review.controls(), ...chatControls(trip, storage, review));
   settings.append(checklist(trip, next => save(next, index), container));
   if (trip.reservations?.length) {
     settings.append(el('small', 'Backups preserve reservation status and payments. Provider confirmation codes stay in this browser.'));
