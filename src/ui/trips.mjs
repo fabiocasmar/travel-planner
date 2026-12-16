@@ -1,3 +1,4 @@
+import { createReview } from './proposals.mjs';
 import { renderWeather } from './weather.mjs';
 import { renderRoute } from './routes.mjs';
 import { tripLegs } from '../domain/routes.mjs';
@@ -55,8 +56,10 @@ function section(heading, action) {
   return panel;
 }
 
-export function showTrip(container, trip, index, { home, save, remove, download, preferences, wishlist }) {
+export function showTrip(container, trip, index, { home, save, remove, download, preferences, wishlist, storage }) {
+  index = Math.max(0, Math.min(index, trip.days.length - 1));
   const day = trip.days[index];
+  const review = createReview({ trip, storage, save, index });
   const destination = trip.destinations.join(' · ');
   const people = trip.participants.length;
   const summary = [destination, trip.startDate ? trip.startDate + ' – ' + trip.endDate : 'No dates yet',
@@ -72,7 +75,7 @@ export function showTrip(container, trip, index, { home, save, remove, download,
       el('p', 'This removes the trip and all its activities and expenses from this browser.', 'wide'),
     ], remove), 'quiet danger'));
   const settings = ideaPanel(trip, index, save, preferences);
-  settings.append(actions);
+  settings.append(actions, review.controls());
   container.replaceChildren(toolbar, el('p', summary.filter(Boolean).join('  ·  '), 'summary'));
   if (!day) {
     container.append(settings);
@@ -81,7 +84,7 @@ export function showTrip(container, trip, index, { home, save, remove, download,
 
   const picker = select('Trip day', 'day', trip.days.map(d => [d.offset, 'Day ' + (d.offset + 1) + (d.date ? ' · ' + d.date : '')]), index);
   picker.querySelector('select').onchange = e => {
-    showTrip(container, trip, Number(e.target.value), { home, save, remove, download, preferences, wishlist });
+    showTrip(container, trip, Number(e.target.value), { home, save, remove, download, preferences, wishlist, storage });
     container.querySelector('select[name=day]').focus();
   };
   picker.className = 'picker';
@@ -109,7 +112,7 @@ export function showTrip(container, trip, index, { home, save, remove, download,
     stops.append(row);
   }
   visits.append(stops.children.length ? stops : el('p', 'This day is open.'));
-  visits.append(renderPending(trip, day, save, preferences));
+  visits.append(renderPending(trip, day, save, preferences, review.recover));
   const forecast = trip.currency ? renderForecast(trip, day, persist, { legs: tripLegs(trip), onExport: () => download('forecast') }) : null;
   const route = renderRoute(trip, day, save);
   const sections = [['Plan', visits]];

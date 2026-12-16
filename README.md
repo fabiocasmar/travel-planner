@@ -38,7 +38,9 @@ Select **Where else does it fit?** on a pending visit to compare remaining days.
 Save the relevant opening hours, duration, directed travel times and day settings
 first. The local preview shows why a gap works or what is missing. Try protecting
 a break. Shortening another visit requires a saved minimum and separate consent.
-Reviewing a choice leaves the route and ledger unchanged.
+Reviewing a choice leaves the route and ledger unchanged. Use **Approve changes**
+to commit it or **Decline** to keep the current plan. See [proposal review](docs/proposals.md)
+for file previews, payment confirmation, retry protection and undo.
 
 **Route & meals** uses the current itinerary. Save the day's start, stop opening
 hours, accessibility constraints and directed travel times. The numbered map is
