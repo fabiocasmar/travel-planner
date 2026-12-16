@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -94,4 +94,42 @@ test('the publication gate rejects a private input even in an otherwise clean pa
   assert.equal(result.status, 1);
   assert.match(result.stderr, /package: excluded file/);
   assert.doesNotMatch(result.stderr, /fictional/);
+});
+
+test('only reviewed screenshots at their exact documentation paths pass the source check', t => {
+  const { cwd, git, write, scan } = fixture(t);
+  const base = 'docs/screenshots';
+  for (const path of [base, 'package/' + base]) mkdirSync(join(cwd, path), { recursive: true });
+  for (const name of ['start.png', 'day-plan.png']) {
+    const path = base + '/' + name;
+    const image = readFileSync(new URL('../' + path, import.meta.url));
+    write(path, image);
+    git('add', path);
+    git('commit', '-qm', 'Reviewed documentation image');
+    assert.equal(scan().status, 0);
+    const altered = Buffer.from(image);
+    altered[altered.length - 1] ^= 1;
+    write(path, altered);
+    assert.match(scan().stderr, /tracked: unapproved screenshot/);
+    write(path, 'Plain text replacement');
+    assert.match(scan().stderr, /tracked: unapproved screenshot/);
+    write(path, image);
+    write('package/' + path, image);
+    assert.match(scan().stderr, /package: binary file/);
+    rmSync(join(cwd, 'package', path));
+  }
+
+  const approved = base + '/start.png';
+  const image = readFileSync(join(cwd, approved));
+  write('copy.png', image);
+  git('add', 'copy.png');
+  assert.match(scan().stderr, /index: binary file/);
+  git('rm', '-qf', 'copy.png');
+  write(approved, Buffer.concat([image, Buffer.from('extra bytes')]));
+  git('add', approved);
+  write(approved, image);
+  assert.match(scan().stderr, /index: unapproved screenshot/);
+  git('commit', '-qm', 'Changed the image');
+  git('commit', '-qam', 'Restore the image');
+  assert.match(scan().stderr, /history .*: unapproved screenshot/);
 });

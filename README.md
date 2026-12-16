@@ -1,30 +1,47 @@
-# Travel Planner
+# Create my trip
 
-**From your first idea to your next adventure.**
+**Travel Planner** saves your itinerary and expenses in your browser. Start with
+a name, add dates when you're ready and rearrange stops as plans change. The
+standard planner works offline without a server, account or AI connection.
 
-Start planning before you know where or when to go. Compare options, turn one into a trip, and keep routes and expenses up to date while you travel. The planner is designed for solo travelers, couples, families, and groups.
-
-**Project status** · This private repository contains a local JavaScript client, a product plan and a separate browser prototype. The goal is an open-source planner with optional AI assistance through your own compatible chat. Live AI, sync, and price monitoring are planned features.
-
-[Prototype file](docs/product-plan.html) · [GitHub issues](https://github.com/fabiocasmar/travel-planner/issues) · [Milestones](https://github.com/fabiocasmar/travel-planner/milestones) · [Assistant workflow](docs/assistant-workflow.md) · [DayShift recovery](docs/dayshift.md)
+This is a private, unreleased build. Read the [draft release notes](RELEASE_NOTES.md)
+for the tested clients and remaining checks.
 
 ## Open the local client
 
-Use Node.js 22 or later and npm. From the repository root run
+If you already have a trusted build, keep its files together and open
+**`dist/index.html`** in Chromium. To build from source, use Node.js 24.14.0
+and npm in the repository root.
 
 ```sh
 npm ci
 npm run build
 ```
 
-Open **`dist/index.html`** directly in a modern browser. **My trips** starts empty in a new browser.
-Select **Create my trip** to enter destinations and dates, or **Save an idea** for a
-title-only draft. Select a day and add an activity. Choose a base currency to record
-expenses. A blank traveler field creates a solo trip. Separate names with commas.
+Installing the locked tools requires a registry connection or a populated npm
+cache. Building replaces `dist/`. Keep personal files elsewhere.
+
+1. Open **`dist/index.html`** and allow local browser storage. **My trips** starts empty.
+2. Choose **Create my trip**. Enter a destination and both dates. Add a currency
+   to track expenses. Leave travelers blank for a solo trip or separate names
+   with commas. Choose **Create trip**.
+3. Select **Trip day** and **Add activity**. Enter a name and choose **Save activity**.
+4. Return to **My trips**. Reopen your trip to check the saved day.
+
+**Still deciding?** Choose **Save an idea**, give it a name and select **Save idea**.
+You can plan without a destination, dates or budget.
+
+![An empty My trips screen with Create my trip and Save an idea](docs/screenshots/start.png)
+
+## Plan and revise a trip
 
 The shortcuts under **Trip day** jump to the itinerary, costs, route, forecast and
 trip settings while keeping the day selected. Use **Trip** for preferences, stage,
 backup and deletion. Undated plans omit expenses.
+
+The fictional trip below shows an activity and a breakfast payment on the same day.
+
+![A day in Willow Bay with a harbor market visit, breakfast and the remaining budget](docs/screenshots/day-plan.png)
 
 Give an idea an approximate length to start arranging relative days. Choose **Add dates**
 to preview the calendar and create a separate trip. Repeating the same conversion
@@ -41,6 +58,9 @@ temporary permission stays local and expires after ten minutes.
 Use **Compare scenarios** to explore independent routes, dates and group costs
 inside an idea. Review assumptions before creating a separate trip. See
 [scenarios and promotion](docs/scenarios.md) for currency and estimate handling.
+Choose **Track prices** on a scenario to compare manually recorded or imported
+flight and accommodation offers. [Quote tracking](docs/quotes.md) checks whether
+terms match and asks before changing an estimate. It never contacts a provider.
 
 Choose **Plan from a brief** to try a first plan before dates are known. Pick the
 trip preferences you want to use, review assumptions and refine the plan. The
@@ -113,21 +133,6 @@ a trip. Edit **Trip preferences** to change that copy independently. Both stay i
 local browser storage and are excluded from trip backups. Open the profile again to
 review, change or delete it. Existing copies remain independent.
 
-Changes are stored in this browser using IndexedDB. Reopen the same file in the
-same browser profile. Before moving the client, clearing site data or switching
-devices, use **Download backup** on each trip. Keep these JSON files private.
-**Restore backup** inserts one validated trip. A duplicate ID leaves the saved trip
-unchanged. Deleting a trip requires confirmation. Backups are unencrypted.
-
-For optional local chat access, [configure a local MCP client](docs/local-mcp.md).
-Choose exactly what to share and approve changes inside the planner. The loopback
-session has separate browser storage from the file client. No connection is enabled
-in the default build opened from disk.
-
-The default file client requires no server, key, cloud account or network at runtime. Installing
-the pinned development tools requires a registry connection or a populated npm cache.
-Every successful build replaces `dist/`. Keep your own files elsewhere.
-
 Choose **Change stage** and select **Completed** to open **Trip summary**.
 Review planned costs and actual spending by category. Unlinked payments appear
 under Other unless you assign a category. Save a reflection in your private
@@ -136,14 +141,66 @@ Late expenses and refunds update the summary. **Download places** previews the
 ordered itinerary without prices, notes, exact locations, dates, travelers or
 reservation records. Review names and cities before sharing a file.
 
-**Open template** previews a local itinerary JSON file (up to 1 MiB). To include
-a one-click sample, run `npm run build -- --with-example` and select **View New York example**.
-The browser only loads the sample on request. A missing sample builds the empty client.
-Rebuild without the flag to remove the sample. A preview leaves your trips unchanged. Choose **Use this template** to set your dates
-and travelers. The copy starts with no payments or completed activities.
-The prototype below demonstrates planned interactions separately.
+## Back up, restore or delete your data
 
-### Verify locally
+Trips and shortlists use IndexedDB. Preferences, the wishlist, weather entries
+and operator settings use local browser storage. Reopen the **same file path in
+the same browser profile**. Moving the file, using a private window or clearing
+browser data can make saved trips unavailable. There is no automatic sync.
+
+- **Back up** each trip with **Trip → Download backup** before moving the client
+  or changing devices. The JSON is unencrypted. Protect it like a travel document.
+  It includes private notes and payments. It omits provider confirmation codes,
+  the shortlist, profile, trip preferences, wishlist, operator settings and weather.
+- **Restore** from **My trips → Restore backup**. Choose one trusted backup and
+  check the restored trip. A matching ID protects the existing copy from overwrite.
+  Test recovery in a separate browser profile before deleting the original.
+- **Delete** a trip with **Trip → Delete trip → Confirm deletion**. An idea with
+  no days shows **Delete trip** directly. On **My trips**, use **Traveler profile →
+  Delete profile** and **Wishlist → Clear wishlist** to remove those records separately.
+  Remove any exported files separately. Deleting a profile leaves existing trip
+  preference copies intact.
+
+## Optional chat and limits
+
+Use the [local MCP setup](docs/local-mcp.md) only if you want a trusted chat
+client to see selected fields. Grant one trip at a time and approve changes in
+the planner. Choose **Revoke access**, disable the server in the client and stop
+its process to disconnect. Opening the file directly keeps the connector off.
+The local server uses a different browser storage origin. Live model conversations
+and remote phone access remain unverified.
+
+Check hours, availability, routes, prices and conditions with the relevant
+providers. The map is schematic. Weather and travel times use manual inputs.
+The planner records reservations and spending. It cannot book, cancel or pay.
+
+## Support
+
+For setup trouble, check the file location, browser profile and storage permission
+first. Use the [issue tracker](https://github.com/fabiocasmar/travel-planner/issues)
+for ordinary bugs and suggestions if you have repository access. Share only
+fictional examples. Follow [SECURITY.md](SECURITY.md) for a private report and
+[CONTRIBUTING.md](CONTRIBUTING.md) for local development.
+
+## Examples
+
+**Open template** previews a local itinerary JSON file up to 1 MiB. For the
+optional [New York itinerary](examples/new-york/README.md), run
+`npm run build -- --with-example` and choose **View New York example**. All
+[estimates](examples/new-york/template.json) are fictional. The browser loads the
+sample only on request. Choose **Use this template** to create an independent trip
+with your dates and travelers. The copy starts with no payments or completed visits.
+Rebuild without the flag to remove the example. A missing sample also builds the
+empty client.
+
+## Optional cloud adapter
+
+Cloud access is disabled by default. The [trip access guide](docs/cloud-access.md)
+covers the separate server package, verified membership, invitations and revocation.
+Use `npm run test:cloud` with the locked cloud dependencies and Java 21 to exercise
+Firestore rules on a local emulator. The standard client needs none of these tools.
+
+## Verify locally
 
 Use the version pinned in `.nvmrc` (currently Node.js 24.14.0) to reproduce pull
 request checks. After `npm ci` and the one-time Chromium install, run `npm run verify`
@@ -161,8 +218,8 @@ npm run test:browser
 ```
 
 The browser install is a one-time development step if Chromium is absent from the
-Playwright cache. The browser tests open temporary builds from disk with networking
-disabled. Run the privacy check from a full Git checkout after staging intended files.
+Playwright cache. The browser tests use offline builds and an isolated loopback server
+for local MCP. Run the privacy check from a full Git checkout after staging intended files.
 See the [privacy review](docs/privacy.md) and [client contracts](docs/architecture.md).
 
 Run `npm run test:without-examples` to repeat the product tests and builds in a
@@ -179,10 +236,6 @@ Download [product-plan.html](docs/product-plan.html) and open it in your browser
 3. If the dates are set, select **Create my trip**. Switch days, add activities, and return to **My trips** to open a different trip.
 4. Try approving, declining, or undoing the scripted chat proposal. This example uses fictional numbers and never contacts a provider.
 5. Filter the roadmap by phase or epic to find a specific task and its GitHub issue.
-
-### Optional example
-
-**View New York example** opens a [three-day itinerary](examples/new-york/README.md) with [fictional estimates](examples/new-york/template.json). Select **Use this template** to copy its stops into a new trip. Removing all examples must leave the core planner usable.
 
 ## The trip lifecycle
 
@@ -204,7 +257,7 @@ Download [product-plan.html](docs/product-plan.html) and open it in your browser
 - Let travelers connect their own compatible Codex or Claude client through an optional local Model Context Protocol (MCP) server. The planner checks proposed changes and shows the consequences before approval. The assistant cannot book or pay.
 - Test each local client before claiming support. An authenticated remote phone workflow with the computer off is part of v0.2.
 
-See [planning in your own chat](docs/assistant-workflow.md) for the proposed permission model, examples, and release checks.
+See [planning in your own chat](docs/assistant-workflow.md) for the permission model, examples, and release checks.
 
 ## DayShift trip recovery
 
@@ -325,4 +378,4 @@ Your private trip records stay separate from the software distribution.
 The build uses esbuild (MIT) and browser tests use Playwright Core (Apache-2.0).
 Both are development tools. The client ships without either package, browser
 binaries, map tiles or a weather data feed. External direction links open the
-selected provider's service under its own terms.
+selected provider's service under its own terms. See the [attribution review](docs/attribution.md).

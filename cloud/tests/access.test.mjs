@@ -1,0 +1,281 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { after, before, beforeEach, test } from 'node:test';
+import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing';
+import { deleteApp, initializeApp } from 'firebase-admin/app';
+import { getFirestore } from 'firebase-admin/firestore';
+import { setLogLevel } from 'firebase/firestore';
+import { createTripAccess, createEmulatorAccess } from '../access.mjs';
+
+const projectId = process.env.GCLOUD_PROJECT;
+const endpoint = process.env.FIRESTORE_EMULATOR_HOST;
+assert.equal(projectId, 'demo-planner-test');
+assert.match(endpoint, /^127\.0\.0\.1:\d+$/);
+const [host, port] = endpoint.split(':');
+const app = initializeApp({ projectId }, 'trip-access');
+const db = getFirestore(app);
+let env;
+setLogLevel('silent');
+
+before(async () => {
+  env = await initializeTestEnvironment({
+    projectId, firestore: { host, port: Number(port), rules: readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8') },
+  });
+});
+beforeEach(async () => env.clearFirestore());
+after(async () => {
+  await env?.cleanup();
+  await deleteApp(app);
+});
+
+function identity(uid, extra = {}) {
+  return { uid, email_verified: true, firebase: { sign_in_provider: 'password' }, ...extra };
+}
+
+function client(uid, extra) {
+  const { uid: name, ...claims } = identity(uid, extra);
+  return env.authenticatedContext(name, claims).firestore();
+}
+
+const read = (store, path) => store.doc(path).get({ source: 'server' });
+const list = (store, path) => store.collection(path).get({ source: 'server' });
+
+test('rules allow verified trip members to get only their shared marker, never lists, private fields or writes', async () => {
+  const marker = { tripId: 'spring', revision: 1, currentVersionId: 'initial', routeRevision: 0, factsRevision: 0 };
+  const batch = db.batch();
+  batch.create(db.doc('trips/spring'), marker);
+  batch.create(db.doc('trips/autumn'), { tripId: 'autumn' });
+  batch.create(db.doc('tripAccess/spring'), { ownerUid: 'host' });
+  for (const [uid, role] of [['host', 'owner'], ['guest', 'viewer'], ['partner', 'editor']]) {
+    batch.create(db.doc('tripAccess/spring/members/' + uid), { role });
+  }
+  batch.create(db.doc('trips/spring/days/first'), { dayId: 'first' });
+  batch.create(db.doc('profiles/guest'), { private: true });
+  await batch.commit();
+  const viewer = client('guest');
+  for (const store of [viewer, client('partner'), client('host')]) {
+    assert.deepEqual((await assertSucceeds(read(store, 'trips/spring'))).data(), marker);
+    await assertFails(list(store, 'trips'));
+    await assertFails(list(store, 'trips/spring/days'));
+    await assertFails(read(store, 'trips/spring/days/first'));
+    await assertFails(read(store, 'tripAccess/spring'));
+    await assertFails(read(store, 'tripAccess/spring/members/guest'));
+    await assertFails(read(store, 'profiles/guest'));
+    await assertFails(read(store, 'trips/autumn'));
+    await assertFails(store.doc('trips/spring').update({ revision: 2 }));
+    await assertFails(store.doc('trips/autumn').delete());
+    await assertFails(store.doc('tripAccess/spring/members/guest').set({ role: 'editor' }));
+  }
+  for (const store of [
+    env.unauthenticatedContext().firestore(), client('guest', { email_verified: false }),
+    client('guest', { firebase: { sign_in_provider: 'anonymous' } }), client('outsider', { role: 'owner' }),
+  ]) await assertFails(read(store, 'trips/spring'));
+  await db.doc('trips/spring').update({ private: true });
+  await assertFails(read(viewer, 'trips/spring'));
+});
+
+const denied = /access denied/i;
+const guest = { recipientUid: 'guest', role: 'viewer' };
+function fixture() {
+  const revoked = new Set();
+  const checks = [];
+  let current = Date.UTC(2031, 0, 1);
+  const verifyIdToken = async (token, checkRevoked) => {
+    checks.push(checkRevoked);
+    if (revoked.has(token) || token === 'invalid') throw new Error('Untrusted authentication detail');
+    const overrides = {
+      anonymous: { firebase: { sign_in_provider: 'anonymous' } },
+      unverified: { email_verified: false },
+      wrong: { aud: 'another-project' },
+      tenant: { firebase: { sign_in_provider: 'password', tenant: 'other' } },
+      guest: { role: 'owner' },
+    };
+    return identity(token, { aud: projectId, ...overrides[token] });
+  };
+  const access = createEmulatorAccess({ app, verifyIdToken, now: () => current });
+  return { access, checks, revoked, tick: ms => { current += ms; } };
+}
+
+const currentRole = ({ role }) => role;
+const readMarker = async ({ tx, trip }) => (await tx.get(trip)).data();
+
+test('a clone has no cloud access and a server request requires a verified, non-anonymous, unrevoked identity', async () => {
+  assert.equal(createTripAccess(), null);
+  assert.equal(createTripAccess({ app, projectId }), null);
+  assert.throws(() => createTripAccess({ enabled: true, app, projectId }));
+  assert.throws(() => createEmulatorAccess({ app }));
+  const { access, checks, revoked } = fixture();
+  for (const token of ['', 'anonymous', 'unverified', 'invalid', 'wrong', 'tenant', 'path/segment']) {
+    await assert.rejects(access.createTrip(token, 'spring'), denied);
+  }
+  await access.createTrip('host', 'spring');
+  assert.deepEqual(await access.withTrip('host', 'spring', 'read', readMarker), { tripId: 'spring' });
+  revoked.add('host');
+  await assert.rejects(access.withTrip('host', 'spring', 'read', readMarker), denied);
+  assert.ok(checks.length >= 8 && checks.every(check => check === true));
+});
+
+test('the owner, marker and first server records are committed once or rolled back together', async () => {
+  const { access } = fixture();
+  const writeFirst = ({ tx, trip }) => {
+    tx.create(trip, { tripId: trip.id, revision: 1 });
+    tx.create(trip.collection('days').doc('first'), { revision: 1 });
+  };
+  await assert.rejects(access.createTrip('host', 'spring', scope => {
+    writeFirst(scope);
+    throw new Error('Interrupted copy');
+  }), /Interrupted copy/);
+  for (const path of ['trips/spring', 'trips/spring/days/first', 'tripAccess/spring', 'tripAccess/spring/members/host']) {
+    assert.equal((await db.doc(path).get()).exists, false);
+  }
+  const result = await access.createTrip('host', 'spring', scope => {
+    writeFirst(scope);
+    return [scope.uid, scope.role, scope.trip.path];
+  });
+  assert.deepEqual(result, ['host', 'owner', 'trips/spring']);
+  await assert.rejects(access.createTrip('guest', 'spring'), denied);
+  await assert.rejects(access.createTrip('guest', 'another/trip'));
+  await db.doc('trips/autumn').create({ tripId: 'autumn' });
+  await assert.rejects(access.createTrip('guest', 'autumn'), denied);
+  await assert.rejects(access.withTrip('guest', 'spring', 'read', currentRole), denied);
+});
+
+test('an invitation is secret, bound to the recipient and trip, single-use and independent of other grants', async () => {
+  const { access } = fixture();
+  await access.createTrip('host', 'spring');
+  await access.createTrip('other', 'autumn');
+  for (const input of [{ ...guest, role: 'owner' }, { ...guest, recipientUid: 'host' },
+    { ...guest, recipientUid: 'empty/segment' }, { ...guest, assistant: true }, { ...guest, ttlMs: -1 }]) {
+    await assert.rejects(access.issueInvitation('host', 'spring', input));
+  }
+  const { code, expiresAt } = await access.issueInvitation('host', 'spring', guest);
+  assert.match(code, /^[A-Za-z0-9_-]{43}$/);
+  const invitation = db.doc('tripAccess/spring/invitations/guest');
+  const stored = (await invitation.get()).data();
+  assert.deepEqual(Object.keys(stored).sort(), ['digest', 'expiresAt', 'role']);
+  assert.equal(stored.expiresAt, expiresAt);
+  assert.match(stored.digest, /^[0-9a-f]{64}$/);
+  assert.ok(!JSON.stringify(stored).includes(code));
+  await assertFails(read(client('guest'), invitation.path));
+  await assert.rejects(access.withTrip('guest', 'spring', 'read', currentRole), denied);
+  await assert.rejects(access.redeemInvitation('other', 'spring', code), denied);
+  await assert.rejects(access.redeemInvitation('guest', 'autumn', code), denied);
+  await assert.rejects(access.redeemInvitation('guest', 'spring', 'invalid'), denied);
+  assert.equal(await access.redeemInvitation('guest', 'spring', code), 'viewer');
+  await assert.rejects(access.redeemInvitation('guest', 'spring', code), denied);
+  assert.equal((await invitation.get()).exists, false);
+  assert.deepEqual((await db.doc('tripAccess/spring/members/guest').get()).data(), { role: 'viewer' });
+  assert.equal(await access.withTrip('guest', 'spring', 'read', currentRole), 'viewer');
+  for (const path of ['profiles', 'assistantGrants', 'wishlists', 'backups']) {
+    assert.equal((await db.collection(path).get()).size, 0);
+  }
+  for (const permission of ['read', 'edit', 'owner']) {
+    await assert.rejects(access.withTrip('guest', 'autumn', permission, currentRole), denied);
+  }
+});
+
+test('expiration, replacement, cancellation and member removal invalidate all earlier invitations', async () => {
+  const { access, tick } = fixture();
+  await access.createTrip('host', 'spring');
+  const invite = role => access.issueInvitation('host', 'spring', { ...guest, role, ttlMs: 1000 });
+  const redeem = ({ code }) => access.redeemInvitation('guest', 'spring', code);
+  const expired = await invite('editor');
+  tick(1000);
+  await assert.rejects(redeem(expired), denied);
+  const canceled = await invite('editor');
+  await access.revoke('host', 'spring', 'guest');
+  await assert.rejects(redeem(canceled), denied);
+  const first = await invite('editor');
+  const newest = await invite('viewer');
+  await assert.rejects(redeem(first), denied);
+  assert.equal(await redeem(newest), 'viewer');
+  const outdated = await invite('editor');
+  await access.revoke('host', 'spring', 'guest');
+  await assert.rejects(redeem(outdated), denied);
+  await assert.rejects(access.withTrip('guest', 'spring', 'read', currentRole), denied);
+});
+
+test('viewers cannot grant rights or write, editors cannot administer, and the next server and client read honor removal', async () => {
+  const { access } = fixture();
+  await access.createTrip('host', 'spring');
+  const { code } = await access.issueInvitation('host', 'spring', guest);
+  await access.redeemInvitation('guest', 'spring', code);
+  const viewer = client('guest');
+  await assertSucceeds(read(viewer, 'trips/spring'));
+  const update = ({ trip, tx }) => { tx.update(trip, { revision: 2 }); };
+  await assert.rejects(access.withTrip('guest', 'spring', 'edit', update), denied);
+  await assert.rejects(access.withTrip('guest', 'spring', 'read', update), /read.only/i);
+  await assert.rejects(access.withTrip('guest', 'spring', 'unknown', currentRole));
+  await assert.rejects(access.issueInvitation('guest', 'spring', { ...guest, role: 'editor' }), denied);
+  await assert.rejects(access.revoke('guest', 'spring', 'host'), denied);
+  await assert.rejects(access.revoke('host', 'spring', 'host'), denied);
+  const upgrade = await access.issueInvitation('host', 'spring', { ...guest, role: 'editor' });
+  assert.equal(await access.redeemInvitation('guest', 'spring', upgrade.code), 'editor');
+  assert.equal(await access.withTrip('guest', 'spring', 'edit', currentRole), 'editor');
+  await access.withTrip('guest', 'spring', 'edit', update);
+  assert.equal((await access.withTrip('host', 'spring', 'owner', readMarker)).revision, 2);
+  await assert.rejects(access.withTrip('guest', 'spring', 'owner', currentRole), denied);
+  await assert.rejects(access.issueInvitation('guest', 'spring', { ...guest, recipientUid: 'other' }), denied);
+  await access.revoke('host', 'spring', 'guest');
+  await assertFails(read(viewer, 'trips/spring'));
+  await assert.rejects(access.withTrip('guest', 'spring', 'read', readMarker), denied);
+  await assert.rejects(access.withTrip('guest', 'spring', 'edit', update), denied);
+});
+
+test('only an existing owner can retry migration with an explicit callback in the same transaction', async () => {
+  const { access } = fixture();
+  const create = ({ tx, trip }) => {
+    tx.create(trip, { tripId: trip.id, revision: 1 });
+    tx.create(trip.collection('days').doc('first'), { day: 1 });
+    return 'created';
+  };
+  const existing = async scope => {
+    const marker = await readMarker(scope);
+    const first = await scope.tx.get(scope.trip.collection('days').doc('first'));
+    return [scope.uid, scope.role, marker.revision, first.data().day];
+  };
+  assert.equal(await access.createTrip('host', 'spring', create, existing), 'created');
+  await assert.rejects(access.createTrip('host', 'spring', create), denied);
+  const { code } = await access.issueInvitation('host', 'spring', { ...guest, role: 'editor' });
+  await access.redeemInvitation('guest', 'spring', code);
+  for (const user of ['guest', 'outsider']) {
+    await assert.rejects(access.createTrip(user, 'spring', create, existing), denied);
+  }
+  assert.deepEqual(await access.createTrip('host', 'spring', create, existing), ['host', 'owner', 1, 1]);
+  assert.equal((await db.collection('trips/spring/days').get()).size, 1);
+  await db.doc('tripAccess/spring/members/host').delete();
+  await assert.rejects(access.createTrip('host', 'spring', create, existing), denied);
+});
+
+test('a new owner cannot inherit an orphaned membership or an outstanding invitation at the same path', async () => {
+  const { access } = fixture();
+  for (const [tripId, orphan] of [['spring', 'members'], ['autumn', 'invitations']]) {
+    await db.doc('tripAccess/' + tripId + '/' + orphan + '/guest').create({ role: 'editor' });
+    await assert.rejects(access.createTrip('new-owner', tripId), denied);
+    assert.equal((await db.doc('trips/' + tripId).get()).exists, false);
+  }
+});
+
+test('concurrent redemption consumes a single invitation once', async () => {
+  const { access } = fixture();
+  await access.createTrip('host', 'spring');
+  const { code } = await access.issueInvitation('host', 'spring', guest);
+  const redeem = () => access.redeemInvitation('guest', 'spring', code);
+  const results = await Promise.allSettled([redeem(), redeem()]);
+  assert.deepEqual(results.filter(r => r.status === 'fulfilled').map(r => r.value), ['viewer']);
+  assert.equal(results.filter(r => r.status === 'rejected').length, 1);
+  assert.equal(await access.withTrip('guest', 'spring', 'read', currentRole), 'viewer');
+});
+
+test('a missing trip marker or inconsistent owner record disables further access and redemption', async () => {
+  const { access } = fixture();
+  await access.createTrip('host', 'spring');
+  const { code } = await access.issueInvitation('host', 'spring', guest);
+  await db.doc('tripAccess/spring/members/outsider').create({ role: 'owner' });
+  await assertFails(read(client('outsider'), 'trips/spring'));
+  await assert.rejects(access.withTrip('outsider', 'spring', 'owner', currentRole), denied);
+  await db.doc('trips/spring').delete();
+  await assert.rejects(access.withTrip('host', 'spring', 'read', currentRole), denied);
+  await assert.rejects(access.redeemInvitation('guest', 'spring', code), denied);
+  await assert.rejects(access.createTrip('host', 'spring', undefined, currentRole), denied);
+});
