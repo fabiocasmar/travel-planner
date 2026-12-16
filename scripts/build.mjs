@@ -8,6 +8,7 @@ import { validateTemplate } from '../src/domain/template.mjs';
 const modules = [
   'app.mjs', 'domain/validation.mjs', 'domain/template.mjs', 'ui/views.mjs',
   'storage/trips.mjs', 'integrations/templates.mjs', 'domain/trips.mjs',
+  'domain/preferences.mjs', 'ui/preferences.mjs', 'storage/preferences.mjs',
   'ui/controls.mjs', 'ui/trips.mjs',
 ];
 const assets = ['index.html', 'icon.svg', 'landscape.svg', 'styles.css'];

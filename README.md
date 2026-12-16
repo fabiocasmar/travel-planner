@@ -22,6 +22,11 @@ Select **Create my trip** to enter destinations and dates, or **Save an idea** f
 title-only draft. Select a day and add an activity. Choose a base currency to record
 expenses. A blank traveler field creates a solo trip. Separate names with commas.
 
+**Traveler profile** is optional. Preview and select individual fields when creating
+a trip. Edit **Trip preferences** to change that copy independently. Both stay in
+local browser storage and are excluded from trip backups. Open the profile again to
+review, change or delete it. Existing copies remain independent.
+
 Changes are stored in this browser using IndexedDB. Reopen the same file in the
 same browser profile. Before moving the client, clearing site data or switching
 devices, use **Download backup** on each trip. Keep these JSON files private.

@@ -2,7 +2,7 @@ import { normalizePreferences } from '../domain/preferences.mjs';
 import { validateId } from '../domain/validation.mjs';
 
 // Resolve localStorage only on use. A browser that blocks it can still open the planner.
-export function createPreferenceStorage(store, scope = location.pathname) {
+export function createPreferenceStorage(store, scope = location.protocol === 'file:' ? location.pathname : location.origin) {
   const prefix = 'travel-planner:preferences:v1:' + scope + ':';
   const profile = prefix + 'profile';
   const trip = id => prefix + 'trip:' + validateId(id);
