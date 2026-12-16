@@ -22,6 +22,10 @@ Select **Create my trip** to enter destinations and dates, or **Save an idea** f
 title-only draft. Select a day and add an activity. Choose a base currency to record
 expenses. A blank traveler field creates a solo trip. Separate names with commas.
 
+The shortcuts under **Trip day** jump to the itinerary, costs, route, forecast and
+trip settings while keeping the day selected. Use **Trip** for preferences, stage,
+backup and deletion. Undated plans omit expenses.
+
 Give an idea an approximate length to start arranging relative days. Choose **Add dates**
 to preview the calendar and create a separate trip. Repeating the same conversion
 opens the saved copy. Set a stage explicitly or archive a plan from its trip screen.

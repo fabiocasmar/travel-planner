@@ -373,3 +373,29 @@ test('the route, operator link and forecast use the same two stops and fare', as
   assert.equal(report.forecastMinor, 450);
   await fits();
 });
+
+test('phone section shortcuts follow the selected day without losing the active trip', async t => {
+  const { page, click, fill, fits } = await open(t, 360);
+  await click('Create my trip');
+  await fill('Trip name', 'City walks');
+  await fill('Start date', '2030-04-01');
+  await fill('End date', '2030-04-02');
+  await fill('Currency', 'EUR');
+  await click('Create trip');
+  await page.getByLabel('Trip day').selectOption('1');
+  const navigation = page.getByRole('navigation', { name: 'Trip sections' });
+  for (const [label, heading] of [['Forecast', 'Spending forecast'], ['Route', 'Route & meals'],
+    ['Costs', 'Expenses'], ['Plan', 'Itinerary']]) {
+    await navigation.getByRole('button', { name: label, exact: true }).click();
+    const target = page.getByRole('heading', { name: heading, exact: true });
+    assert.ok(await target.evaluate(el => document.activeElement === el));
+    const rect = await target.boundingBox();
+    assert.ok(rect.y > 0 && rect.y + rect.height < 820);
+    assert.equal(await page.getByLabel('Trip day').inputValue(), '1');
+    await fits();
+  }
+  await click('My trips');
+  await page.locator('#library').waitFor();
+  assert.equal(await navigation.count(), 0);
+  assert.equal(await page.evaluate(() => scrollY), 0);
+});
