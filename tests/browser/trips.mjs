@@ -277,6 +277,47 @@ test('a shared payment splits exactly once and corrections survive a reload', as
   await fits();
 });
 
+test('a deposit and its balance keep the correct payer and forecast after a roster edit', async t => {
+  const { createTrip, addVisit, addExpense, toBackup } = await import('../../src/domain/trips.mjs');
+  let trip = createTrip({
+    title: 'Outing', participants: ['First', 'Second'], currency: 'EUR', startDate: '2031-05-01', endDate: '2031-05-01',
+  });
+  const dayId = trip.days[0].dayId;
+  trip = addVisit(trip, dayId, { name: 'Park', estimateMinor: 10000 });
+  trip = addExpense(trip, dayId, { description: 'Advance', amountMinor: 4000, isDeposit: true });
+  const { page, click, fill, fits } = await open(t, 375);
+  await page.locator('#library').waitFor();
+  await page.locator('#restore-file').setInputFiles({
+    name: 'plan.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(toBackup(trip))),
+  });
+  await click('Add expense');
+  await fill('Description', 'Balance');
+  await fill('Amount', '60');
+  await page.getByRole('combobox', { name: 'Planned item' }).selectOption({ index: 1 });
+  await page.getByRole('combobox', { name: 'Apply deposit' }).selectOption({ index: 1 });
+  await click('Save expense');
+  await click('Edit trip');
+  await fill('Travelers', 'Second');
+  await click('Save changes');
+  assert.match(await page.getByRole('dialog').getByRole('alert').innerText(), /payments/);
+  await fill('Travelers', 'Second, First');
+  await click('Save changes');
+  await page.getByRole('dialog').waitFor({ state: 'detached' });
+  await page.reload();
+  await click('Outing');
+  await page.getByText('Advance', { exact: true }).waitFor();
+  assert.equal(await page.getByText(/Paid by First/).count(), 2);
+  await click('Add commitment');
+  assert.equal(await page.getByText('Link payments already recorded').count(), 0);
+  await click('Cancel');
+  const download = page.waitForEvent('download');
+  await click('Export forecast');
+  const report = JSON.parse(readFileSync(await (await download).path(), 'utf8'));
+  assert.equal(report.forecastMinor, 10000);
+  assert.equal(report.paidMinor, 10000);
+  await fits();
+});
+
 test('a payment, released estimate and outstanding commitment reconcile after reload', async t => {
   const { createTrip, addVisit, addExpense, toBackup } = await import('../../src/domain/trips.mjs');
   let trip = createTrip({ title: 'Lakeshore', currency: 'EUR', startDate: '2031-05-01', endDate: '2031-05-01' });
