@@ -163,3 +163,55 @@ test('clearing the last forecast setting releases the currency guard', () => {
   const reset = setForecastSettings(active, { bufferMinor: 0 });
   assert.equal(updateTrip(reset, { currency: 'JPY' }).currency, 'JPY');
 });
+
+test('an activity linked to either half of a deposit pair receives both credits exactly once', () => {
+  const trip = itinerary();
+  const [a, b] = trip.days;
+  const itemId = a.visits[0].visitId;
+  for (const [first, last] of [[false, true], [true, false], [true, true]]) {
+    const advance = addExpense(trip, a.dayId, {
+      description: 'Advance', expenseId: 'advance', amountMinor: 4000, isDeposit: true,
+      plannedItemId: first ? itemId : undefined,
+    });
+    const settled = addExpense(advance, b.dayId, {
+      description: 'Balance', expenseId: 'balance', amountMinor: 6000, depositId: 'advance',
+      plannedItemId: last ? itemId : undefined,
+    });
+    assert.equal(forecast(settled).forecastMinor, 10000);
+    const committed = setCommitment(settled, {
+      itemId, dayId: a.dayId, kind: 'visit', label: 'Lunch', remainingMinor: 500, released: true,
+    });
+    assert.equal(committed.forecastSettings.items[0].minimumMinor, 10500);
+    assert.equal(forecast(committed).forecastMinor, 10500);
+    const backup = toBackup(settled);
+    backup.trip.expenses.reverse();
+    const restored = fromBackup(backup);
+    assert.equal(forecast(restored).forecastMinor, 10000);
+    assert.deepEqual(forecastExport(restored).days.map(day => day.paidMinor), [4000, 6000]);
+    assert.deepEqual(restored.expenses[1], advance.expenses[0]);
+  }
+});
+
+test('a manually linked deposit or settlement credits the entire pair and conflicting links fail closed', () => {
+  const trip = itinerary(10000);
+  const [day] = trip.days;
+  const itemId = day.visits[0].visitId;
+  const prepayment = addExpense(trip, day.dayId, {
+    expenseId: 'advance', amountMinor: 4000, isDeposit: true, description: 'Advance',
+  });
+  const balance = { expenseId: 'last', amountMinor: 6000, description: 'Balance', depositId: 'advance' };
+  const settled = addExpense(prepayment, day.dayId, balance);
+  const other = { kind: 'manual', itemId: 'other', dayId: day.dayId, label: 'Stay', remainingMinor: 0, released: true };
+  for (const [id, opposite] of [['advance', 'last'], ['last', 'advance']]) {
+    const linked = setCommitment(settled, {
+      kind: 'visit', itemId, dayId: day.dayId, label: 'Lunch', remainingMinor: 0, released: false, paymentIds: [id],
+    });
+    assert.equal(forecast(linked).forecastMinor, 10000);
+    assert.throws(() => setCommitment(linked, { ...other, paymentIds: [opposite] }), /deposit/i);
+  }
+  const bound = setCommitment(prepayment, { ...other, paymentIds: ['advance'] });
+  assert.throws(() => addExpense(bound, day.dayId, { ...balance, plannedItemId: itemId }), /deposit/i);
+  const backup = toBackup(addExpense(bound, day.dayId, balance));
+  backup.trip.expenses[1].plannedItemId = itemId;
+  assert.throws(() => fromBackup(backup), /deposit/i);
+});

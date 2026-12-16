@@ -23,6 +23,28 @@ export function forecastSettings(trip) {
   };
 }
 
+// A deposit and its balance pay for the same item. Resolve all explicit links
+// first so a later settlement can also identify a previously unlinked deposit.
+export function paymentTargets(trip, items = forecastSettings(trip).items) {
+  const targets = new Map(trip.expenses.map(e => [e.expenseId, e.plannedItemId]));
+  for (const item of items) {
+    for (const id of item.paymentIds ?? []) {
+      check(targets.has(id) && !targets.get(id), 'Each payment can cover only one planned item.');
+      targets.set(id, item.itemId);
+    }
+  }
+  for (const { expenseId, depositId } of trip.expenses) {
+    if (!depositId) continue;
+    const deposit = targets.get(depositId);
+    const balance = targets.get(expenseId);
+    check(!deposit || !balance || deposit === balance,
+      'Link the deposit and its balance to the same planned item. Check the payment and commitment links.');
+    targets.set(depositId, deposit ?? balance);
+    targets.set(expenseId, deposit ?? balance);
+  }
+  return targets;
+}
+
 export function validateForecastSettings(trip) {
   if (!Object.hasOwn(trip, 'forecastSettings')) return;
   const s = trip.forecastSettings;
@@ -34,7 +56,6 @@ export function validateForecastSettings(trip) {
   for (const id of s.closedDayIds) check(days.get(id)?.date, 'Only dated days can be closed.');
   const visits = new Set(trip.days.flatMap(day => day.visits.map(v => v.visitId)));
   for (const v of trip.pendingVisits ?? []) visits.add(v.visitId);
-  const available = new Set(trip.expenses.filter(e => !e.plannedItemId).map(e => e.expenseId));
   const seen = new Set();
   check(Array.isArray(s.items));
   for (const item of s.items) {
@@ -49,8 +70,8 @@ export function validateForecastSettings(trip) {
     seen.add(item.itemId);
     check(item.estimateMinor === null || (item.kind === 'manual' && amount(item.estimateMinor)));
     check(amount(item.minimumMinor) && typeof item.released === 'boolean' && Array.isArray(item.paymentIds));
-    for (const id of item.paymentIds) check(available.delete(id), 'Each payment can cover only one planned item.');
   }
+  paymentTargets(trip, s.items);
 }
 
 export function setForecastSettings(trip, changes) {
@@ -71,8 +92,8 @@ export function setDayClosed(trip, dayId, closed) {
 }
 
 export function paidForItem(trip, item) {
-  const links = new Set(item.paymentIds);
-  return trip.expenses.reduce((paid, e) => e.plannedItemId === item.itemId || links.has(e.expenseId)
+  const targets = paymentTargets(trip, [item]);
+  return trip.expenses.reduce((paid, e) => targets.get(e.expenseId) === item.itemId
     ? sum(paid, e.amountMinor) : paid, 0);
 }
 
@@ -102,15 +123,12 @@ export function forecast(trip, options = {}) {
     paidMinor: 0, committedMinor: 0, estimatedMinor: 0, missing: [],
   }]));
   const payments = new Map();
-  const manualLinks = new Map();
-  for (const item of settings.items) {
-    for (const id of item.paymentIds) manualLinks.set(id, item.itemId);
-  }
+  const targets = paymentTargets(trip);
   for (const payment of trip.expenses) {
     // The itinerary day controls reporting, even for charges paid after midnight.
     const day = rows.get(payment.dayId);
     day.paidMinor = sum(day.paidMinor, payment.amountMinor);
-    const id = payment.plannedItemId ?? manualLinks.get(payment.expenseId);
+    const id = targets.get(payment.expenseId);
     if (id) payments.set(id, sum(payments.get(id) ?? 0, payment.amountMinor));
   }
 

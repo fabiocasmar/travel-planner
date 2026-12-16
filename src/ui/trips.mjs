@@ -67,7 +67,7 @@ export function showTrip(container, trip, index, { home, save, remove, download,
   toolbar.append(button('My trips', home, 'quiet back'), button('Edit trip', () => tripForm(trip, false, save)));
   actions.append(
     button('Trip preferences', () => preferences.editTrip(trip.tripId), 'quiet'),
-    button('Download backup', download, 'quiet'),
+    button('Download backup', () => download('backup'), 'quiet'),
     button('Delete trip', () => editor('Delete trip?', 'Confirm deletion', [
       el('p', 'This removes the trip and all its activities and expenses from this browser.', 'wide'),
     ], remove), 'quiet danger'));
@@ -110,7 +110,7 @@ export function showTrip(container, trip, index, { home, save, remove, download,
   }
   visits.append(stops.children.length ? stops : el('p', 'This day is open.'));
   visits.append(renderPending(trip, day, save, preferences));
-  const forecast = trip.currency ? renderForecast(trip, day, persist, { legs: tripLegs(trip) }) : null;
+  const forecast = trip.currency ? renderForecast(trip, day, persist, { legs: tripLegs(trip), onExport: () => download('forecast') }) : null;
   const route = renderRoute(trip, day, save);
   const sections = [['Plan', visits]];
   if (day.date) {

@@ -1,5 +1,5 @@
 import {
-  forecast, forecastExport, forecastSettings, paidForItem, setCommitment, setDayClosed, setForecastSettings,
+  forecast, forecastSettings, paidForItem, paymentTargets, setCommitment, setDayClosed, setForecastSettings,
 } from '../domain/forecast.mjs';
 import { parseAmount } from '../domain/trips.mjs';
 import { button, decimal, editor, el, field, money, select } from './controls.mjs';
@@ -64,8 +64,8 @@ function commitmentForm(trip, day, persist, legs, item) {
     choice('Release unused estimate', 'released', item?.released ?? false),
     el('small', 'The commitment is what you still owe. Release the rest of the estimate if it is no longer needed.', 'wide'));
 
-  const used = new Set(settings.items.filter(other => other !== item).flatMap(entry => entry.paymentIds));
-  const payments = trip.expenses.filter(e => !e.plannedItemId && !used.has(e.expenseId));
+  const used = paymentTargets(trip, settings.items.filter(other => other !== item));
+  const payments = trip.expenses.filter(e => !used.get(e.expenseId) || item?.paymentIds.includes(e.expenseId));
   if (payments.length) {
     const details = el('details', null, 'wide');
     details.append(el('summary', 'Link payments already recorded'));
@@ -86,15 +86,6 @@ function commitmentForm(trip, day, persist, legs, item) {
       released: !!data.released, paymentIds: payments.filter(e => data['paid-' + e.expenseId]).map(e => e.expenseId),
     }));
   });
-}
-
-function download(trip, options) {
-  const json = JSON.stringify(forecastExport(trip, options), null, 2);
-  const link = el('a');
-  link.href = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
-  link.download = 'spending-report.json';
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
 export function renderForecast(trip, day, save, options = {}) {
@@ -160,7 +151,7 @@ export function renderForecast(trip, day, save, options = {}) {
         '. Close the day to release unused estimates. Unpaid commitments stay due, and you can record later corrections.', 'wide'),
     ], () => persist(setDayClosed(trip, day.dayId, true)))));
   }
-  actions.append(button('Export forecast', () => download(trip, options), 'quiet'));
+  if (options.onExport) actions.append(button('Export forecast', options.onExport, 'quiet'));
   panel.append(actions);
   return panel;
 }
