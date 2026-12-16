@@ -1,6 +1,7 @@
 // Run a disposable, loopback-only Firestore instance. The pinned distribution
 // and SHA-256 are from firebase-tools 15.24.0, downloadableEmulatorInfo.json.
 import { spawn } from 'node:child_process';
+import { rehearsal } from './rehearsal/checkouts.mjs';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
@@ -39,6 +40,8 @@ async function install() {
   }
 }
 
+const rollback = rehearsal(root, process.argv.slice(2));
+if (rollback) console.log('Previous, candidate and rollback', rollback.before, rollback.after, rollback.before);
 await install();
 const socket = createServer();
 socket.listen(0, host);
@@ -50,6 +53,7 @@ await once(socket, 'close');
 const endpoint = host + ':' + port;
 const env = {
   PATH: process.env.PATH, HOME: process.env.HOME,
+  ...(rollback && { PLANNER_ROLLBACK_ROOT: rollback.previous }),
   GCLOUD_PROJECT: project, FIRESTORE_EMULATOR_HOST: endpoint,
   FIREBASE_AUTH_EMULATOR_HOST: host + ':1',
   NO_PROXY: host + ',localhost', GOOGLE_CLOUD_DISABLE_GRPC: 'true',
@@ -77,7 +81,8 @@ try {
     await wait(200);
   }
   if (!started) throw new Error('Firestore did not start. Check Java 21 and the rules file.');
-  tests = spawn(process.execPath, ['--test', '--test-concurrency=1', '--test-reporter=tap', 'cloud/tests/*.test.mjs'],
+  const suite = rollback ? 'cloud/rehearsal/verify.mjs' : 'cloud/tests/*.test.mjs';
+  tests = spawn(process.execPath, ['--test', '--test-concurrency=1', '--test-reporter=tap', suite],
     { cwd: root, env, stdio: ['ignore', 'pipe', 'inherit'] });
   let report = '';
   tests.stdout.on('data', chunk => { report += chunk; process.stdout.write(chunk); });
