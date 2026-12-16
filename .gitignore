@@ -15,3 +15,11 @@ firestore-debug.log*
 dist/
 backups/
 exports/
+*.log
+*.tgz
+receipts/
+tickets/
+logs/
+.firebaserc
+firebase.json
+credentials*.json
