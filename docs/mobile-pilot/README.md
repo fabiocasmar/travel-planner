@@ -69,7 +69,9 @@ create a trip without an account and reopen it. Record the actual time
 and help received. Do not count this attempt as a first run of task A.
 
 Run the [long route check](long-route.md) after the unaided tasks so
-it cannot teach participants the navigation beforehand.
+it cannot teach participants the navigation beforehand. Use the
+[self-contained route test](long-route.md#check-the-rendered-route-in-one-pass)
+to verify the links on the test phone without opening a map provider.
 
 ## Run and measure
 

@@ -52,6 +52,13 @@ timeline entry and direction link after restore and reload in both engines
 at 360 CSS pixels. Neither the files nor the
 measurement sheets contain real participant data.
 
+The [on-device check](long-route.md#check-the-rendered-route-in-one-pass)
+was exercised separately in isolated Chromium and WebKit profiles. The
+[regression tests](../../tests/mobile/route-check.mjs) confirm both views
+retain the original links after a full reload. They also cover an incorrect
+destination in both views, two swapped markers, a displaced path point and
+the loss of the saved trip. These are simulated faults on the test computer.
+
 ## Field report
 
 On 2026-12-16 the moderator confirmed that one consenting, first-time

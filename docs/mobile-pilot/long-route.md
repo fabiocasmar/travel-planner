@@ -4,6 +4,35 @@ Use the [pilot setup](README.md) and a fresh test profile. Run this task
 after the unassisted part of the pilot. A different operator can prepare
 the phone in advance. Keep observation sheets outside the repository.
 
+## Check the rendered route in one pass
+
+Run `node scripts/route-check.mjs` from the checkout root with the local
+build tools installed. This rebuilds the default `dist/` and writes one
+separate, self-contained HTML file in a new ignored folder. Transfer only
+that file. Use a supported browser with a clean test profile. If a phone
+only previews local files, open the file on an approved isolated test
+origin. The command does not start a listener or upload anything.
+
+1. The page opens a fictional Waterfront walk using the normal restore
+   flow. Wait for **First check passed** and inspect the entire map.
+2. Select **Check again after reload**. The second pass must find the
+   same saved trip. It fails rather than importing a new copy if the
+   trip has disappeared. A direct link to the second pass is invalid.
+3. Record the actual device, browser, whether **Route verified twice**
+   appeared, the stop and leg counts and any visual clipping. Expand
+   **Show walking links** to compare individual endpoints. On failure,
+   record the first reported mismatch. Close the test and clear only
+   this disposable profile when finished.
+
+The check compares the original itinerary and route links, their accessible
+names, visible endpoints and walking directions parameters. It matches
+the pin centers to the rendered path and checks timeline order. The page
+blocks link navigation and sends no test report. Only report a phone pass
+after this check runs on the phone and the observer confirms visibility.
+A desktop or emulator result remains separate.
+
+## Manual exercise
+
 1. Generate the test files with `node scripts/pilot-fixtures.mjs` and
    transfer only the synthetic `long-route.json` to the phone. Open the
    installed test client. Choose **Restore backup** and select the file.
