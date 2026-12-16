@@ -6,7 +6,7 @@ import { pendingVisits, upcomingVisits } from './visits.mjs';
 
 const preferences = ['earliest', 'walking', 'slack'];
 
-function localClock(now, zone) {
+export function localClock(now, zone) {
   const format = new Intl.DateTimeFormat('en', {
     timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', hourCycle: 'h23',

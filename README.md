@@ -51,6 +51,14 @@ Choose **Compare destinations** to build a private shortlist on a trip or idea.
 Set strict criteria, check the sources for estimates and review any imported options.
 The shortlist stays outside backups. See [comparing destinations](docs/shortlist.md).
 
+Optionally use [selected past trips](docs/history.md) to refine a brief. Choose
+which insights to include, review the summary and accept each suggestion. The
+temporary permission stays local and expires after ten minutes.
+
+Use **Compare scenarios** to explore independent routes, dates and group costs
+inside an idea. Review assumptions before creating a separate trip. See
+[scenarios and promotion](docs/scenarios.md) for currency and estimate handling.
+
 Choose **Plan from a brief** to try a first plan before dates are known. Pick the
 trip preferences you want to use, review assumptions and refine the plan. The
 built-in suggestions use local rules. The external assistant contract is optional.
@@ -68,6 +76,13 @@ a break. Shortening another visit requires a saved minimum and separate consent.
 Reviewing a choice leaves the route and ledger unchanged. Use **Approve changes**
 to commit it or **Decline** to keep the current plan. See [proposal review](docs/proposals.md)
 for file previews, payment confirmation, retry protection and undo.
+
+Choose **Compare after a delay** on a dated day with a fixed commitment.
+Set the current start location and time zone in **Route settings** first.
+Enter the local departure time or add a delay to the displayed time. Compare
+walking, rests, remaining time and costs. Review an optional new slot for a
+skipped stop with the route. See [DayShift](docs/dayshift.md#compare-routes-after-a-delay)
+for an example and the limits of the comparison.
 
 **Route & meals** uses the current itinerary. Save the day's start, stop opening
 hours, accessibility constraints and directed travel times. The numbered map is

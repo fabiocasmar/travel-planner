@@ -226,8 +226,13 @@ export function validateTrip(trip) {
   requireFields(trip, [
     'tripId', 'revision', 'title', 'destinations', 'startDate', 'endDate', 'currency', 'budgetMinor',
     'participants', 'days', 'expenses', 'currentVersionId', 'routeRevision', 'factsRevision',
-    ...present(trip, ['visitFacts', 'pendingVisits', 'routeUndo', 'planning', 'forecastSettings', 'routeData', 'proposalUndo', 'proposalReceipts', 'reservations', 'checklist', 'wrapUp']),
+    ...present(trip, ['visitFacts', 'pendingVisits', 'routeUndo', 'planning', 'forecastSettings', 'routeData', 'proposalUndo', 'proposalReceipts', 'reservations', 'checklist', 'wrapUp', 'selectedScenario']),
   ]);
+  if (Object.hasOwn(trip, 'selectedScenario')) {
+    requireFields(trip.selectedScenario, ['scenarioId', 'revisionId']);
+    validateId(trip.selectedScenario.scenarioId);
+    validateId(trip.selectedScenario.revisionId);
+  }
   // Version 1 backups written before idea planning have no planning record.
   if (Object.hasOwn(trip, 'planning')) {
     requireFields(trip.planning, ['stage', 'timeWindow', 'notes', 'archived']);

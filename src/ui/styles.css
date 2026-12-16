@@ -175,3 +175,6 @@ dialog.shortlist { width: min(92%, 920px); }
 .shortlist .comparison { background: #f5f5ef; }
 .shortlist .comparison h3 { font-size: 21px; }
 .shortlist button:disabled { cursor: not-allowed; }
+.scenarios .different { padding-inline-start: 10px; border-inline-start: 3px solid var(--green); }
+.scenarios .different small { margin-top: 0; color: var(--green); }
+.scenarios .tools label { max-width: 100%; }

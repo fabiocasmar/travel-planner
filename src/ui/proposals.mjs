@@ -11,7 +11,7 @@ function route(title, snapshot, amount) {
   for (const [i, visit] of snapshot.visits.entries()) {
     const leg = snapshot.legs.find(item => item.toId === visit.visitId);
     const row = snapshot.timeline[i];
-    const text = [visit.time, visit.name, visit.fixed && 'Fixed', visit.meal && 'Meal',
+    const text = [visit.time, visit.name, row.fixed && 'Fixed', visit.meal && 'Meal',
       visit.durationMinutes && visit.durationMinutes + ' min', visit.timeZone,
       visit.location, visit.city, visit.mode, amount(visit.estimateMinor),
       row.breakMinutes && row.breakMinutes + ' min rest', row.waitMinutes && row.waitMinutes + ' min wait'];
@@ -27,9 +27,21 @@ function route(title, snapshot, amount) {
 function reviewFields(trip, preview) {
   const amount = value => value == null || !trip.currency ? 'Unknown' : money(value, trip.currency);
   const fields = [el('p', trip.title + ' · Only this trip will change.', 'wide')];
+  const delay = preview.proposal.operations.find(operation => operation.type === 'delayChoice');
+  if (delay) {
+    const kept = new Set(preview.days.flatMap(day => day.after.order));
+    const skipped = preview.days.flatMap(day => day.before.visits).filter(visit => !kept.has(visit.visitId));
+    fields.push(el('strong', 'Start at ' + delay.startTime, 'wide'));
+    if (skipped.length) fields.push(el('p', 'Pending · ' + skipped.map(v => v.name).join(', '), 'wide'));
+  }
   for (const day of preview.days) {
     fields.push(el('h3', ['Day ' + (day.offset + 1), day.date].filter(Boolean).join(' · '), 'wide'),
       route('Before', day.before, amount), route('After', day.after, amount));
+    if (delay) {
+      const costs = preview.forecast.days.find(item => item.dayId === day.dayId);
+      fields.push(el('p', (costs.incomplete ? 'Known subtotal' : 'Day forecast') + ' · '
+        + amount(costs.before.knownMinor) + ' → ' + amount(costs.after.knownMinor), 'wide'));
+    }
   }
   if (preview.forecast) {
     const { before, after, deltaMinor, incomplete, knownDeltaMinor } = preview.forecast;

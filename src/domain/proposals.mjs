@@ -1,4 +1,5 @@
-import { activeReservation } from './reserved-stops.mjs';
+import { activeReservation, reservationConflict } from './reserved-stops.mjs';
+import { delaySnapshot, validateDelayOperation } from './delay.mjs';
 import { compareForecast } from './forecast.mjs';
 import { ledgerSummary } from './ledger.mjs';
 import { recoverySnapshot } from './recovery.mjs';
@@ -107,6 +108,10 @@ function validateOperation(op, count) {
       requiredText(op.description, 300);
       check(nonnegative(op.amountMinor) && op.amountMinor > 0 && typeof op.date === 'string');
       break;
+    case 'delayChoice':
+      check(count === 1, 'Review this route and its optional move together.');
+      validateDelayOperation(op);
+      break;
     case 'recoverVisit':
       fields(op, ['type', 'candidate']);
       check(count === 1, 'Review each recovery separately.');
@@ -170,6 +175,12 @@ function applyOperations(trip, proposal, digest, now) {
       next = addExpense(next, op.dayId, { ...op, expenseId: 'expense-' + digest });
       expense = expenseImpact(next, op);
       touched.add(op.dayId);
+      continue;
+    }
+    if (op.type === 'delayChoice') {
+      next = delaySnapshot(next, op, now);
+      touched.add(op.dayId);
+      if (op.move) touched.add(op.move.dayId);
       continue;
     }
     if (op.type === 'recoverVisit') {
@@ -357,6 +368,12 @@ export function undoProposal(trip, { canEdit } = {}) {
       next.pendingVisits ??= [];
       next.pendingVisits.push(structuredClone(visit));
     }
+  }
+  // A reservation may have been confirmed since approval without changing
+  // the route revision. Undo must not displace that new commitment.
+  for (const record of trip.reservations ?? []) {
+    check(reservationConflict(trip, record) || !reservationConflict(next, record),
+      'Undo would conflict with a confirmed reservation. Review it first.');
   }
   advanceRoute(next);
   return validateTrip(next);
