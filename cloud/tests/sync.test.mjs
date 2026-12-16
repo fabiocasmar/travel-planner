@@ -208,7 +208,7 @@ test('two phones update live, keep a conflicting draft, signal stale facts and c
 });
 
 test('the same proposal goes stale on both devices and undo keeps newer facts until a later edit', async t => {
-  const { trip, phone } = await fixture(t);
+  const { trip, phone, post } = await fixture(t);
   const a = await phone('host'), b = await phone('partner');
   await a.review();
   await b.review();
@@ -233,16 +233,90 @@ test('the same proposal goes stale on both devices and undo keeps newer facts un
   await a.tap('Approve move');
   await b.text('Revision 5');
   await a.tap('Undo approved change');
+  const original = await (await post('host', { action: 'load' })).json();
   await b.tap('Rename Lookout');
   await b.fill('Activity name', 'Skyline');
   await b.tap('Save activity');
   await a.text('Revision 6');
   assert.ok(await a.page.getByRole('button', { name: 'Confirm undo' }).isDisabled());
-  assert.equal(await a.page.getByRole('button', { name: 'Undo approved change' }).count(), 0);
+  assert.equal(await a.page.getByRole('button', { name: 'Review latest records' }).count(), 0);
+  const stale = await post('host', { action: 'apply', scope: original.scope,
+    input: { key: 'stale-undo', base: baseOf(original.trip), operation: { type: 'undo' } } });
+  assert.equal(stale.status, 409);
+  const latest = (await plans.load('host', trip.tripId)).trip;
+  assert.equal(latest.revision, 6);
+  assert.equal(latest.days[1].visits[0].name, 'Skyline');
   await a.tap('Cancel draft');
+  await a.page.getByRole('button', { name: 'Undo last edit' }).waitFor();
+  assert.equal(await a.page.getByRole('button', { name: 'Undo approved change' }).count(), 0);
   await a.tap('Sign out');
   await a.text('Signed out');
   assert.doesNotMatch(await a.page.locator('body').innerText(), /Skyline|Museum weekend/);
+});
+
+test('an open undo can be reviewed after a companion completes the moved stop and pays', async t => {
+  const { trip, phone } = await fixture(t);
+  const a = await phone('host'), b = await phone('partner');
+  await a.review();
+  await a.tap('Approve move');
+  await b.text('Revision 2');
+  await a.tap('Undo approved change');
+  const confirm = a.page.getByRole('button', { name: 'Confirm undo' });
+  const review = a.page.getByRole('button', { name: 'Review latest records' });
+  await b.tap('Complete Lookout');
+  await b.tap('Confirm visit');
+  await a.text('Revision 3');
+  assert.ok(await confirm.isDisabled());
+  assert.equal(await review.count(), 1);
+  assert.match(await a.page.locator('#draft').innerText(), /Visits to keep · 1 · Payments to keep · 0/);
+  await review.tap();
+  assert.ok(await confirm.isEnabled());
+  assert.equal((await plans.load('host', trip.tripId)).trip.revision, 3);
+
+  await b.tap('Add expense for day 2');
+  await b.fill('Description', 'Ferry');
+  await b.fill('Amount', '12');
+  await b.tap('Save expense');
+  await a.text('Revision 4');
+  assert.ok(await confirm.isDisabled());
+  assert.match(await a.page.locator('#draft').innerText(), /Visits to keep · 1 · Payments to keep · 1/);
+  await review.tap();
+  await confirm.tap();
+  for (const device of [a, b]) {
+    await device.text('Revision 5');
+    await device.page.reload({ waitUntil: 'domcontentloaded' });
+    await device.text('Revision 5');
+    const days = device.page.locator('#plan section');
+    await days.first().getByText('Lookout · visited 2038-04-02', { exact: true }).waitFor();
+    await days.nth(1).getByText('Ferry', { exact: true }).waitFor();
+    assert.equal(await days.nth(1).locator('article').count(), 0);
+  }
+  const saved = (await plans.load('host', trip.tripId)).trip;
+  assert.deepEqual(saved.days, trip.days);
+  assert.deepEqual(saved.visitFacts.map(f => [f.visitId, f.actualDate]), [[trip.days[0].visits[0].visitId, trip.days[1].date]]);
+  assert.deepEqual(saved.expenses.map(e => [e.dayId, e.amountMinor]), [[trip.days[1].dayId, 1200]]);
+});
+
+test('a second approved move cannot replace the target of an open undo', async t => {
+  const { phone } = await fixture(t);
+  const a = await phone('host'), b = await phone('partner');
+  await a.review();
+  await a.tap('Approve move');
+  await b.text('Revision 2');
+  await a.tap('Undo approved change');
+  await b.tap('Move Gallery');
+  await b.tap('Review move');
+  await b.tap('Approve move');
+  await a.text('Revision 3');
+  assert.ok(await a.page.getByRole('button', { name: 'Confirm undo' }).isDisabled());
+  assert.equal(await a.page.getByRole('button', { name: 'Review latest records' }).count(), 0);
+  await a.tap('Cancel draft');
+  await a.tap('Undo approved change');
+  await a.tap('Confirm undo');
+  await b.text('Revision 4');
+  const days = b.page.locator('#plan section');
+  assert.deepEqual(await days.first().locator('article strong').allTextContents(), ['Gallery']);
+  assert.deepEqual(await days.nth(1).locator('article strong').allTextContents(), ['Lookout']);
 });
 
 async function indexedMove(t, offset, index) {

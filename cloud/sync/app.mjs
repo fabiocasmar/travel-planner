@@ -271,6 +271,8 @@ function renderDraft() {
       break;
     case 'undo':
       panel.append(el('p', 'Restore the earlier route and keep later visit records and payments.'));
+      panel.append(el('small', 'Visits to keep · ' + state.trip.visitFacts.length
+        + ' · Payments to keep · ' + state.trip.expenses.length));
       label = 'Confirm undo';
       save = () => ({ type });
       break;
@@ -283,12 +285,27 @@ function renderDraft() {
     const message = latest ? ' Latest name · ' + latest.name : '';
     panel.append(el('p', 'The shared plan changed. Your draft has been kept.' + message, 'notice'));
     const done = state.trip.visitFacts.some(fact => fact.visitId === visitId);
-    if (done) {
+    if (type === 'undo') {
+      const { trip } = state;
+      // A later route can have its own undo, even one of the same kind.
+      if (base.currentVersionId !== trip.currentVersionId || base.routeRevision !== trip.routeRevision
+          || draft.undoKind !== trip.undo) {
+        panel.append(el('small', 'A newer route replaced this change. Cancel the draft to review the latest route.'));
+      } else if (state.phase === 'confirmed' && trip.revision > base.revision) {
+        panel.append(action('Review latest records', () => {
+          draft.base = baseOf(trip);
+          draft.conflict = false;
+          draft.error = '';
+          render();
+          focusDraft();
+        }));
+      }
+    } else if (done) {
       panel.append(el('small', 'Visit already completed.'));
     } else if (delivered) {
       panel.append(el('small', index === undefined ? 'This visit is already on the chosen day.'
         : 'This visit is already in the requested position.'));
-    } else if (type !== 'undo' && !unavailable) {
+    } else if (!unavailable) {
       panel.append(action(type === 'move' ? 'Recompute proposal' : 'Compare with latest', () => {
         draft.base = baseOf(state.trip);
         draft.conflict = false;
@@ -427,7 +444,7 @@ function render() {
     summary.append(reviewFile());
     if (trip.undo) {
       const title = trip.undo === 'approval' ? 'Undo approved change' : 'Undo last edit';
-      summary.append(action(title, () => begin({ type: 'undo', title })));
+      summary.append(action(title, () => begin({ type: 'undo', title, undoKind: trip.undo })));
     }
   }
   for (const day of trip.days) plan.append(itinerary(day, editable));
