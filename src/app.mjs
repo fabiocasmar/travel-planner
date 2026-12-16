@@ -3,6 +3,7 @@ import { fromBackup, toBackup } from './domain/trips.mjs';
 import { createTripStorage } from './storage/trips.mjs';
 import { loadExample, readTemplate } from './integrations/templates.mjs';
 import { showTrips, showPreview, reportError } from './ui/views.mjs';
+import { clearOperators } from './ui/transport.mjs';
 import { createPreferences } from './ui/preferences.mjs';
 import { showTrip, tripForm } from './ui/trips.mjs';
 
@@ -94,8 +95,9 @@ function display(trip, index = 0) {
       await home();
       try {
         preferences.deleteTrip(trip.tripId);
+        clearOperators(trip.tripId);
       } catch {
-        reportError('Trip deleted. Could not remove its local preferences.');
+        reportError('Trip deleted. Could not remove local preferences or operator settings.');
       }
     },
     download: () => {

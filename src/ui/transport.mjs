@@ -1,6 +1,7 @@
 import { directions, modes, normalizeMode } from '../domain/transport.mjs';
 
-const prefix = tripId => 'travel-planner:operators:v1:' + tripId + ':';
+const scope = location.protocol === 'file:' ? location.pathname : location.origin;
+const prefix = tripId => 'travel-planner:operators:v1:' + scope + ':' + tripId + ':';
 
 export function clearOperators(tripId) {
   for (const key of Object.keys(localStorage)) {

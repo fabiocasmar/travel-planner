@@ -171,3 +171,32 @@ test('only selected preferences reach the draft and a backup cannot disclose the
   await click('Trip preferences');
   assert.equal(await page.getByLabel('Pace', { exact: true }).inputValue(), 'Fast');
 });
+
+test('restoring an imported driving leg normalizes it and allows local corrections', async t => {
+  const { createTrip, addVisit, toBackup } = await import('../../src/domain/trips.mjs');
+  const { page, click, fits } = await open(t, 360);
+  let trip = createTrip({ title: 'Day out', startDate: '2032-08-01', endDate: '2032-08-01' });
+  for (const name of ['Harbor', 'Market', 'Park']) {
+    trip = addVisit(trip, trip.days[0].dayId, { name, location: name, city: 'Bay' });
+  }
+  const data = toBackup(trip);
+  data.trip.days[0].visits[1].mode = 'driving';
+  data.trip.days[0].visits[2].mode = 'unrecognized';
+  await page.locator('#library').waitFor();
+  await page.locator('#restore-file').setInputFiles({
+    name: 'plan.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(data)),
+  });
+  const link = page.getByRole('link', { name: 'Vehicle directions' });
+  await link.waitFor();
+  assert.equal(new URL(await link.getAttribute('href')).searchParams.get('travelmode'), 'driving');
+  const mode = page.getByLabel('Travel mode to Park');
+  assert.equal(await mode.inputValue(), 'unrecognized');
+  await mode.selectOption('walking');
+  await page.getByRole('link', { name: 'Walking directions' }).waitFor();
+  await fits();
+  const download = page.waitForEvent('download');
+  await click('Download backup');
+  const backup = JSON.parse(readFileSync(await (await download).path(), 'utf8'));
+  assert.deepEqual(backup.trip.days[0].visits.map(v => v.mode), ['', 'vehicle', 'walking']);
+  assert.equal(backup.trip.routeRevision, trip.routeRevision + 1);
+});
