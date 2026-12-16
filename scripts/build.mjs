@@ -1,0 +1,90 @@
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { join, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+import { privateCategories } from './privacy-rules.mjs';
+import { validateTemplate } from '../src/domain/template.mjs';
+
+const modules = [
+  'app.mjs', 'domain/validation.mjs', 'domain/template.mjs', 'ui/views.mjs',
+  'storage/memory.mjs', 'integrations/templates.mjs',
+];
+const assets = ['index.html', 'icon.svg', 'landscape.svg', 'styles.css'];
+const examplePath = 'examples/new-york/template.json';
+
+function read(root, name) {
+  const path = join(root, name);
+  if (realpathSync(path) !== path) throw new Error('Linked build input.');
+  return readFileSync(path, 'utf8');
+}
+
+// Review new literals here and in the final bundle, before writing anything.
+function checkCore(text) {
+  const fixedValues = [
+    /\b(?:new[ _-]?york|nyc|central park|brooklyn bridge|midtown|bryant park)\b/i,
+    /\b(?:city|destination|placeName|latitude|longitude|timeZone|account(?:Id)?|userId|email|projectId|apiKey)["']?\s*[:=]\s*["'`\d-]/i,
+    /\b\d{4}[-/]\d{1,2}[-/]\d{1,2}\b/,
+  ];
+  if (privateCategories(text).length || fixedValues.some(pattern => pattern.test(text))) {
+    throw new Error('Hardcoded destination, account or date in client.');
+  }
+  return text;
+}
+
+export async function buildClient(directory, { withExample = false } = {}) {
+  const root = realpathSync(directory);
+  const src = join(root, 'src');
+  const files = new Map();
+  for (const name of assets) files.set(name, checkCore(read(root, 'src/ui/' + name)));
+
+  const result = await build({
+    absWorkingDir: root, entryPoints: ['src/app.mjs'], bundle: true, write: false,
+    format: 'iife', platform: 'browser', logLevel: 'silent', target: 'es2022',
+    plugins: [{
+      name: 'client-inputs',
+      setup(builder) {
+        builder.onLoad({ filter: /.*/ }, ({ path }) => {
+          const name = relative(src, path).split(sep).join('/');
+          if (!modules.includes(name)) throw new Error('Unlisted client module.');
+          return { contents: checkCore(read(root, 'src/' + name)), loader: 'js' };
+        });
+      },
+    }],
+  });
+  files.set('app.js', checkCore(result.outputFiles[0].text));
+
+  const included = withExample && existsSync(join(root, examplePath));
+  if (included) {
+    const data = validateTemplate(JSON.parse(read(root, examplePath)));
+    const json = JSON.stringify(data);
+    if (privateCategories(json).length) throw new Error('Private data in example.');
+    // Classic scripts load from disk without a server or cross-origin fetch.
+    files.set('example.js', 'document.currentScript.template = ' + json + ';\n');
+  }
+  files.set('index.html', files.get('index.html').replace('{{example}}', String(included)));
+
+  const output = join(root, 'dist');
+  rmSync(output, { force: true, recursive: true });
+  mkdirSync(output);
+  for (const [name, content] of files) writeFileSync(join(output, name), content);
+  return included;
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const args = process.argv.slice(2);
+  if (args.length > 1 || (args.length && args[0] !== '--with-example')) {
+    console.error('Unsupported configuration. Use npm run build [-- --with-example].');
+    process.exitCode = 1;
+  } else {
+    try {
+      const included = await buildClient(fileURLToPath(new URL('../', import.meta.url)), {
+        withExample: args.length === 1,
+      });
+      if (args.length && !included) console.warn('Example unavailable. Built the empty client.');
+      console.log('Open dist/index.html' + (included ? ' with optional preview.' : '.'));
+    } catch {
+      console.error('Build failed. Check allowed inputs, fixed values and the template format.');
+      process.exitCode = 1;
+    }
+  }
+}

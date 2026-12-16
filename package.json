@@ -1,0 +1,17 @@
+{
+  "name": "travel-planner",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "test:browser": "node --test tests/browser/startup.mjs",
+    "privacy": "node scripts/privacy.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.1",
+    "playwright-core": "1.62.1"
+  }
+}

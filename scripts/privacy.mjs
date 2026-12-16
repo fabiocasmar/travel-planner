@@ -2,14 +2,8 @@ import { isUtf8 } from 'node:buffer';
 import { execFileSync } from 'node:child_process';
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { privateCategories } from './privacy-rules.mjs';
 
-const rules = [
-  ['email', /[\w.+%-]+@[\w.-]+\.[a-z]{2,}/i],
-  ['booking', /\b(?:reservation|booking|confirmation|pnr|record locator)(?:[ _-]?(?:code|number|id|ref(?:erence)?))?["']?\s*[:=#-]\s*["']?[\w-]{4,}/i],
-  ['booking', /\b(?:reservation|booking|confirmation|pnr)\s+(?:code |number |ref )?(?=[a-z\d-]*\d)[a-z\d-]{5,}\b/i],
-  ['private path', /(?:\/(?:Users|home)\/[^/\s]+\/|[a-z]:[\\/]Users[\\/]|file:\/\/\/)/i],
-  ['credential', /(?:api[_-]?key|password|access[_-]?token|private[_-]?key|client[_-]?secret|authDomain|projectId)["']?\s*[:=]\s*["'][^"']+["']|-----BEGIN [\w ]*PRIVATE KEY-----|\b(?:AIza[\w-]{35}|gh[pors]_[\w]{30,})\b/i],
-];
 const excluded = /(?:^|\/)(?:\.env(?:\..*)?|\.private|\.firebase|\.firebaserc|firebase\.json|(?:service[-_]?account|credentials).*\.json|receipts?|tickets?|backups?|exports?|logs?|dist|node_modules)(?:\/|$)|\.(?:log|pdf|csv|ics|zip|pem|key|p12|map|bundle\.js|min\.js)$/i;
 
 function scan(scope, name, data) {
@@ -18,9 +12,7 @@ function scan(scope, name, data) {
   if (data === null) issues.add('link or special file');
   else if (data.includes(0) || !isUtf8(data)) issues.add('binary file');
   const text = name + '\n' + (data?.toString() ?? '');
-  for (const [category, pattern] of rules) {
-    if (pattern.test(text)) issues.add(category);
-  }
+  for (const category of privateCategories(text)) issues.add(category);
   for (const category of issues) {
     console.error(`${scope}: ${category}`);
     process.exitCode = 1;
