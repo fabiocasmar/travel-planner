@@ -227,7 +227,7 @@ function itinerary(day, editable) {
       row.append(el('strong', name), el('small', [time, location, fixed && 'Fixed'].filter(Boolean).join(' · ')));
       if (editable) {
         const tools = el('div', null, 'line');
-        tools.append(action('Rename', () => begin({ type: 'edit', title: 'Rename ' + name, visitId, name }), 'Rename ' + name));
+        if (!trip.offlineDay) tools.append(action('Rename', () => begin({ type: 'edit', title: 'Rename ' + name, visitId, name }), 'Rename ' + name));
         const target = trip.days.find(d => d.dayId !== dayId);
         if (target && !fixed) tools.append(action('Move', () => begin({
           type: 'move', title: 'Move ' + name, visitId, dayId: target.dayId,
@@ -247,7 +247,7 @@ function itinerary(day, editable) {
     line.append(el('span', item.description), el('strong', amount(item.amountMinor)));
     section.append(line);
   }
-  if (editable) {
+  if (editable && !trip.offlineDay) {
     const tools = el('div', null, 'line');
     tools.append(action('Add activity', () => begin({
       type: 'add', title: 'Day ' + number, dayId, name: '',
@@ -287,7 +287,7 @@ function render() {
   const scenario = trip.selectedScenario;
   if (scenario) summary.append(el('small', 'Scenario ' + scenario.scenarioId + ' · ' + scenario.revisionId));
   const editable = role !== 'viewer' && !state.pending && !draft;
-  if (editable) {
+  if (editable && !trip.offlineDay) {
     summary.append(reviewFile());
     if (trip.undo) {
       const title = trip.undo === 'approval' ? 'Undo approved change' : 'Undo last edit';
