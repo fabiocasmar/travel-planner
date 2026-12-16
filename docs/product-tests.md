@@ -29,6 +29,21 @@ and empty ledger. After deleting the copy and reloading, the idea is the only
 trip and its entire backup must still match. Both engines block external
 requests. These checks require neither destination data nor a physical phone.
 
+## Mobile runner
+
+The **Verify mobile** job runs the 24.x Node version from `.nvmrc` inside
+the [Playwright image](https://playwright.dev/docs/docker). Chromium, WebKit
+and their operating system dependencies are already installed. The job
+still installs the locked JavaScript tools with `npm ci`. This avoids the
+large operating system upgrade that timed out before any tests ran.
+
+When updating `playwright-core`, choose the matching Noble image tag from
+Microsoft Container Registry. Verify the Linux amd64 manifest digest and
+update the tag and digest together in the workflow. Confirm that both
+engines run their test cases, including the bundled and imported templates.
+For a local Linux workstation, install both engines and system libraries
+with `npx --no-install playwright-core install --with-deps chromium webkit`.
+
 ## Verify an external pull request
 
 Local tests and same-repository pull requests cannot establish fork permissions.
