@@ -1,10 +1,9 @@
 # Mobile pilot for first-time travelers
 
-**Status** — Synthetic checks run locally. The live pilot is still open. No
-travelers were contacted, and there are no human timings or screen reader
-results. Use the blank [session sheet](sessions.md) and [task sheet](tasks.md)
-for the field study. The [automated evidence](evidence.md) records the
-separate engineering checks.
+**Status** — A first-time visitor completed the startup check on an iPhone.
+The wider pilot is still open. See the [field report](evidence.md#field-report)
+and [automated checks](evidence.md) for their separate scopes. Use the blank
+[session sheet](sessions.md) and [task sheet](tasks.md) for each new session.
 
 ## Prepare
 
@@ -44,6 +43,22 @@ separate engineering checks.
    below, one at a time. Let the participant choose a route through the UI.
    Ask what they expect to happen before an irreversible action. Never
    initiate purchases or contact providers.
+
+## Browser capabilities for a fictional trial
+
+Check the actual origin on a separate test profile before starting the
+timer. Some mobile browsers expose secure random bytes but omit
+`crypto.randomUUID` on a local HTTP origin. The bundled client uses those
+bytes to make version 4 UUIDs when needed and leaves browser APIs untouched.
+The [browser check](../../tests/mobile/local-start.mjs) covers local
+creation, a move, an expense, reload and backup on that origin.
+
+Use only fictional inputs on an isolated test network. A local HTTP trial
+does not provide transport security. Never use real trips or credentials
+there. For features requiring Web Crypto digests, including converting
+an idea or approving a proposal, use a supported secure context. The
+shared service requires a separate approved HTTPS host for phone tests.
+Mark unsupported tasks blocked and record the origin type.
 
 ## First launch and long route
 

@@ -1,4 +1,6 @@
-# Local evidence for mobile pilot readiness
+# Mobile pilot evidence
+
+## Automated checks
 
 The [mobile suite](../../tests/mobile/pilot.mjs) runs through
 `npm run test:mobile` with the repository's Node version and both matching
@@ -50,14 +52,32 @@ timeline entry and direction link after restore and reload in both engines
 at 360 CSS pixels. Neither the files nor the
 measurement sheets contain real participant data.
 
+## Field report
+
+On 2026-12-16 the moderator confirmed that one consenting, first-time
+participant outside the development project used Safari on an iPhone.
+The participant started from the complete local client served over private
+Wi-Fi via a QR code. The browser build used the same client source as
+`8ff045f`. This was an observation reported by the moderator. No device
+identifiers, account details, destinations or recordings were collected.
+
+| Exercise | Observed result | Timing |
+| --- | --- | --- |
+| First launch | Created a fictional trip and reopened it from the list without an account or help. | Under ten minutes. Exact seconds were not recorded in this report. |
+| Solo trip | Moved a visit, saved a single expense and closed the day independently. The changes persisted after reopening. | No separate move or purchase times were supplied. |
+
+The moderator did not need to edit a file or redeploy the client for
+the move. The move and purchase time targets remain unverified.
+
 ## Still to measure
 
-No outreach, real travelers, physical Safari or Chrome phones, human task
-times, error or help rates, real keyboard hardware, VoiceOver, TalkBack or
-live mobile networks were tested. The accessibility checks inspect DOM focus
-and semantics. They cannot establish a screen reader's speech, comfort,
-readability or usability without help. Physical cross-device DayShift,
-hosted sign-in and a live assistant connection on physical phones remain
-unverified. The [local CLI trials](../local-mcp.md#live-local-conversations)
-used a browser operator automated on a computer. Neither
-human timing target has been demonstrated.
+One person's experience cannot establish success rates across cohorts.
+Complete the couple and group tasks and include a physical Android device.
+External keyboard use, VoiceOver, TalkBack and mobile network behavior
+need field observations. Automated focus checks cannot establish how
+controls sound or how comfortable they are to use.
+
+Physical cross-device delay review and protected rest, hosted sign-in
+and live chat on phones remain unverified. The separate
+[local CLI trials](../local-mcp.md#live-local-conversations) used browser
+automation on a computer.

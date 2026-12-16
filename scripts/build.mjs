@@ -6,7 +6,7 @@ import { privateCategories } from './privacy-rules.mjs';
 import { validateTemplate } from '../src/domain/template.mjs';
 
 const modules = [
-  'app.mjs', 'domain/validation.mjs', 'domain/template.mjs', 'ui/views.mjs',
+  'app.mjs', 'integrations/browser-uuid.mjs', 'domain/validation.mjs', 'domain/template.mjs', 'ui/views.mjs',
   'storage/trips.mjs', 'integrations/templates.mjs', 'domain/trips.mjs',
   'domain/visits.mjs', 'ui/visits.mjs',
   'domain/weather.mjs', 'ui/weather.mjs', 'storage/weather.mjs',
@@ -69,6 +69,7 @@ export async function buildClient(directory, { withExample = false } = {}) {
 
   const result = await build({
     absWorkingDir: root, entryPoints: ['src/app.mjs'], bundle: true, write: false,
+    inject: ['src/integrations/browser-uuid.mjs'],
     format: 'iife', platform: 'browser', logLevel: 'silent', target: 'es2022',
     plugins: [{
       name: 'client-inputs',
