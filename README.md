@@ -34,6 +34,14 @@ Choose **Compare destinations** to build a private shortlist on a trip or idea.
 Set strict criteria, check the sources for estimates and review any imported options.
 The shortlist stays outside backups. See [comparing destinations](docs/shortlist.md).
 
+Optionally use [selected past trips](docs/history.md) to refine a brief. Choose
+which insights to include, review the summary and accept each suggestion. The
+temporary permission stays local and expires after ten minutes.
+
+Use **Compare scenarios** to explore independent routes, dates and group costs
+inside an idea. Review assumptions before creating a separate trip. See
+[scenarios and promotion](docs/scenarios.md) for currency and estimate handling.
+
 Choose **Plan from a brief** to try a first plan before dates are known. Pick the
 trip preferences you want to use, review assumptions and refine the plan. The
 built-in suggestions use local rules. The external assistant contract is optional.
@@ -104,7 +112,12 @@ devices, use **Download backup** on each trip. Keep these JSON files private.
 **Restore backup** inserts one validated trip. A duplicate ID leaves the saved trip
 unchanged. Deleting a trip requires confirmation. Backups are unencrypted.
 
-There is no server, key, cloud account or network requirement at runtime. Installing
+For optional local chat access, [configure a local MCP client](docs/local-mcp.md).
+Choose exactly what to share and approve changes inside the planner. The loopback
+session has separate browser storage from the file client. No connection is enabled
+in the default build opened from disk.
+
+The default file client requires no server, key, cloud account or network at runtime. Installing
 the pinned development tools requires a registry connection or a populated npm cache.
 Every successful build replaces `dist/`. Keep your own files elsewhere.
 
@@ -124,6 +137,14 @@ and travelers. The copy starts with no payments or completed activities.
 The prototype below demonstrates planned interactions separately.
 
 ### Verify locally
+
+Use the version pinned in `.nvmrc` (currently Node.js 24.14.0) to reproduce pull
+request checks. After `npm ci` and the one-time Chromium install, run `npm run verify`
+from a full checkout. The [read-only workflow](.github/workflows/verify.yml) runs
+without deployment permissions or provider secrets. The separate local
+`npm run verify:release` also checks Git identities. Neither command publishes files.
+
+For individual checks, use the commands below.
 
 ```sh
 npm test

@@ -14,6 +14,8 @@ const modules = [
   'domain/route-data.mjs', 'domain/routes.mjs', 'ui/routes.mjs',
   'domain/recovery.mjs', 'ui/recovery.mjs',
   'domain/proposals.mjs',
+  'domain/scenarios.mjs', 'storage/scenarios.mjs', 'ui/scenarios.mjs',
+  'domain/mcp-grant.mjs', 'ui/mcp.mjs',
   'domain/shortlist.mjs', 'storage/shortlist.mjs', 'ui/shortlist.mjs',
   'domain/reserved-stops.mjs', 'domain/reservations.mjs', 'ui/reservations.mjs',
   'domain/brief.mjs', 'ui/brief.mjs',
