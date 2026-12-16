@@ -3,7 +3,7 @@ import test from 'node:test';
 import { addVisit, addExpense, createTrip, toBackup, fromBackup } from '../src/domain/trips.mjs';
 import { activeReservation, saveReservation } from '../src/domain/reservations.mjs';
 import { reminders, preparation, saveTask } from '../src/domain/checklist.mjs';
-import { forecast } from '../src/domain/forecast.mjs';
+import { forecast, setCommitment } from '../src/domain/forecast.mjs';
 import {
   readConfirmation, reviewConfirmation, planCancellation, setDeadlineReminder, disableReservationReminders,
 } from '../src/domain/provider-review.mjs';
@@ -49,6 +49,65 @@ test('only supported confirmation fields survive parsing and saving needs explic
   assert.doesNotMatch(JSON.stringify(saved), /private-number|unstructured|invalid.example|hidden/);
   assert.deepEqual(reminders(saved), [{ owner: 'Kai', due: wanted.deadline, zone: wanted.timeZone }]);
   assert.throws(() => reviewConfirmation(saved, dayId, { ...wanted, visitId }));
+});
+
+test('only the reviewed selection can apply an existing payment to an imported confirmation', () => {
+  const { trip, dayId, visitId, wanted } = setup();
+  const paid = addExpense(trip, dayId, { description: 'Final charge', amountMinor: 9090, expenseId: 'balance' });
+  const plan = setCommitment(paid, {
+    dayId, itemId: visitId, kind: 'visit', label: 'Dinner', remainingMinor: 9090, released: true,
+  });
+  const before = structuredClone(plan);
+  const parsed = readConfirmation(plan, text + '\nPayment IDs: balance\npaymentIds: balance\nPaid: EUR 130.90');
+  assert.deepEqual(parsed, wanted);
+  const draft = { ...parsed, visitId };
+  const initial = reviewConfirmation(plan, dayId, draft);
+  assert.deepEqual([initial.paidMinor, initial.dueMinor], [4000, 9090]);
+  const paymentIds = ['balance'];
+  const reviewed = reviewConfirmation(plan, dayId, { ...draft, paymentIds });
+  paymentIds.length = 0;
+  assert.deepEqual([reviewed.paidMinor, reviewed.dueMinor], [13090, 0]);
+  assert.throws(() => reviewed.approve(false), /verify/i);
+  assert.deepEqual(plan, before);
+  const saved = fromBackup(toBackup(reviewed.approve(true)));
+  assert.deepEqual(saved.reservations[0].paymentIds, ['balance']);
+  assert.equal(saved.reservations[0].visitId, visitId);
+  assert.deepEqual(saved.expenses, before.expenses);
+  assert.deepEqual(saved.forecastSettings, before.forecastSettings);
+  const result = forecast(saved);
+  assert.deepEqual([result.paidMinor, result.committedMinor, result.estimatedMinor, result.forecastMinor],
+    [13090, 0, 0, 13090]);
+});
+
+test('the import review refuses duplicate, invalid, foreign and already allocated payments', () => {
+  const { trip, dayId, visitId, wanted } = setup();
+  const extra = addVisit(trip, dayId, { name: 'Tour' });
+  const other = extra.days[0].visits[1].visitId;
+  const paid = addExpense(extra, dayId, { description: 'Fare', amountMinor: 100, expenseId: 'fare' });
+  const plan = setCommitment(paid, { dayId, kind: 'manual', itemId: 'bus', label: 'Bus',
+    remainingMinor: 0, released: true, paymentIds: ['fare'] });
+  const advance = trip.expenses[0].expenseId;
+  const foreign = setup().trip.expenses[0].expenseId;
+  for (const paymentIds of [null, 'fare', [advance, advance], [foreign], ['fare']]) {
+    assert.throws(() => reviewConfirmation(plan, dayId, { ...wanted, visitId, paymentIds }), /payment/i);
+  }
+  assert.throws(() => reviewConfirmation(plan, dayId, { ...wanted, visitId: other, paymentIds: [advance] }), /payment/i);
+  assert.equal(plan.reservations, undefined);
+});
+
+test('the import review credits both parts of a deposit pair once, including a previous activity link', () => {
+  const { trip, dayId, visitId, wanted } = setup();
+  const deposit = addExpense(trip, dayId, {
+    description: 'Deposit', amountMinor: 1000, isDeposit: true, expenseId: 'deposit',
+  });
+  const paid = addExpense(deposit, dayId, {
+    description: 'Balance', amountMinor: 8090, depositId: 'deposit', expenseId: 'balance',
+  });
+  for (const paymentIds of [['deposit'], ['balance'], ['deposit', 'balance', trip.expenses[0].expenseId]]) {
+    const reviewed = reviewConfirmation(paid, dayId, { ...wanted, visitId, paymentIds });
+    assert.deepEqual([reviewed.paidMinor, reviewed.dueMinor], [13090, 0]);
+    assert.equal(forecast(reviewed.approve(true)).forecastMinor, 13090);
+  }
 });
 
 test('missing, duplicate, malformed or foreign prices and unknown attendees are never guessed', () => {

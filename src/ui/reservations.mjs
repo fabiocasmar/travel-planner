@@ -1,8 +1,7 @@
 import {
   recordRefund, removeReservation, reservationConflict, reservationPayment, saveReservation,
 } from '../domain/reservations.mjs';
-import { pasteConfirmation, providerTools, reminderControls } from './provider-review.mjs';
-import { paymentTargets } from '../domain/forecast.mjs';
+import { pasteConfirmation, paymentPicker, providerTools, reminderControls } from './provider-review.mjs';
 import { parseAmount } from '../domain/trips.mjs';
 import { button, decimal, editor, el, field, money, select } from './controls.mjs';
 
@@ -21,7 +20,7 @@ function reservationForm(trip, day, choices, save, current) {
   zone.lastChild.setAttribute('list', 'zones');
   const amount = (label, name, value, required = false) =>
     field(label, name, decimal(value, currency), { inputMode: 'decimal', required });
-  const payments = el('div', null, 'wide');
+  const payments = paymentPicker(trip, current);
   const consent = choice('I verified this status with the provider', 'verified');
   consent.lastChild.required = true;
   const fields = [
@@ -41,7 +40,7 @@ function reservationForm(trip, day, choices, save, current) {
     amount('Potential penalty', 'penalty', current?.penaltyMinor),
     amount('Actual cancellation fee', 'fee', current?.feeMinor),
     el('small', 'The deposit is part of the total. Record payments in Expenses. A potential penalty does not change the forecast.', 'wide'),
-    payments, consent,
+    payments.panel, consent,
   ];
   const form = editor(current ? 'Edit reservation' : 'Add reservation', 'Save reservation', fields, data => {
     const read = text => text?.trim() ? parseAmount(text, currency) : 0;
@@ -53,32 +52,17 @@ function reservationForm(trip, day, choices, save, current) {
       amountMinor: read(data.total), depositMinor: read(data.deposit),
       penaltyMinor: read(data.penalty), feeMinor: read(data.fee),
       attendeeIds: trip.participants.filter(p => data['person-' + p.id]).map(p => p.id),
-      paymentIds: trip.expenses.filter(e => data['payment-' + e.expenseId]).map(e => e.expenseId),
+      paymentIds: payments.read(data),
     };
     return save(saveReservation(trip, values));
   });
 
-  const targets = paymentTargets(trip);
-  function updatePayments(target) {
-    payments.replaceChildren(el('strong', 'Existing payments'));
-    for (const e of trip.expenses) {
-      const linked = targets.get(e.expenseId);
-      if (linked && linked !== target.visitId) continue;
-      const detail = [e.description, e.date, money(e.amountMinor, currency)].join(' · ');
-      if (linked && !current?.paymentIds.includes(e.expenseId)) {
-        payments.append(el('small', 'Already linked · ' + detail));
-      } else {
-        payments.append(choice(detail, 'payment-' + e.expenseId, !!linked));
-      }
-    }
-    if (payments.children.length === 1) payments.append(el('small', 'No payments available to link.'));
-  }
   picker.onchange = () => {
     const target = visits.find(v => v.visitId === picker.lastChild.value);
     form.elements.time.value = target.time ?? '';
     form.elements.zone.value = target.timeZone;
     form.elements.total.value = decimal(target.estimateMinor, currency);
-    updatePayments(target);
+    payments.selectVisit(target.visitId);
   };
   form.elements.status.onchange = () => {
     form.elements.fee.disabled = form.elements.status.value !== 'canceled';
@@ -88,7 +72,7 @@ function reservationForm(trip, day, choices, save, current) {
     if (event.target !== consent.lastChild) consent.lastChild.checked = false;
   };
   form.elements.status.onchange();
-  updatePayments(visit);
+  payments.selectVisit(visit.visitId);
 }
 
 function refundForm(trip, record, payments, save) {

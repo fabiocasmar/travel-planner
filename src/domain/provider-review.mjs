@@ -111,19 +111,23 @@ export function planCancellation(trip, id, planned) {
 // Only an explicit approval can return it for the planner's guarded save.
 export function reviewConfirmation(trip, dayId, input) {
   requireFields(input, ['visitId', 'date', 'time', 'timeZone', 'attendeeIds', 'deadline',
-    'total', 'deposit', 'penalty', ...('remind' in input ? ['remind'] : [])]);
+    'total', 'deposit', 'penalty', ...['remind', 'paymentIds'].filter(key => key in input)]);
   const day = trip.days.find(d => d.dayId === dayId);
   if (!day?.date || day.date !== input.date || !day.visits.some(v => v.visitId === input.visitId)) {
     throw new TypeError('Choose the matching dated activity before saving this confirmation.');
   }
   if (!zone(input.timeZone)) throw new TypeError('Use a named time zone such as Region/City or UTC.');
   if ('remind' in input && typeof input.remind !== 'boolean') throw new TypeError('Check the reminder choice.');
+  // This selection comes only from the local editor. The reservation validator
+  // checks duplicate IDs, trip membership and allocations to other items.
+  const paymentIds = 'paymentIds' in input ? input.paymentIds : [];
+  if (!Array.isArray(paymentIds)) throw new TypeError('Choose payments from this trip.');
   const { visitId, date, time, timeZone, deadline, attendeeIds } = input;
   const charge = value => parseAmount(value, trip.currency);
   const next = saveReservation(trip, {
     visitId, dayId, date, time, timeZone, deadline, attendeeIds,
     amountMinor: charge(input.total), depositMinor: charge(input.deposit), penaltyMinor: charge(input.penalty),
-    status: 'confirmed', providerReference: '', feeMinor: 0, paymentIds: [],
+    status: 'confirmed', providerReference: '', feeMinor: 0, paymentIds,
   });
   const record = next.reservations.at(-1);
   const proposed = input.remind ? setDeadlineReminder(next, record.reservationId, true) : next;
@@ -132,7 +136,7 @@ export function reviewConfirmation(trip, dayId, input) {
   return Object.freeze({
     date, time, timeZone, deadline, attendees: Object.freeze(names), warning: reservationConflict(next, record),
     amountMinor: record.amountMinor, depositMinor: record.depositMinor, penaltyMinor: record.penaltyMinor,
-    dueMinor: payment.dueMinor,
+    paidMinor: payment.paidMinor, dueMinor: payment.dueMinor,
     approve(verified) {
       if (verified !== true) throw new TypeError('Verify the reservation and possible charges with the provider.');
       return structuredClone(proposed);
