@@ -27,8 +27,15 @@ operation on each.
   before saving again. A stale proposed move requires a new preview. A stale
   undo cannot be redirected to a newer route.
 
-Undo keeps later visit confirmations and payments. Sign out to end the
-session and clear the view. Loss of access also clears the page.
+Undo keeps later visit confirmations and payments. If someone records
+a visit or expense while you have the undo dialog open, check the updated
+counts and itinerary. Choose **Review latest records**, then **Confirm undo**.
+Reviewing alone saves nothing. Each new record requires another review.
+If someone changes the route, cancel the draft and inspect the new route.
+Even another approved move has a different undo target.
+
+Sign out to end the session and clear the view. Loss of access also
+clears the page.
 
 ### Reopen a move after the plan changes
 
