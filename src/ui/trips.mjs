@@ -4,7 +4,7 @@ import { button, decimal, editor, el, field, money, select } from './controls.mj
 const parts = text => text ? text.split(',').map(value => value.trim()) : [];
 const personNames = trip => trip.participants.map(({ id, name }, i) => [id, name || 'Traveler ' + (i + 1)]);
 
-export function tripForm(trip, idea, save) {
+export function tripForm(trip, idea, save, preferences) {
   const currency = field('Currency', 'currency', trip?.currency, { maxLength: 3 });
   currency.querySelector('input').setAttribute('list', 'currencies');
   const people = field('Travelers', 'travelers', trip?.participants.map(p => p.name).join(', '),
@@ -19,6 +19,9 @@ export function tripForm(trip, idea, save) {
     people,
   ];
   people.className = 'wide';
+  const chooser = el('div', null, 'wide');
+  const selected = trip ? () => ({}) : preferences.setupSelection(chooser);
+  if (chooser.hasChildNodes()) inputs.push(chooser);
   const title = trip ? 'Edit trip' : idea ? 'Save an idea' : 'Create my trip';
   const submit = trip ? 'Save changes' : idea ? 'Save idea' : 'Create trip';
   editor(title, submit, inputs, data => {
@@ -28,7 +31,7 @@ export function tripForm(trip, idea, save) {
       currency, budgetMinor: data.budget.trim() ? parseAmount(data.budget, currency) : null,
       participants: parts(data.travelers),
     };
-    return save(trip ? updateTrip(trip, input) : createTrip(input));
+    return save(trip ? updateTrip(trip, input) : createTrip(input), 0, selected());
   });
 }
 
@@ -60,7 +63,7 @@ function section(heading, action) {
   return panel;
 }
 
-export function showTrip(container, trip, index, { home, save, remove, download }) {
+export function showTrip(container, trip, index, { home, save, remove, download, preferences }) {
   const day = trip.days[index];
   const destination = trip.destinations.join(' · ');
   const people = new Map(personNames(trip));
@@ -70,6 +73,7 @@ export function showTrip(container, trip, index, { home, save, remove, download 
   const actions = el('div', null, 'actions tools');
   actions.append(button('My trips', home, 'quiet back'),
     button('Edit trip', () => tripForm(trip, false, save)),
+    button('Trip preferences', () => preferences.editTrip(trip.tripId), 'quiet'),
     button('Download backup', download, 'quiet'),
     button('Delete trip', () => editor('Delete trip?', 'Confirm deletion', [
       el('p', 'This removes the trip and all its activities and expenses from this browser.', 'wide'),
@@ -82,7 +86,7 @@ export function showTrip(container, trip, index, { home, save, remove, download 
 
   const picker = select('Trip day', 'day', trip.days.map(d => [d.offset, 'Day ' + (d.offset + 1) + ' · ' + d.date]), index);
   picker.querySelector('select').onchange = e => {
-    showTrip(container, trip, Number(e.target.value), { home, save, remove, download });
+    showTrip(container, trip, Number(e.target.value), { home, save, remove, download, preferences });
     container.querySelector('select[name=day]').focus();
   };
   picker.className = 'picker';

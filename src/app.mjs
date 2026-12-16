@@ -3,10 +3,12 @@ import { fromBackup, toBackup } from './domain/trips.mjs';
 import { createTripStorage } from './storage/trips.mjs';
 import { loadExample, readTemplate } from './integrations/templates.mjs';
 import { showTrips, showPreview, reportError } from './ui/views.mjs';
+import { createPreferences } from './ui/preferences.mjs';
 import { showTrip, tripForm } from './ui/trips.mjs';
 
 const byId = id => document.getElementById(id);
 const storage = createTripStorage();
+const preferences = createPreferences();
 const workspace = byId('workspace');
 const library = byId('library');
 
@@ -18,8 +20,9 @@ function start(config) {
   for (const [id, type] of [['currencies', 'currency'], ['zones', 'timeZone']]) {
     byId(id).append(...Intl.supportedValuesOf(type).map(value => new Option(value, value)));
   }
-  byId('create').onclick = () => tripForm(null, false, save);
-  byId('idea').onclick = () => tripForm(null, true, save);
+  byId('profile').onclick = preferences.editProfile;
+  byId('create').onclick = () => tripForm(null, false, save, preferences);
+  byId('idea').onclick = () => tripForm(null, true, save, preferences);
   const input = byId('restore-file');
   byId('restore').onclick = () => input.click();
   input.onchange = async () => {
@@ -71,17 +74,29 @@ async function openTrip(id) {
   }
 }
 
-async function save(next, index = 0) {
+async function save(next, index = 0, selected = {}) {
   const trip = await storage.saveTrip(next, next.revision || null);
   display(trip, index);
+  if (Object.keys(selected).length) {
+    try {
+      preferences.setTrip(trip.tripId, selected);
+    } catch {
+      reportError('Trip saved. Could not copy the selected preferences. Check local storage settings.');
+    }
+  }
 }
 
 function display(trip, index = 0) {
   showTrip(workspace, trip, index, {
-    home, save,
+    home, save, preferences,
     remove: async () => {
       await storage.deleteTrip(trip.tripId, trip.revision);
       await home();
+      try {
+        preferences.deleteTrip(trip.tripId);
+      } catch {
+        reportError('Trip deleted. Could not remove its local preferences.');
+      }
     },
     download: () => {
       const file = new Blob([JSON.stringify(toBackup(trip))], { type: 'application/json' });

@@ -142,3 +142,32 @@ test('one and three day trips keep independent dates, travelers and currencies',
   }
   assert.equal(await page.locator('#trips li').count(), 0);
 });
+test('only selected preferences reach the draft and a backup cannot disclose the profile', async t => {
+  const { page, click, fill, fits } = await open(t, 375);
+  await click('Traveler profile');
+  await fill('Pace', 'Slow');
+  await fill('Interests', 'Garden walks');
+  await fits();
+  await click('Save profile');
+  await click('Save an idea');
+  await fill('Trip name', 'A weekend');
+  await page.getByText('Choose profile fields', { exact: true }).click();
+  await page.getByRole('checkbox', { name: /Pace/ }).check();
+  await click('Save idea');
+  await click('Trip preferences');
+  assert.equal(await page.getByLabel('Pace', { exact: true }).inputValue(), 'Slow');
+  assert.equal(await page.getByLabel('Interests', { exact: true }).inputValue(), '');
+  await fill('Pace', 'Fast');
+  await click('Save preferences');
+  const download = page.waitForEvent('download');
+  await click('Download backup');
+  assert.doesNotMatch(readFileSync(await (await download).path(), 'utf8'), /Slow|Fast|Garden walks/);
+  await click('My trips');
+  await page.reload();
+  await click('Traveler profile');
+  assert.equal(await page.getByLabel('Pace', { exact: true }).inputValue(), 'Slow');
+  await page.keyboard.press('Escape');
+  await click('A weekend');
+  await click('Trip preferences');
+  assert.equal(await page.getByLabel('Pace', { exact: true }).inputValue(), 'Fast');
+});
