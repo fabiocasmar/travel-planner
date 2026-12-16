@@ -47,6 +47,50 @@ For any public release use `npm run verify:release` separately. It additionally
 blocks on unreviewed Git identity metadata. A successful private installation
 does not clear that requirement.
 
+### Rehearse a rollback between two commits
+
+For an application-only rollback, use two **trusted, reviewed** checkouts.
+The command executes server code from both. Never run it against a fork
+or unknown directory. Install locked dependencies in each checkout and
+keep their runtime files clean. The regular emulator suite needs only one
+checkout. An independent maintainer can repeat the following from a full
+clone after step 1.
+
+```sh
+previous=../planner-before
+git worktree add --detach "$previous" 6901df5633effc90a8a9ffc28017d3e6127a3f0f
+npm ci --prefix "$previous/cloud" --ignore-scripts --no-audit --no-fund
+npm run test:rollback -- "$previous"
+```
+
+The example uses a reviewed baseline from before shared delay approval and
+rate-limit recovery. For an actual upgrade, use the exact previous revision
+that the operator intends to restore. Use a fresh directory for the worktree
+or pass an existing clean checkout directly to the last command. The
+preflight rejects identical commits, missing cloud dependencies and
+different Firestore rules. A rules change needs a separate migration trial.
+
+Record both printed commit IDs. Expect three successful phases and zero
+skips. The [driver](../cloud/rehearsal/verify.mjs) starts a fresh Node
+process and loopback HTTP handler per phase. Each uses the selected
+checkout's host, adapter and dependencies against one temporary emulator.
+
+1. **Seed** — the previous server creates a fictional itinerary and admits
+   one editor. Anonymous and uninvited reads fail.
+2. **Upgrade** — the candidate records one completed visit and one EUR 12
+   purchase, then saves an owner recovery copy. Verify the owner can read
+   it, the editor cannot download it and there is no public file URL.
+3. **Rollback** — the previous server reads the candidate's revision, visit
+   and expense IDs, dates and total. It validates the recovery copy and
+   retries the original payment request without a second charge. Revoking
+   the editor and signing out the owner must end access.
+
+Stop on any failure. Inspect the reported phase using synthetic data.
+The emulator is discarded at exit. This check changes no live traffic,
+copies no production data and uses no provider credentials. A pass covers
+these operations and the chosen revisions only. Keep the independent
+installation, real account and phone results in the field checklist below.
+
 ## 2. Prepare an operator-owned environment
 
 1. Create an isolated Firebase project for this test with no connection to a
