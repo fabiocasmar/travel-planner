@@ -1,8 +1,10 @@
+import { renderForecast } from './forecast.mjs';
+import { ideaFields, ideaPanel, savePlan } from './ideas.mjs';
 import { expenseForm, renderLedger } from './ledger.mjs';
 import { visitForm, renderPending, renderVisitTools } from './visits.mjs';
 import { editVisit, upcomingVisits } from '../domain/visits.mjs';
 import { renderDirections } from './transport.mjs';
-import { createTrip, parseAmount, updateTrip } from '../domain/trips.mjs';
+import { parseAmount } from '../domain/trips.mjs';
 import { button, decimal, editor, el, field, money, select } from './controls.mjs';
 
 const parts = text => text ? text.split(',').map(value => value.trim()) : [];
@@ -16,11 +18,13 @@ export function tripForm(trip, idea, save, preferences) {
   const inputs = [
     field('Trip name', 'title', trip?.title, { maxLength: 200, required: idea }),
     field('Destinations', 'destinations', trip?.destinations.join(', '), { placeholder: 'Cities, separated by commas' }),
-    field('Start date', 'startDate', trip?.startDate, { type: 'date' }),
-    field('End date', 'endDate', trip?.endDate, { type: 'date' }),
+    ...(idea || (trip && !trip.startDate) ? [] : [
+      field('Start date', 'startDate', trip?.startDate, { type: 'date' }),
+      field('End date', 'endDate', trip?.endDate, { type: 'date' }),
+    ]),
     currency,
     field('Budget', 'budget', decimal(trip?.budgetMinor, trip?.currency), { inputMode: 'decimal' }),
-    people,
+    people, ...ideaFields(trip),
   ];
   people.className = 'wide';
   const chooser = el('div', null, 'wide');
@@ -35,7 +39,7 @@ export function tripForm(trip, idea, save, preferences) {
       currency, budgetMinor: data.budget.trim() ? parseAmount(data.budget, currency) : null,
       participants: parts(data.travelers),
     };
-    return save(trip ? updateTrip(trip, input) : createTrip(input), 0, selected());
+    return savePlan(trip, input, data, save, selected());
   });
 }
 
@@ -48,11 +52,11 @@ function section(heading, action) {
   return panel;
 }
 
-export function showTrip(container, trip, index, { home, save, remove, download, preferences }) {
+export function showTrip(container, trip, index, { home, save, remove, download, preferences, wishlist }) {
   const day = trip.days[index];
   const destination = trip.destinations.join(' · ');
   const people = new Map(personNames(trip));
-  const summary = [destination, trip.days.length ? trip.startDate + ' – ' + trip.endDate : 'No dates yet',
+  const summary = [destination, trip.startDate ? trip.startDate + ' – ' + trip.endDate : 'No dates yet',
     people.size === 1 ? '1 traveler' : people.size + ' travelers',
     trip.budgetMinor == null ? trip.currency : money(trip.budgetMinor, trip.currency) + ' budget'];
   const actions = el('div', null, 'actions tools');
@@ -64,14 +68,12 @@ export function showTrip(container, trip, index, { home, save, remove, download,
       el('p', 'This removes the trip and all its activities and expenses from this browser.', 'wide'),
     ], remove), 'quiet danger'));
   container.replaceChildren(actions, el('p', summary.filter(Boolean).join('  ·  '), 'summary'));
-  if (!day) {
-    container.append(el('p', 'Your idea is saved. Choose Edit trip to add dates and plan your days.', 'panel'));
-    return;
-  }
+  container.append(ideaPanel(trip, index, save, preferences));
+  if (!day) return;
 
-  const picker = select('Trip day', 'day', trip.days.map(d => [d.offset, 'Day ' + (d.offset + 1) + ' · ' + d.date]), index);
+  const picker = select('Trip day', 'day', trip.days.map(d => [d.offset, 'Day ' + (d.offset + 1) + (d.date ? ' · ' + d.date : '')]), index);
   picker.querySelector('select').onchange = e => {
-    showTrip(container, trip, Number(e.target.value), { home, save, remove, download, preferences });
+    showTrip(container, trip, Number(e.target.value), { home, save, remove, download, preferences, wishlist });
     container.querySelector('select[name=day]').focus();
   };
   picker.className = 'picker';
@@ -89,16 +91,25 @@ export function showTrip(container, trip, index, { home, save, remove, download,
       label.append(renderDirections(visit, previous, trip,
         mode => persist(editVisit(trip, visit.visitId, { mode }))));
     }
-    label.append(renderVisitTools(trip, day, visit, save));
+    const tools = renderVisitTools(trip, day, visit, save);
+    tools.querySelector('.actions').append(button('Save place', () => wishlist.saveVisit(visit), 'quiet'));
+    label.append(tools);
     previous = visit;
     row.append(label);
     stops.append(row);
   }
   visits.append(stops.children.length ? stops : el('p', 'This day is open.'));
   visits.append(renderPending(trip, day, save));
+  const forecast = trip.currency ? renderForecast(trip, day, persist) : null;
+  if (!day.date) {
+    container.append(visits);
+    if (forecast) container.append(forecast);
+    return;
+  }
   const expenses = section('Expenses', trip.currency && button('Add expense', () => expenseForm(trip, day, persist)));
   expenses.append(trip.currency ? renderLedger(trip, day, persist)
     : el('p', 'Choose a currency in Edit trip to record expenses.'));
   grid.append(visits, expenses);
   container.append(grid);
+  if (forecast) container.append(forecast);
 }

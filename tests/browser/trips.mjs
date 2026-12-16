@@ -275,3 +275,68 @@ test('a shared payment splits exactly once and corrections survive a reload', as
   assert.deepEqual(trip.expenses[0].allocations.map(a => a.amountMinor), [4266, 4266]);
   await fits();
 });
+
+test('a payment, released estimate and outstanding commitment reconcile after reload', async t => {
+  const { createTrip, addVisit, addExpense, toBackup } = await import('../../src/domain/trips.mjs');
+  let trip = createTrip({ title: 'Lakeshore', currency: 'EUR', startDate: '2031-05-01', endDate: '2031-05-01' });
+  const dayId = trip.days[0].dayId;
+  trip = addVisit(trip, dayId, { name: 'Boat ride', estimateMinor: 10000 });
+  trip = addExpense(trip, dayId, {
+    description: 'First payment', amountMinor: 4000, plannedItemId: trip.days[0].visits[0].visitId,
+  });
+  const { page, click, fill, fits } = await open(t, 375);
+  await page.locator('#library').waitFor();
+  await page.locator('#restore-file').setInputFiles({
+    name: 'plan.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(toBackup(trip))),
+  });
+  await click('Add commitment');
+  await page.getByRole('combobox', { name: 'Planned item' }).selectOption({ index: 1 });
+  await fill('Amount still committed', '20');
+  await page.getByLabel('Release unused estimate').check();
+  await fits();
+  await click('Save commitment');
+  await page.getByRole('dialog').waitFor({ state: 'detached' });
+  await page.reload();
+  await click('Lakeshore');
+  const download = page.waitForEvent('download');
+  await click('Export forecast');
+  const report = JSON.parse(readFileSync(await (await download).path(), 'utf8'));
+  assert.equal(report.forecastMinor, 6000);
+  assert.equal(report.paidMinor, 4000);
+  assert.doesNotMatch(JSON.stringify(report), /Boat ride|First payment/);
+  await fits();
+});
+
+test('a saved place can seed an undated idea without sharing its private note', async t => {
+  const { page, click, fill, visible, fits } = await open(t, 375);
+  await click('Save an idea');
+  await fill('Trip name', 'Slow travel');
+  await click('Save idea');
+  await click('My trips');
+  await click('Wishlist');
+  await click('Add place');
+  await fill('Place name', 'Gardens');
+  await fill('City', 'Port');
+  await fill('Public link', 'https://public.example.invalid/path?utm_source=demo');
+  await fill('Private note', 'Private reminder');
+  await click('Save place');
+  await page.locator('summary').filter({ hasText: 'Gardens' }).click();
+  await fits();
+  await click('Add to trip');
+  await page.getByRole('combobox', { name: 'Trip', exact: true }).selectOption({ label: 'Slow travel · Idea' });
+  await click('Add activity');
+  await page.getByRole('heading', { name: 'Slow travel' }).waitFor();
+  await visible('Gardens');
+  const download = page.waitForEvent('download');
+  await click('Download backup');
+  const backup = readFileSync(await (await download).path(), 'utf8');
+  assert.doesNotMatch(backup, /Private reminder|utm_source/);
+  await click('My trips');
+  await click('Wishlist');
+  await page.locator('summary').filter({ hasText: 'Gardens' }).click();
+  await click('Remove');
+  await click('Remove place');
+  await page.keyboard.press('Escape');
+  await click('Slow travel');
+  await visible('Gardens');
+});

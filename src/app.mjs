@@ -1,3 +1,4 @@
+import { createWishlist } from './ui/wishlist.mjs';
 import { requireFields } from './domain/validation.mjs';
 import { fromBackup, toBackup } from './domain/trips.mjs';
 import { createTripStorage } from './storage/trips.mjs';
@@ -10,6 +11,7 @@ import { showTrip, tripForm } from './ui/trips.mjs';
 const byId = id => document.getElementById(id);
 const storage = createTripStorage();
 const preferences = createPreferences();
+const wishlist = createWishlist({ storage, save });
 const workspace = byId('workspace');
 const library = byId('library');
 
@@ -21,6 +23,7 @@ function start(config) {
   for (const [id, type] of [['currencies', 'currency'], ['zones', 'timeZone']]) {
     byId(id).append(...Intl.supportedValuesOf(type).map(value => new Option(value, value)));
   }
+  byId('wishlist').onclick = wishlist.open;
   byId('profile').onclick = preferences.editProfile;
   byId('create').onclick = () => tripForm(null, false, save, preferences);
   byId('idea').onclick = () => tripForm(null, true, save, preferences);
@@ -75,8 +78,16 @@ async function openTrip(id) {
   }
 }
 
-async function save(next, index = 0, selected = {}) {
-  const trip = await storage.saveTrip(next, next.revision || null);
+async function save(next, index = 0, selected = {}, reuseExisting = false) {
+  let trip;
+  try {
+    trip = await storage.saveTrip(next, next.revision || null);
+  } catch (error) {
+    if (!reuseExisting || next.revision !== 0) throw error;
+    const saved = await storage.loadTrip(next.tripId);
+    if (!saved) throw error;
+    return display(saved);
+  }
   display(trip, index);
   if (Object.keys(selected).length) {
     try {
@@ -89,7 +100,7 @@ async function save(next, index = 0, selected = {}) {
 
 function display(trip, index = 0) {
   showTrip(workspace, trip, index, {
-    home, save, preferences,
+    home, save, preferences, wishlist,
     remove: async () => {
       await storage.deleteTrip(trip.tripId, trip.revision);
       await home();

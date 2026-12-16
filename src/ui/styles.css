@@ -121,3 +121,12 @@ dialog .actions { justify-content: flex-end; flex-direction: row; }
 .leg select { max-width: 100%; }
 .leg details button { display: inline-flex; margin-top: 8px; }
 .leg a { display: inline-block; margin-top: 8px; }
+.stage-group { width: 100%; }
+.stage-group h3 { margin-top: 14px; }
+.idea-panel { margin-block: 18px; }
+.idea-panel .actions { margin: 0; }
+.notes { white-space: pre-wrap; }
+#workspace > .panel { margin-top: 18px; }
+.panel + .panel { min-width: 0; }
+.panel details { margin-block: 14px; }
+.panel .row small { flex-basis: 100%; }
