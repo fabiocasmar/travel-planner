@@ -566,3 +566,33 @@ test('proposal review displays city, mode, cost and protected rest before approv
   for (const expected of [/Bay/, /cycling/i, /7\.50/, /15 min rest/]) assert.match(comparison, expected);
   await fits();
 });
+
+test('a local reservation retains its status on backup but keeps the provider code off the file', async t => {
+  const { createTrip, addVisit, toBackup } = await import('../../src/domain/trips.mjs');
+  let trip = createTrip({ title: 'Gallery trip', startDate: '2031-04-02', endDate: '2031-04-03', currency: 'EUR' });
+  trip = addVisit(trip, trip.days[0].dayId, { name: 'Gallery', timeZone: 'UTC', time: '10:00', durationMinutes: 30 });
+  const { page, click, fill, fits } = await open(t, 375);
+  await page.locator('#library').waitFor();
+  await page.locator('#restore-file').setInputFiles({
+    name: 'plan.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(toBackup(trip))),
+  });
+  await page.getByText('Reservations', { exact: true }).click();
+  await click('Add reservation');
+  await fill('Provider confirmation', 'Local reference');
+  await fill('Total cost', '55');
+  await page.getByLabel('I verified this status with the provider').check();
+  await fits();
+  await click('Save reservation');
+  await page.getByRole('dialog').waitFor({ state: 'detached' });
+  await page.reload();
+  await click('Gallery trip');
+  await page.getByText('Reservations', { exact: true }).click();
+  await click('Edit reservation');
+  assert.equal(await page.getByLabel('Provider confirmation').inputValue(), 'Local reference');
+  await page.keyboard.press('Escape');
+  const download = page.waitForEvent('download');
+  await click('Download backup');
+  const json = readFileSync(await (await download).path(), 'utf8');
+  assert.doesNotMatch(json, /Local reference/);
+  assert.equal(JSON.parse(json).trip.reservations[0].status, 'confirmed');
+});
