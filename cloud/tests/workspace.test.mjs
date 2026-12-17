@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { buildClient } from '../../scripts/build.mjs';
 import { exportJWK, generateKeyPair } from 'jose';
 import { createPilotConsent } from '../pilot-consent.mjs';
 import { chromium } from 'playwright-core';
@@ -97,6 +99,7 @@ test('a Google guest can open only the individually authorized trips and loses e
   advance();
   assert.equal((await other.login(guest)).status, 204);
   assert.doesNotMatch(await (await other.send('/planner/')).text(), /Owner planner/);
+  assert.equal((await other.send('/planner/app.js')).status, 404);
   const rows = (await other.json({ action: 'list' })).trips;
   assert.deepEqual(rows.map(r => r.title).sort(), ['First', 'Second']);
   assert.ok(rows.every(r => Object.keys(r).sort().join() === 'role,title,tripId'));
@@ -204,5 +207,80 @@ test('a guest follows a private link, edits one itinerary and sees no other trip
   await button('Open to edit').waitFor();
   assert.equal(await page.getByText('Original trip').count(), 0);
   assert.equal(await button('Create my trip').count(), 0);
+  assert.equal(await button('Cloud usage').count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+test('owner sees only this page’s API traffic across a saved trip, conflicting edit and counter reset', async t => {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const { client, ownerUid } = await setup(t, assets);
+  const owner = client();
+  assert.equal((await owner.login(ownerUid)).status, 204);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 720 } });
+  page.setDefaultTimeout(6000);
+  const errors = [], actions = [];
+  let sent = 0, received = 0;
+  page.on('pageerror', error => errors.push(error.name));
+  await page.route('**/*', async route => {
+    const req = route.request(), url = new URL(req.url());
+    const post = req.method() === 'POST';
+    if (url.origin !== origin || (post ? url.pathname !== '/planner/api' : !url.pathname.startsWith('/planner/'))) {
+      errors.push('Unexpected request');
+      return route.abort();
+    }
+    const data = post ? req.postDataJSON() : undefined;
+    const response = await owner.send(url.pathname, data);
+    const body = Buffer.from(await response.arrayBuffer());
+    if (post) {
+      actions.push(data.action);
+      sent += req.postDataBuffer().byteLength;
+      received += body.byteLength;
+    }
+    return route.fulfill({ status: response.status, contentType: response.headers.get('content-type'), body });
+  });
+  const button = name => page.getByRole('button', { name, exact: true });
+  const dialog = page.getByRole('dialog', { name: 'Cloud usage' });
+  const totals = () => dialog.locator('dl > div').evaluateAll(rows => Object.fromEntries(
+    rows.map(row => [row.querySelector('dt').innerText, Number(row.querySelector('dd').innerText.replaceAll(',', ''))])));
+  await page.goto(origin + '/planner/');
+  await button('Create my trip').waitFor();
+  assert.ok(await button('Cloud usage').isVisible());
+  await button('Cloud usage').click();
+  await dialog.waitFor();
+  assert.deepEqual(await totals(), {
+    Requests: 2, 'In progress': 0, 'Bytes sent': sent, 'Bytes received': received, Failures: 0, Timeouts: 0,
+  });
+  assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth && document.documentElement.scrollWidth <= innerWidth));
+  await page.keyboard.press('Escape');
+  assert.ok(await button('Cloud usage').evaluate(node => node === document.activeElement));
+  await button('Create my trip').click();
+  await page.getByLabel('Trip name').fill('Café outing');
+  await page.getByLabel('Currency', { exact: true }).fill('USD');
+  await button('Create trip').click();
+  await page.getByText('Saved to cloud', { exact: true }).waitFor();
+  const tripId = page.url().split('#trip=')[1];
+  // A second writer changes the same revision outside this page.
+  const { trip } = await owner.json({ action: 'load', tripId });
+  await owner.json({ action: 'save', trip: { ...trip, title: 'Another edit' }, expectedRevision: trip.revision });
+  await button('Edit trip').click();
+  await page.getByLabel('Trip name').fill('Unsaved trip');
+  await button('Save changes').click();
+  await page.getByRole('dialog').getByText(/saved version changed/).waitFor();
+  await button('Cancel').click();
+  await button('Cloud usage').click();
+  assert.deepEqual(await totals(), {
+    Requests: 4, 'In progress': 0, 'Bytes sent': sent, 'Bytes received': received, Failures: 1, Timeouts: 0,
+  });
+  const text = await dialog.innerText();
+  for (const value of [tripId, ownerUid, 'Café outing', 'Unsaved trip', 'Another edit']) assert.ok(!text.includes(value));
+  await button('Reset counters').click();
+  assert.deepEqual(await totals(), {
+    Requests: 0, 'In progress': 0, 'Bytes sent': 0, 'Bytes received': 0, Failures: 0, Timeouts: 0,
+  });
+  await button('Close').click();
+  assert.deepEqual(actions.sort(), ['list', 'private', 'save', 'save']);
+  assert.equal((await owner.json({ action: 'load', tripId })).trip.title, 'Another edit');
   assert.deepEqual(errors, []);
 });

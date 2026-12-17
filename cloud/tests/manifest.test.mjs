@@ -1,0 +1,146 @@
+import assert from 'node:assert/strict';
+import test, { after } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright-core';
+import { initializeApp, deleteApp } from 'firebase-admin/app';
+import { getFirestore } from 'firebase-admin/firestore';
+import { createEmulatorAccess } from '../access.mjs';
+import { createCloudTrips, baseOf } from '../plans.mjs';
+import { createTrip, updateTrip } from '../../src/domain/trips.mjs';
+import { createWorkspace } from '../workspace.mjs';
+import { buildClient } from '../../scripts/build.mjs';
+
+const projectId = process.env.GCLOUD_PROJECT;
+assert.equal(projectId, 'demo-planner-test');
+assert.match(process.env.FIRESTORE_EMULATOR_HOST, /^127\.0\.0\.1:\d+$/);
+const app = initializeApp({ projectId }, 'manifest');
+const db = getFirestore(app);
+after(() => deleteApp(app));
+const access = createEmulatorAccess({ app, verifyIdToken: async uid =>
+  ({ uid, email_verified: true, firebase: { sign_in_provider: 'google.com' } }) });
+const plans = createCloudTrips(access);
+
+async function setup() {
+  const uid = crypto.randomUUID();
+  const { trip: pilot } = await plans.migrate(uid, createTrip({ title: 'Old plan' }));
+  // Count actual documents returned by the emulator for the business reads
+  // after authorization. Login, membership and session reads are separate.
+  let reads = 0;
+  const counted = { withTrip: (token, id, permission, work) =>
+    access.withTrip(token, id, permission, scope => work({ ...scope,
+      tx: new Proxy(scope.tx, { get(target, key) {
+        if (key === 'get') return async ref => {
+          const result = await target.get(ref);
+          reads += result.size ?? 1;
+          return result;
+        };
+        const value = target[key];
+        return typeof value === 'function' ? value.bind(target) : value;
+      } }),
+    })) };
+  const workspace = createWorkspace({ db, access: counted, ownerUid: uid, tripId: pilot.tripId });
+  const send = (input, token = uid) => workspace.dispatch({ uid, token }, input);
+  const save = async trip => (await send({ action: 'save', trip, expectedRevision: trip.revision || null })).trip;
+  return { send, save, uid, pilot, count: () => reads };
+}
+
+function known({ stamp, trips, entries }) {
+  return { stamp, revisions: (trips ?? entries).map(row => [row.tripId ?? row.key, row.revision]) };
+}
+
+test('unchanged manifests avoid loading the library and never bypass real authorization', async () => {
+  const { send, save, count } = await setup();
+  const a = await save(createTrip({ title: 'One' }));
+  const b = await save(createTrip({ title: 'Two' }));
+  const before = count();
+  const first = await send({ action: 'list' });
+  const firstReads = count() - before;
+  assert.equal(typeof first.stamp, 'string');
+  const input = { action: 'list', manifest: known(first) };
+  await assert.rejects(send(input, 'outsider'), /denied/);
+  const start = count();
+  const same = await send(input);
+  assert.equal(count() - start, 1);
+  assert.ok(firstReads >= 4);
+  console.log('Library documents returned on cold and warm visit', firstReads, count() - start);
+  console.log('Library JSON response bytes', Buffer.byteLength(JSON.stringify(first)), Buffer.byteLength(JSON.stringify(same)));
+  assert.deepEqual(same.trips, []);
+  assert.equal(same.stamp, first.stamp);
+  assert.ok(JSON.stringify(same).length < JSON.stringify(first).length / 2);
+  await save(updateTrip(a, { title: 'Updated' }));
+  await send({ action: 'delete', tripId: b.tripId, expectedRevision: b.revision });
+  const changed = await send(input);
+  assert.deepEqual(changed.trips.map(x => x.title), ['Updated']);
+  assert.deepEqual(changed.removed, [b.tripId]);
+  const invalid = await send({ action: 'list', manifest: { stamp: first.stamp, revisions: [['bad']] } });
+  assert.equal(invalid.trips.length, 2);
+  assert.equal(invalid.replace, true);
+});
+
+test('an edit by another traveler invalidates the owner marker in the same transaction', async () => {
+  const { uid, send, save } = await setup();
+  const trip = await save(createTrip({ title: 'Beach', relativeDays: 1 }));
+  const { tripId } = trip;
+  const { code } = await access.issueInvitation(uid, tripId, { recipientUid: 'guest', role: 'editor' });
+  await access.redeemInvitation('guest', tripId, code);
+  const manifest = known(await send({ action: 'list' }));
+  await plans.apply('guest', tripId, { key: crypto.randomUUID(), base: baseOf(trip),
+    operation: { type: 'add', dayId: trip.days[0].dayId, visit: { name: 'Pier' } } });
+  const { trips } = await send({ action: 'list', manifest });
+  assert.deepEqual(trips.map(item => item.revision), [2]);
+});
+
+test('private entry sync isolates changes and removes deleted trip settings', async () => {
+  const { send, save } = await setup();
+  const trip = await save(createTrip({ title: 'Private' }));
+  const put = (key, language, revision = null) => send({ action: 'putPrivate', key, value: { language }, revision });
+  const profile = await put('profile', 'English');
+  const key = 'trip-' + trip.tripId;
+  await put(key, 'English');
+  const manifest = known(await send({ action: 'private' }));
+  const query = { action: 'private', manifest };
+  assert.deepEqual((await send(query)).entries, []);
+  await put('profile', 'Spanish', profile.revision);
+  await send({ action: 'delete', tripId: trip.tripId, expectedRevision: 1 });
+  const delta = await send(query);
+  assert.deepEqual(delta.entries.map(entry => entry.value.language), ['Spanish']);
+  assert.deepEqual(delta.removed, [key]);
+});
+
+test('the web library reuses unchanged rows and merges a second browser update', async t => {
+  const { send, save } = await setup();
+  const a = await save(createTrip({ title: 'One' }));
+  const b = await save(createTrip({ title: 'Two' }));
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(7000);
+  const replies = [];
+  await page.route('**/*', async route => {
+    const req = route.request(), url = new URL(req.url());
+    assert.equal(url.origin, 'https://planner.invalid');
+    if (req.method() === 'POST') {
+      const input = req.postDataJSON();
+      const response = await send(input);
+      if (input.action === 'list') replies.push(response.trips.length);
+      return route.fulfill({ json: response });
+    }
+    const file = url.pathname.slice('/planner/'.length) || 'index.html';
+    const types = { js: 'text/javascript', css: 'text/css', html: 'text/html', svg: 'image/svg+xml' };
+    return route.fulfill({ contentType: types[file.split('.').pop()], body: assets.get(file) });
+  });
+  const button = name => page.getByRole('button', { name, exact: true });
+  await page.goto('https://planner.invalid/planner/');
+  await button(a.title).click();
+  await button('My trips').click();
+  await button(b.title).click();
+  await save(updateTrip(a, { title: 'Renamed elsewhere' }));
+  await button('My trips').click();
+  await button('Renamed elsewhere').waitFor();
+  assert.deepEqual(replies, [3, 0, 1]);
+  assert.equal(await button(b.title).count(), 1);
+  await page.reload();
+  await button('Renamed elsewhere').waitFor();
+  assert.equal(replies.at(-1), 3);
+});
