@@ -42,6 +42,10 @@ function item(section, id, title, action, open, list) {
   return (text, detail, actionable = true) => {
     value.textContent = value.title = text;
     note.textContent = detail;
+    if (!actionable && document.activeElement === edit) {
+      value.tabIndex = -1;
+      value.focus({ preventScroll: true });
+    }
     edit.hidden = !actionable;
   };
 }
