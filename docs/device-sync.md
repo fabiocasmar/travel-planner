@@ -37,6 +37,19 @@ Even another approved move has a different undo target.
 Sign out to end the session and clear the view. Loss of access also
 clears the page.
 
+### Switch tabs or lock your screen
+
+When the browser marks the shared page hidden, the page cancels its live
+wait and pauses automatic retries. Returning to a visible tab checks the
+current session and membership before showing the trip or sending a pending
+edit. The page keeps the open itinerary draft in memory during this check.
+An intervening change may require comparison with the latest plan.
+
+If the page is offline on return, leave it open until it reconnects.
+The check respects any existing retry deadline. An expired session or a
+revoked membership clears the view and the optional saved day. Closing the
+tab still discards in-memory changes.
+
 ### Reopen a move after the plan changes
 
 Choose **Recompute proposal** in the draft, or reopen the file with
@@ -135,7 +148,10 @@ const shared = createSyncHandler({ origin, access, session, signOut });
 - Firestore listeners on the marker and membership document wake one waiting
   request per page. A 15-second timeout renews the session check. The listener
   sends only a change hint. A new authorized read returns the actual plan.
-  Disconnecting cancels listeners and retries use bounded backoff.
+  Disconnecting or hiding the page cancels the wait. A visible page resumes
+  with one scoped read before any replay and a single listener. A pending
+  request keeps its original key and base revision. Only its own response
+  can confirm it.
 
 ## Optional hooks
 

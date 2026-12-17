@@ -776,3 +776,88 @@ test('two shared delay reviews reject stale choices, commit once, reload and und
   assert.deepEqual(restored.visitFacts, trip.visitFacts);
   assert.deepEqual(restored.expenses.map(e => e.amountMinor), [1200]);
 });
+
+// Playwright emulates a focused tab even when a second page is brought to
+// the front. Drive only the visibility event. Fetch, storage, the shared
+// handler, membership checks and Firestore transactions are real.
+const visibility = (page, hidden) => page.evaluate(value => {
+  Object.defineProperty(document, 'hidden', { configurable: true, value });
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: value ? 'hidden' : 'visible' });
+  document.dispatchEvent(new Event('visibilitychange'));
+}, hidden);
+
+const sharedAction = request => request.url().endsWith('/shared/api') && request.postDataJSON().action;
+
+test('hidden tabs cancel live waits and restore a conflicting draft only after one fresh load', async t => {
+  const { trip, phone } = await fixture(t);
+  const { page, tap, fill, text } = await phone('partner');
+  await tap('Rename Lookout');
+  await fill('Activity name', 'My draft');
+  const calls = [];
+  page.on('request', request => calls.push(sharedAction(request)));
+  const cancelled = page.waitForEvent('requestfailed', request => sharedAction(request) === 'watch');
+  await visibility(page, true);
+  await cancelled;
+  await plans.apply('host', trip.tripId, {
+    key: 'rename', base: baseOf(trip),
+    operation: { type: 'edit', visitId: trip.days[0].visits[0].visitId, changes: { name: 'South lookout' } },
+  });
+  assert.deepEqual(calls, []);
+
+  const release = Promise.withResolvers();
+  await page.route('**/shared/api', async route => {
+    if (sharedAction(route.request()) === 'load') await release.promise;
+    await route.continue();
+  });
+  const reading = page.waitForRequest(request => sharedAction(request) === 'load');
+  await visibility(page, false);
+  await visibility(page, false);
+  await reading;
+  assert.equal(await page.locator('#plan, #summary, #draft').getByRole('button').count(), 0);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Museum weekend|Lookout|Confirmed/);
+  assert.deepEqual(calls, ['load']);
+  const listening = page.waitForRequest(request => sharedAction(request) === 'watch');
+  release.resolve();
+  const watch = await listening;
+  assert.deepEqual(watch.postDataJSON().input, { revision: 2, role: 'editor' });
+  await text('South lookout');
+  await text('Conflict · draft not saved');
+  assert.equal(await page.getByLabel('Activity name').inputValue(), 'My draft');
+  assert.ok(await page.getByRole('button', { name: 'Save activity' }).isDisabled());
+  assert.deepEqual(calls, ['load', 'watch']);
+  await tap('Compare with latest');
+  await tap('Save activity');
+  await text('Revision 3');
+  assert.equal((await plans.load('host', trip.tripId)).trip.days[0].visits[0].name, 'My draft');
+});
+
+for (const reason of ['expired session', 'revoked membership']) {
+  test(reason + ' while hidden clears an offline completion before any replay', async t => {
+    const { phone, sessions, trip } = await fixture(t);
+    const { page, tap, text, context } = await phone('partner');
+    await page.getByText('Offline access', { exact: true }).click();
+    await tap('Save day offline');
+    await page.getByText(/Saved day · Revision 1/).waitFor();
+    await context.setOffline(true);
+    await text('Offline · last confirmed plan');
+    await tap('Complete Lookout');
+    await tap('Confirm visit');
+    await text('Pending · waiting for confirmation');
+    const calls = [];
+    page.on('request', request => calls.push(sharedAction(request)));
+    await visibility(page, true);
+    if (reason === 'expired session') sessions.delete('partner');
+    else await access.revoke('host', trip.tripId, 'partner');
+    await context.setOffline(false);
+    await page.waitForFunction(() => navigator.onLine);
+    assert.deepEqual(calls, []);
+    await visibility(page, false);
+    await text('Access ended');
+    await visibility(page, true);
+    await visibility(page, false);
+    assert.deepEqual(calls, ['load']);
+    assert.equal(await page.evaluate(() => localStorage.length), 0);
+    assert.doesNotMatch(await page.locator('body').innerText(), /Museum weekend|Lookout/);
+    assert.equal((await plans.load('host', trip.tripId)).trip.visitFacts?.length ?? 0, 0);
+  });
+}

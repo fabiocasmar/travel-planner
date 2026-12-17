@@ -106,6 +106,7 @@ function comparison(preview) {
 
 function focusDraft() {
   const heading = panel.querySelector('h2');
+  if (!heading) return;
   heading.tabIndex = -1;
   heading.focus();
   panel.scrollIntoView({ block: 'start' });
@@ -215,6 +216,7 @@ function renderDelay(stale, waiting) {
 }
 
 function renderDraft() {
+  if (state.refreshing) return;
   if (!draft) return clearDraft();
   const { type, visitId, dayId, base, index } = draft;
   const stale = draft.conflict || base.revision !== state.trip.revision;
@@ -420,12 +422,19 @@ function render() {
     pending: 'Pending · waiting for confirmation', signingOut: 'Signing out…', signedOut: 'Signed out', denied: 'Access ended',
     conflict: 'Conflict · compare your draft', rejected: 'Change rejected', closed: 'Closed' };
   const conflict = draft && trip && (draft.conflict || draft.base.revision !== trip.revision);
-  const label = phase === 'confirmed' && conflict ? 'Conflict · draft not saved' : labels[phase];
+  const label = state.refreshing && phase === 'offline' ? 'Offline · waiting to check access'
+    : phase === 'confirmed' && conflict ? 'Conflict · draft not saved' : labels[phase];
   status.className = phase === 'confirmed' && !conflict ? 'line' : 'line waiting';
   status.replaceChildren(el('strong', label));
   if (phase === 'pending' || phase === 'offline') status.append(action('Retry', client.retry));
   summary.replaceChildren();
   plan.replaceChildren();
+  if (state.refreshing) {
+    // Keep the draft in memory, outside the page, until its scope is verified.
+    panel.hidden = true;
+    panel.replaceChildren();
+    return;
+  }
   if (!trip) {
     clearDraft();
     signOut.hidden = ['closed', 'denied', 'signingOut', 'signedOut'].includes(phase);
@@ -462,9 +471,14 @@ function render() {
 export function mountSharedTrip({ snapshot, pending, wait, canReplay, onChange, onConfirmed, onPending, onExit, mount } = {}) {
   if (client) throw new Error('A shared trip is already mounted.');
   const extensions = byId('extensions');
+  const events = new AbortController();
   let rejectedCompletion;
   client = createSyncClient({
-    canReplay, onConfirmed, onPending, onExit,
+    canReplay, onConfirmed, onPending,
+    onExit(reason, scope) {
+      events.abort();
+      return onExit?.(reason, scope);
+    },
     onChange(next) {
       if (state?.pending && next.phase === 'confirmed') clearDraft();
       if (!draft && state?.pending?.operation.type === 'complete' && ['conflict', 'rejected'].includes(next.phase)) {
@@ -483,6 +497,7 @@ export function mountSharedTrip({ snapshot, pending, wait, canReplay, onChange, 
       }
       state = next;
       render();
+      extensions.hidden = Boolean(state.refreshing);
       if (state.trip) mount?.(extensions, { client, state });
       else extensions.replaceChildren();
       onChange?.(next);
@@ -491,9 +506,13 @@ export function mountSharedTrip({ snapshot, pending, wait, canReplay, onChange, 
   signOut.onclick = () => client.signOut().catch(() => {
     byId('status').textContent = 'Sign-out incomplete. Sign out of the host and clear site data on this device.';
   });
-  window.addEventListener('online', client.retry);
-  window.addEventListener('offline', client.disconnected);
-  window.addEventListener('pagehide', client.close);
+  const visibility = () => client.setHidden(document.hidden);
+  const { signal } = events;
+  window.addEventListener('online', client.retry, { signal });
+  window.addEventListener('offline', client.disconnected, { signal });
+  window.addEventListener('pagehide', client.close, { signal });
+  document.addEventListener('visibilitychange', visibility, { signal });
+  visibility();
   void client.start({ snapshot, pending, wait });
   return client;
 }
