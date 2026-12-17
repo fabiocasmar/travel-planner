@@ -149,3 +149,22 @@ test('a blocked membership shows the intended rights for explicit repair', async
   assert.equal(await button('Change access for ' + email).count(), 0);
   assert.ok(await button('Remove ' + email).isEnabled());
 });
+
+test('the guest preview keeps a legacy receipt with an unknown amount or currency', async t => {
+  const { page, button, mount, reply } = await fixture(t);
+  await mount(owner);
+  await button('Manage access').click();
+  await reply([]);
+  await page.getByLabel('Share spending').check();
+  for (const [currency, amountMinor] of [['', 2300], ['USD', null]]) {
+    await button('Preview guest view').click();
+    await page.evaluate(({ currency, amountMinor }) => window.reply({ role: 'viewer', trip: {
+      title: 'Harbor', currency, visitFacts: [], pendingVisits: [],
+      days: [{ offset: 0, dayId: 'day', visits: [] }],
+      expenses: [{ dayId: 'day', description: 'Admission', amountMinor }],
+    } }), { currency, amountMinor });
+    const panel = page.locator('#trip-invitations');
+    assert.match(await panel.innerText(), /Admission\s*(?:·\s*)?Unknown/);
+    assert.doesNotMatch(await panel.innerText(), /Could not preview/);
+  }
+});
