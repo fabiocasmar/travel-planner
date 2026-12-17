@@ -426,7 +426,7 @@ function render() {
     : phase === 'confirmed' && conflict ? 'Conflict · draft not saved' : labels[phase];
   status.className = phase === 'confirmed' && !conflict ? 'line' : 'line waiting';
   status.replaceChildren(el('strong', label));
-  if (phase === 'pending' || phase === 'offline') status.append(action('Retry', client.retry));
+  if (state.refreshing || phase === 'pending' || phase === 'offline') status.append(action('Retry', client.retry));
   summary.replaceChildren();
   plan.replaceChildren();
   if (state.refreshing) {
@@ -508,7 +508,7 @@ export function mountSharedTrip({ snapshot, pending, wait, canReplay, onChange, 
   });
   const visibility = () => client.setHidden(document.hidden);
   const { signal } = events;
-  window.addEventListener('online', client.retry, { signal });
+  window.addEventListener('online', client.connected, { signal });
   window.addEventListener('offline', client.disconnected, { signal });
   window.addEventListener('pagehide', client.close, { signal });
   document.addEventListener('visibilitychange', visibility, { signal });

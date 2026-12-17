@@ -213,7 +213,7 @@ test('an initially hidden client waits for visibility and connectivity in either
   client.disconnected();
   await client.setHidden(false);
   assert.deepEqual(calls, []);
-  await Promise.all([client.retry(), client.retry(), client.setHidden(false)]);
+  await Promise.all([client.connected(), client.connected(), client.setHidden(false)]);
   await client.retry();
   assert.deepEqual(calls, ['load', 'watch']);
   client.setHidden(true);
@@ -411,9 +411,11 @@ test('sign-out while refreshing prevents a late load from restoring private data
 
 test('a rejected resume read does not discard an edit and changed access prevents replay', async t => {
   for (const access of [{ role: 'viewer' }, { scope: 'other-trip' }]) {
-    const calls = [];
+    const calls = [], acknowledgements = [], confirmed = [];
     let state;
     const client = createSyncClient({
+      onPending: (value, scope, key) => acknowledgements.push([value, scope, key]),
+      onConfirmed: snapshot => confirmed.push(snapshot),
       onChange: next => { state = next; },
       request: async action => {
         calls.push(action);
@@ -430,16 +432,79 @@ test('a rejected resume read does not discard an edit and changed access prevent
     assert.deepEqual(state.pending, pending);
     assert.equal(state.phase, 'pending');
     await client.retry();
+    assert.deepEqual(confirmed, []);
     if (access.role === 'viewer') {
       assert.deepEqual(calls, ['load', 'load', 'watch']);
+      assert.deepEqual(acknowledgements, [[null, 'same-trip', 'original']]);
       assert.equal(state.pending, null);
       assert.equal(state.role, 'viewer');
+      assert.equal(state.phase, 'rejected');
+      assert.match(state.change, /view.only|read.only/i);
+      assert.match(state.change, /not retried/i);
       assert.throws(() => client.apply(payment));
     } else {
       assert.deepEqual(calls, ['load', 'load']);
       assert.deepEqual(state, { phase: 'denied' });
     }
   }
+});
+
+test('manual Retry replaces a stalled write with the same key and ignores the old response', async t => {
+  const stalled = Promise.withResolvers();
+  const calls = [], confirmations = [];
+  const client = createSyncClient({
+    onConfirmed: value => confirmations.push(value.trip.revision),
+    request: async (action, data, signal) => {
+      calls.push({ action, data: structuredClone(data), signal });
+      if (action === 'watch') return listening();
+      if (action === 'load') return plan(1);
+      return calls.length === 3 ? stalled.promise : plan(2);
+    },
+  });
+  t.after(client.close);
+  await client.start();
+  const first = client.apply(payment);
+  await client.connected();
+  assert.equal(calls.length, 3);
+  assert.equal(calls[2].signal.aborted, false);
+  await client.retry();
+  assert.ok(calls[2].signal.aborted);
+  assert.deepEqual(calls.map(c => c.action), ['load', 'watch', 'apply', 'apply', 'watch']);
+  assert.deepEqual(calls[3].data, calls[2].data);
+  stalled.resolve(plan(1));
+  await first;
+  assert.deepEqual(confirmations, [1, 2]);
+});
+
+test('manual Retry can replace a stalled authorization read without bypassing Retry-After', async t => {
+  const tick = clock(t);
+  const calls = [], stalled = Promise.withResolvers();
+  const client = createSyncClient({
+    request: async (action, { scope }, signal) => {
+      calls.push({ action, scope, signal });
+      if (action === 'watch') return listening();
+      if (calls.length === 3) return stalled.promise;
+      if (calls.length === 4) throw Object.assign(failure(429), { retryAfter: '8' });
+      return plan(1);
+    },
+  });
+  t.after(client.close);
+  await client.start();
+  client.setHidden(true);
+  const first = client.setHidden(false);
+  await client.connected();
+  assert.equal(calls.length, 3);
+  assert.equal(calls[2].signal.aborted, false);
+  await client.retry();
+  assert.ok(calls[2].signal.aborted);
+  assert.equal(calls[3].scope, 'same-trip');
+  stalled.resolve(plan(3));
+  await first;
+  await client.retry();
+  await tick(7999);
+  assert.deepEqual(calls.map(c => c.action), ['load', 'watch', 'load', 'load']);
+  await tick(1);
+  assert.deepEqual(calls.slice(4).map(c => c.action), ['load', 'watch']);
 });
 
 test('a stale queued request keeps its original base and a single refresh supplies the conflict view', async t => {

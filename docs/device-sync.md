@@ -50,6 +50,11 @@ The check respects any existing retry deadline. An expired session or a
 revoked membership clears the view and the optional saved day. Closing the
 tab still discards in-memory changes.
 
+If the server restores the trip with view-only access, a pending edit
+shows **Change rejected**. The page removes the edit from the queue and
+updates the saved day to view-only. Check the latest plan to see whether
+an earlier attempt reached the server.
+
 ### Reopen a move after the plan changes
 
 Choose **Recompute proposal** in the draft, or reopen the file with
@@ -78,6 +83,8 @@ Retries start at one second and double up to 30 seconds. A longer
 extends that wait up to five minutes. The client checks the deadline in
 intervals of at most 30 seconds. Disconnecting pauses retries. Coming back
 online or selecting **Retry** resumes them without shortening the wait.
+Choose **Retry** to restart a stalled access check or pending write.
+Automatic reconnect events leave an active request alone.
 Signing out, closing the page or receiving HTTP 401 or 403 ends this
 client session. Validation errors and revision conflicts require review.
 The client never automatically resubmits a rejected edit.

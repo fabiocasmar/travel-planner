@@ -861,3 +861,89 @@ for (const reason of ['expired session', 'revoked membership']) {
     assert.equal((await plans.load('host', trip.tripId)).trip.visitFacts?.length ?? 0, 0);
   });
 }
+
+test('a read-only resume rejects the queued visit visibly and updates the saved day', async t => {
+  const { phone, trip } = await fixture(t);
+  const { page, tap, text, context } = await phone('partner');
+  await page.getByText('Offline access', { exact: true }).click();
+  await tap('Save day offline');
+  await page.getByText(/Saved day · Revision 1/).waitFor();
+  await context.setOffline(true);
+  await text('Offline · last confirmed plan');
+  await tap('Complete Lookout');
+  await tap('Confirm visit');
+  await text('Pending · waiting for confirmation');
+  await visibility(page, true);
+
+  // A membership write normally changes the scope. Inject the narrower
+  // same-scope viewer response and hold its watch until page teardown.
+  const calls = [];
+  await page.route('**/shared/api', async route => {
+    const action = sharedAction(route.request());
+    calls.push(action);
+    if (action === 'watch') return;
+    if (action !== 'load') return route.continue();
+    const response = await route.fetch();
+    return route.fulfill({ response, json: { ...await response.json(), role: 'viewer' } });
+  });
+  await context.setOffline(false);
+  await page.waitForFunction(() => navigator.onLine);
+  await visibility(page, false);
+  await text('viewer');
+  const status = await page.locator('#status').innerText();
+  assert.match(status, /change rejected/i);
+  assert.match(status, /not retried/i);
+  assert.doesNotMatch(status, /confirmed/i);
+  assert.deepEqual(calls, ['load', 'watch']);
+  assert.equal(await page.getByRole('button', { name: 'Complete Lookout' }).count(), 0);
+  const saved = await page.evaluate(async () => {
+    const { offlineStore } = await import('./offline.mjs');
+    const day = offlineStore(localStorage).read();
+    return [day.snapshot.role, day.pending === null];
+  });
+  assert.deepEqual(saved, ['viewer', true]);
+  assert.equal((await plans.load('host', trip.tripId)).trip.visitFacts?.length ?? 0, 0);
+});
+
+test('Retry can replace a stalled resume and a lost payment reply while online events do neither', async t => {
+  const { phone, trip } = await fixture(t);
+  const { page, tap, text, fill } = await phone('host');
+  await visibility(page, true);
+  let reads = 0;
+  const payments = [], committed = Promise.withResolvers();
+  await page.route('**/shared/api', async route => {
+    const action = sharedAction(route.request());
+    // Hold the first read, then the first committed payment response.
+    if (action === 'load' && ++reads === 1) return;
+    if (action === 'apply') {
+      payments.push(route.request().postDataJSON().input);
+      if (payments.length === 1) {
+        committed.resolve((await route.fetch()).status());
+        return;
+      }
+    }
+    await route.continue();
+  });
+  const online = () => page.evaluate(() => window.dispatchEvent(new Event('online')));
+  const reading = page.waitForRequest(request => sharedAction(request) === 'load');
+  await visibility(page, false);
+  await reading;
+  await online();
+  assert.equal(await page.getByRole('button', { name: 'Retry' }).count(), 1);
+  await tap('Retry');
+  await text('Confirmed');
+  assert.equal(reads, 2);
+  await tap('Add expense for day 1');
+  await fill('Description', 'Tickets');
+  await fill('Amount', '4.25');
+  await tap('Save expense');
+  assert.equal(await committed.promise, 200);
+  await online();
+  await text('Pending · waiting for confirmation');
+  await tap('Retry');
+  await text('Confirmed');
+  await text('Revision 2');
+  assert.deepEqual(payments, [payments[0], payments[0]]);
+  const { trip: saved } = await plans.load('host', trip.tripId);
+  assert.deepEqual(saved.expenses.map(item => item.amountMinor), [425]);
+});

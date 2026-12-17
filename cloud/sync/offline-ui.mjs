@@ -183,7 +183,15 @@ export async function createOfflineDay() {
       store.refresh(snapshot);
       render();
     }),
-    onPending: (value, scope, key) => safely(() => store.queue(value, scope, key)),
+    onPending: (value, scope, key) => safely(() => {
+      store.queue(value, scope, key);
+      // The read-only snapshot is valid for offline viewing even though
+      // the queued edit was rejected and no confirmation hook will run.
+      if (!value && state?.role === 'viewer') {
+        store.refresh(state);
+        render();
+      }
+    }),
     onExit: forgetOnExit,
   };
 }
