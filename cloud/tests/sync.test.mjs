@@ -1135,3 +1135,54 @@ test('a saved-day draft never crosses into a different saved day after a tab swi
   assert.doesNotMatch(await page.locator('body').innerText(), /Lookout/);
   assert.equal(await page.getByRole('button', { name: 'Confirm visit' }).count(), 0);
 });
+
+for (const cause of ['remove', 'expire']) test('an online session survives saved day loss after a tab switch · ' + cause, async t => {
+  const { phone } = await fixture(t);
+  const { page, context, tap, text, fill } = await phone('partner');
+  await page.getByText('Offline access', { exact: true }).click();
+  await tap('Save day offline');
+  await page.getByText(/Saved day · Revision 1/).waitFor();
+  await context.setOffline(true);
+  await visibility(page, true);
+  await visibility(page, false);
+  await text('Offline · waiting to check access');
+  if (cause === 'remove') await tap('Remove offline copy');
+  else await page.evaluate(() => {
+    const key = 'travel-planner:single-day:v1';
+    const value = JSON.parse(localStorage.getItem(key));
+    value.savedAt -= 86400000;
+    localStorage.setItem(key, JSON.stringify(value));
+  });
+  await page.getByText('Gallery', { exact: true }).waitFor({ state: 'hidden', timeout: 19500 });
+  assert.ok(await page.getByRole('button', { name: 'Retry' }).isVisible());
+  const calls = [];
+  page.on('request', req => { if (sharedAction(req)) calls.push(sharedAction(req)); });
+  const watch = page.waitForRequest(req => sharedAction(req) === 'watch');
+  await context.setOffline(false);
+  await watch;
+  await text('Confirmed');
+  assert.deepEqual(calls, ['load', 'watch']);
+  await text('Gallery');
+});
+
+test('a blank completion date on an offline return cannot queue an invalid change', async t => {
+  const { phone } = await fixture(t);
+  const { page, context, tap, text, fill } = await phone('partner');
+  await page.getByText('Offline access', { exact: true }).click();
+  await tap('Save day offline');
+  await page.getByText(/Saved day · Revision 1/).waitFor();
+  await context.setOffline(true);
+  await visibility(page, true);
+  await visibility(page, false);
+  await text('Offline · waiting to check access');
+  await tap('Complete Lookout');
+  const date = await page.getByLabel('Actual date').inputValue();
+  await fill('Actual date', '');
+  await tap('Confirm visit');
+  assert.ok(await page.getByText('Choose a valid completion date.').isVisible());
+  await fill('Actual date', date);
+  await tap('Confirm visit');
+  await text('Pending · waiting for confirmation');
+  await context.setOffline(false);
+  await text('Revision 2');
+});
