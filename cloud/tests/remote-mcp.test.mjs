@@ -13,6 +13,8 @@ import { generateKeyPair, exportJWK, SignJWT } from 'jose';
 import { createEmulatorAccess } from '../access.mjs';
 import { createCloudTrips, baseOf } from '../plans.mjs';
 import { createRemoteMcp } from '../remote-mcp.mjs';
+import { createLibrary } from '../library.mjs';
+import { saveReservation } from '../../src/domain/reservations.mjs';
 import { addVisit, createTrip } from '../../src/domain/trips.mjs';
 
 const projectId = process.env.GCLOUD_PROJECT;
@@ -65,9 +67,14 @@ async function fixture(role = 'editor') {
   const source = createTrip({ title: 'Canary', relativeDays: 2, participants: ['Private traveler'] });
   const plan = addVisit(source, source.days[0].dayId, { name: 'Harbor', note: 'Private', location: 'Canary' });
   const { trip } = await plans.migrate('owner', plan);
+  return invited(trip, role);
+}
+
+async function invited(trip, role, permissions) {
   const { tripId } = trip;
   const invite = async () => {
-    const invitation = await access.issueInvitation('owner', tripId, { recipientUid: 'guest', role });
+    const invitation = await access.issueInvitation('owner', tripId,
+      { recipientUid: 'guest', role, ...(permissions && { permissions }) });
     await access.redeemInvitation('guest', tripId, invitation.code);
   };
   await invite();
@@ -233,8 +240,8 @@ test('revocation, rejoining and another device editing all invalidate old pendin
   }
 });
 
-async function mobilePair(t) {
-  const { tripId, trip, native } = await fixture();
+async function mobilePair(t, setup = fixture) {
+  const { tripId, trip, native } = await setup();
   const http = createServer();
   http.listen(0, '127.0.0.1');
   await once(http, 'listening');
@@ -651,4 +658,104 @@ test('costs cannot be delegated or reviewed beyond the current guest permissions
   await pending(token);
   const result = await native('review');
   assert.doesNotMatch(JSON.stringify(result), /estimateMinor|fare|deltaMinor|incomplete/);
+});
+
+async function booked(status, { reservations = false, spending = false } = {}) {
+  // Save the owner's original record. Migration strips the private fields.
+  const { trip: pilot } = await plans.migrate('owner', createTrip({ title: 'Pilot' }));
+  const library = createLibrary({ db, access, ownerUid: 'owner', pilotTripId: pilot.tripId });
+  const source = createTrip({ title: 'Canary', participants: ['Private traveler'], currency: 'EUR',
+    startDate: '2038-04-01', endDate: '2038-04-02' });
+  const { dayId, date } = source.days[0];
+  const plan = addVisit(source, dayId, { name: 'Harbor', note: 'Private note', time: '10:15', timeZone: 'UTC',
+    durationMinutes: 45, estimateMinor: 3100 });
+  const bookedTrip = saveReservation(plan, {
+    dayId, date, visitId: plan.days[0].visits[0].visitId, status, time: '17:45', timeZone: 'UTC',
+    attendeeIds: [plan.participants[0].id], deadline: '', providerReference: 'Private reference',
+    amountMinor: 4200, depositMinor: 0, feeMinor: 0, penaltyMinor: 0, paymentIds: [],
+  });
+  const { trip } = await library({ uid: 'owner', token: 'owner' },
+    { action: 'save', expectedRevision: null, trip: bookedTrip });
+  return invited(trip, 'editor', { spending, reservations });
+}
+
+test('delegated reads disclose a confirmed stop only within the guest reservation permission', async () => {
+  for (const reservations of [false, true]) {
+    const { tripId, grant, native } = await booked('confirmed', { reservations });
+    const owner = (await plans.load('owner', tripId)).trip;
+    assert.equal(owner.reservations[0].providerReference, 'Private reference');
+    assert.equal(owner.days[0].visits[0].note, 'Private note');
+    const view = (await plans.load('guest', tripId)).trip;
+    assert.equal(view.days[0].visits[0].fixed, reservations);
+    assert.equal(view.reservations?.[0].time, reservations ? '17:45' : undefined);
+    assert.doesNotMatch(JSON.stringify(view), /Private|providerReference|amountMinor|estimateMinor/);
+    if (!reservations) await assert.rejects(native('preview', { fields }), /unavailable/);
+    const { token } = await grant({ ...fields, times: true, proposals: false });
+    const context = await tool(token, read, {}, createRemoteMcp(config));
+    assert.equal(context.days[0].visits[0].fixed, reservations);
+    assert.equal(context.days[0].visits[0].time, '10:15');
+    assert.doesNotMatch(JSON.stringify(context), /17:45|estimateMinor|reservation|attendeeIds/);
+    await assert.rejects(tool(token, preview, { baseRevision: context.baseRevision, operations: [] }));
+  }
+});
+
+test('a canceled reservation permits itinerary-only delegated proposals and stays private through approval', async () => {
+  const { trip, tripId, grant, native } = await booked('canceled');
+  const { token } = await grant({ ...fields, times: true });
+  const context = await tool(token, read);
+  assert.equal(context.days[0].visits[0].fixed, false);
+  await pending(token);
+  const review = await native('review');
+  assert.doesNotMatch(JSON.stringify({ context, review }), /Private|17:45|estimateMinor|providerReference|amountMinor|reservation/i);
+  const { pendingId, impactDigest } = review;
+  await native('approve', { pendingId, impactDigest, key: 'itinerary-move' });
+  const owner = (await plans.load('owner', tripId)).trip;
+  assert.equal(owner.days[1].visits[0].visitId, trip.days[0].visits[0].visitId);
+  assert.equal(owner.days[1].visits[0].note, 'Private note');
+  assert.deepEqual(owner.reservations, trip.reservations);
+  const guest = (await plans.load('guest', tripId)).trip;
+  assert.equal(guest.days[1].visits[0].name, 'Harbor');
+  assert.doesNotMatch(JSON.stringify(guest), /Private|17:45|estimateMinor|reservation/i);
+  await assert.rejects(tool(token, read));
+});
+
+test('a canceled reservation cannot change the estimate shown by a spending-only delegation', async () => {
+  const { grant, native, tripId, trip } = await booked('canceled', { spending: true });
+  const { token } = await grant({ ...fields, costs: true });
+  const { baseRevision, days } = await tool(token, read);
+  const [{ visitId, estimateMinor }] = days[0].visits;
+  const operations = [{ type: 'editVisit', visitId, changes: { estimateMinor: estimateMinor + 800 } }];
+  const { candidates: [offer] } = await tool(token, preview, { baseRevision, operations });
+  // A canceled booking supersedes the estimate in the owner's full forecast.
+  // The guest can see only the itinerary estimate and its change.
+  assert.equal(offer.deltaMinor, 800);
+  const submission = { baseRevision, candidateId: offer.candidateId, idempotencyKey: 'estimate' };
+  assert.deepEqual(await tool(token, submit, submission, createRemoteMcp(config)), { status: 'pending' });
+  const review = await native('review');
+  assert.equal(review.deltaMinor, 800);
+  assert.doesNotMatch(JSON.stringify(review), /Private|17:45|reservation|providerReference/i);
+  const { pendingId, impactDigest } = review;
+  await native('approve', { pendingId, impactDigest, key: 'estimate-change' });
+  const owner = (await plans.load('owner', tripId)).trip;
+  assert.equal(owner.days[0].visits[0].estimateMinor, estimateMinor + 800);
+  assert.deepEqual(owner.reservations, trip.reservations);
+});
+
+test('guest chat in a mobile browser moves an activity without displaying the canceled booking', async t => {
+  const phones = await mobilePair(t, () => booked('canceled'));
+  const { first, second, tripId, tap } = phones;
+  const hidden = /Private note|Private reference|17:45|4200|31\.00/;
+  assert.doesNotMatch(await first.locator('#plan').innerText(), hidden);
+  await tap('Remote chat');
+  const token = await reviewFromPhone(phones);
+  const review = await first.locator('#extensions').innerText();
+  assert.match(review, /Harbor/);
+  assert.doesNotMatch(review, hidden);
+  await tap('Approve chat proposal');
+  for (const page of [first, second]) {
+    await page.locator('#plan section').nth(1).getByText('Harbor', { exact: true }).waitFor();
+  }
+  assert.doesNotMatch(await first.locator('#plan').innerText(), hidden);
+  assert.equal((await plans.load('owner', tripId)).trip.reservations[0].providerReference, 'Private reference');
+  await assert.rejects(tool(token, read));
 });

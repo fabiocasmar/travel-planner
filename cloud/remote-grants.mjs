@@ -4,7 +4,7 @@ import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { createGrant } from '../src/domain/mcp-grant.mjs';
 import { previewProposal } from '../src/domain/proposals.mjs';
 import { canonical, requireFields, validateId } from '../src/domain/validation.mjs';
-import { applySharedRequest, baseOf, readSharedPlan } from './plans.mjs';
+import { applySharedRequest, baseOf, canUseReservationTiming, readSharedPlan } from './plans.mjs';
 import { digest } from './records.mjs';
 
 const minute = 60000;
@@ -42,7 +42,7 @@ function permitted(ctx, fields) {
   // those rights may still share the ordinary itinerary in read-only mode.
   return (!fields.costs || ctx.permissions.spending)
     && (!fields.proposals || (ctx.role !== 'viewer'
-      && (ctx.permissions.reservations || !ctx.value.reservations?.length)));
+      && canUseReservationTiming(ctx.value, ctx.permissions.reservations)));
 }
 
 function authorized(ctx, item) {
@@ -70,21 +70,30 @@ function session(ctx, grant, offerId) {
   let index = 0;
   const issue = (kind, id) => createHmac('sha256', grant.seed)
     .update(JSON.stringify(kind ? [kind, id] : ['preview', offerId, ++index])).digest('base64url');
-  const visible = ctx.permissions.reservations ? ctx.value : { ...ctx.value, reservations: [] };
-  return createGrant(visible, grant.fields, ctx.now, issue);
+  // Consent and every tool call share one projection, even when rebuilding
+  // the offer in another worker. Callers cannot supply a different trip.
+  const visible = ctx.permissions.reservations || !ctx.value.reservations?.length
+    ? ctx.value : { ...ctx.value, reservations: [] };
+  const local = createGrant(visible, grant.fields, ctx.now, issue);
+  return { context: local.context, pending: local.pending, visible, invoke: call => local.invoke(visible, call) };
 }
 
 async function restore(ctx, grant, offer, submission) {
   check(offer && offer.expires > ctx.now() && valid(ctx, grant));
   const local = session(ctx, grant, offer.id);
-  const recomputed = await local.invoke(ctx.value, { name: preview, args: JSON.parse(offer.request) });
+  const recomputed = await local.invoke({ name: preview, args: JSON.parse(offer.request) });
   check(digest(recomputed) === offer.hash);
-  await local.invoke(ctx.value, { name: submit, args: submission });
+  await local.invoke({ name: submit, args: submission });
   const proposal = local.pending();
   check(proposal);
-  const impact = await previewProposal(ctx.value, proposal, { now: ctx.now(), canEdit: true });
+  // Approval always validates the original trip, including private records.
+  const options = { now: ctx.now(), canEdit: true };
+  const impact = await previewProposal(ctx.value, proposal, options);
   check(!impact.replayed && !impact.blockers.length && !impact.expense && !impact.adjustment);
-  return impact;
+  // Canceled bookings still affect the owner's forecast. A limited guest
+  // reviewing the offer must see the same estimates as the delegated tool.
+  const review = () => local.visible === ctx.value ? impact : previewProposal(local.visible, proposal, options);
+  return { impact, review };
 }
 
 export async function delegatedCall(scope, claims, call) {
@@ -106,12 +115,12 @@ export async function delegatedCall(scope, claims, call) {
 
 async function runTool(ctx, grant, call, live, expires) {
   const { name, args } = call;
-  if (name === read) return session(ctx, grant).invoke(ctx.value, call);
+  if (name === read) return session(ctx, grant).invoke(call);
   check(grant.fields.proposals && ctx.role !== 'viewer');
   if (name === preview) {
     check(!grant.pending || grant.offer.expires <= ctx.now());
     const id = randomUUID();
-    const result = await session(ctx, grant, id).invoke(ctx.value, call);
+    const result = await session(ctx, grant, id).invoke(call);
     check(live());
     delete grant.pending;
     // Store only the bounded, validated client request and an impact hash.
@@ -132,7 +141,7 @@ async function runTool(ctx, grant, call, live, expires) {
     return { status: prior.status };
   }
   check(!grant.pending && grant.receipts.length < 32);
-  const impact = await restore(ctx, grant, grant.offer, args);
+  const { impact } = await restore(ctx, grant, grant.offer, args);
   check(live() && grant.offer.expires > ctx.now());
   grant.offer.expires = Math.min(grant.offer.expires, expires);
   grant.pending = { id: randomUUID(), key, submission: args, impactDigest: digest(impact) };
@@ -240,11 +249,11 @@ export function travelerActions(access, clients) {
         persist(ctx, record);
         return { declined: true };
       }
-      const impact = await restore(ctx, active, offer, pending.submission);
+      const { impact, review } = await restore(ctx, active, offer, pending.submission);
       check(digest(impact) === pending.impactDigest && offer.expires > now());
       if (action === 'review') {
         fields();
-        return describe(impact, pending, ctx.permissions);
+        return describe(await review(), pending, ctx.permissions);
       }
       check(action === 'approve' && input.pendingId === pending.id && input.impactDigest === pending.impactDigest);
       const result = await applySharedRequest(scope, {

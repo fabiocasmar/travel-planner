@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { guestPermissions } from '../access.mjs';
-import { sharedView } from '../plans.mjs';
+import { canUseReservationTiming, sharedView } from '../plans.mjs';
 
 test('guest permission choices require exactly two explicit booleans and default to a private itinerary', () => {
   const none = { spending: false, reservations: false };
@@ -38,3 +38,15 @@ for (const spending of [false, true]) for (const reservations of [false, true]) 
     }
   });
 }
+
+test('only confirmed reservation timing restricts delay and delegated proposals', () => {
+  const canceled = { status: 'canceled' };
+  const confirmed = { status: 'confirmed' };
+  for (const reservations of [undefined, [], [canceled], [canceled, canceled]]) {
+    assert.equal(canUseReservationTiming({ reservations }, false), true);
+  }
+  for (const reservations of [[confirmed], [canceled, confirmed], [confirmed, canceled]]) {
+    assert.equal(canUseReservationTiming({ reservations }, false), false);
+    assert.equal(canUseReservationTiming({ reservations }, true), true);
+  }
+});

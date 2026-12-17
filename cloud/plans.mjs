@@ -108,9 +108,9 @@ function hideUndo(value) {
   return copy;
 }
 
-// Delay alternatives can use another day and include protected appointment
-// times. Ordinary fixed stops remain usable without a booking grant.
-function canCompareDelay(trip, bookings) {
+// Delay comparisons and chat proposals can depend on protected appointment
+// times. Canceled reservations and ordinary fixed stops need no booking grant.
+export function canUseReservationTiming(trip, bookings) {
   return bookings || !trip.reservations?.some(row => row.status === 'confirmed');
 }
 
@@ -120,7 +120,7 @@ export function sharedView(trip, role, permissions) {
   const { tripId, title, currency, selectedScenario, days, expenses, visitFacts = [] } = trip;
   const spending = role === 'owner' || permissions?.spending === true;
   const bookings = role === 'owner' || permissions?.reservations === true;
-  const delayAllowed = role !== 'viewer' && canCompareDelay(trip, bookings);
+  const delayAllowed = role !== 'viewer' && canUseReservationTiming(trip, bookings);
   const names = bookings && new Map([...days.flatMap(day => day.visits), ...(trip.pendingVisits ?? [])]
     .map(visit => [visit.visitId, visit.name]));
   return {
@@ -280,7 +280,7 @@ export function createCloudTrips(access) {
         check(scope.role !== 'viewer' && expectedScope === digest([scope.uid, id, scope.membershipVersion]),
           'Trip access denied.');
         const { value } = await readSharedPlan(scope);
-        check(canCompareDelay(value, scope.permissions.reservations), 'Trip access denied.');
+        check(canUseReservationTiming(value, scope.permissions.reservations), 'Trip access denied.');
         check(digest(input.base) === digest(baseOf(value)), 'Shared trip changed. Review the latest plan.');
         const report = delayReport(value, input.query, scope);
         if (!scope.permissions.spending) {
@@ -325,7 +325,7 @@ export async function applySharedRequest(scope, input) {
   const receipt = trip.collection('requests').doc(digest([uid, request.key]));
   const previous = await tx.get(receipt);
   const current = await readSharedPlan(scope);
-  if (type === 'approveDelay') check(canCompareDelay(current.value, scope.permissions.reservations), 'Trip access denied.');
+  if (type === 'approveDelay') check(canUseReservationTiming(current.value, scope.permissions.reservations), 'Trip access denied.');
   const undoable = await canUndo(scope, current.value);
   const visible = undoable ? current.value : hideUndo(current.value);
   if (previous.exists) {
