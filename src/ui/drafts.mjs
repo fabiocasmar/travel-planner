@@ -61,10 +61,10 @@ function restore(form, fields) {
   }
 }
 
-function clear(message) {
+function clear(message, { focusHeading = false } = {}) {
   generation++;
   clearTimeout(timer);
-  if (panel?.isConnected && panel.contains(document.activeElement)) {
+  if (panel?.isConnected && (focusHeading || panel.contains(document.activeElement))) {
     document.querySelector('#page-heading h1')?.focus({ preventScroll: true });
   }
   if (message && panel?.isConnected) document.getElementById('storage-status').textContent = message;
@@ -220,7 +220,7 @@ function offer({ trip, trips, openTrip, save, preferences }) {
       if (kind === 'expense') expenseForm(trip, day, save, item, draft);
     }, ''));
   }
-  actions.append(button('Discard draft', () => clear('Draft discarded.'), 'quiet danger'));
+  actions.append(button('Discard draft', () => clear('Draft discarded.', { focusHeading: true }), 'quiet danger'));
   panel.append(actions);
   document.getElementById('page-heading').after(panel);
 }

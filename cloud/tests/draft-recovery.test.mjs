@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright-core';
+import { chromium, webkit } from 'playwright-core';
 import { buildClient } from '../../scripts/build.mjs';
 import { addExpense, addVisit, createTrip, updateTrip } from '../../src/domain/trips.mjs';
 import { createMemoryTripStorage } from '../../src/storage/trips.mjs';
@@ -12,8 +12,8 @@ const origin = 'https://planner.example.test';
 const home = origin + '/planner/';
 const assets = await buildClient(root, { hosted: true });
 
-async function setup(t) {
-  const browser = await chromium.launch();
+async function setup(t, engine = chromium) {
+  const browser = await engine.launch();
   t.after(() => browser.close());
   const context = await browser.newContext({ viewport: { width: 360, height: 780 } });
   const page = await context.newPage();
@@ -690,3 +690,17 @@ for (const reason of ['discard', 'expiry']) {
     assert.equal(writes().length, 0);
   });
 }
+
+test('WebKit pointer discard returns focus to the heading even if the button never took focus', async t => {
+  const { page, url, click, field, button, saved, clear, writes } = await setup(t, webkit);
+  await page.goto(url);
+  await click('Add activity');
+  await field('Activity name').fill('Pier');
+  await saved();
+  await page.reload();
+  await button('Discard draft').click();
+  await button('Discard draft').waitFor({ state: 'hidden' });
+  assert.equal(await page.evaluate(() => document.activeElement.tagName), 'H1');
+  await clear();
+  assert.equal(writes().length, 0);
+});
