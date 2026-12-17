@@ -1,5 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { gallery, clock } from '../../tests/delay-fixture.mjs';
+import { saveReservation } from '../../src/domain/reservations.mjs';
+import { saveTask } from '../../src/domain/checklist.mjs';
+import { delayReport } from '../shared-delay.mjs';
+import { validateTrip } from '../../src/domain/trips.mjs';
+import { guestPlanningView } from '../records.mjs';
 import { guestPermissions } from '../access.mjs';
 import { canUseReservationTiming, sharedView } from '../plans.mjs';
 
@@ -54,4 +60,54 @@ test('only confirmed reservation timing restricts delay and delegated proposals'
     assert.equal(canUseReservationTiming({ reservations }, false), false);
     assert.equal(canUseReservationTiming({ reservations }, true), true);
   }
+});
+
+test('a day-specific delay guard covers both the booking day and the current day of a moved visit', () => {
+  const first = { dayId: 'first', visits: [{ visitId: 'lookout' }] };
+  const moved = { dayId: 'second', visits: [{ visitId: 'table' }] };
+  const booked = { dayId: 'third', visits: [] };
+  const trip = { days: [first, moved, booked], reservations: [
+    { dayId: 'first', visitId: 'lookout', status: 'canceled' },
+    { dayId: 'third', visitId: 'table', status: 'confirmed' },
+  ] };
+  assert.equal(canUseReservationTiming(trip, false, first), true);
+  for (const day of [moved, booked, undefined]) {
+    assert.equal(canUseReservationTiming(trip, false, day), false);
+    assert.equal(canUseReservationTiming(trip, true, day), true);
+  }
+});
+
+test('a hidden booking and its reminder cannot change a spending-only delay estimate or candidate', () => {
+  const { trip, book, dayId } = gallery();
+  const [record] = trip.reservations;
+  trip.days[0].visits.at(-1).fixed = true;
+  trip.reservations = [];
+  const query = { dayId, baseTime: clock.baseTime, delayMinutes: clock.delayMinutes };
+  const scope = { uid: 'guest', role: 'editor', membershipVersion: 'version', now: () => clock.now,
+    permissions: { spending: true, reservations: false } };
+  const baseline = delayReport(trip, query, scope);
+  assert.equal(baseline.options[0].knownDeltaMinor, -2700);
+  const other = trip.days[1];
+  const { reservationId, ...details } = record;
+  trip.reservations.push({ ...record, visitId: other.visits[0].visitId, dayId: other.dayId,
+    date: other.date, time: '11:00', deadline: other.date + 'T10:00' });
+  const canceled = saveReservation(trip, { ...details, visitId: book, status: 'canceled', feeMinor: 250 });
+  const scheduled = saveTask(canceled, { reservationId });
+  assert.deepEqual(delayReport(scheduled, query, scope), baseline);
+  assert.equal(scheduled.reservations.length, 2);
+  assert.equal(scheduled.checklist.length, 1);
+});
+
+test('the planning copy removes a hidden reminder with its booking and remains valid', () => {
+  const { trip } = gallery();
+  const [record] = trip.reservations;
+  record.deadline = record.date + 'T12:00';
+  const { reservationId } = record;
+  const scheduled = saveTask(trip, { reservationId });
+  assert.throws(() => validateTrip({ ...scheduled, reservations: [] }), /confirmed reservation/);
+  const visible = guestPlanningView(scheduled, { reservations: false });
+  assert.deepEqual(validateTrip(visible).reservations, []);
+  assert.deepEqual(visible.checklist, []);
+  assert.equal(guestPlanningView(scheduled, { reservations: true }), scheduled);
+  assert.equal(scheduled.checklist.length, 1);
 });

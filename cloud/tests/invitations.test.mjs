@@ -134,3 +134,50 @@ test('a legacy spending preview shows the known amount without inventing an unre
   assert.match(text, /Boat.*300/);
   assert.doesNotMatch(text, /Paid by|Traveler|undefined/);
 });
+
+test('a blocked membership shows the intended rights for explicit repair', async t => {
+  const { page, button, mount, reply, calls } = await fixture(t);
+  await mount(owner);
+  await button('Manage access').click();
+  const permissions = { spending: true, reservations: false };
+  const guest = { email, role: 'editor', status: 'active', permissions, version: 'blocked' };
+  await reply([{ ...guest, blocked: true }]);
+  const row = page.getByRole('article');
+  assert.match(await row.innerText(), /Access blocked/);
+  assert.doesNotMatch(await row.innerText(), /Active/);
+  assert.match(await row.innerText(), /Repair access/);
+  await button('Change access for ' + email).click();
+  assert.ok(await page.getByLabel('Share spending').isChecked());
+  assert.ok(!(await page.getByLabel('Share reservations').isChecked()));
+  await button('Save access').click();
+  assert.deepEqual((await calls()).at(-1), ['invitations', { action: 'update', email, role: 'editor',
+    permissions, expectedVersion: guest.version }]);
+  await reply([{ ...guest, version: 'repaired' }]);
+  assert.match(await row.innerText(), /Active/);
+  assert.match(await page.getByRole('status').innerText(), /guest should sign in again/i);
+  await button('Manage access').click();
+  await button('Manage access').click();
+  await reply([{ ...guest, blocked: true, reinvite: true }]);
+  assert.match(await row.innerText(), /Remove this guest and invite them again/);
+  assert.equal(await button('Change access for ' + email).count(), 0);
+  assert.ok(await button('Remove ' + email).isEnabled());
+});
+
+test('the guest preview keeps a legacy receipt with an unknown amount or currency', async t => {
+  const { page, button, mount, reply } = await fixture(t);
+  await mount(owner);
+  await button('Manage access').click();
+  await reply([]);
+  await page.getByLabel('Share spending').check();
+  for (const [currency, amountMinor] of [['', 2300], ['USD', null]]) {
+    await button('Preview guest view').click();
+    await page.evaluate(({ currency, amountMinor }) => window.reply({ role: 'viewer', trip: {
+      title: 'Harbor', currency, visitFacts: [], pendingVisits: [],
+      days: [{ offset: 0, dayId: 'day', visits: [] }],
+      expenses: [{ dayId: 'day', description: 'Admission', amountMinor }],
+    } }), { currency, amountMinor });
+    const panel = page.locator('#trip-invitations');
+    assert.match(await panel.innerText(), /Admission\s*(?:·\s*)?Unknown/);
+    assert.doesNotMatch(await panel.innerText(), /Could not preview/);
+  }
+});

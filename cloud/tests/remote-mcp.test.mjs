@@ -14,6 +14,7 @@ import { createEmulatorAccess } from '../access.mjs';
 import { createCloudTrips, baseOf } from '../plans.mjs';
 import { createRemoteMcp } from '../remote-mcp.mjs';
 import { createLibrary } from '../library.mjs';
+import { saveTask } from '../../src/domain/checklist.mjs';
 import { saveReservation } from '../../src/domain/reservations.mjs';
 import { addVisit, createTrip } from '../../src/domain/trips.mjs';
 
@@ -660,20 +661,24 @@ test('costs cannot be delegated or reviewed beyond the current guest permissions
   assert.doesNotMatch(JSON.stringify(result), /estimateMinor|fare|deltaMinor|incomplete/);
 });
 
-async function booked(status, { reservations = false, spending = false } = {}) {
+async function booked(status, { reservations = false, spending = false, day = 0, reminder = false } = {}) {
   // Save the owner's original record. Migration strips the private fields.
   const { trip: pilot } = await plans.migrate('owner', createTrip({ title: 'Pilot' }));
   const library = createLibrary({ db, access, ownerUid: 'owner', pilotTripId: pilot.tripId });
   const source = createTrip({ title: 'Canary', participants: ['Private traveler'], currency: 'EUR',
     startDate: '2038-04-01', endDate: '2038-04-02' });
-  const { dayId, date } = source.days[0];
+  const { dayId, date } = source.days[day];
   const plan = addVisit(source, dayId, { name: 'Harbor', note: 'Private note', time: '10:15', timeZone: 'UTC',
     durationMinutes: 45, estimateMinor: 3100 });
-  const bookedTrip = saveReservation(plan, {
-    dayId, date, visitId: plan.days[0].visits[0].visitId, status, time: '17:45', timeZone: 'UTC',
-    attendeeIds: [plan.participants[0].id], deadline: '', providerReference: 'Private reference',
+  let bookedTrip = saveReservation(plan, {
+    dayId, date, visitId: plan.days[day].visits[0].visitId, status, time: '17:45', timeZone: 'UTC',
+    attendeeIds: [plan.participants[0].id], deadline: reminder ? date + 'T12:01' : '', providerReference: 'Private reference',
     amountMinor: 4200, depositMinor: 0, feeMinor: 0, penaltyMinor: 0, paymentIds: [],
   });
+  if (reminder) {
+    const { reservationId } = bookedTrip.reservations[0];
+    bookedTrip = saveTask(bookedTrip, { reservationId });
+  }
   const { trip } = await library({ uid: 'owner', token: 'owner' },
     { action: 'save', expectedRevision: null, trip: bookedTrip });
   return invited(trip, 'editor', { spending, reservations });
@@ -739,6 +744,16 @@ test('a canceled reservation cannot change the estimate shown by a spending-only
   const owner = (await plans.load('owner', tripId)).trip;
   assert.equal(owner.days[0].visits[0].estimateMinor, estimateMinor + 800);
   assert.deepEqual(owner.reservations, trip.reservations);
+  // A second editor cannot reverse the protected amount through a route undo.
+  const invite = await access.issueInvitation('owner', tripId, { recipientUid: 'route', role: 'editor' });
+  await access.redeemInvitation('route', tripId, invite.code);
+  assert.equal((await plans.load('route', tripId)).trip.undo, null);
+  const undo = { key: 'undo-offer', base: baseOf(owner), operation: { type: 'undo' } };
+  await assert.rejects(plans.apply('route', tripId, undo), /Undo is unavailable|access denied/);
+  assert.deepEqual((await plans.load('owner', tripId)).trip, owner);
+  assert.equal((await plans.load('guest', tripId)).trip.undo, 'approval');
+  await plans.apply('guest', tripId, undo);
+  assert.equal((await plans.load('owner', tripId)).trip.days[0].visits[0].estimateMinor, estimateMinor);
 });
 
 test('guest chat in a mobile browser moves an activity without displaying the canceled booking', async t => {
@@ -805,4 +820,29 @@ test('protected timing disables proposals while a guest can still preview and gr
   await tap('Revoke chat access');
   await proposals.waitFor();
   assert.equal(await proposals.isDisabled(), true);
+});
+
+test('a hidden booking on the second day still restricts whole-trip delegation', async () => {
+  const { native, grant } = await booked('confirmed', { day: 1 });
+  assert.equal((await native('status')).proposalsAllowed, false);
+  await assert.rejects(native('preview', { fields }), /unavailable/);
+  const { token } = await grant({ ...fields, proposals: false, times: true });
+  const context = await tool(token, read);
+  assert.equal(context.days[1].visits[0].fixed, false);
+  assert.doesNotMatch(JSON.stringify(context), /17:45|reservation|attendee|estimateMinor/i);
+  await assert.rejects(tool(token, preview, { baseRevision: context.baseRevision, operations: [] }));
+});
+
+test('a protected reminder permits delegated cost reads and blocks whole-trip proposals', async () => {
+  const { native, grant, trip } = await booked('confirmed', { day: 1, spending: true, reminder: true });
+  assert.equal(trip.checklist[0].reservationId, trip.reservations[0].reservationId);
+  await assert.rejects(native('preview', { fields: { ...fields, costs: true } }), /unavailable/);
+  const { token } = await grant({ ...fields, proposals: false, times: true, costs: true });
+  const context = await tool(token, read);
+  const [visit] = context.days[1].visits;
+  assert.equal(visit.fixed, false);
+  assert.equal(visit.estimateMinor, 3100);
+  assert.doesNotMatch(JSON.stringify(context), /17:45|12:01|4200|reservation|checklist|remind|attendee/i);
+  await assert.rejects(tool(token, preview, { baseRevision: context.baseRevision, operations: [] }));
+  await assert.rejects(booked('canceled', { spending: true, reminder: true }), /confirmed reservation/);
 });

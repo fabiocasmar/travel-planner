@@ -5,6 +5,8 @@ import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebas
 import { deleteApp, initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { setLogLevel } from 'firebase/firestore';
+import { createCloudTrips } from '../plans.mjs';
+import { createTrip } from '../../src/domain/trips.mjs';
 import { createTripAccess, createEmulatorAccess } from '../access.mjs';
 
 const projectId = process.env.GCLOUD_PROJECT;
@@ -300,4 +302,47 @@ test('the direct marker rejects malformed permissions and accepts old and valid 
       await assertFails(read(guest, 'trips/port'));
     }
   }
+});
+
+test('scenario identifiers on existing markers require spending while plain revisions stay readable', async () => {
+  const { access } = fixture();
+  const plans = createCloudTrips(access);
+  const local = createTrip({ title: 'April', relativeDays: 1 });
+  local.selectedScenario = { scenarioId: 'scenario-private', revisionId: 'edition-private' };
+  const { trip } = await plans.migrate('host', local);
+  const { tripId } = trip;
+  const path = 'trips/' + tripId;
+  const marker = (await db.doc(path).get()).data();
+  assert.equal(marker.activeScenarioId, local.selectedScenario.scenarioId);
+  assert.equal(marker.activeScenarioRevisionId, local.selectedScenario.revisionId);
+  assert.deepEqual((await assertSucceeds(read(client('host'), path))).data(), marker);
+  const guest = client('route');
+  const grant = db.doc('tripAccess/' + tripId + '/members/route');
+  for (const role of ['editor', 'viewer']) {
+    for (const patch of [{}, { permissions: { spending: false, reservations: true } }]) {
+      await grant.set({ role, ...patch });
+      await assertFails(read(guest, path));
+      await assertFails(read(guest, path + '/parts/core'));
+      const shared = (await plans.load('route', tripId)).trip;
+      assert.equal(shared.revision, trip.revision);
+      assert.doesNotMatch(JSON.stringify(shared), /scenario-private|edition-private|selectedScenario/);
+    }
+    await grant.set({ role, permissions: { spending: true, reservations: false } });
+    assert.deepEqual((await assertSucceeds(read(guest, path))).data(), marker);
+    assert.deepEqual((await plans.load('route', tripId)).trip.selectedScenario, local.selectedScenario);
+  }
+  await grant.set({ role: 'editor', permissions: { spending: true } });
+  await assertFails(read(guest, path));
+  await grant.set({ role: 'viewer' });
+  const { activeScenarioId, activeScenarioRevisionId, ...plain } = marker;
+  for (const extra of [{ activeScenarioId }, { activeScenarioRevisionId }]) {
+    await db.doc(path).set({ ...plain, ...extra });
+    await assertFails(read(guest, path));
+  }
+  await db.doc(path).set(plain);
+  assert.deepEqual((await assertSucceeds(read(guest, path))).data(), plain);
+  await db.doc(path).set(marker);
+  assert.deepEqual((await plans.load('host', tripId)).trip, trip);
+  await grant.delete();
+  await assertFails(read(guest, path));
 });

@@ -4,6 +4,7 @@ import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { createEmulatorAccess } from '../access.mjs';
 import { createCloudTrips, baseOf } from '../plans.mjs';
+import { configureRoute } from '../../src/domain/routes.mjs';
 import { addVisit, createTrip } from '../../src/domain/trips.mjs';
 import { makeProposal, previewProposal } from '../../src/domain/proposals.mjs';
 import { createMemoryTripStorage } from '../../src/storage/trips.mjs';
@@ -153,4 +154,69 @@ test('a duplicate domain event reserves the new request key without a second rev
   await assert.rejects(submit({ ...duplicate, operation: other }), /already used/i);
   const changed = await submit({ ...duplicate, key: 'different', operation: other });
   assert.deepEqual((await submit(duplicate)).trip, changed.trip);
+});
+
+test('a restricted editor cannot restore a fare, including a known zero, or undo a priced addition', async () => {
+  for (const amount of [0, 500]) {
+    const local = outline();
+    const { dayId, visits: [visit] } = local.days[0];
+    const plan = configureRoute(local, {
+      days: [{ dayId, origin: 'Port' }],
+      legs: [{ dayId, fromId: null, toId: visit.visitId, mode: 'walking', minutes: 10,
+        walkingMinutes: 10, estimateMinor: amount }],
+    });
+    const { trip } = await plans.migrate('owner', plan);
+    const { tripId } = trip;
+    for (const recipientUid of ['finance', 'route']) {
+      const grant = await access.issueInvitation('owner', tripId, { recipientUid, role: 'editor',
+        permissions: { spending: recipientUid === 'finance', reservations: false } });
+      await access.redeemInvitation(recipientUid, tripId, grant.code);
+    }
+    const load = async () => (await plans.load('owner', tripId)).trip;
+    const edit = { type: 'edit', visitId: visit.visitId, changes: { location: 'New spot' } };
+    const send = async (actor, operation) => plans.apply(actor, tripId, {
+      key: crypto.randomUUID(), base: baseOf(await load()), operation,
+    });
+    await send('finance', edit);
+    assert.equal((await load()).routeData.legs.length, 0);
+    const undo = { type: 'undo' };
+    assert.equal((await plans.load('route', tripId)).trip.undo, null);
+    await assert.rejects(send('route', undo), /Undo is unavailable|access denied/);
+    await send('finance', undo);
+    assert.equal((await load()).routeData.legs[0].estimateMinor, amount);
+    await assert.rejects(send('route', edit), /access denied/);
+    await send('finance', { type: 'add', dayId, visit: { name: 'Extra stop', estimateMinor: amount } });
+    assert.equal((await plans.load('route', tripId)).trip.undo, null);
+    await assert.rejects(send('route', undo), /Undo is unavailable|access denied/);
+    await send('owner', undo);
+    const moved = await send('route', { type: 'move', visitId: visit.visitId, dayId: trip.days[1].dayId });
+    assert.equal(moved.trip.undo, 'edit');
+    await send('route', undo);
+    assert.deepEqual((await load()).days, trip.days);
+    assert.deepEqual((await load()).routeData, trip.routeData);
+  }
+});
+
+test('equal totals cannot mask an undo that swaps estimates between two activities', async () => {
+  const source = outline();
+  const local = addVisit(source, source.days[0].dayId, { name: 'Museum', estimateMinor: 300 });
+  const { trip } = await plans.migrate('owner', local);
+  const { tripId } = trip;
+  const invitation = await access.issueInvitation('owner', tripId, { recipientUid: 'route', role: 'editor' });
+  await access.redeemInvitation('route', tripId, invitation.code);
+  const [walk, museum] = trip.days[0].visits;
+  const proposal = makeProposal(trip, [
+    { type: 'editVisit', visitId: walk.visitId, changes: { estimateMinor: 300 } },
+    { type: 'editVisit', visitId: museum.visitId, changes: { estimateMinor: 200 } },
+  ], 'swap');
+  const preview = await plans.preview('owner', tripId, proposal);
+  const { trip: updated } = await plans.apply('owner', tripId, {
+    key: 'approve-swap', base: baseOf(trip), operation: { type: 'approve', preview },
+  });
+  assert.deepEqual(updated.days[0].visits.map(visit => visit.estimateMinor), [300, 200]);
+  assert.equal((await plans.load('route', tripId)).trip.undo, null);
+  const undo = { key: 'undo-swap', base: baseOf(updated), operation: { type: 'undo' } };
+  await assert.rejects(plans.apply('route', tripId, undo), /Undo is unavailable|access denied/);
+  assert.deepEqual((await plans.load('owner', tripId)).trip, updated);
+  assert.deepEqual((await plans.apply('owner', tripId, undo)).trip.days, trip.days);
 });

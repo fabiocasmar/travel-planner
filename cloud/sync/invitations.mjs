@@ -71,13 +71,15 @@ export function mountInvitations(container, { client, state }) {
     const row = el('article');
     const controls = el('div');
     controls.className = 'line';
-    const label = permissions === null ? 'Access blocked' : status === 'active' ? 'Active' : 'Pending';
+    const blocked = member.blocked || permissions === null;
+    const label = blocked ? 'Access blocked' : status === 'active' ? 'Active' : 'Pending';
     const permission = role === 'editor' ? 'Can edit' : 'Can view';
     const edit = button('Change access', () => {
       panel.querySelector('form').replaceWith(accessForm(member));
       panel.querySelector('select').focus();
     });
     edit.setAttribute('aria-label', 'Change access for ' + email);
+    edit.hidden = Boolean(member.reinvite);
     const remove = button('Remove', () => {
       const cancel = button('Cancel', () => {
         controls.replaceChildren(edit, remove);
@@ -91,7 +93,9 @@ export function mountInvitations(container, { client, state }) {
     controls.append(edit, remove);
     const labels = [label, permission, 'Itinerary', permissions?.spending && 'Spending', permissions?.reservations && 'Reservations'];
     row.append(el('strong', email), el('small', labels.filter(Boolean).join(' · ')), controls);
-    if (travelers) row.append(travelerPicker(member, travelers, rosterVersion));
+    if (blocked) row.append(el('small', member.reinvite ? 'Remove this guest and invite them again.'
+      : 'Repair access by reviewing the permissions under Change access and saving them.'));
+    else if (travelers) row.append(travelerPicker(member, travelers, rosterVersion));
     return row;
   }
 
