@@ -97,9 +97,12 @@ export async function datedCopy(idea, { startDate, endDate }) {
 export function hasBookingReference(value) {
   // Normalize punctuation for classification only. Preserve the owner's
   // original spelling in safe labels. Check abbreviations in both locales.
-  const text = value.normalize('NFKC').replace(/[.·:–—]/g, ' ');
+  // Bare "no" can be a negation. Require an abbreviation mark before
+  // classifying a letters-only token after "no" or "nr" as a locator.
+  const text = value.replace(/\b(?:no|nr)\s*[.:#º°=]/gi, 'number ')
+    .normalize('NFKC').replace(/[.·:–—]/g, ' ');
   const numbered = /\b(?:booking|confirmation|reservation|reserva|confirmaci[oó]n|pnr|record[\s_-]*locator)(?:[\s_-]*(?:code|ref(?:erence)?|id|number|no|nr|n[uú]m(?:ero)?|c[oó]digo))?[\s#=_-]*(?=[a-z\d_-]*\d)[a-z\d][a-z\d_-]{3,}\b/i;
-  const explicit = /\b(?:pnr|record[\s_-]*locator|(?:booking|confirmation|reservation|reserva|confirmaci[oó]n)[\s_-]*(?:code|ref(?:erence)?|id|number|no|nr|n[uú]m(?:ero)?|c[oó]digo))[\s#=_-]+[a-z\d][a-z\d_-]{3,}\b/i;
+  const explicit = /\b(?:pnr|record[\s_-]*locator|(?:booking|confirmation|reservation|reserva|confirmaci[oó]n)[\s_-]*(?:code|ref(?:erence)?|id|number|n[uú]m(?:ero)?|c[oó]digo))[\s#=_-]+[a-z\d][a-z\d_-]{3,}\b/i;
   const marked = /\b(?:booking|confirmation|reservation|reserva|confirmaci[oó]n)\s*[#=]\s*[a-z\d][a-z\d_-]{3,}\b/i;
   if (numbered.test(text) || explicit.test(text) || marked.test(text)) return true;
   // Look ahead so a second marker in "booking confirmation" is checked too.

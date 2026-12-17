@@ -168,8 +168,12 @@ test('reference detection handles tight separators independently of generic labe
   for (const marker of ['Booking ref.', 'Confirmation no.', 'Reservation nr.', 'Booking num.', 'Reserva núm.']) {
     assert.equal(plans.hasBookingReference(marker + ' ' + sample), true);
   }
+  for (const marker of ['Booking no.', 'Confirmation no:', 'Reservation nr#', 'Reserva noº']) {
+    assert.equal(plans.hasBookingReference(marker + ' ALPHABET'), true);
+  }
   for (const label of ['Port', 'Bookingham village', 'Reservations', 'Confirm attendance',
-    'Booking office no. 5 entrance', 'Reservation desk at noon', 'Reserva natural']) {
+    'Booking office no. 5 entrance', 'Reservation desk at noon', 'Reserva natural',
+    'Reservation no longer needed', 'Booking no later than Friday', 'Reserva no necesaria', 'Reserva no requerida']) {
     assert.equal(plans.hasBookingReference(label), false);
   }
 });
