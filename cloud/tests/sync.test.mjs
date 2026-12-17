@@ -972,7 +972,8 @@ test('a rejected resume check offers manual recovery without claiming connectivi
   assert.equal(checks, 2);
 });
 
-test('an offline return shows only the saved day and queues one completion behind a scoped load', async t => {
+for (const full of [false, true]) test('an offline return queues one completion behind a scoped load with '
+  + (full ? 'full storage' : 'available storage'), async t => {
   const { phone, trip } = await fixture(t, { files: true });
   const { page, context, tap, text } = await phone('partner');
   await page.getByText('Offline access', { exact: true }).click();
@@ -989,10 +990,14 @@ test('an offline return shows only the saved day and queues one completion behin
   assert.ok(await page.getByText(/Saved day · Revision 1/).isVisible());
   assert.equal(await page.getByRole('heading', { name: /Day 2/ }).count(), 0);
   assert.equal(await page.getByRole('button', { name: /Rename|expense|private files/i }).count(), 0);
+  if (full) await page.evaluate(() => {
+    Storage.prototype.setItem = () => { throw new DOMException('Full', 'QuotaExceededError'); };
+  });
   await tap('Complete Lookout');
   await tap('Confirm visit');
   await text('Pending · waiting for confirmation');
   assert.equal(await page.getByRole('button', { name: 'Complete Gallery' }).count(), 0);
+  if (full) await page.getByText(/Offline storage unavailable/).waitFor();
   await visibility(page, true);
   await visibility(page, false);
   assert.ok(await page.getByText('Gallery', { exact: true }).isVisible());
