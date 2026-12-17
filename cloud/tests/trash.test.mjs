@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test, { after } from 'node:test';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
-import { getFirestore } from 'firebase-admin/firestore';
+import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 import { createTrip, fromBackup, toBackup } from '../../src/domain/trips.mjs';
 import { emptyShortlist, upsertCandidate } from '../../src/domain/shortlist.mjs';
 import { emptyScenarios, upsertScenario } from '../../src/domain/scenarios.mjs';
@@ -248,4 +248,27 @@ test('corrupt payload and missing revision counter fail closed without consuming
   await assert.rejects(send(restore(trashId)), /revision/i);
   assert.equal((await ref.get()).exists, true);
   await assert.rejects(send({ action: 'load', tripId: trip.tripId }), /denied/);
+});
+
+test('one cold list repairs a legacy card and sweeps expired Trash after all Firestore reads', async () => {
+  const { save, create, send, advance, items, uid } = await fixture();
+  const legacy = await save(createTrip({ title: 'Summer', destinations: ['Harbor'] }));
+  const registry = db.doc('tripAccess/' + legacy.tripId);
+  await registry.update({ 'summary.destinations': FieldValue.delete() });
+  await send(remove(await create('Expired')));
+  advance(day);
+  await send(remove(await create('Live')));
+  advance(29 * day);
+  const list = await send({ action: 'list' });
+  assert.deepEqual(list.trips.find(row => row.tripId === legacy.tripId).destinations, ['Harbor']);
+  assert.deepEqual((await registry.get()).get('summary.destinations'), ['Harbor']);
+  const remaining = await items.get();
+  assert.deepEqual(remaining.docs.map(doc => doc.get('title')), ['Live']);
+  const marker = db.doc('plannerManifests/' + uid);
+  assert.equal((await marker.get()).get('trashExpiresAt'), remaining.docs[0].get('deletedAt') + 30 * day);
+  advance(day);
+  const manifest = { stamp: list.stamp, revisions: list.trips.map(row => [row.tripId, row.revision]) };
+  assert.deepEqual((await send({ action: 'list', manifest })).trips, []);
+  assert.equal((await items.get()).empty, true);
+  assert.equal((await marker.get()).get('trashExpiresAt'), null);
 });

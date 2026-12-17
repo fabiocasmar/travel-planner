@@ -62,6 +62,7 @@ function navigate(title, inTrip) {
   const heading = document.querySelector('h1');
   heading.textContent = title;
   library.hidden = inTrip;
+  byId('trip-actions').hidden = inTrip;
   workspace.hidden = !inTrip;
   heading.focus({ preventScroll: true });
 }

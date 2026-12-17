@@ -34,7 +34,7 @@ async function fixture() {
 
 test('owner can reopen full trips, ideas and the existing pilot from compact summaries', async () => {
   const { call, save, load, pilot } = await fixture();
-  const outline = createTrip({ title: 'Coast', startDate: '2031-08-01', endDate: '2031-08-02', currency: 'EUR',
+  const outline = createTrip({ title: 'Coast', destinations: ['Harbor', 'Bay'], startDate: '2031-08-01', endDate: '2031-08-02', currency: 'EUR',
     planning: { stage: 'Planning', timeWindow: 'Summer', archived: false, notes: 'Private draft' } });
   const draft = addVisit(outline, outline.days[0].dayId, { name: 'Pier', note: 'Personal reminder' });
   const trip = await save(draft);
@@ -46,11 +46,13 @@ test('owner can reopen full trips, ideas and the existing pilot from compact sum
   assert.deepEqual(await load(pilotTripId), pilot);
   assert.deepEqual(trips.find(t => t.tripId === idea.tripId).days, []);
   const summary = trips.find(t => t.tripId === trip.tripId);
+  assert.deepEqual(summary.destinations, ['Harbor', 'Bay']);
   assert.deepEqual(summary.planning, { stage: 'Planning', timeWindow: 'Summer', archived: false });
   assert.deepEqual(summary.days, trip.days.map(({ dayId, date, offset }) => ({ dayId, date, offset })));
   assert.doesNotMatch(JSON.stringify(trips), /Private draft|Personal reminder|Pier|routeUndo/);
-  const latest = await save(updateTrip(trip, { title: 'Coast and hills', endDate: '2031-08-03' }));
+  const latest = await save(updateTrip(trip, { title: 'Coast and hills', destinations: ['Bay', 'Hills'], endDate: '2031-08-03' }));
   const changed = (await call({ action: 'list' })).trips.find(t => t.tripId === trip.tripId);
+  assert.deepEqual(changed.destinations, ['Bay', 'Hills']);
   assert.equal(changed.title, latest.title);
   assert.equal(changed.days.length, 3);
   await assert.rejects(save(draft), /already exists/);
