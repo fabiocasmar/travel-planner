@@ -25,6 +25,18 @@ async function install() {
   if (!await cache.match(new URL('./', location.href))) throw new Error('Offline support unavailable.');
 }
 
+const localTrip = trip => ({ ...trip, expenses: [], offlineDay: true });
+
+// A tab switch must not turn the full in-memory trip into an offline copy.
+// Re-read the opt-in projection so removal and expiry also apply on return.
+export function savedDay(store, { scope, role, trip, pending }) {
+  const saved = store.read();
+  if (!saved || saved.snapshot.scope !== scope || saved.snapshot.role !== role
+      || saved.snapshot.trip.tripId !== trip?.tripId
+      || (saved.pending && saved.pending.key !== pending?.key)) return;
+  return localTrip(saved.snapshot.trip);
+}
+
 // Never use a snapshot captured before an asynchronous session check. A
 // different tab may have signed out, changed trips, or queued a completion.
 export async function resumeDay(store, request = syncRequest) {
@@ -49,7 +61,7 @@ export async function resumeDay(store, request = syncRequest) {
   const current = store.read();
   if (!current || current.snapshot.scope !== scope || current.dayId !== initial.dayId) return {};
   const snapshot = unreachable ? {
-    ...current.snapshot, trip: { ...current.snapshot.trip, expenses: [], offlineDay: true },
+    ...current.snapshot, trip: localTrip(current.snapshot.trip),
   } : current.pending ? { scope } : undefined;
   return { snapshot, pending: current.pending, wait };
 }
@@ -69,6 +81,8 @@ export async function createOfflineDay() {
     return {};
   }
   let state, client, timer, age, saving = false, closed = false;
+  let savedRequest = resume.pending?.key;
+  let live = false;
   const panel = element('div', '');
   panel.id = 'offline-day';
 
@@ -78,14 +92,21 @@ export async function createOfflineDay() {
     panel.replaceChildren();
   }
 
+  function removeCopy() {
+    clear();
+    if (!state?.trip?.offlineDay) return render();
+    // A projection used during a visibility check is temporary. Preserve
+    // the live session and its online handler until it can verify access.
+    if (live) client.hideSavedDay();
+    else client.close();
+  }
+
   function followAge() {
     clearInterval(timer);
     timer = setInterval(() => {
       const saved = store.read();
       if (!saved) {
-        clear();
-        if (state?.trip?.offlineDay) client.close();
-        return;
+        return removeCopy();
       }
       if (age) age.textContent = describe(saved);
     }, 15000);
@@ -103,11 +124,7 @@ export async function createOfflineDay() {
     if (saved) {
       age = element('small', describe(saved));
       const remove = element('button', 'Remove offline copy');
-      remove.onclick = () => {
-        clear();
-        if (state.trip.offlineDay) client.close();
-        else render();
-      };
+      remove.onclick = removeCopy;
       panel.append(age, remove);
       followAge();
     }
@@ -164,8 +181,15 @@ export async function createOfflineDay() {
   }
   return {
     ...resume,
+    readSavedDay(current) {
+      try {
+        return savedDay(store, current);
+      } catch {
+        return undefined;
+      }
+    },
     canReplay(request, scope) {
-      if (request.key !== resume.pending?.key) return true;
+      if (request.key !== savedRequest) return true;
       try {
         const latest = store.read();
         return latest?.snapshot.scope === scope && latest.pending?.key === request.key;
@@ -173,9 +197,10 @@ export async function createOfflineDay() {
         return false;
       }
     },
-    mount(container, context) {
+    mountOffline(container, context) {
       client = context.client;
       state = context.state;
+      if (state.trip && !state.trip.offlineDay && !state.refreshing) live = true;
       if (!panel.isConnected) container.append(panel);
       safely(render);
     },
@@ -183,7 +208,18 @@ export async function createOfflineDay() {
       store.refresh(snapshot);
       render();
     }),
-    onPending: (value, scope, key) => safely(() => store.queue(value, scope, key)),
+    onPending: (value, scope, key) => safely(() => {
+      // A quota failure leaves the edit in this tab only. Do not require
+      // the missing persisted key when replaying it after reauthorization.
+      store.queue(value, scope, key);
+      if (value && state?.trip?.offlineDay && store.read()?.pending?.key === value.key) savedRequest = value.key;
+      // The read-only snapshot is valid for offline viewing even though
+      // the queued edit was rejected and no confirmation hook will run.
+      if (!value && state?.role === 'viewer') {
+        store.refresh(state);
+        render();
+      }
+    }),
     onExit: forgetOnExit,
   };
 }

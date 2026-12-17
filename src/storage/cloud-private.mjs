@@ -10,6 +10,7 @@ export async function loadPrivate() {
   if (current !== pageSession()) throw new Error('Session changed.');
   entries.clear();
   for (const row of result.entries) entries.set(row.key, row);
+  return { key: result.draftKey, scope: result.draftScope };
 }
 
 export function readPrivate(key, fallback) {

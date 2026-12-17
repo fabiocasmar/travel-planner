@@ -44,7 +44,7 @@ function start(config) {
       reportError('Restore failed. Check the backup version and contents. An existing trip cannot be overwritten.');
     }
   };
-  site.setup?.();
+  site.setup?.({ home });
   home(site.requestedTrip?.());
 }
 
@@ -86,6 +86,7 @@ async function home(requested) {
     window.scrollTo(0, 0);
     if (typeof requested === 'string' && trips.some(t => t.tripId === requested)) return openTrip(requested);
     site.setTrip?.(null);
+    site.drafts?.offer({ trips, save, preferences, openTrip });
   } catch {
     storageStatus();
     reportError(site.readError);
@@ -127,6 +128,7 @@ async function save(next, index = 0, selected = {}, reuseExisting = false) {
     if (!saved) throw error;
     return display(saved);
   }
+  site.drafts?.committed(trip.tripId);
   display(trip, index);
   storageStatus(site.saved);
   if (Object.keys(selected).length) {
@@ -159,8 +161,19 @@ function display(trip, index = 0) {
   showTrip(workspace, trip, index, {
     home: () => home(), save, preferences, wishlist, storage, openTrip,
     remove: async () => {
-      await storage.deleteTrip(trip.tripId, trip.revision);
+      try {
+        await storage.deleteTrip(trip.tripId, trip.revision);
+      } catch (cause) {
+        if (cause.code !== 'TRASH_SIZE' || !site.confirmOversizedDeletion) throw cause;
+        return site.confirmOversizedDeletion(trip, async () => {
+          await storage.deleteTrip(trip.tripId, trip.revision, true);
+          await home();
+        });
+      }
       await home();
+      // Hosted deletion already moved these records atomically. A second
+      // write could erase settings restored from another window.
+      if (site.mode === 'cloud') return;
       try {
         await preferences.deleteTrip(trip.tripId);
         clearOperators(trip.tripId);
@@ -173,6 +186,7 @@ function display(trip, index = 0) {
   });
   navigate(trip.title, true);
   site.setTrip?.(trip.tripId);
+  site.drafts?.offer({ trip, save, display, preferences });
   if (workspace.dataset.active !== trip.tripId) window.scrollTo(0, 0);
   workspace.dataset.active = trip.tripId;
 }

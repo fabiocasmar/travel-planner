@@ -169,6 +169,40 @@ function mountChat(container, { state, client }) {
 
 const offline = await createOfflineDay();
 if (offline.planner) {
+  let owner = false, signOut;
+  const clearDraft = () => {
+    try {
+      // Only the originating owner's opaque slot can be removed here.
+      const slot = sessionStorage.getItem('planner-owner-sign-out');
+      if (slot?.startsWith('planner-draft:v1:')) sessionStorage.removeItem(slot);
+      sessionStorage.removeItem('planner-owner-sign-out');
+    } catch { /* Blocked tab storage must not suppress the sign-out signal. */ }
+  };
+  const signal = 'planner-owner-sign-out';
+  const otherTabSignedOut = () => {
+    if (!owner) return;
+    clearDraft();
+    location.replace('/');
+  };
+  try {
+    signOut = new BroadcastChannel(signal);
+    signOut.onmessage = event => { if (event.data === 'signedOut') otherTabSignedOut(); };
+  } catch { /* Storage events can still reach active tabs. */ }
+  window.addEventListener('storage', event => {
+    if (event.key === signal && event.newValue === 'signedOut') otherTabSignedOut();
+  });
+  offline.onChange = state => {
+    if (state.role) owner = state.role === 'owner';
+    if (!owner || state.phase !== 'signedOut') return;
+    clearDraft();
+    try {
+      if (signOut) return signOut.postMessage('signedOut');
+    } catch { /* Channel closed during navigation. */ }
+    try {
+      localStorage.setItem(signal, 'signedOut');
+      localStorage.removeItem(signal);
+    } catch { /* The server already rotated the key. */ }
+  };
   const library = document.createElement('button');
   library.type = 'button';
   library.textContent = 'My trips';
@@ -179,7 +213,6 @@ if (offline.planner) {
 mountSharedTrip({
   ...offline,
   mount(container, context) {
-    offline.mount?.(container, context);
     mountAccess(container, context);
     mountFiles(container, context);
     mountChat(container, context);

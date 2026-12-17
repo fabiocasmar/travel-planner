@@ -46,21 +46,32 @@ export function retryDelay(error, failures = 0) {
 }
 
 export function createSyncClient({
+  readSavedDay = () => undefined,
   request = syncRequest, canReplay = () => true, onChange = () => {}, onConfirmed = () => {}, onPending = () => {}, onExit = () => {},
 } = {}) {
   const lifetime = new AbortController();
-  let channel, retryTimer, failures = 0, retryAt = 0, paused = false, started = false;
+  let channel, retryTimer, failures = 0, retryAt = 0;
+  let disconnected = false, hidden = false, started = false;
   let state = { phase: 'loading', pending: null, change: '' };
   const update = patch => {
     state = { ...state, ...patch };
     onChange(state);
   };
   const rpc = (action, input, signal = lifetime.signal) => request(action, { scope: state.scope, input }, signal);
+  function cancel() {
+    channel?.abort();
+    channel = undefined;
+    clearTimeout(retryTimer);
+  }
+  function offline() {
+    if (state.phase === 'refreshFailed') return;
+    const day = state.refreshing && !hidden && readSavedDay(state);
+    update({ ...(day && { trip: day }), showSavedDay: Boolean(day), phase: state.pending ? 'pending' : 'offline' });
+  }
   function stop(reason, phase = reason) {
     if (lifetime.signal.aborted) return;
     lifetime.abort();
-    channel?.abort();
-    clearTimeout(retryTimer);
+    cancel();
     const previous = state.scope;
     state = {};
     update({ phase });
@@ -70,8 +81,19 @@ export function createSyncClient({
     const { scope, trip, role } = result;
     const snapshot = { scope, trip, role, features: result.features ?? [] };
     const pending = state.pending;
-    const difference = change(state.trip, trip);
-    update({ ...snapshot, phase: 'confirmed', pending: null, change: difference || state.change });
+    // A resume read cannot acknowledge a write. With read-only access even
+    // retrying is forbidden, and the outcome of an earlier attempt is unknown.
+    const keepPending = state.refreshing && Boolean(pending);
+    if (keepPending && role === 'viewer') {
+      update({ ...snapshot, refreshing: false, showSavedDay: false, phase: 'rejected', pending: null,
+        change: 'You now have view-only access. Your queued change was not retried. Check the latest plan.' });
+      onPending(null, scope, pending.key);
+      return;
+    }
+    const changeLabel = change(state.trip, trip) || state.change;
+    update({ ...snapshot, refreshing: false, showSavedDay: false, change: changeLabel,
+      phase: keepPending ? 'pending' : 'confirmed', pending: keepPending ? pending : null });
+    if (keepPending) return;
     if (pending) onPending(null, scope, pending.key);
     onConfirmed(snapshot);
   }
@@ -93,24 +115,29 @@ export function createSyncClient({
     }
   }
 
-  function failure(error) {
+  function failure(error, snapshot) {
+    cancel();
     if (denied(error)) return stop('denied');
     if (rejected(error)) {
+      // A failed authorization read says nothing about an interrupted edit.
+      if (state.refreshing) return update({ phase: 'refreshFailed', showSavedDay: false });
       const hadWrite = state.pending !== null;
       if (hadWrite) onPending(null, state.scope, state.pending.key);
       update({ pending: null, phase: error.status === 409 ? 'conflict' : 'rejected' });
       // A definitely rejected write leaves its draft for comparison. Never
       // silently rebase or automatically submit against a different revision.
-      if (hadWrite) void synchronize();
+      // Reuse the scoped read when a replay conflicts on resume. A watch
+      // against its revision will detect any more recent changes.
+      if (hadWrite) void synchronize(snapshot);
       return;
     }
     retryAt = Date.now() + retryDelay(error, failures++);
-    update({ phase: state.pending ? 'pending' : 'offline' });
+    offline();
     void synchronize();
   }
 
-  async function synchronize() {
-    if (lifetime.signal.aborted || paused) return;
+  async function synchronize(snapshot) {
+    if (lifetime.signal.aborted || !started || disconnected || hidden || channel) return;
     clearTimeout(retryTimer);
     const remaining = retryAt - Date.now();
     if (remaining > 0) {
@@ -119,24 +146,40 @@ export function createSyncClient({
       return;
     }
     retryAt = 0;
-    channel?.abort();
     channel = new AbortController();
     const { signal } = channel;
     try {
+      // Never start with an edit after a hidden interval. The server checks
+      // the original scope first, even when an earlier commit lost its reply.
+      if (state.refreshing) {
+        if (!state.pending && state.phase !== 'loading') update({ phase: 'loading' });
+        snapshot = await rpc('load', undefined, signal);
+        if (signal.aborted) return;
+        if (state.scope && state.scope !== snapshot.scope) return stop('denied');
+      }
       if (state.pending && !canReplay(state.pending, state.scope)) {
         update({ phase: 'loading', trip: undefined, pending: null, change: 'Offline copy expired or removed. Review the latest trip.' });
       }
-      const result = state.pending ? await rpc('apply', state.pending, signal) : await rpc('load', undefined, signal);
+      if (snapshot) accept(snapshot);
       if (signal.aborted) return;
-      accept(result);
+      if (!snapshot || state.pending) {
+        const result = state.pending ? await rpc('apply', state.pending, signal) : await rpc('load', undefined, signal);
+        if (signal.aborted) return;
+        accept(result);
+      }
       void listen(signal);
     } catch (error) {
-      if (!signal.aborted) failure(error);
+      if (!signal.aborted) failure(error, snapshot);
     }
   }
 
+  function connected() {
+    disconnected = false;
+    if (state.phase !== 'refreshFailed') return synchronize();
+  }
+
   async function auxiliary(action, input) {
-    if (!state.scope || lifetime.signal.aborted) throw new Error('Reopen this trip.');
+    if (!state.scope || state.refreshing || lifetime.signal.aborted) throw new Error('Reopen this trip.');
     try {
       const result = await rpc(action, input);
       if (lifetime.signal.aborted) throw new Error('Session ended.');
@@ -152,25 +195,50 @@ export function createSyncClient({
       if (started || lifetime.signal.aborted || (pending && !snapshot?.scope)) throw new Error('Invalid sync state.');
       started = true;
       retryAt = Date.now() + Math.min(maxServerWait, wait);
-      update({ ...snapshot, pending, phase: pending ? 'pending' : snapshot ? 'offline' : 'loading' });
+      update({ ...snapshot, pending, refreshing: hidden, phase: pending ? 'pending' : snapshot ? 'offline' : 'loading' });
       return synchronize();
     },
+    setHidden(value) {
+      if (lifetime.signal.aborted || hidden === value) return;
+      hidden = value;
+      // Only a deliberate retry may leave a rejected access check.
+      if (state.phase === 'refreshFailed') return;
+      if (!hidden) {
+        if (started && (disconnected || retryAt > Date.now())) offline();
+        return synchronize();
+      }
+      cancel();
+      const phase = disconnected || retryAt ? 'offline' : 'loading';
+      if (started) update({ refreshing: true, showSavedDay: false, phase: state.pending ? 'pending' : phase });
+    },
+    connected,
     retry() {
-      paused = false;
-      return synchronize();
+      // Only a deliberate retry can interrupt an active read or write.
+      // Keep the request key and any outstanding server deadline.
+      if (state.refreshing || state.phase === 'pending' || state.phase === 'offline') cancel();
+      if (state.phase === 'refreshFailed') update({ phase: 'loading' });
+      return connected();
     },
     disconnected() {
       if (lifetime.signal.aborted) return;
-      paused = true;
-      channel?.abort();
-      clearTimeout(retryTimer);
-      update({ phase: state.pending ? 'pending' : 'offline' });
+      disconnected = true;
+      cancel();
+      offline();
+    },
+    hideSavedDay() {
+      if (!lifetime.signal.aborted && state.showSavedDay) update({ showSavedDay: false });
     },
     apply(operation, base = baseOf(state.trip)) {
-      if (!state.trip || state.role === 'viewer' || state.pending || lifetime.signal.aborted) {
+      if (!state.trip || (state.refreshing && !state.showSavedDay)
+          || state.role === 'viewer' || state.pending || lifetime.signal.aborted) {
         throw new Error('Wait for a writable trip.');
       }
+      if (state.trip.offlineDay && (operation.type !== 'complete'
+          || !readSavedDay(state)?.days[0].visits.some(visit => visit.visitId === operation.visitId))) {
+        throw new Error('Only visits on the saved day can be completed offline.');
+      }
       const pending = structuredClone({ key: crypto.randomUUID(), base, operation });
+      if (!state.refreshing) cancel();
       update({ pending, phase: 'pending' });
       onPending(structuredClone(pending), state.scope);
       return synchronize();
@@ -183,7 +251,7 @@ export function createSyncClient({
       const { scope } = state;
       // Purge local data even if the host is unreachable. Wait for both
       // operations before telling the traveler the session has ended.
-      const ending = Promise.resolve().then(() => stop('signedOut', 'signingOut'));
+      const ending = (async () => stop('signedOut', 'signingOut'))();
       const [, result] = await Promise.all([ending, request('signOut', { scope })]);
       if (result?.ended !== true) throw new Error('Sign-out unconfirmed.');
       update({ phase: 'signedOut' });

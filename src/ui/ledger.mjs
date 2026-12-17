@@ -1,3 +1,4 @@
+import { site } from './site.mjs';
 import { reconciliationTools } from './reconciliation.mjs';
 import { addExpense, expenseCategories, parseAmount } from '../domain/trips.mjs';
 import {
@@ -67,7 +68,7 @@ function allocations(data, people, amount, currency) {
   }
 }
 
-export function expenseForm(trip, day, save, expense) {
+export function expenseFields(trip, day, expense) {
   const { currency } = trip;
   const people = travelers(trip);
   const payers = [...people, [sharedFund, 'Shared fund']];
@@ -128,7 +129,14 @@ export function expenseForm(trip, day, save, expense) {
     fields.push(apply, note);
   }
 
-  const expenseId = expense?.expenseId ?? crypto.randomUUID();
+  return fields;
+}
+
+export function expenseForm(trip, day, save, expense, recovered) {
+  const { currency } = trip;
+  const people = travelers(trip);
+  const fields = expenseFields(trip, day, expense);
+  const expenseId = expense?.expenseId ?? recovered?.expenseId ?? crypto.randomUUID();
   editor((expense ? 'Edit' : 'Add') + ' expense · ' + currency, 'Save expense', fields, data => {
     const amountMinor = parseAmount(data.amount, currency);
     const beneficiaries = people.filter(([id]) => data['benefit-' + id]).map(([id]) => id);
@@ -140,7 +148,8 @@ export function expenseForm(trip, day, save, expense) {
       depositId: data.depositId || undefined,
     };
     return save(expense ? correctExpense(trip, expenseId, values) : addExpense(trip, day.dayId, values), day.offset);
-  });
+  }, site.drafts?.watch({ kind: 'expense', tripId: trip.tripId, revision: trip.revision,
+    dayId: day.dayId, date: day.date, currency, itemId: expense?.expenseId, expenseId }, recovered));
 }
 
 export function renderLedger(trip, day, save) {

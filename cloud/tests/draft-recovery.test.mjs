@@ -1,0 +1,451 @@
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import test from 'node:test';
+import { addExpense, addVisit, createTrip, updateTrip } from '../../src/domain/trips.mjs';
+import { home, origin, setup } from './helpers/owner-page.mjs';
+
+test('an unsaved trip stays private and requires explicit recovery before the only cloud write', async t => {
+  const { page, control, click, field, saved, storage, clear, requests, writes, messages, errors } = await setup(t);
+  const text = 'Private 🌿 <img src=x>';
+  await page.goto(home);
+  await click('Create my trip');
+  await field('Trip name').fill(text);
+  await field('Notes').fill('Sensitive note');
+  await saved();
+  const snapshot = await storage();
+  assert.notEqual(snapshot, '[{},{}]');
+  for (const value of [text, 'Sensitive note', control.draftKey]) {
+    assert.ok(!snapshot.includes(value));
+    assert.ok(!JSON.stringify(requests).includes(value));
+    assert.ok(!JSON.stringify([messages, errors]).includes(value));
+  }
+  assert.equal(await page.evaluate(() => localStorage.length), 0);
+  await page.reload();
+  await page.getByRole('button', { name: 'Recover draft' }).waitFor();
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  assert.equal(writes().length, 0);
+  await click('Recover draft');
+  assert.equal(await field('Trip name').inputValue(), text);
+  assert.equal(await field('Notes').inputValue(), 'Sensitive note');
+  assert.equal(writes().length, 0);
+  await click('Create trip');
+  await page.getByRole('heading', { level: 1, name: text }).waitFor();
+  assert.equal(writes().length, 1);
+  await clear();
+  assert.deepEqual(errors, []);
+});
+
+test('a committed trip clears its draft before copying preferences and never shows a stale warning', async t => {
+  const { page, control, click, field, clear, writes } = await setup(t);
+  control.entries = [{ key: 'profile', revision: 'profile', value: { language: 'English' } }];
+  let release;
+  control.holdPreferences = new Promise(resolve => { release = resolve; });
+  await page.goto(home);
+  await click('Create my trip');
+  await field('Trip name').fill('Confirmed trip');
+  await page.getByText('Choose profile fields').click();
+  await page.getByRole('checkbox', { name: /Language/ }).check();
+  const pending = page.waitForRequest(req => req.method() === 'POST' && req.postDataJSON()?.action === 'putPrivate');
+  try {
+    await click('Create trip');
+    await pending;
+    assert.equal(await page.getByText(/This trip already exists/).count(), 0);
+    assert.equal(await page.getByText('Review draft').count(), 0);
+    await clear();
+  } finally { release(); }
+  await page.getByRole('dialog').waitFor({ state: 'detached' });
+  assert.equal(writes().length, 1);
+});
+
+test('a lost create response cannot duplicate a trip on retry or recovery', async t => {
+  const { page, db, control, click, field, button, clear, writes } = await setup(t);
+  await page.goto(home);
+  await click('Create my trip');
+  await field('Trip name').fill('New trip');
+  control.lostAck = true;
+  await click('Create trip');
+  await page.getByRole('alert').filter({ hasText: /No response/ }).waitFor();
+  control.lostAck = false;
+  await click('Create trip');
+  await page.getByRole('alert').filter({ hasText: /changed/ }).waitFor();
+  assert.equal(writes()[0].trip.tripId, writes()[1].trip.tripId);
+  await page.reload();
+  await page.getByText(/already exists/).waitFor();
+  assert.equal(await button('Recover draft').count(), 0);
+  await click('Discard draft');
+  await clear();
+  assert.equal((await db.listTrips()).length, 2);
+  assert.equal(writes().length, 2);
+});
+
+test('session expiry restores a second-day activity after sign-in, including a checkbox but no approval', async t => {
+  const { page, db, url, trip, control, click, field, clear, writes } = await setup(t);
+  await page.goto(url);
+  await field('Trip day').selectOption('1');
+  await click('Add activity');
+  await field('Activity name').fill('Kayak');
+  await field('Local time').fill('10:30');
+  await field('Duration in minutes').fill('30');
+  await field('Fixed time').check();
+  control.expired = true;
+  await click('Save activity');
+  await page.waitForURL(origin + '/#trip=' + trip.tripId);
+  control.expired = false;
+  await page.goto(home);
+  await click('Harbor');
+  await click('Recover draft');
+  assert.equal(await field('Activity name').inputValue(), 'Kayak');
+  assert.equal(await field('Fixed time').isChecked(), true);
+  assert.equal(writes().length, 1);
+  await click('Save activity');
+  await page.getByText('Kayak', { exact: true }).first().waitFor();
+  const updated = await db.loadTrip(trip.tripId);
+  assert.deepEqual(updated.days.map(d => d.visits.length), [0, 1]);
+  await clear();
+  await click('Edit activity');
+  await field('Local time').fill('11:30');
+  await field('Confirm change').check();
+  await page.reload();
+  await click('Recover draft');
+  assert.equal(await field('Local time').inputValue(), '11:30');
+  assert.equal(await field('Confirm change').isChecked(), false);
+  await click('Cancel');
+  await clear();
+});
+
+test('an interrupted split expense recovers dynamic inputs, validates normally and stays singular', async t => {
+  const { page, db, url, trip, control, click, field, clear, writes } = await setup(t);
+  await page.goto(url);
+  await click('Add expense');
+  await field('Description').fill('Rental');
+  await field('Amount').fill('15');
+  await field('Paid by').selectOption({ label: 'Two' });
+  await field('Split').selectOption('exact');
+  await field('Share for One').fill('10');
+  await field('Share for Two').fill('5');
+  control.offline = true;
+  await click('Save expense');
+  await page.getByRole('alert').filter({ hasText: /No response/ }).waitFor();
+  control.offline = false;
+  await page.reload();
+  await click('Recover draft');
+  assert.equal(await field('Share for One').inputValue(), '10');
+  assert.equal(await field('Share for Two').inputValue(), '5');
+  assert.equal(await field('Paid by').inputValue(), trip.participants[1].id);
+  await field('Share for One').fill('11');
+  await click('Save expense');
+  await page.getByRole('dialog').getByRole('alert').waitFor();
+  assert.equal(writes().length, 1);
+  await field('Share for One').fill('10');
+  await click('Save expense');
+  await page.getByText('Rental', { exact: true }).first().waitFor();
+  await clear();
+  await click('Edit expense');
+  await field('Description').fill('Boat rental');
+  await page.reload();
+  await click('Recover draft');
+  assert.equal(await field('Description').inputValue(), 'Boat rental');
+  await click('Save expense');
+  await page.getByText('Boat rental', { exact: true }).first().waitFor();
+  assert.equal((await db.loadTrip(trip.tripId)).expenses.length, 1);
+  await clear();
+});
+
+test('expense recovery preserves an explicit planned item after applying a deposit', async t => {
+  const { page, db, url, trip, click, field, saved, writes, clear } = await setup(t);
+  const dayId = trip.days[0].dayId;
+  const visits = addVisit(addVisit(trip, dayId, { name: 'Ferry' }), dayId, { name: 'Museum' });
+  const [ferry, museum] = visits.days[0].visits;
+  const initial = await db.saveTrip(addExpense(visits, dayId, {
+    description: 'Advance', amountMinor: 500, isDeposit: true, plannedItemId: ferry.visitId,
+  }), trip.revision);
+  await page.goto(url);
+  await click('Add expense');
+  await field('Description').fill('Balance');
+  await field('Amount').fill('15');
+  const select = name => page.getByRole('combobox', { name, exact: true });
+  await select('Apply deposit').selectOption(initial.expenses[0].expenseId);
+  assert.equal(await select('Planned item').inputValue(), ferry.visitId);
+  await select('Planned item').selectOption(museum.visitId);
+  await saved();
+  await page.reload();
+  await click('Recover draft');
+  assert.equal(await select('Apply deposit').inputValue(), initial.expenses[0].expenseId);
+  assert.equal(await select('Planned item').inputValue(), museum.visitId);
+  await click('Save expense');
+  await page.getByRole('alert').filter({ hasText: /same activity/ }).waitFor();
+  assert.equal(writes().length, 0);
+  await select('Planned item').selectOption(ferry.visitId);
+  await click('Save expense');
+  await page.getByRole('dialog').waitFor({ state: 'detached' });
+  assert.equal(writes().length, 1);
+  await clear();
+});
+
+test('changed revisions allow read-only review and discard, never a silent rebase', async t => {
+  const { page, db, url, trip, button, click, field, saved, clear, writes } = await setup(t);
+  await page.goto(url);
+  await click('Edit trip');
+  await field('Trip name').fill('Unsaved name');
+  await saved();
+  await db.saveTrip(updateTrip(trip, { title: 'Cloud title' }), trip.revision);
+  await page.reload();
+  await page.getByText(/trip changed/i).waitFor();
+  assert.equal(await button('Recover draft').count(), 0);
+  await page.getByText('Review draft').click();
+  await page.getByText(/Unsaved name/).waitFor();
+  await page.getByRole('heading', { level: 1, name: 'Cloud title' }).waitFor();
+  await click('Discard draft');
+  await clear();
+  assert.equal(writes().length, 0);
+});
+
+test('another owner or trip cannot restore or overwrite this draft, and sign-out purges it', async t => {
+  const { page, db, url, control, click, field, saved, button, clear, storage } = await setup(t);
+  const other = await db.saveTrip(createTrip({ title: 'Other trip' }));
+  await page.goto(url);
+  await click('Edit trip');
+  await field('Trip name').fill('Private edit');
+  await saved();
+  const original = await storage();
+  const key = control.draftKey;
+  control.draftKey = randomBytes(32).toString('base64');
+  await page.reload();
+  await button('Edit trip').waitFor();
+  assert.equal(await button('Recover draft').count(), 0);
+  assert.equal(await storage(), original);
+  control.draftKey = key;
+  await page.goto(home + '#trip=' + other.tripId);
+  await page.reload();
+  await click('Edit trip');
+  assert.equal(await field('Trip name').inputValue(), other.title);
+  await field('Trip name').fill('Unrelated');
+  await click('Cancel');
+  assert.equal(await storage(), original);
+  await page.goto(url);
+  await page.reload();
+  await click('Recover draft');
+  assert.equal(await field('Trip name').inputValue(), 'Private edit');
+  await page.keyboard.press('Escape');
+  await clear();
+  await click('Edit trip');
+  await field('Trip name').fill('Private edit');
+  await saved();
+  await page.reload();
+  await button('Recover draft').waitFor();
+  await click('Sign out');
+  await page.waitForURL(origin + '/');
+  await clear();
+});
+
+test('blocked tab storage never prevents editing, saving or cancellation', async t => {
+  const { page, url, click, field, clear, errors } = await setup(t);
+  await page.addInitScript(() => {
+    Storage.prototype.setItem = () => { throw new DOMException('Denied'); };
+  });
+  await page.goto(url);
+  await click('Edit trip');
+  await field('Trip name').fill('Manual save');
+  await page.getByText(/Draft recovery unavailable/).waitFor();
+  await click('Save changes');
+  await page.getByRole('heading', { level: 1, name: 'Manual save' }).waitFor();
+  await clear();
+  assert.deepEqual(errors, []);
+});
+
+test('a newer save on this page turns the outstanding draft into read-only review', async t => {
+  const { page, url, click, field, button, saved, writes } = await setup(t);
+  await page.goto(url);
+  await click('Edit trip');
+  await field('Trip name').fill('Private edit');
+  await saved();
+  await page.reload();
+  await button('Recover draft').waitFor();
+  await click('Add activity');
+  await field('Activity name').fill('Visit');
+  await click('Save activity');
+  await page.getByText('Visit', { exact: true }).first().waitFor();
+  assert.equal(await button('Recover draft').count(), 0);
+  await page.getByText(/trip changed/i).waitFor();
+  await page.getByText('Review draft').click();
+  await page.getByText(/Private edit/).waitFor();
+  assert.equal(writes().length, 1);
+});
+
+test('signing out in another active owner tab clears its sibling without resurrecting in-flight writes', async t => {
+  const { page, url, click, field, saved, clear } = await setup(t);
+  await page.goto(url);
+  await click('Edit trip');
+  await field('Trip name').fill('Before sign-out');
+  await saved();
+  const second = await page.context().newPage();
+  second.setDefaultTimeout(4000);
+  await second.goto(url);
+  await second.getByRole('button', { name: 'Edit trip' }).waitFor();
+  assert.equal(await second.evaluate(() => sessionStorage.length), 0);
+  await second.getByRole('button', { name: 'Sign out' }).click();
+  await second.waitForURL(origin + '/');
+  await page.waitForURL(origin + '/');
+  await clear();
+});
+
+test('an open editor clears on confirmed owner logout without BroadcastChannel', async t => {
+  const { page, url, click, field, saved, clear } = await setup(t);
+  await page.context().addInitScript(() => { window.BroadcastChannel = undefined; });
+  await page.goto(url);
+  await click('Edit trip');
+  await field('Trip name').fill('Private edit');
+  await saved();
+  const second = await page.context().newPage();
+  second.setDefaultTimeout(4000);
+  await second.goto(url);
+  await second.getByRole('button', { name: 'Sign out' }).click();
+  await second.waitForURL(origin + '/');
+  await page.waitForURL(origin + '/');
+  await clear();
+});
+
+test('a stalled browser key import leaves the planner and manual save available', async t => {
+  const { page, url, click, field, clear, errors } = await setup(t);
+  await page.addInitScript(() => {
+    SubtleCrypto.prototype.importKey = () => new Promise(() => {});
+  });
+  await page.goto(url);
+  await click('Edit trip');
+  await field('Trip name').fill('Still editable');
+  await page.getByText(/Draft recovery unavailable/).waitFor();
+  await click('Save changes');
+  await page.getByRole('heading', { level: 1, name: 'Still editable' }).waitFor();
+  await clear();
+  assert.deepEqual(errors, []);
+});
+
+test('an unconfirmed logout leaves the recovery offer and encrypted copy intact for retry', async t => {
+  const { page, url, control, click, field, saved, button, storage, clear } = await setup(t);
+  await page.goto(url);
+  await click('Edit trip');
+  await field('Trip name').fill('Keep this');
+  await saved();
+  await page.reload();
+  await button('Recover draft').waitFor();
+  const before = await storage();
+  control.logoutFailed = true;
+  await click('Sign out');
+  await page.getByText(/Sign-out was not confirmed/).waitFor();
+  assert.equal(await button('Recover draft').count(), 1);
+  assert.equal(await storage(), before);
+  await click('Recover draft');
+  assert.equal(await field('Trip name').inputValue(), 'Keep this');
+  await page.reload();
+  await button('Recover draft').waitFor();
+  control.logoutFailed = false;
+  await click('Sign out');
+  await page.waitForURL(origin + '/');
+  await clear();
+});
+
+test('owner sign-out still reaches sibling tabs when key import is unavailable on both sides', async t => {
+  const { page, url, click, field, saved, clear, button } = await setup(t);
+  await page.goto(url);
+  await click('Edit trip');
+  await field('Trip name').fill('First draft');
+  await saved();
+  const second = await page.context().newPage();
+  second.setDefaultTimeout(4000);
+  await second.goto(url);
+  await second.getByRole('button', { name: 'Edit trip' }).click();
+  await second.getByLabel('Trip name').fill('Second draft');
+  await second.getByText(/Draft saved in this tab/).waitFor();
+  await page.context().addInitScript(() => {
+    SubtleCrypto.prototype.importKey = () => new Promise(() => {});
+  });
+  await Promise.all([page.reload(), second.reload()]);
+  await button('Edit trip').waitFor();
+  await second.getByRole('button', { name: 'Edit trip' }).waitFor();
+  await second.getByRole('button', { name: 'Sign out' }).click();
+  await second.waitForURL(origin + '/');
+  await page.waitForURL(origin + '/');
+  await clear();
+  assert.equal(await second.evaluate(() => sessionStorage.length), 0);
+});
+
+test('tampered ciphertext in browser storage is removed without a recovery offer or a submit', async t => {
+  const { page, url, click, field, saved, button, clear, writes, errors } = await setup(t);
+  await page.goto(url);
+  await click('Edit trip');
+  await field('Trip name').fill('Corrupt this copy');
+  await saved();
+  await page.evaluate(() => {
+    const slot = Object.keys(sessionStorage).find(key => key.startsWith('planner-draft:v1:'));
+    const value = sessionStorage.getItem(slot);
+    sessionStorage.setItem(slot, value.slice(0, 20) + (value[20] === 'a' ? 'b' : 'a') + value.slice(21));
+  });
+  await page.reload();
+  await button('Edit trip').waitFor();
+  assert.equal(await button('Recover draft').count(), 0);
+  assert.equal(await button('Discard draft').count(), 0);
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  assert.equal(writes().length, 0);
+  await clear();
+  assert.deepEqual(errors, []);
+});
+
+for (const kind of ['activity', 'expense']) {
+  test('an interrupted ' + kind + ' edit can be recovered before commit and only reviewed after a lost response', async t => {
+    const { page, db, trip, url, click, field, button, control, writes, clear } = await setup(t);
+    const dayId = trip.days[0].dayId;
+    const activity = kind === 'activity';
+    const original = await db.saveTrip(activity ? addVisit(trip, dayId, { name: 'First' })
+      : addExpense(trip, dayId, { description: 'First', amountMinor: 1200 }), trip.revision);
+    const label = activity ? 'Activity name' : 'Description';
+    await page.goto(url);
+    await click('Edit ' + kind);
+    await field(label).fill('Updated');
+    control.offline = true;
+    await click('Save ' + kind);
+    await page.getByRole('alert').filter({ hasText: /No response/ }).waitFor();
+    assert.deepEqual(await db.loadTrip(trip.tripId), original);
+    await page.reload();
+    await click('Recover draft');
+    assert.equal(await field(label).inputValue(), 'Updated');
+    const before = writes().length;
+    control.offline = false;
+    control.lostAck = true;
+    await click('Save ' + kind);
+    await page.getByRole('alert').filter({ hasText: /No response/ }).waitFor();
+    await page.reload();
+    await page.getByText(/trip changed/i).waitFor();
+    assert.equal(await button('Recover draft').count(), 0);
+    await page.getByText('Review draft').click();
+    await click('Discard draft');
+    const latest = await db.loadTrip(trip.tripId);
+    assert.equal(writes().length - before, 1);
+    assert.equal(latest.revision, original.revision + 1);
+    if (activity) {
+      assert.deepEqual(latest.days[0].visits.map(v => [v.visitId, v.name]),
+        [[original.days[0].visits[0].visitId, 'Updated']]);
+    } else {
+      assert.deepEqual(latest.expenses.map(e => [e.expenseId, e.description, e.amountMinor]),
+        [[original.expenses[0].expenseId, 'Updated', 1200]]);
+    }
+    await clear();
+  });
+}
+
+test('a failed key refresh on My trips cannot strand the previous draft after sign-out', async t => {
+  const { page, url, click, field, saved, button, clear } = await setup(t);
+  await page.goto(url);
+  await click('Edit trip');
+  await field('Trip name').fill('Clear after refresh');
+  await saved();
+  await page.reload();
+  await button('Recover draft').waitFor();
+  await page.evaluate(() => {
+    SubtleCrypto.prototype.importKey = () => Promise.reject(new DOMException('Unavailable'));
+  });
+  await click('My trips');
+  await button('Create my trip').waitFor();
+  await click('Sign out');
+  await page.waitForURL(origin + '/');
+  await clear();
+});

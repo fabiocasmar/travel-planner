@@ -449,10 +449,12 @@ export function createVisit(input) {
   };
 }
 
-export function addVisit(trip, dayId, input) {
+export function addVisit(trip, dayId, input, visitId) {
   const next = structuredClone(trip);
   const { visits } = findDay(next, dayId);
-  visits.push(createVisit(input));
+  const visit = createVisit(input);
+  if (visitId) visit.visitId = validateId(visitId);
+  visits.push(visit);
   advanceRoute(next, { visitId: visits.at(-1).visitId, dayId, index: visits.length - 1, previous: null });
   return validateTrip(next);
 }
