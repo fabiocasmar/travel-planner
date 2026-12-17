@@ -1123,6 +1123,8 @@ export const planner = Object.fromEntries([
   [" tasks", " tareas"],
   ["{0} excluded to protect contact or booking details.", "Elementos excluidos para proteger los datos de contacto o reserva · {0}."],
   ["Date pending", "Fecha pendiente"],
+  ["Could not confirm the copy. Check My trips before trying again.", "No se pudo confirmar la copia. Revisa Mis viajes antes de volver a intentarlo."],
+  ["Copy saved. Open My trips to find it.", "Copia guardada. Abre Mis viajes para encontrarla."],
   ["Copy saved. Reload My trips to see it.", "Copia guardada. Vuelve a cargar Mis viajes para verla."],
   ["This copy already exists. Check My trips or choose another name.", "Esta copia ya existe. Revisa Mis viajes o elige otro nombre."],
   ["Choose a date or leave it blank and review the copy options.", "Elige una fecha o déjala en blanco y revisa las opciones de la copia."],
