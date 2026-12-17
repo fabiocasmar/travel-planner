@@ -14,6 +14,8 @@ const assets = new Map([
   ['/shared/start.mjs', ['start.mjs', 'text/javascript']],
   ['/shared/app.mjs', ['app.mjs', 'text/javascript']],
   ['/shared/client.mjs', ['client.mjs', 'text/javascript']],
+  ['/shared/payments.mjs', ['payments.mjs', 'text/javascript']],
+  ['/shared/money.mjs', ['../../src/domain/money.mjs', 'text/javascript']],
 ]);
 
 function check(ok, status = 400) {
@@ -160,6 +162,9 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
         if (!res.destroyed) await authorize(req, scope);
         return hint;
       }
+      case 'reviewExpense':
+        check(role !== 'viewer', 403);
+        return plans.reviewExpense(token, tripId, input, scope, canInvite);
       case 'delay':
         check(role !== 'viewer', 403);
         return plans.delay(token, tripId, input, scope);

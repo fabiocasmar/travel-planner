@@ -1,3 +1,5 @@
+import { paymentDetails, spendingSummary } from './payments.mjs';
+
 // The server independently checks the current owner on every operation.
 // Keep addresses in the open panel only. The link carries no invitation data.
 function el(tag, text = '') {
@@ -176,6 +178,7 @@ export function mountInvitations(container, { client, state }) {
   function guestPreview({ role, trip, traveler }) {
     const view = el('section');
     view.setAttribute('aria-label', 'Guest preview');
+    if (trip.currency && trip.spending) view.append(spendingSummary(trip));
     const scenario = trip.selectedScenario;
     view.append(el('h2', trip.title), el('small', 'Revision ' + trip.revision + ' · Route ' + trip.routeRevision
       + ' · Visits ' + trip.factsRevision + ' · ' + role), el('small', 'Active version ' + trip.currentVersionId));
@@ -194,10 +197,7 @@ export function mountInvitations(container, { client, state }) {
       for (const r of bookings) view.append(el('p', [r.name, r.status, r.date, r.time, r.timeZone].join(' · ')));
       const payments = trip.expenses?.filter(item => item.dayId === day.dayId) ?? [];
       if (payments.length) view.append(el('h3', 'Paid'));
-      for (const item of payments) {
-        const format = new Intl.NumberFormat('en', { style: 'currency', currency: trip.currency, currencyDisplay: 'code' });
-        view.append(el('p', item.description + ' · ' + format.format(item.amountMinor / 10 ** format.resolvedOptions().maximumFractionDigits)));
-      }
+      for (const item of payments) view.append(paymentDetails(trip, item));
     }
     if (trip.pendingVisits.length) view.append(el('h3', 'Pending visits'));
     for (const name of trip.pendingVisits) view.append(el('p', name));

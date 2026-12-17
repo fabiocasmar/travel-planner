@@ -59,18 +59,7 @@ export function planningOf(trip) {
   };
 }
 
-export function parseAmount(text, currency) {
-  check(currencies.has(currency), 'Select a currency before entering an amount.');
-  const format = new Intl.NumberFormat('en', { style: 'currency', currency });
-  const digits = format.resolvedOptions().maximumFractionDigits;
-  const value = label(text, 40);
-  const [whole, fraction = ''] = value.split('.');
-  check(/^\d+(?:\.\d+)?$/.test(value) && fraction.length <= digits,
-    `Enter a nonnegative amount with up to ${digits} decimal places.`);
-  const minor = Number(whole + fraction.padEnd(digits, '0'));
-  check(nonnegative(minor), 'Amount is too large.');
-  return minor;
-}
+export { parseAmount } from './money.mjs';
 
 function present(record, optional) {
   return optional.filter(key => Object.hasOwn(record, key));

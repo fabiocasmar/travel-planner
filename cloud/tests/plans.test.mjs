@@ -93,6 +93,14 @@ test('the same recovery contract works in local storage and the emulator', async
   await runRecoveryContract(async trip => local.saveTrip(trip, trip.revision || null));
   await runRecoveryContract(async (trip, previous, operation) => {
     if (!previous) return (await plans.migrate('owner', trip)).trip;
+    if (operation.type === 'expense') {
+      const { expenseId, description } = operation.expense;
+      operation = (await plans.reviewExpense('owner', trip.tripId, {
+        base: baseOf(previous), dayId: operation.dayId, travelerVersion: null,
+        expense: { expenseId, description, amount: '0.75', payerId: previous.participants[0].id,
+          split: 'payer', shares: [], beneficiaryIds: [], reimburse: false },
+      })).operation;
+    }
     return (await plans.apply('owner', trip.tripId, {
       key: crypto.randomUUID(), base: baseOf(previous), operation,
     })).trip;

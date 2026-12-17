@@ -142,7 +142,12 @@ test('J and K use the generated files to review a conflict, undo a move and reco
   await b.text('Offline · last confirmed plan');
   await b.tap('Add expense for day 1');
   await b.page.getByLabel('Description').fill('Lunch');
-  await b.page.getByLabel('Amount').fill('12');
+  await b.page.getByLabel('Amount', { exact: true }).fill('12');
+  const payer = b.page.getByRole('combobox', { name: 'Paid by' });
+  assert.equal(await payer.inputValue(), '');
+  await payer.selectOption({ index: 1 });
+  await b.tap('Review expense');
+  await b.page.getByText(/Paid by · Traveler 1/).waitFor();
   await b.tap('Save expense');
   await b.text('Pending · waiting for confirmation');
   assert.equal((await host.plans.load('owner', tripId)).trip.expenses.length, 0);

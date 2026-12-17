@@ -31,3 +31,13 @@ article .line { margin-top: 8px; }
 .invitations form { margin-bottom: 10px; }
 .invitations .traveler-picker { margin-top: 8px; display: grid; gap: 6px; }
 .invitations article small { margin-top: 3px; }
+
+#draft .payment-toggle { display: flex; align-items: center; gap: 10px; min-height: 44px; margin: 4px 0; }
+#draft .payment-toggle input { flex: 0 0 22px; width: 22px; height: 22px; min-height: 0; margin: 0; }
+#draft fieldset { border: 1px solid #acc0b9; border-radius: 12px; margin: 16px 0; padding: 10px; }
+#draft legend { font-weight: 650; }
+.spending-summary, .payment-details { padding-block: 12px; border-top: 1px solid #dbe2dc; }
+.spending-summary summary { cursor: pointer; padding: 10px 0; }
+.spending-summary p, .payment-details p { margin-bottom: 4px; }
+.spending-summary h2 { font-size: 19px; }
+.payment-details p { justify-content: space-between; }

@@ -165,6 +165,18 @@ export function createSyncClient({
       if (snapshot) accept(snapshot);
       if (signal.aborted) return;
       if (!snapshot || state.pending) {
+        if (state.pending?.operation.type === 'expense' && state.pending.operation.offlineInput) {
+          // Never submit if the current server review differs from what was
+          // approved offline. Keep the reviewed request across lost replies.
+          const { offlineInput, ...approved } = state.pending.operation;
+          const { operation } = await rpc('reviewExpense', offlineInput, signal);
+          if (signal.aborted) return;
+          const { review, ...verified } = operation;
+          if (!review || JSON.stringify(approved) !== JSON.stringify(verified)) {
+            throw Object.assign(new Error('Payment changed.'), { status: 409 });
+          }
+          update({ pending: { ...state.pending, operation } });
+        }
         const result = state.pending ? await rpc('apply', state.pending, signal) : await rpc('load', undefined, signal);
         if (signal.aborted) return;
         accept(result);
@@ -243,6 +255,7 @@ export function createSyncClient({
       return synchronize();
     },
     preview: proposal => auxiliary('preview', proposal),
+    reviewExpense: input => auxiliary('reviewExpense', input),
     delay: (base, query) => auxiliary('delay', { base, query }),
     extension: (name, input) => auxiliary('extension', { name, input }),
     close: () => stop('closed'),

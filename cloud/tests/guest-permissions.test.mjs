@@ -20,7 +20,9 @@ for (const spending of [false, true]) for (const reservations of [false, true]) 
     const trip = {
       tripId: 'plan', title: 'Town', currency: 'EUR', planning: { notes: 'Private' }, budgetMinor: 500,
       days: [{ dayId: 'day', visits: [{ visitId: 'visit', name: 'Pier', note: 'Private note' }] }],
-      expenses: [{ dayId: 'day', expenseId: 'paid', description: 'Ticket', amountMinor: 300, payerId: 'Private payer' }],
+      participants: [{ id: 'paying', name: ['Private', 'example.invalid'].join('@'), budgetMinor: 9124 }],
+      expenses: [{ dayId: 'day', expenseId: 'paid', description: 'Ticket', amountMinor: 300,
+        payerId: 'paying', budgetOwnerId: 'paying' }],
       reservations: [{ dayId: 'day', visitId: 'visit', time: '10:30', status: 'confirmed',
         amountMinor: 1275, providerReference: 'Private reference', attendeeIds: ['Private guest'], refunds: [] }],
       visitFacts: [{ visitId: 'visit', actualDate: '2032-02-29', note: 'Private reflection' }],
@@ -32,7 +34,10 @@ for (const spending of [false, true]) for (const reservations of [false, true]) 
       assert.equal(Object.hasOwn(view, 'expenses'), spending);
       assert.equal(Object.hasOwn(view, 'reservations'), reservations);
       assert.equal(view.days[0].visits[0].fixed, reservations);
-      assert.doesNotMatch(JSON.stringify(view), /Private|providerReference|notes?|budgetMinor|payerId|refunds|attendeeIds|1275/);
+      assert.doesNotMatch(JSON.stringify(view), /Private|example.invalid|providerReference|notes?|budgetMinor|refunds|attendeeIds|1275/);
+      assert.equal(Object.hasOwn(view, 'travelers'), spending);
+      assert.equal(Object.hasOwn(view, 'spending'), spending);
+      if (!spending) assert.doesNotMatch(JSON.stringify(view), /paying|payerId|allocations|beneficiaryIds|spentMinor/);
       if (reservations) assert.equal(view.reservations[0].time, '10:30');
       if (spending) assert.equal(view.expenses[0].description, 'Ticket');
     }

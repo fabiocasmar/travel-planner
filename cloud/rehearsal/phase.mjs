@@ -88,9 +88,13 @@ try {
     assert.deepEqual(baseOf(editor.trip), state.baseline);
     const visit = await apply({ key: 'visit', base: state.baseline,
       operation: { type: 'complete', visitId, actualDate: date } });
-    state.payment = { key: 'lunch', base: baseOf(visit.trip), operation: {
-      type: 'expense', dayId, expense: { expenseId: randomUUID(), description: 'Lunch', amountMinor: 1200 },
-    } };
+    const base = baseOf(visit.trip);
+    const { operation } = await request('editor', { action: 'reviewExpense', scope: editor.scope,
+      input: { base, dayId, travelerVersion: null, expense: {
+        expenseId: randomUUID(), description: 'Lunch', amount: '12.00', payerId: visit.trip.travelers[0].id,
+        split: 'payer', shares: [], beneficiaryIds: [], reimburse: false,
+      } } });
+    state.payment = { key: 'lunch', base, operation };
     const paid = await apply(state.payment);
     assert.equal(paid.replayed, false);
     state.active = baseOf(paid.trip);

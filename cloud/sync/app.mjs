@@ -1,4 +1,6 @@
 import { baseOf, createSyncClient } from './client.mjs';
+import { sharedPayment } from './money.mjs';
+import { expenseDraft, money, paymentDetails, renderExpense, spendingSummary } from './payments.mjs';
 
 const byId = name => document.getElementById(name);
 const panel = byId('draft');
@@ -33,21 +35,7 @@ function input(label, key, type = 'text', options) {
 }
 
 function amount(minor) {
-  const { currency } = state.trip;
-  if (!currency || minor == null) return 'Unknown';
-  const format = new Intl.NumberFormat('en', { style: 'currency', currency, currencyDisplay: 'code' });
-  return format.format(minor / 10 ** format.resolvedOptions().maximumFractionDigits);
-}
-
-function expenseAmount(value) {
-  const digits = new Intl.NumberFormat('en', { style: 'currency', currency: state.trip.currency })
-    .resolvedOptions().maximumFractionDigits;
-  const [whole, part = ''] = value.trim().split('.');
-  const minor = Number(whole + part.padEnd(digits, '0'));
-  if (!/^\d+(\.\d+)?$/.test(value.trim()) || part.length > digits || !Number.isSafeInteger(minor) || minor <= 0) {
-    throw new Error('Check the amount and currency.');
-  }
-  return minor;
+  return money(minor, state.trip.currency);
 }
 
 function hideDraft() {
@@ -239,6 +227,26 @@ function renderDraft() {
   panel.hidden = false;
   panel.replaceChildren(el('h2', state.showSavedDay ? 'Complete ' + latest.name : draft.title));
   if (type === 'delay') return renderDelay(stale, waiting);
+  if (type === 'expense') {
+    const current = draft;
+    if (!state.trip.travelers) return clearDraft();
+    return renderExpense(panel, {
+      state, draft, client, input, stale, waiting, sharedPayment,
+      refresh() {
+        if (draft !== current) return;
+        renderDraft();
+        focusDraft();
+      },
+      cancel() { clearDraft(); render(); },
+      restart() {
+        const day = state.trip.days.find(item => item.dayId === dayId);
+        const { description, amount } = current;
+        draft = { ...expenseDraft(state, dayId, day.offset + 1), base: baseOf(state.trip), description, amount };
+        renderDraft();
+        focusDraft();
+      },
+    });
+  }
   const destination = type === 'move' ? state.trip.days.find(day => day.dayId === dayId) : undefined;
   const position = destination?.visits.findIndex(visit => visit.visitId === visitId) ?? -1;
   const delivered = position >= 0 && (index === undefined || position === index);
@@ -276,14 +284,6 @@ function renderDraft() {
       input('Actual date', 'actualDate', 'date');
       label = 'Confirm visit';
       save = () => ({ type, visitId, actualDate: draft.actualDate });
-      break;
-    case 'expense':
-      input('Description', 'description');
-      input('Amount', 'amount');
-      panel.append(el('small', state.trip.currency + ' · Record a payment made by the first traveler.'));
-      label = 'Save expense';
-      save = () => ({ type, dayId, expense: { expenseId: crypto.randomUUID(),
-        description: draft.description.trim(), amountMinor: expenseAmount(draft.amount) } });
       break;
     case 'undo':
       panel.append(el('p', 'Restore the earlier route and keep later visit records and payments.'));
@@ -409,11 +409,7 @@ function itinerary(day, editable) {
   }
   const payments = trip.expenses?.filter(e => e.dayId === dayId) ?? [];
   if (payments.length) section.append(el('h2', 'Paid'));
-  for (const item of payments) {
-    const line = el('p', null, 'line');
-    line.append(el('span', item.description), el('strong', amount(item.amountMinor)));
-    section.append(line);
-  }
+  for (const item of payments) section.append(paymentDetails(trip, item));
   if (editable && !trip.offlineDay) {
     const tools = el('div', null, 'line');
     tools.append(action('Add activity', () => begin({
@@ -426,9 +422,8 @@ function itinerary(day, editable) {
         focusDraft();
       }, 'Compare after a delay on day ' + number));
     }
-    if (date && trip.currency) tools.append(action('Add expense', () => begin({
-      type: 'expense', title: 'Day ' + number, dayId, amount: '', description: '',
-    }), 'Add expense for day ' + number));
+    if (date && trip.currency && trip.travelers) tools.append(action('Add expense',
+      () => begin(expenseDraft(state, dayId, number)), 'Add expense for day ' + number));
     section.append(tools);
   }
   return section;
@@ -470,6 +465,7 @@ function render() {
     summary.append(el('small', person ? 'Your traveler · Traveler ' + person.number
       + (person.name ? ' · ' + person.name : '') : 'Your traveler is unresolved.'));
   }
+  if (trip.spending && trip.currency) summary.append(spendingSummary(trip));
   const scenario = trip.selectedScenario;
   if (scenario) summary.append(el('small', 'Scenario ' + scenario.scenarioId + ' · ' + scenario.revisionId));
   const editable = role !== 'viewer' && !state.pending && !draft;
@@ -521,7 +517,7 @@ export function mountSharedTrip({
       if (draft && next.phase === 'conflict') draft.conflict = true;
       if (draft && next.phase === 'rejected') {
         draft.error = 'The change was rejected. Check your draft.';
-        if (draft.type === 'delay') draft.conflict = true;
+        if (draft.type === 'delay' || draft.type === 'expense') draft.conflict = true;
       }
       state = next;
       render();

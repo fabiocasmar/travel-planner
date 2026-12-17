@@ -606,3 +606,49 @@ test('resuming after a hidden rate-limit deadline displays loading while the new
   await resume;
   assert.equal(state.phase, 'confirmed');
 });
+
+for (const mismatch of [false, true]) {
+  test('offline expense review ' + (mismatch ? 'rejects a different assignment' : 'is checked once and retried unchanged'), async t => {
+    const tick = clock(t);
+    const input = { expense: { expenseId: 'fare', payerId: 'two', amount: '4.25' } };
+    const approved = { ...payment, dayId: 'first', assignment: { payerId: 'two' } };
+    const writes = [];
+    let checks = 0, state;
+    const client = createSyncClient({
+      onChange: next => { state = next; },
+      request: async (action, body) => {
+        if (action === 'load') return plan(1);
+        if (action === 'reviewExpense') {
+          checks++;
+          assert.deepEqual(body.input, input);
+          return { operation: { ...approved, assignment: { payerId: mismatch ? 'one' : 'two' }, review: 'verified' } };
+        }
+        if (action === 'apply') {
+          writes.push(body.input);
+          if (writes.length === 1) throw failure(408);
+          return plan(2);
+        }
+        return listening();
+      },
+    });
+    t.after(client.close);
+    await client.start();
+    client.disconnected();
+    await client.apply({ ...approved, offlineInput: input });
+    assert.equal(writes.length, 0);
+    const key = state.pending.key;
+    await client.connected();
+    assert.equal(checks, 1);
+    if (mismatch) {
+      assert.equal(writes.length, 0);
+      return;
+    }
+    await tick(1000);
+    assert.equal(checks, 1);
+    assert.equal(writes.length, 2);
+    assert.deepEqual(writes[0], writes[1]);
+    assert.equal(writes[0].key, key);
+    assert.deepEqual(writes[0].operation, { ...approved, review: 'verified' });
+    assert.equal(state.trip.revision, 2);
+  });
+}

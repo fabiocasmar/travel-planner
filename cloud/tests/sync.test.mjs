@@ -25,7 +25,7 @@ const plans = createCloudTrips(access);
 
 function museumWeekend() {
   let local = createTrip({ title: 'Museum weekend', startDate: '2038-04-01', endDate: '2038-04-02',
-    currency: 'EUR', participants: ['Private traveler'] });
+    currency: 'EUR', participants: [['Private traveler', 'example.invalid'].join('@')] });
   local.selectedScenario = { scenarioId: 'relaxed', revisionId: 'autumn' };
   local = addVisit(local, local.days[0].dayId, { name: 'Lookout', note: 'Private diary', estimateMinor: 200 });
   return addVisit(local, local.days[0].dayId, { name: 'Gallery', estimateMinor: 0 });
@@ -33,7 +33,7 @@ function museumWeekend() {
 
 function dinnerTrip() {
   const { dinner } = pilotCases();
-  dinner.participants[0].name = 'Private traveler';
+  dinner.participants[0].name = ['Private traveler', 'example.invalid'].join('@');
   dinner.reservations[0].providerReference = 'Not a shared reference';
   dinner.days[0].visits[1].note = 'Private diary';
   return dinner;
@@ -135,6 +135,12 @@ test('the shared handler binds a verified session to one trip and rejects cross-
   assert.deepEqual((await plans.load('host', trip.tripId)).trip, trip);
   assert.equal((await fetch(origin + '/shared/access.mjs')).status, 404);
 });
+
+async function savePayment({ page, tap }) {
+  await page.getByRole('combobox', { name: 'Paid by' }).selectOption({ index: 1 });
+  await tap('Review expense');
+  await tap('Save expense');
+}
 
 async function approveTogether(a, b, label, type) {
   const devices = [a, b];
@@ -278,7 +284,7 @@ test('an open undo can be reviewed after a companion completes the moved stop an
   await b.tap('Add expense for day 2');
   await b.fill('Description', 'Ferry');
   await b.fill('Amount', '12');
-  await b.tap('Save expense');
+  await savePayment(b);
   await a.text('Revision 4');
   assert.ok(await confirm.isDisabled());
   assert.match(await a.page.locator('#draft').innerText(), /Visits to keep · 1 · Payments to keep · 1/);
@@ -410,7 +416,7 @@ test('a lost response stays pending and reconnect reuses the original expense re
   await editor.tap('Add expense for day 1');
   await editor.fill('Description', 'Tickets');
   await editor.fill('Amount', '4.25');
-  await editor.tap('Save expense');
+  await savePayment(editor);
   await editor.text('Pending · waiting for confirmation');
   await reader.text('Tickets');
   await editor.context.setOffline(false);
@@ -443,7 +449,7 @@ test('a timed-out commit followed by throttling reuses a single expense receipt'
   await editor.tap('Add expense for day 1');
   await editor.fill('Description', 'Ferry');
   await editor.fill('Amount', '4.25');
-  await editor.tap('Save expense');
+  await savePayment(editor);
   await editor.text('Pending · waiting for confirmation');
   await other.text('Ferry');
   await editor.text('Confirmed');
@@ -521,7 +527,8 @@ test('opt in to one day, restart without a network, replay one completion and cl
     const cache = await caches.open('travel-planner-shared-shell-v1');
     return (await cache.keys()).map(r => new URL(r.url).pathname);
   });
-  assert.equal(shell.length, 7);
+  assert.equal(shell.length, 9);
+  assert.ok(shell.includes('/shared/payments.mjs') && shell.includes('/shared/money.mjs'));
   assert.ok(!shell.some(file => /api|private|files/.test(file)));
   await a.context.setOffline(true);
   await a.page.close();
@@ -742,7 +749,7 @@ test('two shared delay reviews reject stale choices, commit once, reload and und
   await b.tap('Add expense for day 1');
   await b.fill('Description', 'Lunch');
   await b.fill('Amount', '12');
-  await b.tap('Save expense');
+  await savePayment(b);
   await a.text('Revision 2');
   assert.ok(await a.page.getByRole('button', { name: 'Approve changes' }).isDisabled());
   await a.tap('Recompute options');
@@ -942,7 +949,7 @@ test('Retry can replace a stalled resume and a lost payment reply while online e
   await tap('Add expense for day 1');
   await fill('Description', 'Tickets');
   await fill('Amount', '4.25');
-  await tap('Save expense');
+  await savePayment({ page, tap });
   assert.equal(await committed.promise, 200);
   await online();
   await text('Pending · waiting for confirmation');
@@ -1191,4 +1198,100 @@ test('a malformed stored grant ends an open guest session and blocks stale write
   assert.equal(await page.getByLabel('Description').count(), 0);
   assert.doesNotMatch(await page.locator('body').innerText(), /Museum weekend|Unsent purchase|Lookout/);
   assert.deepEqual((await plans.load('host', trip.tripId)).trip, trip);
+});
+
+test('spending grants require a reviewed payer, reject mismatches and replay the same reviewed expense exactly once', async t => {
+  const local = createTrip({ title: 'Harbor', currency: 'EUR', startDate: '2035-03-01', endDate: '2035-03-02',
+    participants: ['First', 'Second', ['person', 'example.invalid'].join('@')] });
+  local.participants[0].budgetMinor = 9101;
+  const { trip, post } = await fixture(t, { local });
+  const load = async uid => (await post(uid, { action: 'load' })).json();
+  const initial = await load('partner');
+  const { scope } = initial;
+  const [a, b, c] = trip.participants.map(p => p.id);
+  const dayId = trip.days[0].dayId;
+  const expense = { expenseId: 'fare', description: 'Boat', payerId: b, amount: '10.01', split: 'equal',
+    shares: [a, b, c].map(id => ({ id })), beneficiaryIds: [b, c], reimburse: true };
+  const input = { base: baseOf(initial.trip), dayId, travelerVersion: null, expense };
+  const review = changes => post('partner', { action: 'reviewExpense', scope, input: { ...input, ...changes } });
+  const apply = (operation, key = 'retry', base = input.base) =>
+    post('partner', { action: 'apply', scope, input: { key, base, operation } });
+  const old = { type: 'expense', dayId, expense: { expenseId: 'legacy', description: 'Taxi', amountMinor: 350 } };
+  assert.equal((await apply(old)).status, 422);
+  assert.deepEqual(initial.trip.travelers.map(p => p.name), ['First', 'Second', '']);
+  assert.doesNotMatch(JSON.stringify(initial), /:9101\b|budgetMinor|example\.invalid/);
+  for (const patch of [{ payerId: '' }, { payerId: 'foreign' }, { allocated: true }, { shares: [] }]) {
+    assert.equal((await review({ expense: { ...expense, ...patch } })).status, 422);
+  }
+  const viewer = await load('reader');
+  assert.equal((await post('reader', { action: 'reviewExpense', scope: viewer.scope, input })).status, 403);
+  const response = await review({});
+  assert.equal(response.status, 200);
+  const { operation } = await response.json();
+  assert.equal((await load('partner')).trip.expenses.length, 0);
+  assert.equal((await apply({ ...operation, assignment: { ...operation.assignment, payerId: c } })).status, 409);
+  assert.equal((await apply({ ...operation, dayId: trip.days[1].dayId })).status, 409);
+  const owner = await load('host');
+  assert.equal((await post('host', { action: 'apply', scope: owner.scope,
+    input: { key: 'stolen', operation, base: input.base } })).status, 409);
+  const [first, replay] = await Promise.all([apply(operation), apply(operation)]);
+  assert.equal(first.status, 200);
+  assert.equal(replay.status, 200);
+  const outcomes = await Promise.all([first.json(), replay.json()]);
+  assert.equal(outcomes.filter(row => row.replayed).length, 1);
+  const saved = (await load('reader')).trip;
+  assert.deepEqual(saved, (await load('host')).trip);
+  assert.deepEqual(saved, outcomes[0].trip);
+  assert.equal(saved.expenses.length, 1);
+  assert.equal(saved.expenses[0].payerId, b);
+  assert.deepEqual(saved.expenses[0].beneficiaryIds, [b, c]);
+  assert.equal(saved.spending.knownMinor, 1001);
+  assert.deepEqual(saved.spending.accounts.map(row => [row.paidMinor, row.spentMinor]), [[0, 334], [1001, 334], [0, 333]]);
+  assert.doesNotMatch(JSON.stringify(saved), /budgetMinor|example\.invalid|:9101\b|providerReference/);
+  assert.equal((await review({})).status, 409);
+  assert.equal((await apply(operation, 'new-key')).status, 409);
+  assert.equal((await apply({ ...operation, assignment: { ...operation.assignment, payerId: a } })).status, 409);
+  assert.equal((await load('host')).trip.expenses.length, 1);
+});
+
+test('an unlinked editor reviews exact shares, changes a mistake and chooses an explicit payer', async t => {
+  const local = createTrip({ title: 'Bay', currency: 'KWD', participants: ['One', 'Two', 'Three'],
+    startDate: '2035-04-01', endDate: '2035-04-02' });
+  const { trip, phone } = await fixture(t, { local: addVisit(local, local.days[0].dayId, { name: 'Pier' }) });
+  const { page, tap, fill, text } = await phone('partner');
+  const payer = page.getByRole('combobox', { name: 'Paid by' });
+  await tap('Add expense for day 1');
+  assert.equal(await payer.count(), 1);
+  assert.equal(await payer.inputValue(), '');
+  await fill('Description', 'Ferry');
+  await fill('Amount', '1.023');
+  await tap('Review expense');
+  await text('Choose who paid.');
+  await payer.selectOption({ label: 'Traveler 2 · Two' });
+  await page.getByRole('combobox', { name: 'Split' }).selectOption('exact');
+  await fill('Share for Traveler 1 · One', '0.022');
+  await fill('Share for Traveler 3 · Three', '1');
+  await tap('Review expense');
+  await page.getByText(/Check the amount, shares/).waitFor();
+  await fill('Share for Traveler 1 · One', '0.023');
+  await page.getByLabel('Benefits Traveler 2 · Two').check();
+  await tap('Review expense');
+  const draft = page.locator('#draft');
+  await draft.getByText(/Paid by · Traveler 2/).waitFor();
+  assert.match(await draft.innerText(), /1\.023/);
+  assert.match(await draft.innerText(), /Benefits · Traveler 2 · Two/);
+  assert.equal((await plans.load('host', trip.tripId)).trip.expenses.length, 0);
+  await tap('Edit expense');
+  assert.equal(await payer.inputValue(), trip.participants[1].id);
+  await fill('Description', 'Ferry fare');
+  await tap('Review expense');
+  await tap('Save expense');
+  await text('Revision 2');
+  await text('Ferry fare');
+  const { expenses } = (await plans.load('host', trip.tripId)).trip;
+  assert.equal(expenses.length, 1);
+  assert.equal(expenses[0].payerId, trip.participants[1].id);
+  assert.deepEqual(expenses[0].allocations.map(a => a.amountMinor), [23, 1000]);
+  assert.deepEqual(expenses[0].beneficiaryIds, [trip.participants[1].id]);
+  assert.equal(expenses[0].reimburse, false);
 });

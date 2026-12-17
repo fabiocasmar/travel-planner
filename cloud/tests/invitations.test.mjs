@@ -23,6 +23,9 @@ async function fixture(t) {
     const url = route.request().url();
     if (url === origin + '/shared/') return route.fulfill({ contentType: 'text/html',
       body: '<style>' + css + '</style><main id="extensions"></main>' });
+    if (url === origin + '/shared/payments.mjs') return route.fulfill({
+      contentType: 'text/javascript', body: readFileSync(new URL('../sync/payments.mjs', import.meta.url), 'utf8'),
+    });
     if (url === origin + '/shared/invitations.mjs') return route.fulfill({
       contentType: 'text/javascript', body: script,
     });
@@ -120,4 +123,14 @@ test('a failed update never claims success or displays upstream details, and ret
   assert.deepEqual((await calls()).at(-1), ['invitations', { action: 'list' }]);
   await reply([{ email, role: 'viewer', status: 'pending' }]);
   assert.match(await page.getByRole('article').innerText(), /Can view/);
+});
+
+test('a legacy spending preview shows the known amount without inventing an unreported payer', async t => {
+  const { page } = await fixture(t);
+  const text = await page.evaluate(async () => {
+    const { paymentDetails } = await import('/shared/payments.mjs');
+    return paymentDetails({ currency: 'JPY' }, { description: 'Boat', amountMinor: 300 }).textContent;
+  });
+  assert.match(text, /Boat.*300/);
+  assert.doesNotMatch(text, /Paid by|Traveler|undefined/);
 });
