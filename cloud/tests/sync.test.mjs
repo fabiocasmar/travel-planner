@@ -1186,3 +1186,31 @@ test('a blank completion date on an offline return cannot queue an invalid chang
   await context.setOffline(false);
   await text('Revision 2');
 });
+
+test('discarding a queued offline completion keeps owner tools and private draft inputs on reauthorization', async t => {
+  const { phone, trip } = await fixture(t, {
+    files: true, invitations: () => ({ members: [] }),
+    remoteMcp: ({ input }) => input.action === 'clients' ? { clients: ['test'] } : { enabled: false },
+  });
+  const { page, context, tap, fill, text } = await phone('host');
+  const address = ['waiting', 'example.invalid'].join('@');
+  await tap('Manage access');
+  await fill('Google account email', address);
+  await page.getByText('Offline access', { exact: true }).click();
+  await tap('Save day offline');
+  await page.getByText(/Saved day · Revision 1/).waitFor();
+  await context.setOffline(true);
+  await visibility(page, true);
+  await visibility(page, false);
+  await tap('Complete Lookout');
+  await tap('Confirm visit');
+  await text('Pending · waiting for confirmation');
+  await tap('Remove offline copy');
+  await context.setOffline(false);
+  await text('Confirmed');
+  assert.equal(await page.getByRole('button', { name: 'Confirm visit' }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'My private files' }).count(), 1);
+  assert.equal(await page.getByRole('button', { name: 'Remote chat' }).count(), 1);
+  assert.equal(await page.getByLabel('Google account email').inputValue(), address);
+  assert.equal((await plans.load('host', trip.tripId)).trip.visitFacts?.length ?? 0, 0);
+});
