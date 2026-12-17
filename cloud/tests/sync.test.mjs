@@ -39,7 +39,7 @@ function dinnerTrip() {
   return dinner;
 }
 
-async function fixture(t, { files = false, local = museumWeekend() } = {}) {
+async function fixture(t, { files = false, invitations, remoteMcp, local = museumWeekend() } = {}) {
   const { trip } = await plans.migrate('host', local);
   const { tripId } = trip;
   const sessions = new Map();
@@ -59,7 +59,8 @@ async function fixture(t, { files = false, local = museumWeekend() } = {}) {
   const handler = createSyncHandler({
     access, origin, session: request => sessions.get(who(request)),
     signOut: request => sessions.delete(who(request)),
-    extensions: { privateFiles: createPrivateFileHandler({ enabled: files, access }), active: ({ tripId }) => ({ tripId }) },
+    extensions: { invitations, remoteMcp, privateFiles: createPrivateFileHandler({ enabled: files, access }),
+      active: ({ tripId }) => ({ tripId }) },
   });
   server.on('request', handler);
   let browser;
@@ -531,6 +532,9 @@ test('opt in to one day, restart without a network, replay one completion and cl
     return page;
   };
   let page = await reopen();
+  await visibility(page, true);
+  await visibility(page, false);
+  await page.getByText(/Saved day · Revision 1.*min ago/).waitFor();
   assert.equal(await page.getByRole('heading', { name: /Day 2/ }).count(), 0);
   assert.equal(await page.getByRole('button', { name: 'My private files' }).count(), 0);
   assert.equal(await page.getByRole('button', { name: 'Add expense for day 1' }).count(), 0);
@@ -966,4 +970,163 @@ test('a rejected resume check offers manual recovery without claiming connectivi
   await text('Confirmed');
   await text('Lookout');
   assert.equal(checks, 2);
+});
+
+test('an offline return shows only the saved day and queues one completion behind a scoped load', async t => {
+  const { phone, trip } = await fixture(t, { files: true });
+  const { page, context, tap, text } = await phone('partner');
+  await page.getByText('Offline access', { exact: true }).click();
+  await tap('Save day offline');
+  await page.getByText(/Saved day · Revision 1/).waitFor();
+  await context.setOffline(true);
+  await text('Offline · last confirmed plan');
+  const calls = [];
+  page.on('request', request => { if (sharedAction(request)) calls.push(sharedAction(request)); });
+  await visibility(page, true);
+  await visibility(page, false);
+  await text('Offline · waiting to check access');
+  assert.ok(await page.getByText('Lookout', { exact: true }).isVisible());
+  assert.ok(await page.getByText(/Saved day · Revision 1/).isVisible());
+  assert.equal(await page.getByRole('heading', { name: /Day 2/ }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: /Rename|expense|private files/i }).count(), 0);
+  await tap('Complete Lookout');
+  await tap('Confirm visit');
+  await text('Pending · waiting for confirmation');
+  assert.equal(await page.getByRole('button', { name: 'Complete Gallery' }).count(), 0);
+  await visibility(page, true);
+  await visibility(page, false);
+  assert.ok(await page.getByText('Gallery', { exact: true }).isVisible());
+  assert.deepEqual(calls, []);
+  const watch = page.waitForRequest(request => sharedAction(request) === 'watch');
+  await context.setOffline(false);
+  await watch;
+  await text('Confirmed');
+  await text('Revision 2');
+  assert.deepEqual(calls, ['load', 'apply', 'watch']);
+  assert.equal((await plans.load('host', trip.tripId)).trip.visitFacts.length, 1);
+});
+
+test('an offline return never exposes an unsaved trip or its open draft', async t => {
+  const { phone } = await fixture(t);
+  const { page, context, tap, text, fill } = await phone('partner');
+  await tap('Rename Lookout');
+  await fill('Activity name', 'Local draft');
+  await visibility(page, true);
+  await context.setOffline(true);
+  await visibility(page, false);
+  await text('Offline · waiting to check access');
+  assert.doesNotMatch(await page.locator('body').innerText(), /Lookout|Museum weekend|Gallery/);
+  assert.equal(await page.getByLabel('Activity name').count(), 0);
+  await context.setOffline(false);
+  await text('Confirmed');
+  assert.equal(await page.getByLabel('Activity name').inputValue(), 'Local draft');
+});
+
+test('an unreachable resume uses a valid saved day and masks unrelated draft data until reconnection', async t => {
+  const { phone } = await fixture(t);
+  const { page, tap, text, fill } = await phone('partner');
+  await page.getByText('Offline access', { exact: true }).click();
+  await tap('Save day offline');
+  await page.getByText(/Saved day · Revision 1/).waitFor();
+  await tap('Add activity for day 2');
+  await fill('Activity name', 'Other day draft');
+  await visibility(page, true);
+  let reachable = false;
+  await page.route('**/shared/api', route => reachable ? route.continue() : route.abort());
+  await visibility(page, false);
+  await text('Offline · waiting to check access');
+  assert.ok(await page.getByText('Gallery', { exact: true }).isVisible());
+  assert.equal(await page.getByLabel('Activity name').count(), 0);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Day 2/);
+  assert.ok(await page.getByText(/unsaved draft is waiting for reconnection/).isVisible());
+  assert.ok(await page.getByRole('button', { name: 'Discard hidden draft' }).isVisible());
+  assert.equal(await page.getByRole('button', { name: 'Complete Gallery' }).count(), 0);
+  reachable = true;
+  await text('Confirmed');
+  assert.equal(await page.getByLabel('Activity name').inputValue(), 'Other day draft');
+  await visibility(page, true);
+  reachable = false;
+  await visibility(page, false);
+  await text('Offline · waiting to check access');
+  await tap('Discard hidden draft');
+  await tap('Complete Gallery');
+  assert.ok(await page.getByRole('button', { name: 'Confirm visit' }).isVisible());
+  assert.doesNotMatch(await page.locator('body').innerText(), /Other day draft|Day 2/);
+});
+
+test('owner invitation, file and chat inputs survive reauthorization and disappear after session denial', async t => {
+  const { phone, sessions } = await fixture(t, {
+    files: true, invitations: () => ({ members: [] }),
+    remoteMcp: ({ input }) => input.action === 'clients' ? { clients: ['test'] } : { enabled: false },
+  });
+  const { page, tap, text, fill } = await phone('host');
+  const address = ['traveler', 'example.invalid'].join('@');
+  await tap('Manage access');
+  await fill('Google account email', address);
+  await page.getByLabel('Permission').selectOption('editor');
+  await tap('My private files');
+  await page.getByLabel('Private attachment').setInputFiles({
+    name: 'test.txt', mimeType: 'text/plain', buffer: Buffer.from('Synthetic'),
+  });
+  await tap('Remote chat');
+  await page.getByLabel('Calendar dates').check();
+  await visibility(page, true);
+  assert.ok(await page.getByLabel('Google account email').isHidden());
+  assert.ok(await page.getByLabel('Private attachment').isHidden());
+  await visibility(page, false);
+  await text('Confirmed');
+  assert.ok(await page.getByLabel('Google account email').isVisible());
+  assert.equal(await page.getByLabel('Google account email').inputValue(), address);
+  assert.equal(await page.getByLabel('Permission').inputValue(), 'editor');
+  assert.equal(await page.getByLabel('Private attachment').evaluate(input => input.files[0].name), 'test.txt');
+  assert.ok(await page.getByLabel('Calendar dates').isChecked());
+  await visibility(page, true);
+  sessions.delete('host');
+  await visibility(page, false);
+  await text('Access ended');
+  assert.equal(await page.locator('#extensions input').count(), 0);
+});
+
+test('a changed role and missing features remove suspended owner panels', async t => {
+  const { phone } = await fixture(t, { files: true, invitations: () => ({ members: [] }) });
+  const { page, tap, text, fill } = await phone('host');
+  await tap('Manage access');
+  await fill('Google account email', ['traveler', 'example.invalid'].join('@'));
+  await tap('My private files');
+  await page.getByLabel('Private attachment').waitFor();
+  await visibility(page, true);
+  // Model the alternate role reply without rotating the fixture scope.
+  await page.route('**/shared/api', async route => {
+    if (sharedAction(route.request()) !== 'load') return;
+    const response = await route.fetch();
+    return route.fulfill({ response, json: { ...await response.json(), role: 'editor', features: [] } });
+  });
+  await visibility(page, false);
+  await text('editor');
+  assert.equal(await page.locator('#extensions input, #extensions button').count(), 0);
+});
+
+test('a saved-day draft never crosses into a different saved day after a tab switch', async t => {
+  const { phone } = await fixture(t);
+  const { page, context, tap, text } = await phone('partner');
+  await page.getByText('Offline access', { exact: true }).click();
+  await tap('Save day offline');
+  await page.getByText(/Saved day · Revision 1/).waitFor();
+  await context.setOffline(true);
+  await text('Offline · last confirmed plan');
+  await visibility(page, true);
+  await visibility(page, false);
+  await tap('Complete Lookout');
+  await visibility(page, true);
+  await page.evaluate(async () => {
+    const { offlineStore } = await import('./offline.mjs');
+    const store = offlineStore(localStorage);
+    const { snapshot } = store.read();
+    const next = { dayId: 'other', offset: 1, date: '2038-04-02', visits: [] };
+    snapshot.trip.days = [next];
+    store.save(snapshot, next.dayId);
+  });
+  await visibility(page, false);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Lookout/);
+  assert.equal(await page.getByRole('button', { name: 'Confirm visit' }).count(), 0);
 });

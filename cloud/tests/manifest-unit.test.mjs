@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { collectionCache } from '../../src/storage/cloud-cache.mjs';
+import { collectionCache, library, preferences } from '../../src/storage/cloud-cache.mjs';
 
 test('a changed row replaces the correct item, revocation never returns a cached fallback', async () => {
   const cache = collectionCache('list', 'trips');
@@ -82,5 +82,47 @@ for (const action of ['save', 'delete', 'promote']) {
     assert.deepEqual(await next, fresh);
     assert.deepEqual(await old, fresh);
     assert.equal(reads, 2);
+  });
+}
+
+for (const reason of ['logout', 'expired']) {
+  test(reason + ' clears owner data before navigation and rejects late reads', async t => {
+    const { createTripStorage, signOut, request } = await import('../../src/storage/cloud.mjs');
+    const { loadPrivate, readPrivate } = await import('../../src/storage/cloud-private.mjs');
+    const store = createTripStorage();
+    library.reset();
+    preferences.reset();
+    const savedLocation = globalThis.location;
+    const destinations = [];
+    globalThis.location = { hash: '', replace: path => destinations.push(path) };
+    t.after(() => {
+      if (savedLocation) globalThis.location = savedLocation;
+      else delete globalThis.location;
+    });
+    let release;
+    const calls = [];
+    t.mock.method(globalThis, 'fetch', async (path, options) => {
+      if (path === '/logout') return new Response(null, { status: 204 });
+      const input = JSON.parse(options.body);
+      calls.push(input);
+      if (input.action === 'private') {
+        return Response.json({ stamp: 'before', entries: [{ key: 'profile', revision: 'v1', value: { language: 'English' } }] });
+      }
+      if (input.action === 'load') return new Response('{}', { status: 401 });
+      if (input.manifest && !release) return new Promise(resolve => { release = resolve; });
+      return Response.json({ stamp: 'before', trips: [{ tripId: 'x', revision: 1 }] });
+    });
+    await loadPrivate();
+    await store.listTrips();
+    assert.equal(readPrivate('profile', {}).language, 'English');
+    const late = store.listTrips();
+    if (reason === 'logout') await signOut();
+    else await assert.rejects(request({ action: 'load', tripId: 'x' }), /expired/);
+    assert.deepEqual(readPrivate('profile', {}), {});
+    release(Response.json({ trips: [], stamp: 'stale' }));
+    await assert.rejects(late, /changed/);
+    await store.listTrips();
+    await loadPrivate();
+    assert.deepEqual(calls.slice(-2), [{ action: 'list' }, { action: 'private' }]);
   });
 }

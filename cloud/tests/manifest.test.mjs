@@ -3,7 +3,8 @@ import test, { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
-import { getFirestore } from 'firebase-admin/firestore';
+import { getFirestore, FieldValue } from 'firebase-admin/firestore';
+import { digest } from '../records.mjs';
 import { createEmulatorAccess } from '../access.mjs';
 import { createCloudTrips, baseOf } from '../plans.mjs';
 import { createTrip, updateTrip } from '../../src/domain/trips.mjs';
@@ -29,9 +30,9 @@ async function setup() {
   const counted = { withTrip: (token, id, permission, work) =>
     access.withTrip(token, id, permission, scope => work({ ...scope,
       tx: new Proxy(scope.tx, { get(target, key) {
-        if (key === 'get') return async ref => {
-          const result = await target.get(ref);
-          reads += result.size ?? 1;
+        if (key === 'get' || key === 'getAll') return async (...args) => {
+          const result = await target[key](...args);
+          reads += Array.isArray(result) ? result.length : result.size ?? 1;
           return result;
         };
         const value = target[key];
@@ -47,6 +48,54 @@ async function setup() {
 function known({ stamp, trips, entries }) {
   return { stamp, revisions: (trips ?? entries).map(row => [row.tripId ?? row.key, row.revision]) };
 }
+
+test('an old manifest cannot hide legacy destinations and the owner repairs summaries only once', async () => {
+  const { uid, send, save, pilot, count } = await setup();
+  const a = await save(createTrip({ title: 'First', destinations: ['Lisbon', 'Porto'],
+    planning: { stage: 'Planning', notes: 'Private draft', archived: false, timeWindow: '' } }));
+  const b = await save(createTrip({ title: 'Second' }));
+  const refs = [a, b].map(trip => db.doc('tripAccess/' + trip.tripId));
+  for (const ref of refs) await ref.update({ 'summary.destinations': FieldValue.delete() });
+  const generation = (await db.doc('plannerManifests/' + uid).get()).get('trips');
+  const revisions = [pilot, a, b].map(trip => [trip.tripId, trip.revision]).sort();
+  const stamp = generation + '.' + digest([1, uid, 'trips', generation, revisions]);
+  const request = { action: 'list', manifest: { stamp, revisions } };
+  await assert.rejects(send(request, 'other'), /denied/);
+  assert.equal((await refs[0].get()).get('summary.destinations'), undefined);
+  const start = count();
+  const refreshed = await send(request);
+  const upgradeReads = count() - start;
+  assert.equal(refreshed.replace, true);
+  assert.deepEqual(refreshed.trips.find(row => row.tripId === a.tripId).destinations, ['Lisbon', 'Porto']);
+  assert.deepEqual(refreshed.trips.find(row => row.tripId === b.tripId).destinations, []);
+  assert.doesNotMatch(JSON.stringify(refreshed), /Private draft/);
+  const initial = await refs[0].get();
+  assert.deepEqual(initial.get('summary.destinations'), a.destinations);
+  assert.deepEqual((await refs[1].get()).get('summary.destinations'), []);
+  assert.equal(initial.get('summary.revision'), a.revision);
+  assert.equal(initial.get('ownerUid'), uid);
+  const before = count();
+  assert.deepEqual((await send({ action: 'list', manifest: known(refreshed) })).trips, []);
+  assert.equal(count() - before, 1);
+  const cold = count();
+  await send({ action: 'list' });
+  assert.equal(upgradeReads - (count() - cold), 2);
+  assert.ok(initial.updateTime.isEqual((await refs[0].get()).updateTime));
+});
+
+test('a legacy summary never acquires destinations from an inconsistent core', async () => {
+  const { send, save } = await setup();
+  const a = await save(createTrip({ title: 'Legacy', destinations: ['Private place'] }));
+  const registry = db.doc('tripAccess/' + a.tripId);
+  await registry.update({ 'summary.destinations': FieldValue.delete() });
+  const core = db.doc('trips/' + a.tripId + '/parts/core');
+  for (const change of [{ 'trip.revision': 5 }, { 'trip.revision': a.revision, 'trip.tripId': 'another' }]) {
+    await core.update(change);
+    const list = await send({ action: 'list' });
+    assert.equal(list.trips.find(row => row.tripId === a.tripId).destinations, undefined);
+    assert.equal((await registry.get()).get('summary.destinations'), undefined);
+  }
+});
 
 test('unchanged manifests avoid loading the library and never bypass real authorization', async () => {
   const { send, save, count } = await setup();
@@ -109,8 +158,9 @@ test('private entry sync isolates changes and removes deleted trip settings', as
 
 test('the web library reuses unchanged rows and merges a second browser update', async t => {
   const { send, save } = await setup();
-  const a = await save(createTrip({ title: 'One' }));
+  const a = await save(createTrip({ title: 'One', destinations: ['Lisbon'] }));
   const b = await save(createTrip({ title: 'Two' }));
+  await db.doc('tripAccess/' + a.tripId).update({ 'summary.destinations': FieldValue.delete() });
   const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -132,6 +182,14 @@ test('the web library reuses unchanged rows and merges a second browser update',
   });
   const button = name => page.getByRole('button', { name, exact: true });
   await page.goto('https://planner.invalid/planner/');
+  await button(a.title).waitFor();
+  assert.match(await page.locator('#trips').innerText(), /Lisbon/);
+  const search = page.getByRole('searchbox');
+  await search.fill('lisbon');
+  assert.equal(await button(b.title).count(), 0);
+  assert.equal(await button(a.title).count(), 1);
+  assert.equal(await page.getByText(/Some destinations are unavailable/).isVisible(), false);
+  await search.clear();
   await button(a.title).click();
   await button('My trips').click();
   await button(b.title).click();
