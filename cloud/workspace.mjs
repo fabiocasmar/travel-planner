@@ -20,14 +20,7 @@ export function createWorkspace({ db, auth, access, ownerUid, tripId, now = Date
   const roster = id => createGoogleRoster({ db, auth, access, ownerUid, now, tripId: validateId(id) });
   const library = createLibrary({ db, access, ownerUid, pilotTripId: tripId, now });
   const options = createOptions({ db, access, ownerUid });
-  const privateOwner = db.collection('plannerPrivate').doc(ownerUid);
-  const entries = privateOwner.collection('entries');
-
-  function revokeDrafts(tx, uid, membershipVersion) {
-    if (draftSecret && uid === ownerUid && membershipVersion) {
-      tx.set(privateOwner, { draftEpoch: randomUUID() }, { merge: true });
-    }
-  }
+  const entries = db.collection('plannerPrivate').doc(ownerUid).collection('entries');
 
   async function candidates(uid) {
     if (uid === ownerUid) return [tripId];
@@ -67,18 +60,17 @@ export function createWorkspace({ db, auth, access, ownerUid, tripId, now = Date
     if (input.action === 'private') {
       requireFields(input, Object.hasOwn(input, 'manifest') ? ['action', 'manifest'] : ['action']);
       return access.withTrip(token, tripId, 'read', async scope => {
-        const { uid, tx, role, membershipVersion } = scope;
+        const { uid, role, membershipVersion } = scope;
         allow(uid === ownerUid && role === 'owner');
         const result = await refresh(scope, 'entries', input.manifest, async () =>
           (await scope.tx.get(entries)).docs.map(row => row.data()));
-        if (draftSecret) {
-          // Renewal preserves drafts. Explicit logout rotates the encryption
-          // key but keeps the opaque owner slot so unreadable data is purged.
-          const epoch = (await tx.get(privateOwner)).get('draftEpoch') ?? 'initial';
+        // Without a validated browser cookie there is no draft key. Keep
+        // preferences available and never fall back to a shared owner key.
+        if (draftSecret && draftReset) {
           const derive = purpose => createHmac('sha256', draftSecret)
             .update(JSON.stringify([uid, tripId, membershipVersion, purpose])).digest('base64');
           result.draftScope = derive('slot');
-          result.draftKey = derive(['key', epoch, draftReset ?? null]);
+          result.draftKey = derive(['key', draftReset]);
         }
         return result;
       });
@@ -132,7 +124,7 @@ export function createWorkspace({ db, auth, access, ownerUid, tripId, now = Date
     });
   }
 
-  return { ...roster(tripId), expireTrash, initial, authorizeSelection, extension, dispatch, revokeDrafts,
+  return { ...roster(tripId), expireTrash, initial, authorizeSelection, extension, dispatch, draftsEnabled: Boolean(draftSecret),
     isMember: (uid, id = tripId) => roster(id).isMember(uid),
     ownerUid, assets };
 }

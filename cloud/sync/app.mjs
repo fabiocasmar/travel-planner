@@ -488,7 +488,7 @@ function render() {
 // Optional features are mounted by the host's shared entry module. The file
 // planner never imports this page or creates a connection.
 export function mountSharedTrip({
-  snapshot, pending, wait, readSavedDay, canReplay, onChange, onConfirmed, onPending, onExit, mount, mountOffline,
+  snapshot, pending, wait, request, readSavedDay, canReplay, onChange, onConfirmed, onPending, onExit, mount, mountOffline,
 } = {}) {
   if (client) throw new Error('A shared trip is already mounted.');
   const extensions = byId('extensions');
@@ -497,7 +497,7 @@ export function mountSharedTrip({
   const events = new AbortController();
   let rejectedCompletion;
   client = createSyncClient({
-    readSavedDay, canReplay, onConfirmed, onPending,
+    request, readSavedDay, canReplay, onConfirmed, onPending,
     onExit(reason, scope) {
       events.abort();
       return onExit?.(reason, scope);

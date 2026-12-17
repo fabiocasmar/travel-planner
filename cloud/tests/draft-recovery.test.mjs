@@ -24,7 +24,7 @@ async function setup(t) {
   const db = createMemoryTripStorage();
   const trip = await db.saveTrip(createTrip({ title: 'Harbor', currency: 'EUR', participants: ['One', 'Two'],
     startDate: '2030-09-09', endDate: '2030-09-10' }));
-  const control = { draftKey: randomBytes(32).toString('base64') };
+  const control = { draftKey: randomBytes(32).toString('base64'), draftScope: randomBytes(32).toString('base64') };
   const url = home + '#trip=' + trip.tripId;
   await page.context().route('**/*', async route => {
     const req = route.request(), target = new URL(req.url());
@@ -40,7 +40,8 @@ async function setup(t) {
     const body = req.postDataJSON();
     requests.push(body);
     switch (body.action) {
-      case 'private': return route.fulfill({ json: { entries: control.entries ?? [], draftKey: control.draftKey } });
+      case 'private': return route.fulfill({ json: { entries: control.entries ?? [], draftKey: control.draftKey,
+        draftScope: control.draftScope } });
       case 'putPrivate':
         await control.holdPreferences;
         return route.fulfill({ json: { key: body.key, value: body.value, revision: 'saved' } });
@@ -273,13 +274,15 @@ test('another owner or trip cannot restore or overwrite this draft, and sign-out
   await field('Trip name').fill('Private edit');
   await saved();
   const original = await storage();
-  const key = control.draftKey;
+  const key = control.draftKey, scope = control.draftScope;
   control.draftKey = randomBytes(32).toString('base64');
+  control.draftScope = randomBytes(32).toString('base64');
   await page.reload();
   await button('Edit trip').waitFor();
   assert.equal(await button('Recover draft').count(), 0);
   assert.equal(await storage(), original);
   control.draftKey = key;
+  control.draftScope = scope;
   await page.goto(home + '#trip=' + other.tripId);
   await page.reload();
   await click('Edit trip');
@@ -303,6 +306,54 @@ test('another owner or trip cannot restore or overwrite this draft, and sign-out
   await clear();
 });
 
+test('a changed key for the same owner purges unreadable ciphertext in the stable slot', async t => {
+  const { page, url, control, click, field, saved, button, clear, writes } = await setup(t);
+  await page.goto(url);
+  await click('Edit trip');
+  await field('Trip name').fill('Discard on key change');
+  await saved();
+  const expected = 'planner-draft:v1:' + control.draftScope;
+  assert.equal(await page.evaluate(() => sessionStorage.key(0)), expected);
+  control.draftKey = randomBytes(32).toString('base64');
+  await page.reload();
+  await button('Edit trip').waitFor();
+  assert.equal(await button('Recover draft').count(), 0);
+  assert.equal(await button('Discard draft').count(), 0);
+  await clear();
+  assert.equal(writes().length, 0);
+});
+
+test('a failed replacement and expired save never offer an earlier expense after sign-in', async t => {
+  const { page, url, trip, db, click, field, button, control, saved, clear, writes, errors } = await setup(t);
+  await page.goto(url);
+  await click('Add expense');
+  await field('Description').fill('Rental');
+  await field('Amount').fill('15');
+  await saved();
+  await page.reload();
+  await click('Recover draft');
+  assert.equal(await field('Amount').inputValue(), '15');
+  await page.evaluate(() => {
+    Storage.prototype.setItem = () => { throw new DOMException('Quota', 'QuotaExceededError'); };
+  });
+  await field('Amount').fill('150');
+  await page.getByText(/Draft recovery unavailable/).waitFor();
+  assert.equal(await field('Amount').inputValue(), '150');
+  await clear();
+  control.expired = true;
+  await click('Save expense');
+  await page.waitForURL(origin + '/#trip=' + trip.tripId);
+  control.expired = false;
+  await page.goto(url);
+  await button('Add expense').waitFor();
+  assert.equal(await button('Recover draft').count(), 0);
+  assert.equal(await button('Discard draft').count(), 0);
+  assert.equal(writes().length, 1);
+  assert.equal((await db.loadTrip(trip.tripId)).expenses.length, 0);
+  await clear();
+  assert.deepEqual(errors, []);
+});
+
 test('blocked tab storage never prevents editing, saving or cancellation', async t => {
   const { page, url, click, field, clear, errors } = await setup(t);
   await page.addInitScript(() => {
@@ -315,6 +366,21 @@ test('blocked tab storage never prevents editing, saving or cancellation', async
   await click('Save changes');
   await page.getByRole('heading', { level: 1, name: 'Manual save' }).waitFor();
   await clear();
+  assert.deepEqual(errors, []);
+});
+
+test('denied tab storage access keeps the owner form and explicit cloud save available', async t => {
+  const { page, url, click, field, errors, writes } = await setup(t);
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'sessionStorage', { get() { throw new DOMException('Blocked', 'SecurityError'); } });
+  });
+  await page.goto(url);
+  await click('Edit trip');
+  await page.getByText(/Draft recovery unavailable/).waitFor();
+  await field('Trip name').fill('Edited without recovery');
+  await click('Save changes');
+  await page.getByRole('heading', { level: 1, name: 'Edited without recovery' }).waitFor();
+  assert.equal(writes().length, 1);
   assert.deepEqual(errors, []);
 });
 

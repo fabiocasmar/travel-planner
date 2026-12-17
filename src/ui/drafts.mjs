@@ -143,7 +143,9 @@ function watch(target, recovered) {
         status.textContent = 'Draft saved in this tab for 30 minutes. Cancel discards it.';
         expire(status);
       } catch {
-        if (current === change) status.textContent = unavailable;
+        if (current !== change) return;
+        clear();
+        status.textContent = unavailable;
       }
     }
     form.addEventListener('input', capture);
@@ -221,6 +223,6 @@ export const drafts = {
       // A transient event only. No owner, key or form data leaves this tab.
       localStorage.setItem(signOutSlot, 'signedOut');
       localStorage.removeItem(signOutSlot);
-    } catch { /* The server already rotated the key. */ }
+    } catch { /* Logout already cleared this browser's draft cookie. */ }
   },
 };
