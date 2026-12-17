@@ -45,7 +45,8 @@ async function setup(t, assets = new Map([['index.html', 'Owner planner'], ['app
   const { publicKey } = await generateKeyPair('ES256');
   const remote = { db, issuer: 'https://issuer.invalid', jwks: { keys: [await exportJWK(publicKey)] },
     bindingKey: randomBytes(32), exchangeKey: randomBytes(32).toString('base64url'), createConsent: createPilotConsent };
-  const site = createPilotHost({ origin, remote, access, sessions, tripId, allowedUids: [ownerUid], verify,
+  const cleanupSecret = randomBytes(32).toString('base64url');
+  const site = createPilotHost({ origin, remote, access, sessions, cleanupSecret, tripId, allowedUids: [ownerUid], verify,
     google: { ...google, script: 'void 0' }, now, loginPage: { html: 'Sign in', csp: "default-src 'none'" } });
   await site.plans.migrate(ownerUid, pilot);
   const server = createServer((req, res) => {
@@ -74,7 +75,11 @@ async function setup(t, assets = new Map([['index.html', 'Owner planner'], ['app
     };
     return { send, api, json, login: token => send('/session', { token }) };
   }
-  return { client, ownerUid, guest, outsider, tripId, advance: (duration = 2000) => { clock += duration; } };
+  const sweep = key => fetch('http://127.0.0.1:' + server.address().port + '/planner/expire-trash', {
+    headers: key ? { Authorization: 'Bearer ' + key } : {},
+  });
+  return { client, ownerUid, guest, outsider, tripId, sweep, cleanupSecret,
+    items: db.collection('plannerTrash').doc(ownerUid).collection('items'), advance: (duration = 2000) => { clock += duration; } };
 }
 
 test('a committed deletion still succeeds if too little session time remains to switch trips', async t => {
@@ -556,3 +561,31 @@ for (const action of ['Restore trip', 'Delete forever']) {
     assert.deepEqual(errors, []);
   });
 }
+
+test('daily private cleanup sweeps only expired copies without a signed-in owner', async t => {
+  const { client, ownerUid, sweep, cleanupSecret, items, advance } = await setup(t);
+  const owner = client();
+  await owner.login(ownerUid);
+  const archive = async title => {
+    const { trip } = await owner.json({ action: 'save', trip: createTrip({ title }), expectedRevision: null });
+    await owner.json({ action: 'delete', tripId: trip.tripId, expectedRevision: trip.revision });
+  };
+  await archive('First');
+  advance(5000);
+  await archive('Second');
+  await owner.send('/logout', {});
+  advance(30 * 86400000 - 5000);
+  for (const key of [undefined, 'wrong', randomBytes(32).toString('base64url')]) {
+    assert.equal((await sweep(key)).status, 403);
+  }
+  assert.equal((await items.get()).size, 2);
+  for (let i = 0; i < 2; i++) {
+    const response = await sweep(cleanupSecret);
+    assert.equal(response.status, 204);
+    assert.equal(await response.text(), '');
+    assert.deepEqual((await items.get()).docs.map(doc => doc.get('title')), ['Second']);
+  }
+  advance(5000);
+  assert.equal((await sweep(cleanupSecret)).status, 204);
+  assert.equal((await items.get()).size, 0);
+});

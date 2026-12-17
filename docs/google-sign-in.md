@@ -14,9 +14,11 @@ a trip. The original pilot is required for owner authorization and cannot be
 deleted. Archive it to move it out of the active list.
 
 Only the owner can restore a deleted trip or idea from **My trips → Trash**.
-Restoration expires after 30 days. An expired copy can remain stored until
-the owner next opens **My trips** or uses Trash. If the owner never returns,
-the expired data can remain stored indefinitely. Choose **Delete forever**
+Restoration expires after 30 days. A daily authenticated job removes
+expired copies even without a sign-in. Opening **My trips** or using
+Trash also checks for expired copies. For deployment and failure
+handling see [Trash cleanup](validation/r05.md#daily-cleanup).
+Choose **Delete forever**
 in Trash to remove a copy early. Recovery includes the trip settings,
 shortlist and scenarios. Invite guests and authorize assistants again to
 share a restored trip.

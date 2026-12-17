@@ -1,5 +1,6 @@
 // Opt-in only, behind an isolated HTTPS edge that preserves the Host header.
 // Browsers may request a switch. Only a fresh server check can bind a session.
+import { timingSafeEqual } from 'node:crypto';
 import { requireFields, validateId } from '../src/domain/validation.mjs';
 import { createPrivateHost } from './private-host.mjs';
 
@@ -61,7 +62,7 @@ function limit(now, maximum) {
   };
 }
 
-export function createPilotHost({ origin, access, sessions, tripId, allowedUids, verify, loginPage, google, remote, now = Date.now }) {
+export function createPilotHost({ origin, access, sessions, tripId, allowedUids, verify, loginPage, google, remote, cleanupSecret, now = Date.now }) {
   const site = new URL(origin);
   validateId(tripId);
   if (site.protocol !== 'https:' || site.origin !== origin || !Array.isArray(allowedUids) || !allowedUids.length
@@ -222,6 +223,14 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
     res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
     try {
       if (req.headers.host !== site.host) throw new Rejected(403);
+      if (workspace && req.method === 'GET' && req.url === '/planner/expire-trash') {
+        if (typeof cleanupSecret !== 'string' || !/^[A-Za-z0-9_-]{32,128}$/.test(cleanupSecret)) throw new Rejected(403);
+        const expected = Buffer.from('Bearer ' + cleanupSecret);
+        const received = Buffer.from(req.headers.authorization ?? '');
+        if (received.length !== expected.length || !timingSafeEqual(received, expected)) throw new Rejected(403);
+        await workspace.expireTrash();
+        return res.writeHead(204).end();
+      }
       if (workspace && req.method === 'POST' && req.url === '/planner/api') return await api(req, res);
       if (workspace && req.method === 'GET' && req.url.startsWith(home)) return await serveWorkspace(req, res);
       if (consent) {
