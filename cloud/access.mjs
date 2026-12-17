@@ -94,7 +94,7 @@ function adapter(app, verifyIdToken, now) {
       // A new invitation or a role change must invalidate older assistant grants.
       const version = membership.updateTime;
       const membershipVersion = version.seconds + ':' + version.nanoseconds;
-      return work({ db, tx, trip, uid, role, ownerUid: owner, now, membershipVersion });
+      return work({ db, tx, trip, uid, role, ownerUid: owner, now, membershipVersion, tripRevision: marker.get('revision') });
     }, { readOnly: permission === 'read' });
   }
 

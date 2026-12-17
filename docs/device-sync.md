@@ -171,8 +171,10 @@ const shared = createSyncHandler({ origin, access, session, signOut });
   payments, pending names and visit dates without personal profiles, private
   notes, provider references or undo snapshots.
 - Firestore listeners on the marker and membership document wake one waiting
-  request per page. A 15-second timeout renews the session check. The listener
-  sends only a change hint. A new authorized read returns the actual plan.
+  request per page. A 15-second timeout renews the session check. Both
+  authorization checks compare the revision already read from the marker,
+  so a missed notification still yields a change hint at renewal. A new
+  authorized read returns the actual plan.
   Disconnecting or hiding the page cancels the wait. A visible page resumes
   with one scoped read before any replay and a single listener. A pending
   request keeps its original key and base revision. Only its own response
