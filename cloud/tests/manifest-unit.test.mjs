@@ -41,3 +41,21 @@ test('two concurrent opens share one refresh and an older server can return a fu
   assert.equal(calls, 1);
   assert.equal((await cache.read(request)).trips[0].revision, 2);
 });
+
+test('a private save during a refresh transparently retries once with the confirmed entry', async () => {
+  const cache = collectionCache('private', 'entries');
+  let resolve, calls = 0;
+  const request = () => {
+    calls++;
+    if (calls === 1) return new Promise(done => { resolve = done; });
+    return { entries: [{ key: 'profile', revision: 'saved' }] };
+  };
+  const pending = cache.read(request);
+  cache.cancelRead();
+  const second = cache.read(request);
+  resolve({ entries: [{ key: 'profile', revision: 'stale' }] });
+  const [a, b] = await Promise.all([pending, second]);
+  assert.equal(calls, 2);
+  assert.equal(a.entries[0].revision, 'saved');
+  assert.deepEqual(a, b);
+});

@@ -1,14 +1,13 @@
 // One ephemeral cache per collection, never shared between pages. Keep the
 // previous snapshot immutable until an authorized refresh succeeds.
 export function collectionCache(action, name) {
-  let current, pending, epoch = 0;
+  let current, pending, epoch = 0, writes = 0;
   function cancelRead() {
-    ++epoch;
-    pending = undefined;
+    ++writes;
   }
   function reset() {
-    cancelRead();
-    current = undefined;
+    ++epoch;
+    current = pending = undefined;
   }
   async function load(request, version) {
     const { stamp, rows = new Map() } = current ?? {};
@@ -16,8 +15,14 @@ export function collectionCache(action, name) {
     if (stamp && rows.size <= 4000) {
       body.manifest = { stamp, revisions: [...rows].map(([id, row]) => [id, row.revision]) };
     }
-    const response = await request(body);
-    if (epoch !== version) throw new Error('Data changed during refresh. Reopen the planner.');
+    let response, start;
+    do {
+      start = writes;
+      response = await request(body);
+      if (epoch !== version) throw new Error('Data changed during refresh. Reopen the planner.');
+      // A private write may have committed after the server read. Keep all
+      // callers on the same promise and retry from the last accepted view.
+    } while (start !== writes);
     const next = response.replace === false ? new Map(rows) : new Map();
     for (const id of response.removed ?? []) next.delete(id);
     for (const row of response[name]) next.set(row.tripId ?? row.key, row);
