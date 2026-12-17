@@ -759,3 +759,50 @@ test('guest chat in a mobile browser moves an activity without displaying the ca
   assert.equal((await plans.load('owner', tripId)).trip.reservations[0].providerReference, 'Private reference');
   await assert.rejects(tool(token, read));
 });
+
+test('chat status reports current proposal eligibility separately from the active grant', async () => {
+  for (const [setup, expected] of [
+    [() => fixture('viewer'), false],
+    [() => booked('confirmed'), false],
+    [() => booked('confirmed', { reservations: true }), true],
+    [() => booked('canceled'), true],
+    [() => fixture('editor'), true],
+  ]) {
+    const { native, grant } = await setup();
+    const before = await native('status');
+    assert.equal(before.proposalsAllowed, expected);
+    assert.equal(before.proposals, false);
+    assert.doesNotMatch(JSON.stringify(before), /17:45|Private|providerReference|reservation/i);
+    await grant({ ...fields, proposals: false });
+    const active = await native('status');
+    assert.equal(active.enabled, true);
+    assert.equal(active.proposals, false);
+    assert.equal(active.proposalsAllowed, expected);
+  }
+});
+
+test('protected timing disables proposals while a guest can still preview and grant read access', async t => {
+  const { first, tap, native, tripId } = await mobilePair(t, () => booked('confirmed'));
+  await tap('Remote chat');
+  const proposals = first.getByLabel('Allow proposals');
+  await proposals.waitFor();
+  assert.equal(await proposals.isDisabled(), true);
+  assert.equal(await first.getByLabel('Estimates and forecast changes').isDisabled(), true);
+  await first.getByLabel('Visit and travel times').check();
+  await tap('Preview chat access');
+  const consent = first.locator('#extensions pre');
+  await consent.waitFor();
+  const outgoing = JSON.parse(await consent.innerText());
+  assert.equal(outgoing.access, 'read');
+  assert.equal(outgoing.days[0].visits[0].fixed, false);
+  assert.doesNotMatch(await first.locator('#extensions').innerText(), /Chat unavailable|17:45|Private/);
+  await tap('Grant chat access');
+  await first.getByRole('button', { name: 'Revoke chat access' }).waitFor();
+  const claims = await server.authorization({ token: 'guest', tripId, clientId: 'phone' });
+  assert.equal(claims.scope, 'trip:read');
+  assert.deepEqual(await tool(await sign(claims), read), outgoing);
+  await assert.rejects(native('preview', { fields }), /unavailable/);
+  await tap('Revoke chat access');
+  await proposals.waitFor();
+  assert.equal(await proposals.isDisabled(), true);
+});
