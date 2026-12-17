@@ -76,7 +76,33 @@ identifiers, account details, destinations or recordings were collected.
 The moderator did not need to edit a file or redeploy the client for
 the move. The move and purchase time targets remain unverified.
 
-## Still to measure
+## Hosted browser acceptance
+
+On 2026-12-16 the project owner accepted two independent browser engines
+for the remaining functional checks in #16 and #19. These results cover
+WebKit 26.5 at 375 CSS pixels and Chromium 151 at 360 CSS pixels. Each
+used a different invited account on an isolated HTTPS service. The
+planner and database ran in the cloud. All trip data was fictional.
+
+- A rename invalidated the other browser's open preview. Reopening the
+  proposal and recomputing it allowed both travelers to submit a move
+  against revision 2. The host accepted one and returned HTTP 409 for
+  the other. Both browsers displayed revision 3.
+- Undo preserved a later visit date and one EUR 12 ferry payment on both
+  pages after reload. A subsequent rename blocked an older undo.
+- In the dinner exercise, a 50-minute delay left 70 minutes for an
+  85-minute route. Declining kept the original plan. An expense invalidated
+  the next preview. Both browsers reviewed fresh options. Only one approval
+  took effect. Dinner stayed at 19:30, Bookshop remained pending on reload
+  and undo restored the route while retaining one lunch payment.
+- Sign-out initially displayed success before the host ended the session.
+  With the fix, the first authenticated page request after the success
+  message returned HTTP 401 in both browsers.
+
+## Optional field measurements
+
+The original field questions below remain unmeasured. They are outside
+the revised release criteria. Browser durations do not measure human speed.
 
 One person's experience cannot establish success rates across cohorts.
 Complete the couple and group tasks and include a physical Android device.

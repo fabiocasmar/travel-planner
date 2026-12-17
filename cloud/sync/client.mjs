@@ -56,14 +56,14 @@ export function createSyncClient({
     onChange(state);
   };
   const rpc = (action, input, signal = lifetime.signal) => request(action, { scope: state.scope, input }, signal);
-  function stop(reason) {
+  function stop(reason, phase = reason) {
     if (lifetime.signal.aborted) return;
     lifetime.abort();
     channel?.abort();
     clearTimeout(retryTimer);
     const previous = state.scope;
     state = {};
-    update({ phase: reason });
+    update({ phase });
     return onExit(reason, previous);
   }
   function accept(result) {
@@ -181,8 +181,12 @@ export function createSyncClient({
     close: () => stop('closed'),
     async signOut() {
       const { scope } = state;
-      const ending = Promise.resolve().then(() => stop('signedOut'));
-      await Promise.all([ending, request('signOut', { scope })]);
+      // Purge local data even if the host is unreachable. Wait for both
+      // operations before telling the traveler the session has ended.
+      const ending = Promise.resolve().then(() => stop('signedOut', 'signingOut'));
+      const [, result] = await Promise.all([ending, request('signOut', { scope })]);
+      if (result?.ended !== true) throw new Error('Sign-out unconfirmed.');
+      update({ phase: 'signedOut' });
     },
   };
 }

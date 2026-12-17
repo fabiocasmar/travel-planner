@@ -170,3 +170,39 @@ test('a read-only session preflight discards the pending editor write', async ()
   assert.equal(recovered.pending, undefined);
   assert.equal(cache.read(), null);
 });
+
+test('sign-out hides shared data immediately and confirms only after the server and local cleanup succeed', async () => {
+  const { createSyncClient } = await import('../sync/client.mjs');
+  for (const outcome of ['success', 'rejected', 'unconfirmed']) {
+    const { snapshot } = setup();
+    const reply = Promise.withResolvers(), cleanup = Promise.withResolvers();
+    const states = [], exits = [];
+    const client = createSyncClient({
+      request: async action => {
+        if (action === 'load') return snapshot;
+        if (action === 'watch') return new Promise(() => {});
+        assert.equal(action, 'signOut');
+        return reply.promise;
+      },
+      onChange: value => states.push(value),
+      onExit: (reason, scope) => { exits.push([reason, scope]); return cleanup.promise; },
+    });
+    await client.start();
+    const pending = client.signOut();
+    await Promise.resolve();
+    assert.deepEqual(states.at(-1), { phase: 'signingOut' });
+    assert.deepEqual(exits, [['signedOut', snapshot.scope]]);
+    if (outcome === 'rejected') reply.reject(new Error('offline'));
+    else reply.resolve({ ended: outcome === 'success' });
+    await Promise.resolve();
+    assert.equal(states.at(-1).phase, 'signingOut');
+    cleanup.resolve();
+    if (outcome === 'success') {
+      await pending;
+      assert.deepEqual(states.at(-1), { phase: 'signedOut' });
+    } else {
+      await assert.rejects(pending);
+      assert.ok(!states.some(state => state.phase === 'signedOut'));
+    }
+  }
+});
