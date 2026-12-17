@@ -1001,6 +1001,7 @@ for (const full of [false, true]) test('an offline return queues one completion 
   assert.ok(await page.getByText(/Saved day · Revision 1/).isVisible());
   assert.equal(await page.getByRole('heading', { name: /Day 2/ }).count(), 0);
   assert.equal(await page.getByRole('button', { name: /Rename|expense|private files/i }).count(), 0);
+  if (full) await page.clock.install();
   if (full) await page.evaluate(() => {
     Storage.prototype.setItem = () => { throw new DOMException('Full', 'QuotaExceededError'); };
   });
@@ -1011,6 +1012,7 @@ for (const full of [false, true]) test('an offline return queues one completion 
   if (full) await page.getByText(/Offline storage unavailable/).waitFor();
   await visibility(page, true);
   await visibility(page, false);
+  if (full) await page.clock.fastForward(16000);
   assert.ok(await page.getByText('Gallery', { exact: true }).isVisible());
   assert.deepEqual(calls, []);
   const watch = page.waitForRequest(request => sharedAction(request) === 'watch');
@@ -1198,7 +1200,7 @@ test('a blank completion date on an offline return cannot queue an invalid chang
   await text('Revision 2');
 });
 
-test('discarding a queued offline completion keeps owner tools and private draft inputs on reauthorization', async t => {
+for (const throttled of [true, false]) test('discarding a queued offline completion keeps owner tools and private draft inputs on reauthorization · ' + (throttled ? 'after throttling' : 'on resume'), async t => {
   const { phone, trip } = await fixture(t, {
     files: true, invitations: () => ({ members: [] }),
     remoteMcp: ({ input }) => input.action === 'clients' ? { clients: ['test'] } : { enabled: false },
@@ -1216,9 +1218,24 @@ test('discarding a queued offline completion keeps owner tools and private draft
   await tap('Complete Lookout');
   await tap('Confirm visit');
   await text('Pending · waiting for confirmation');
-  await tap('Remove offline copy');
-  await context.setOffline(false);
-  await text('Confirmed');
+  if (throttled) {
+    let attempts = 0;
+    await page.route('**/shared/api', route => {
+      if (sharedAction(route.request()) !== 'apply') return route.continue();
+      attempts++;
+      return route.fulfill({ status: 429, headers: { 'Retry-After': '2' } });
+    });
+    const rateLimit = page.waitForResponse(res => res.status() === 429);
+    await context.setOffline(false);
+    await rateLimit;
+    await tap('Remove offline copy');
+    await text('Confirmed');
+    assert.equal(attempts, 1);
+  } else {
+    await tap('Remove offline copy');
+    await context.setOffline(false);
+    await text('Confirmed');
+  }
   assert.equal(await page.getByRole('button', { name: 'Confirm visit' }).count(), 0);
   assert.equal(await page.getByRole('button', { name: 'My private files' }).count(), 1);
   assert.equal(await page.getByRole('button', { name: 'Remote chat' }).count(), 1);
@@ -1392,3 +1409,34 @@ for (const reason of ['day', 'revision', 'pending']) {
     await text(reason === 'revision' ? 'Other stop' : 'Lookout');
   });
 }
+
+test('a full browser after an offline restart keeps the unpersisted completion through an age check', async t => {
+  const { phone, origin, trip } = await fixture(t);
+  const first = await phone('partner');
+  await first.page.getByText('Offline access', { exact: true }).click();
+  await first.tap('Save day offline');
+  await first.page.getByText(/Saved day · Revision 1/).waitFor();
+  await first.context.setOffline(true);
+  await first.page.close();
+  const page = await first.context.newPage();
+  page.setDefaultTimeout(6500);
+  await page.clock.install();
+  await page.goto(origin + '/shared/');
+  const tap = name => page.getByRole('button', { name, exact: true }).tap();
+  await page.getByText(/Saved day · Revision 1/).waitFor();
+  await page.evaluate(() => {
+    Storage.prototype.setItem = () => { throw new DOMException('Full', 'QuotaExceededError'); };
+  });
+  await tap('Complete Lookout');
+  await tap('Confirm visit');
+  await page.getByText('Pending · waiting for confirmation').waitFor();
+  await visibility(page, true);
+  await visibility(page, false);
+  await page.clock.fastForward(16000);
+  assert.equal(await page.getByText('Pending · waiting for confirmation').count(), 1);
+  assert.equal(await page.getByText('Lookout', { exact: true }).count(), 1);
+  await first.context.setOffline(false);
+  await page.clock.fastForward(32000);
+  await page.getByText('Revision 2', { exact: true }).waitFor();
+  assert.equal((await plans.load('host', trip.tripId)).trip.visitFacts.length, 1);
+});

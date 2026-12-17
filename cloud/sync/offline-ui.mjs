@@ -107,7 +107,10 @@ export async function createOfflineDay() {
     const next = saved.snapshot;
     return next.scope !== state.scope || next.role !== state.role || next.trip.tripId !== trip.tripId
       || saved.dayId !== trip.days[0].dayId || next.trip.revision !== trip.revision
-      || saved.pending?.key !== state.pending?.key;
+      // Storage can be full. A missing persisted key only means removal
+      // if this tab previously saved that exact completion.
+      || (saved.pending ? saved.pending.key !== state.pending?.key
+        : Boolean(state.pending && savedRequest === state.pending.key));
   }
 
   function retireProjection() {
