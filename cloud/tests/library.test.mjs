@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { deleteApp, initializeApp } from 'firebase-admin/app';
-import { getFirestore } from 'firebase-admin/firestore';
+import { getFirestore, Transaction } from 'firebase-admin/firestore';
 import { setForecastSettings } from '../../src/domain/forecast.mjs';
 import { makeProposal } from '../../src/domain/proposals.mjs';
 import { approveCharge, previewCharge } from '../../src/domain/reconciliation.mjs';
@@ -58,6 +58,78 @@ test('owner can reopen full trips, ideas and the existing pilot from compact sum
   await assert.rejects(save(draft), /already exists/);
   await assert.rejects(call({ action: 'delete', tripId: pilotTripId, expectedRevision: pilot.revision }));
   assert.deepEqual(await load(latest.tripId), latest);
+});
+
+test('owner duplication ignores attached data and rejects stale, unauthorized and repeated copies', async () => {
+  const { ownerUid, save, load, call } = await fixture();
+  const source = createTrip({ title: 'Shared', startDate: '2031-04-01', endDate: '2031-04-02', currency: 'EUR' });
+  const trip = await save(addExpense(addVisit(source, source.days[0].dayId, { name: 'Port', note: 'Private journal' }),
+    source.days[0].dayId, { description: 'Original purchase', amountMinor: 700 }));
+  const { tripId, revision: expectedRevision } = trip;
+  const { code } = await access.issueInvitation(ownerUid, tripId, { recipientUid: 'editor', role: 'editor' });
+  await access.redeemInvitation('editor', tripId, code);
+  for (const folder of ['privateFiles', 'assistantGrants', 'ownerOptions', 'requests']) {
+    await db.doc('trips/' + tripId + '/' + folder + '/old').set({ private: true });
+  }
+  await db.doc('plannerPrivate/' + ownerUid + '/entries/trip-' + tripId).set({ key: 'private' });
+  const input = { action: 'duplicate', tripId, expectedRevision,
+    options: { title: 'New plan', startDate: '2032-02-29', estimates: true, locations: true, tasks: true } };
+  await assert.rejects(call(input, 'editor'), /denied/);
+  await assert.rejects(call(input, ownerUid, 'editor'), /denied/);
+  await assert.rejects(call({ ...input, expectedRevision: 0 }), /changed/);
+  await assert.rejects(call({ ...input, trip }), /fields/);
+  await assert.rejects(call({ ...input, options: { ...input.options, grants: [] } }), /fields/);
+  const attempts = await Promise.allSettled([call(input), call(input)]);
+  assert.deepEqual(attempts.map(a => a.status).sort(), ['fulfilled', 'rejected']);
+  const { trip: copy } = attempts.find(a => a.status === 'fulfilled').value;
+  assert.equal(copy.startDate, '2032-02-29');
+  assert.equal(copy.endDate, '2032-03-01');
+  assert.deepEqual(copy.expenses, []);
+  assert.doesNotMatch(JSON.stringify(copy), /Private journal|Original purchase/);
+  assert.deepEqual(await load(tripId), trip);
+  assert.deepEqual(await load(copy.tripId), copy);
+  await assert.rejects(call(input), /already exists/);
+  await assert.rejects(shared.load('editor', copy.tripId), /denied/);
+  const registry = db.doc('tripAccess/' + copy.tripId);
+  assert.equal((await registry.get()).get('ownerUid'), ownerUid);
+  assert.deepEqual((await registry.collection('members').get()).docs.map(d => d.id), [ownerUid]);
+  for (const folder of ['invitations', 'googleGuests']) assert.ok((await registry.collection(folder).get()).empty);
+  for (const folder of ['privateFiles', 'assistantGrants', 'ownerOptions', 'requests']) {
+    assert.ok((await db.collection('trips/' + copy.tripId + '/' + folder).get()).empty);
+  }
+  assert.equal((await db.collection('trips/' + copy.tripId + '/versions').get()).size, 1);
+  assert.equal((await db.doc('plannerPrivate/' + ownerUid + '/entries/trip-' + copy.tripId).get()).exists, false);
+  await save(updateTrip(copy, { title: 'Changed copy' }));
+  assert.deepEqual(await load(tripId), trip);
+  await save(updateTrip(trip, { title: 'Changed source' }));
+  await assert.rejects(call({ ...input, options: { ...input.options, title: 'Stale' } }), /changed/);
+  assert.equal((await call({ action: 'list' })).trips.length, 3);
+});
+
+test('an interrupted Firestore insert leaves no partial permissions or plan and can retry safely', async t => {
+  const { save, load, call } = await fixture();
+  const source = await save(createTrip({ title: 'Interrupted', relativeDays: 1 }));
+  const input = { action: 'duplicate', tripId: source.tripId, expectedRevision: source.revision,
+    options: { title: 'Retry', startDate: '', estimates: false, locations: false, tasks: false } };
+  const create = Transaction.prototype.create;
+  let failedId;
+  t.mock.method(Transaction.prototype, 'create', function (ref, data) {
+    const result = create.call(this, ref, data);
+    if (ref.parent.id === 'members') {
+      failedId = ref.parent.parent.id;
+      throw new Error('Simulated interruption.');
+    }
+    return result;
+  });
+  await assert.rejects(call(input), /Simulated interruption/);
+  t.mock.restoreAll();
+  assert.ok(failedId);
+  assert.equal((await db.doc('tripAccess/' + failedId).get()).exists, false);
+  assert.equal((await db.doc('trips/' + failedId).get()).exists, false);
+  for (const name of ['parts', 'versions']) assert.ok((await db.collection('trips/' + failedId + '/' + name).get()).empty);
+  assert.ok((await db.collection('tripAccess/' + failedId + '/members').get()).empty);
+  assert.deepEqual(await load(source.tripId), source);
+  assert.equal((await call(input)).trip.tripId, failedId);
 });
 
 test('guests and mismatched credentials cannot use owner operations or replace records', async () => {

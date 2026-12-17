@@ -1,3 +1,4 @@
+import { duplicateTrip } from '../domain/ideas.mjs';
 import { forecast } from '../domain/forecast.mjs';
 import { tripLegs } from '../domain/routes.mjs';
 import { validateTrip } from '../domain/trips.mjs';
@@ -11,6 +12,10 @@ function guard(current, expectedRevision) {
   if ((current?.revision ?? null) !== expectedRevision) {
     throw new Error('This trip changed elsewhere. Reopen the trip and try again.');
   }
+}
+
+function guardCopy(current) {
+  if (current) throw new Error('This copy already exists. Check My trips or choose another name.');
 }
 
 export function prepareTrip(trip, expectedRevision) {
@@ -31,6 +36,14 @@ export function createMemoryTripStorage() {
     },
     async loadTrip(id) {
       return structuredClone(trips.get(validateId(id)));
+    },
+    async duplicateTrip(source, options) {
+      const copy = prepareTrip(await duplicateTrip(source, options), null);
+      guard(trips.get(source.tripId), source.revision);
+      guardCopy(trips.get(copy.tripId));
+      copy.revision = ++sequence;
+      trips.set(copy.tripId, copy);
+      return structuredClone(copy);
     },
     async saveTrip(trip, expectedRevision = null) {
       const copy = prepareTrip(trip, expectedRevision);
@@ -69,7 +82,7 @@ export function openDatabase() {
 
 export function createTripStorage() {
   let connection;
-  async function transact(id, change) {
+  async function transact(id, change, source) {
     connection ??= openDatabase();
     const db = await connection;
     return new Promise((resolve, reject) => {
@@ -79,12 +92,14 @@ export function createTripStorage() {
       // revision. It retains no deleted trip IDs. Requests run in queue order.
       const meta = tx.objectStore('metadata');
       const sequence = change && meta.get('revision');
+      const original = source && store.get(source.tripId);
       const read = id === undefined ? store.getAll() : store.get(id);
       let result;
       // Read and compare inside the same write transaction, including across tabs.
       read.onsuccess = () => {
         try {
           if (change) {
+            if (original) guard(original.result, source.revision);
             const revision = (sequence.result ?? 0) + 1;
             result = change(store, read.result, revision);
             meta.put(revision, 'revision');
@@ -92,7 +107,9 @@ export function createTripStorage() {
             result = read.result;
           }
         } catch (error) {
-          tx.abort();
+          // An interrupted IDB write may already have aborted the transaction.
+          // Its onabort handler reports the storage error in that case.
+          try { tx.abort(); } catch { return; }
           reject(error);
         }
       };
@@ -104,6 +121,15 @@ export function createTripStorage() {
   return {
     listTrips: () => transact(),
     loadTrip: async id => transact(validateId(id)),
+    async duplicateTrip(source, options) {
+      const copy = prepareTrip(await duplicateTrip(source, options), null);
+      return transact(copy.tripId, (store, current, revision) => {
+        guardCopy(current);
+        copy.revision = revision;
+        store.add(copy);
+        return copy;
+      }, source);
+    },
     async saveTrip(trip, expectedRevision = null) {
       const copy = prepareTrip(trip, expectedRevision);
       return transact(copy.tripId, (store, current, revision) => {

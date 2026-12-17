@@ -1,5 +1,6 @@
 // The full planner is available only to the configured owner. Collaborators
 // continue to use the projected day view and its typed edit operations.
+import { duplicateTrip } from '../src/domain/ideas.mjs';
 import { invalidate, refresh } from './manifest.mjs';
 import { requireFields, validateId } from '../src/domain/validation.mjs';
 import { readSharedPlan, tripSummary, writeSharedPlan } from './plans.mjs';
@@ -119,6 +120,14 @@ export function createLibrary({ db, access, ownerUid, pilotTripId }) {
       case 'load':
         requireFields(input, ['action', 'tripId']);
         return owner(input.tripId, async scope => ({ trip: (await readSharedPlan(scope)).value }));
+      case 'duplicate':
+        requireFields(input, ['action', 'tripId', 'expectedRevision', 'options']);
+        return owner(input.tripId, async scope => {
+          const { value } = await readSharedPlan(scope);
+          sameRevision(value.revision, input.expectedRevision);
+          const copy = await duplicateTrip(value, input.options);
+          return { trip: await insertTrip(scope, copy) };
+        });
       case 'save': {
         requireFields(input, ['action', 'trip', 'expectedRevision']);
         const { trip, expectedRevision } = input;

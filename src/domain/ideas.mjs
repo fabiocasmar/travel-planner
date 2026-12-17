@@ -1,3 +1,5 @@
+import { requireFields, requiredText } from './validation.mjs';
+import { publicLabel } from './copy-template.mjs';
 import { upcomingVisits } from './visits.mjs';
 import { createTrip, createVisit, endDateFor, planningOf, updateTrip, validateTrip } from './trips.mjs';
 
@@ -86,6 +88,95 @@ export async function datedCopy(idea, { startDate, endDate }) {
       };
     }
   }
+  return validateTrip(copy);
+}
+
+// Ignore private free text and reject obvious booking or contact details
+// even in names, modes or addresses. Never spread a source trip into a copy.
+function safeText(value, fallback = '') {
+  try {
+    if (/\b(?:booking|confirmation|reservation|pnr)\s*(?:code|ref(?:erence)?|id|number)?\s*[:#=-]?\s+[a-z\d-]{4,}\b/i.test(value)) return fallback;
+    return publicLabel(value);
+  } catch { return fallback; }
+}
+
+export function copyName(trip) {
+  const label = safeText(trip.title);
+  return label ? ('Copy of ' + label).slice(0, 200).replace(/[\uD800-\uDBFF]$/, '') : 'New trip';
+}
+
+export function previewDuplicate(source, options) {
+  validateTrip(source);
+  requireFields(options, ['title', 'startDate', 'tasks', 'estimates', 'locations']);
+  const { tasks, estimates, locations } = options;
+  if (typeof options.startDate !== 'string' || [tasks, estimates, locations].some(v => typeof v !== 'boolean')) {
+    throw new TypeError('Choose a date or leave it blank and review the copy options.');
+  }
+  const title = safeText(requiredText(options.title, 200));
+  if (!title) throw new TypeError('Remove contact or booking details from the copy name.');
+  const startDate = options.startDate || source.startDate;
+  const length = source.days.length || (startDate ? 1 : 0);
+  const copy = createTrip({
+    title, startDate, endDate: startDate ? endDateFor(startDate, length) : '', relativeDays: length,
+    destinations: source.destinations.map(value => safeText(value)).filter(Boolean), currency: source.currency,
+    budgetMinor: estimates ? source.budgetMinor : null,
+    planning: { stage: startDate ? 'Planning' : 'Dreaming', archived: false, timeWindow: '', notes: '' },
+  });
+  const days = new Map(), visits = new Map([[null, null]]), places = new Map();
+  function fresh(visit) {
+    const next = createVisit({
+      name: safeText(visit.name, 'Unnamed activity'), location: locations ? safeText(visit.location) : '',
+      city: safeText(visit.city), mode: safeText(visit.mode), time: visit.time, timeZone: visit.timeZone,
+      durationMinutes: visit.durationMinutes, estimateMinor: estimates ? visit.estimateMinor : null,
+      placeId: places.get(visit.placeId),
+    });
+    visits.set(visit.visitId, next.visitId);
+    places.set(visit.placeId, next.placeId);
+    return next;
+  }
+  // Reuse the planned order, including completed stops, without copying
+  // actual dates, booking locks, attendance, history or provider records.
+  for (const day of source.days) {
+    const current = copy.days[day.offset];
+    days.set(day.dayId, current.dayId);
+    current.visits = day.visits.map(fresh);
+  }
+  if (source.pendingVisits?.length) copy.pendingVisits = source.pendingVisits.map(fresh);
+  if (source.routeData) {
+    const routes = source.routeData;
+    const endpoints = new Map();
+    const rules = routes.days.map(day => {
+      const origin = locations ? safeText(day.origin) : '';
+      const returnTo = locations ? safeText(day.returnTo) : '';
+      endpoints.set(day.dayId, { origin, returnTo });
+      return { ...day, dayId: days.get(day.dayId), origin, returnTo };
+    });
+    copy.routeData = {
+      days: rules,
+      stops: routes.stops.map(stop => ({ ...stop, visitId: visits.get(stop.visitId),
+        latitude: locations ? stop.latitude : null, longitude: locations ? stop.longitude : null })),
+      legs: routes.legs.filter(leg => (leg.fromId || endpoints.get(leg.dayId)?.origin)
+          && (leg.toId || endpoints.get(leg.dayId)?.returnTo))
+        .map(leg => ({ ...leg, dayId: days.get(leg.dayId), fromId: visits.get(leg.fromId), toId: visits.get(leg.toId),
+          estimateMinor: estimates ? leg.estimateMinor : null })),
+    };
+  }
+  if (tasks) {
+    copy.checklist = (source.checklist ?? []).filter(task => !task.reservationId && safeText(task.title))
+      .map(({ title, daysBefore, time, zone }) => ({ title: safeText(title), daysBefore, time, zone,
+        taskId: crypto.randomUUID(), status: 'open', ownerId: null, remind: false }));
+  }
+  return validateTrip(copy);
+}
+
+export async function duplicateTrip(source, options) {
+  const copy = previewDuplicate(source, options);
+  // A lost reply or a concurrent submission must hit the same insert-only
+  // guard, even after a reload. A new name gives an intentional second copy.
+  const key = JSON.stringify(['duplicate-v1', source.tripId, source.revision, copy.title, copy.startDate,
+    options.tasks, options.estimates, options.locations]);
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key)));
+  copy.tripId = 'copy-' + Array.from(hash, byte => byte.toString(16).padStart(2, '0')).join('');
   return validateTrip(copy);
 }
 

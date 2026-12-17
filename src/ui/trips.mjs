@@ -12,6 +12,8 @@ import { renderRoute } from './routes.mjs';
 import { tripLegs } from '../domain/routes.mjs';
 import { renderForecast } from './forecast.mjs';
 import { ideaFields, ideaPanel, savePlan } from './ideas.mjs';
+import { copyName, previewDuplicate } from '../domain/ideas.mjs';
+import { preparation } from '../domain/checklist.mjs';
 import { expenseForm, renderLedger } from './ledger.mjs';
 import { visitForm, renderPending, renderVisitTools } from './visits.mjs';
 import { editVisit, upcomingVisits } from '../domain/visits.mjs';
@@ -64,7 +66,67 @@ function section(heading, action) {
   return panel;
 }
 
-export function showTrip(container, trip, index, { home, save, remove, download, preferences, wishlist, storage, openTrip }) {
+function duplicateForm(trip, duplicate) {
+  const choice = (name, text) => {
+    const wrapper = el('label', null, 'wide choice');
+    const input = el('input');
+    Object.assign(input, { name, type: 'checkbox' });
+    wrapper.append(input, el('span', text));
+    return wrapper;
+  };
+  const name = field('Copy name', 'title', copyName(trip), { required: true, maxLength: 200 });
+  const start = field('New start date', 'startDate', '', { type: 'date' });
+  const preview = el('div', null, 'wide');
+  const status = el('strong');
+  status.role = 'status';
+  const options = data => ({
+    title: data.title, startDate: data.startDate, estimates: !!data.estimates, tasks: !!data.tasks,
+    locations: !!data.locations,
+  });
+  const form = editor('Duplicate trip', 'Create private copy', [
+    name, start,
+    el('small', trip.startDate ? 'Leave the date blank to keep the current dates.'
+      : 'Leave the date blank to keep an undated idea.', 'wide'),
+    choice('locations', 'Include addresses, route endpoints and map pins'),
+    ...(trip.currency ? [choice('estimates', 'Include the trip budget and activity and travel estimates')] : []),
+    ...(trip.checklist?.some(task => !task.reservationId) ? [choice('tasks', 'Include preparation tasks as open and unassigned')] : []),
+    preview,
+    el('p', 'Only you can access the new plan. Payments, bookings, notes, travelers, invitations, assistant access and history stay behind. Check times and prices again.', 'wide'),
+    el('small', 'If saving is interrupted, check My trips before trying again. Use a different name for another copy.', 'wide'),
+  ], async data => {
+    const grid = form.querySelector('.fields');
+    grid.inert = true;
+    try { await duplicate(options(data)); } finally { grid.inert = false; }
+  });
+  function render() {
+    preview.replaceChildren(el('h3', 'Copy preview'), status);
+    try {
+      const copy = previewDuplicate(trip, options(Object.fromEntries(new FormData(form))));
+      const dates = copy.startDate ? copy.startDate + ' – ' + copy.endDate : 'Undated';
+      const tasks = preparation(copy);
+      const count = copy.days.reduce((n, day) => n + day.visits.length, copy.pendingVisits?.length ?? 0);
+      const duration = copy.days.length === 1 ? '1 day' : copy.days.length + ' days';
+      const activities = count === 1 ? '1 activity' : count + ' activities';
+      status.textContent = dates + ' · ' + duration + ' · ' + activities;
+      if (copy.destinations.length) preview.append(el('p', copy.destinations.join(' · ')));
+      if (copy.budgetMinor != null) preview.append(el('p', 'Budget · ' + money(copy.budgetMinor, copy.currency)));
+      const list = el('ul');
+      for (const day of copy.days) {
+        if (day.visits.length) list.append(el('li', (day.date || 'Day ' + (day.offset + 1)) + ' · '
+          + day.visits.map(visit => visit.name).join(' → ')));
+      }
+      for (const item of copy.pendingVisits ?? []) list.append(el('li', 'Pending · ' + item.name));
+      for (const task of tasks) list.append(el('li', task.title + ' · ' + (task.due || 'Date pending')));
+      preview.append(list);
+    } catch (error) {
+      status.textContent = error.message;
+    }
+  }
+  form.oninput = render;
+  render();
+}
+
+export function showTrip(container, trip, index, { home, save, duplicate, remove, download, preferences, wishlist, storage, openTrip }) {
   index = Math.max(0, Math.min(index, trip.days.length - 1));
   const day = trip.days[index];
   const settings = ideaPanel(trip, index, save, preferences);
@@ -82,6 +144,7 @@ export function showTrip(container, trip, index, { home, save, remove, download,
   toolbar.append(button('My trips', home, 'quiet back'), button('Edit trip', () => tripForm(trip, false, save)));
   actions.append(
     button('Trip preferences', () => preferences.editTrip(trip.tripId), 'quiet'),
+    button('Duplicate trip', () => duplicateForm(trip, duplicate), 'quiet'),
     button('Download backup', () => download('backup'), 'quiet'));
   if (storage.canDelete?.(trip.tripId) !== false) {
     actions.append(button('Delete trip', () => editor('Delete trip?', 'Confirm deletion', [
@@ -105,7 +168,7 @@ export function showTrip(container, trip, index, { home, save, remove, download,
 
   const picker = select('Trip day', 'day', trip.days.map(d => [d.offset, 'Day ' + (d.offset + 1) + (d.date ? ' · ' + d.date : '')]), index);
   picker.querySelector('select').onchange = e => {
-    showTrip(container, trip, Number(e.target.value), { home, save, remove, download, preferences, wishlist, storage, openTrip });
+    showTrip(container, trip, Number(e.target.value), { home, save, duplicate, remove, download, preferences, wishlist, storage, openTrip });
     container.querySelector('select[name=day]').focus();
   };
   picker.className = 'picker';

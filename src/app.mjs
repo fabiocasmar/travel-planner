@@ -150,6 +150,11 @@ async function downloadTrip(id, kind) {
 function display(trip, index = 0) {
   showTrip(workspace, trip, index, {
     home: () => home(), save, preferences, wishlist, storage, openTrip,
+    duplicate: async options => {
+      const copy = await storage.duplicateTrip(trip, options);
+      display(copy);
+      storageStatus(site.saved);
+    },
     remove: async () => {
       await storage.deleteTrip(trip.tripId, trip.revision);
       await home();

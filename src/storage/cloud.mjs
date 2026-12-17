@@ -51,6 +51,9 @@ export async function request(body) {
     throw new Error('Your session expired. Sign in again.');
   }
   if (response.status === 403) throw new Error('Access denied. Check your Google account and reopen the planner.');
+  if (response.status === 409 && body.action === 'duplicate') {
+    throw new Error('The original changed or this copy already exists. Check My trips before trying again.');
+  }
   if (response.status === 409) throw new Error('The saved version changed or already exists. Reload before trying again.');
   if (response.status === 413) throw new Error('This change is too large. Try a smaller trip or update.');
   if (response.status === 422) throw new Error('The planner could not accept this change. Check the details and try again.');
@@ -67,6 +70,8 @@ export function createTripStorage() {
     },
     canDelete: id => Boolean(pilotTripId && pilotTripId !== id),
     loadTrip: async tripId => (await request({ action: 'load', tripId })).trip,
+    duplicateTrip: async ({ tripId, revision }, options) =>
+      (await request({ action: 'duplicate', tripId, expectedRevision: revision, options })).trip,
     saveTrip: async (trip, expectedRevision) =>
       (await request({ action: 'save', trip, expectedRevision })).trip,
     deleteTrip: (tripId, expectedRevision) => request({ action: 'delete', tripId, expectedRevision }),

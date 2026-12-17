@@ -211,6 +211,75 @@ test('a guest follows a private link, edits one itinerary and sees no other trip
   assert.deepEqual(errors, []);
 });
 
+test('the hosted owner can duplicate a shared trip once even after a lost reply', async t => {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const { client, ownerUid, guest, tripId, advance } = await setup(t, assets);
+  const owner = client(), other = client();
+  await owner.login(ownerUid);
+  await owner.json({ action: 'invitations', tripId, input: { action: 'invite', email: address(guest), role: 'editor' } });
+  advance();
+  assert.equal((await other.login(guest)).status, 204);
+  const before = await owner.json({ action: 'load', tripId });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 360, height: 800 } });
+  page.setDefaultTimeout(6500);
+  let copies = 0;
+  await page.route('**/*', async route => {
+    const req = route.request(), url = new URL(req.url());
+    assert.equal(url.origin, origin);
+    const data = req.method() === 'POST' ? req.postDataJSON() : undefined;
+    const response = await owner.send(url.pathname, data);
+    const body = Buffer.from(await response.arrayBuffer());
+    if (data?.action === 'duplicate') {
+      assert.deepEqual(Object.keys(data).sort(), ['action', 'expectedRevision', 'options', 'tripId']);
+      if (++copies === 1) {
+        assert.equal(response.status, 200);
+        return route.abort();
+      }
+    }
+    return route.fulfill({ status: response.status, contentType: response.headers.get('content-type'), body });
+  });
+  const button = name => page.getByRole('button', { name, exact: true });
+  const url = origin + '/planner/#trip=' + tripId;
+  await page.goto(url);
+  await button('Duplicate trip').click();
+  await page.getByLabel('Copy name', { exact: true }).fill('Quiet trip');
+  await page.getByLabel('New start date').fill('2032-02-29');
+  await button('Create private copy').click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('alert').filter({ hasText: /No response/ }).waitFor();
+  await button('Create private copy').click();
+  await dialog.getByRole('alert').filter({ hasText: /already exists.*My trips/ }).waitFor();
+  assert.equal(copies, 2);
+  await button('Cancel').click();
+  await button('My trips').click();
+  await button('Quiet trip').click();
+  await page.getByRole('heading', { name: 'Quiet trip', level: 1 }).waitFor();
+  assert.match(await page.locator('.summary').innerText(), /2032-02-29.*2032-03-01/);
+  await button('Edit trip').click();
+  await page.getByLabel('Trip name', { exact: true }).fill('Independent');
+  await button('Save changes').click();
+  await page.getByRole('heading', { name: 'Independent', level: 1 }).waitFor();
+  const { trips } = await owner.json({ action: 'list' });
+  assert.equal(trips.length, 2);
+  const id = trips.find(row => row.title === 'Independent').tripId;
+  assert.deepEqual((await other.json({ action: 'list' })).trips.map(row => row.tripId), [tripId]);
+  assert.equal((await other.api({ action: 'select', tripId: id })).status, 403);
+  assert.equal((await other.api({ action: 'duplicate', tripId })).status, 403);
+  assert.deepEqual(await owner.json({ action: 'load', tripId }), before);
+  await button('My trips').click();
+  await button('Original trip').click();
+  await page.getByRole('heading', { name: 'Original trip', level: 1 }).waitFor();
+  await button('Duplicate trip').click();
+  await page.getByLabel('Copy name', { exact: true }).fill('Relative copy');
+  await button('Create private copy').click();
+  await page.getByRole('heading', { name: 'Relative copy', level: 1 }).waitFor();
+  assert.match(await page.locator('.summary').innerText(), /No dates yet/);
+  assert.notEqual(page.url(), url);
+  assert.equal((await owner.json({ action: 'list' })).trips.length, 3);
+});
+
 test('owner sees only this page’s API traffic across a saved trip, conflicting edit and counter reset', async t => {
   const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
   const { client, ownerUid } = await setup(t, assets);
