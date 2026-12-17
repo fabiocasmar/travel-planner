@@ -444,8 +444,9 @@ function render() {
     conflict: 'Conflict · compare your draft', rejected: 'Change rejected', closed: 'Closed' };
   const conflict = draft && trip && (draft.conflict || draft.base.revision !== trip.revision);
   const label = state.refreshing && phase === 'offline' ? 'Offline · waiting to check access'
+    : phase === 'confirmed' && state.skippedEdit ? labels.rejected
     : phase === 'confirmed' && conflict ? 'Conflict · draft not saved' : labels[phase];
-  status.className = phase === 'confirmed' && !conflict ? 'line' : 'line waiting';
+  status.className = phase === 'confirmed' && !conflict && !state.skippedEdit ? 'line' : 'line waiting';
   status.replaceChildren(el('strong', label));
   if (state.refreshing || phase === 'pending' || phase === 'offline') status.append(action('Retry', client.retry));
   summary.replaceChildren();
@@ -518,9 +519,13 @@ export function mountSharedTrip({
         draft.error = 'The change was rejected. Check your draft.';
         if (draft.type === 'delay') draft.conflict = true;
       }
+      // A rejected edit triggers a scoped re-read. Keep the owner inputs
+      // suspended until it succeeds, unless access itself has changed.
+      const rechecking = state?.pending && next.role === state.role && next.scope === state.scope
+        && ['conflict', 'rejected'].includes(next.phase);
       state = next;
       render();
-      const checking = state.refreshing || ['loading', 'offline', 'pending'].includes(state.phase);
+      const checking = rechecking || state.refreshing || ['loading', 'offline', 'pending'].includes(state.phase);
       extensions.hidden = Boolean(checking);
       offline.hidden = state.refreshing && !state.showSavedDay;
       if (state.trip) {
