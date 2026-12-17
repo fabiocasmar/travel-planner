@@ -134,12 +134,17 @@ test('a completed trip keeps actual overspending and hides future stop suggestio
     currency: 'JPY', budgetMinor: 100 });
   const { dayId } = trip.days[0];
   trip = addVisit(trip, dayId, { name: 'Skipped', time: '13:30', timeZone: 'UTC' });
+  trip = saveReservation(trip, {
+    visitId: trip.days[0].visits[0].visitId, dayId, date: trip.days[0].date, time: '13:30', timeZone: 'UTC',
+    attendeeIds: [trip.participants[0].id], status: 'confirmed', deadline: '2030-02-28T11:00',
+    amountMinor: 175, depositMinor: 0, penaltyMinor: 0, feeMinor: 0, providerReference: '', paymentIds: [],
+  });
   trip = addExpense(trip, dayId, { amountMinor: 175, description: 'Admission' });
   const { panel } = await open(t, setPlanning(trip, { stage: 'Completed' }));
   assert.match(await panel.innerText(), /Trip complete/);
   assert.match(await panel.innerText(), /-JPY\s*75/);
   assert.match(await panel.innerText(), /Paid · JPY\s*175/);
-  assert.doesNotMatch(await panel.innerText(), /Projected left|Skipped/);
+  assert.doesNotMatch(await panel.innerText(), /Projected left|Skipped|overdue|Deadline passed|Review task|Review booking/);
   assert.equal(await panel.getByRole('button', { name: 'Open stop' }).count(), 0);
 });
 

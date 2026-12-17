@@ -171,3 +171,15 @@ test('the next stop uses the confirmed time and date while retaining the origina
     assert.equal(overview.at(next.instant + 60000).stop, null);
   }
 });
+
+test('completed trips suppress outstanding preparation and cancellation reminders without erasing records', () => {
+  const trip = reserve(stop(plan(), 'Museum', '10:00', 'UTC'), 0, '2030-02-28T10:00');
+  const before = setPlanning(trip, { stage: 'Completed' });
+  const after = tripOverview(before).at(Date.parse('2030-03-01T11:00Z'));
+  assert.equal(after.nextDeadline, null);
+  assert.equal(after.pastBookings, 0);
+  assert.equal(after.task, null);
+  assert.equal(after.overdue, 0);
+  assert.equal(before.reservations.length, 1);
+  assert.equal(tripOverview(trip).at(Date.parse('2030-03-01T11:00Z')).overdue, 1);
+});

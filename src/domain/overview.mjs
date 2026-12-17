@@ -53,7 +53,7 @@ export function tripOverview(trip) {
   const visits = new Map(trip.days.flatMap(day => day.visits).map(visit => [visit.visitId, visit.name]));
   for (const visit of trip.pendingVisits ?? []) visits.set(visit.visitId, visit.name);
   const bookings = [], unknownBookings = [];
-  for (const record of trip.reservations ?? []) {
+  for (const record of completed ? [] : trip.reservations ?? []) {
     if (record.status !== 'confirmed') continue;
     const { reservationId } = record;
     const booking = { reservationId, name: visits.get(record.visitId),
@@ -63,7 +63,7 @@ export function tripOverview(trip) {
   bookings.sort(byTime);
 
   const tasks = [], unknown = [];
-  for (const task of preparation(trip)) {
+  for (const task of completed ? [] : preparation(trip)) {
     if (task.status !== 'open') continue;
     const { taskId, reservationId } = task;
     const item = { taskId, reservationId, ...deadline(task.due, task.zone) };
