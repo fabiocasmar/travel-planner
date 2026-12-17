@@ -1,3 +1,4 @@
+import { collectionCache } from './cloud-cache.mjs';
 import { validateId } from '../domain/validation.mjs';
 
 export function requestedTrip() {
@@ -32,9 +33,10 @@ export async function request(body) {
 
 export function createTripStorage() {
   let pilotTripId;
+  const library = collectionCache('list', 'trips');
   return {
     async listTrips() {
-      const list = await request({ action: 'list' });
+      const list = await library.read(request);
       pilotTripId = list.pilotTripId;
       return list.trips;
     },

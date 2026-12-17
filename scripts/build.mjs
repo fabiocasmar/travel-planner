@@ -45,7 +45,7 @@ const hostedAliases = new Map([
   ['storage/wishlist.mjs', 'storage/cloud-wishlist.mjs'],
 ]);
 const hostedModules = new Set([
-  ...hostedAliases.values(), 'storage/cloud.mjs', 'storage/cloud-private.mjs', '../cloud/sync/invitations.mjs',
+  ...hostedAliases.values(), 'storage/cloud.mjs', 'storage/cloud-private.mjs', 'storage/cloud-cache.mjs', '../cloud/sync/invitations.mjs',
 ]);
 const assets = ['index.html', 'icon.svg', 'landscape.svg', 'styles.css'];
 const example = {

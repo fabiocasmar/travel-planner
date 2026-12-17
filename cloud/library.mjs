@@ -1,5 +1,6 @@
 // The full planner is available only to the configured owner. Collaborators
 // continue to use the projected day view and its typed edit operations.
+import { invalidate, refresh } from './manifest.mjs';
 import { requireFields, validateId } from '../src/domain/validation.mjs';
 import { readSharedPlan, tripSummary, writeSharedPlan } from './plans.mjs';
 import { checkTrip, digest } from './records.mjs';
@@ -59,6 +60,7 @@ async function remove({ db, uid, tx, trip }, expectedRevision) {
       if (collection === guests) refs.push(db.collection('plannerGuests').doc(doc.id).collection('trips').doc(trip.id));
     }
   }
+  invalidate({ db, tx, uid }, 'trips', 'entries');
   for (const ref of refs) tx.delete(ref);
   tx.set(counter, { revision: expectedRevision });
   return {};
@@ -74,8 +76,8 @@ export function createLibrary({ db, access, ownerUid, pilotTripId }) {
     });
     switch (input?.action) {
       case 'list':
-        requireFields(input, ['action']);
-        return owner(pilotTripId, async scope => {
+        requireFields(input, Object.hasOwn(input, 'manifest') ? ['action', 'manifest'] : ['action']);
+        return owner(pilotTripId, async scope => ({ pilotTripId, ...await refresh(scope, 'trips', input.manifest, async () => {
           const query = db.collection('tripAccess').where('ownerUid', '==', ownerUid).select('summary');
           const { docs } = await scope.tx.get(query);
           const trips = [];
@@ -85,8 +87,8 @@ export function createLibrary({ db, access, ownerUid, pilotTripId }) {
             // The pilot predates summaries. Read it without requiring a migration.
             else if (doc.id === pilotTripId) trips.push(tripSummary((await readSharedPlan(scope)).value));
           }
-          return { trips, pilotTripId };
-        });
+          return trips;
+        }) }));
       case 'load':
         requireFields(input, ['action', 'tripId']);
         return owner(input.tripId, async scope => ({ trip: (await readSharedPlan(scope)).value }));
