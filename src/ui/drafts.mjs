@@ -5,6 +5,7 @@ import { visitForm } from './visits.mjs';
 import { expenseForm } from './ledger.mjs';
 
 let store, pending, panel, timer, channel, submitting;
+let recoverable = false;
 let generation = 0;
 
 // On navigation the shared owner's sign-out handler only needs the opaque
@@ -122,9 +123,16 @@ function watch(target, recovered) {
     const status = el('small');
     status.role = 'status';
     form.querySelector('.fields').after(status);
-    if (!store || (pending && recovered !== pending)) {
-      status.textContent = store
-        ? 'Another draft is waiting in My trips. This form will not replace it.' : unavailable;
+    if (!store) {
+      status.textContent = unavailable;
+      return;
+    }
+    if (pending && recovered !== pending) {
+      const guidance = pending.tripId !== target.tripId
+        ? 'Find the other unfinished draft in My trips.'
+        : 'The unfinished draft for this trip is above. '
+          + (recoverable ? 'Recover or discard it first.' : 'Review or discard it first.');
+      status.textContent = 'Draft saving is off for this form. Save your edits before leaving. ' + guidance;
       return;
     }
     if (recovered) {
@@ -135,6 +143,8 @@ function watch(target, recovered) {
     let change = 0;
     async function capture() {
       const current = ++change;
+      // A previous confirmation no longer describes the visible inputs.
+      status.textContent = 'Saving draft in this tab…';
       try {
         const draft = { ...target, fields: snapshot(form) };
         const written = await store.put(draft);
@@ -174,6 +184,7 @@ function review(fields) {
 
 function offer({ trip, trips, openTrip, save, preferences }) {
   panel?.remove();
+  recoverable = false;
   const draft = pending;
   if (!draft || (trip && trip.tripId !== draft.tripId)) return;
   if (store.expires <= Date.now()) return clear();
@@ -194,6 +205,7 @@ function offer({ trip, trips, openTrip, save, preferences }) {
     panel.append(el('p', 'The trip changed or is unavailable. Compare your draft with the latest trip. This copy is read-only.'),
       review(draft.fields));
   } else {
+    recoverable = true;
     panel.append(el('p', 'Recover your changes in this tab. Nothing will be submitted until you save.'));
     actions.append(button('Recover draft', () => {
       if (store.expires <= Date.now()) return clear();
