@@ -1,5 +1,6 @@
 import { mountInvitations } from '../../cloud/sync/invitations.mjs';
-import { createTripStorage, request, requestedTrip } from '../storage/cloud.mjs';
+import { usageButton } from './cloud-usage.mjs';
+import { createTripStorage, plannerUsage, request, requestedTrip } from '../storage/cloud.mjs';
 import { usePrivateWeather } from '../storage/weather.mjs';
 import { loadPrivate, readPrivate, savePrivate } from '../storage/cloud-private.mjs';
 import { button, el } from './controls.mjs';
@@ -11,6 +12,7 @@ async function signOut(event) {
   try {
     const result = await fetch('/logout', { method: 'POST', credentials: 'same-origin', redirect: 'error' });
     if (!result.ok) throw new Error();
+    plannerUsage.reset();
     location.replace('/');
   } catch {
     control.disabled = false;
@@ -21,7 +23,7 @@ async function signOut(event) {
 function setup() {
   usePrivateWeather({ readPrivate, savePrivate });
   const mode = document.querySelector('.mode');
-  mode.replaceChildren(el('span', 'Cloud', 'cloud-badge'), button('Sign out', signOut, 'quiet'));
+  mode.replaceChildren(usageButton(plannerUsage), button('Sign out', signOut, 'quiet'));
   // Do not restore a signed-out account's data from back/forward cache.
   window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
 }

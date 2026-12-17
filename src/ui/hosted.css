@@ -1,5 +1,6 @@
 .cloud-badge {
-  display: inline-flex;
+  border-color: #c4d8cc;
+  min-height: 44px;
   align-items: center;
   gap: 6px;
   padding: 5px 10px;
@@ -8,12 +9,32 @@
   font-weight: 600;
   border-radius: 20px;
 }
+.cloud-badge:hover { background: #d5e8da; }
 .cloud-badge::before {
   content: "";
   width: 7px;
   height: 7px;
   border-radius: 50%;
   background: #29836b;
+}
+.cloud-usage p { font-size: 15px; }
+.cloud-usage h3 { margin-top: 18px; }
+.cloud-usage details { margin-top: 6px; }
+.cloud-usage details p { margin-top: 4px; }
+.cloud-usage dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  padding: 16px;
+  border-radius: 14px;
+  background: #eef3ed;
+}
+.cloud-usage dt { font-size: 14px; color: #48675f; }
+.cloud-usage dd {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 .sharing {
   display: grid;
@@ -66,4 +87,9 @@
   .cloud-badge { padding: 4px 6px; }
   .brand { gap: 4px; }
   .brand img { width: 24px; height: 24px; }
+}
+
+@media (max-width: 355px) {
+  .brand img, .cloud-badge::before { display: none; }
+  .brand { font-size: 15px; }
 }
