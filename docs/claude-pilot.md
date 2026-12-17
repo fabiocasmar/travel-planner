@@ -73,6 +73,10 @@ node scripts/build-pilot-issuer.mjs
 node scripts/build-private-pilot.mjs --with-remote
 ```
 
+For [Google sign-in](google-sign-in.md), add `--with-google` to both the
+planner build and its anonymous verification command. Leave the issuer
+unchanged. Signing in to Google does not grant Claude access.
+
 Inspect each directory. The issuer contains just its runtime module and
 routing configuration. The planner must not contain the signing module.
 Link each staging directory only to its own project and deploy in prebuilt

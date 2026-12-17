@@ -1,6 +1,35 @@
 import { createOfflineDay } from './offline-ui.mjs';
 import { mountSharedTrip } from './app.mjs';
 
+const accessPanel = document.createElement('div');
+let accessScope, unmountAccess;
+
+function closeInvitations() {
+  accessScope = undefined;
+  unmountAccess?.();
+  unmountAccess = undefined;
+  accessPanel.replaceChildren();
+  accessPanel.remove();
+}
+
+function mountAccess(container, context) {
+  const { state } = context;
+  if (state.role !== 'owner' || state.phase !== 'confirmed' || !state.features?.includes('invitations')) {
+    return closeInvitations();
+  }
+  if (state.scope === accessScope) return;
+  closeInvitations();
+  accessScope = state.scope;
+  container.append(accessPanel);
+  import('./invitations.mjs').then(({ mountInvitations }) => {
+    if (accessScope === state.scope && accessPanel.isConnected && !unmountAccess) {
+      unmountAccess = mountInvitations(accessPanel, context);
+    }
+  }).catch(() => {
+    if (accessScope === state.scope) accessPanel.textContent = 'Access settings unavailable. Reload to try again.';
+  });
+}
+
 const files = document.createElement('div');
 let dispose, key;
 
@@ -143,10 +172,12 @@ mountSharedTrip({
   ...offline,
   mount(container, context) {
     offline.mount?.(container, context);
+    mountAccess(container, context);
     mountFiles(container, context);
     mountChat(container, context);
   },
   onExit(reason, scope) {
+    closeInvitations();
     pendingReview = undefined;
     closeFiles();
     closeChat();

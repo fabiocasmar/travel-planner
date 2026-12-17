@@ -96,3 +96,23 @@ test('an opted-in host requires a challenge and keeps the chat module private', 
     url === origin + '/mcp' ? new Response(null, { status: 401, headers }) : remote(url, options),
   { remote: true }), /challenge/);
 });
+
+test('Google deployment fails verification on password fallback, missing script or public invitation module', async () => {
+  const { createGoogleLogin } = await import('../google-login.mjs');
+  const projectId = ['demo', crypto.randomUUID().slice(0, 8)].join('-');
+  const page = createGoogleLogin({ apiKey: crypto.randomUUID(), projectId,
+    authDomain: projectId + '.firebaseapp.com' });
+  function signIn(url) {
+    const { pathname } = new URL(url);
+    if (pathname === '/') return new Response(page.html, { headers: { ...headers, 'Content-Type': 'text/html' } });
+    if (pathname === '/google-start.mjs') return new Response('void 0', { headers: { ...headers, 'Content-Type': 'text/javascript' } });
+    if (pathname === '/shared/invitations.mjs') return new Response(null, { status: 401, headers });
+    return serve(pathname);
+  }
+  await checkPrivatePilot(origin, signIn, { google: true });
+  for (const path of ['/', '/google-start.mjs', '/shared/invitations.mjs']) {
+    await assert.rejects(checkPrivatePilot(origin, url => url === origin + path
+      ? path === '/shared/invitations.mjs' ? new Response('internal') : serve(path)
+      : signIn(url), { google: true }));
+  }
+});

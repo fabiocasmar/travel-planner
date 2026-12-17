@@ -103,3 +103,22 @@ test('linked source files and redirected output folders cannot enter a private b
   symlinkSync(root, join(other, '.private'));
   assert.throws(() => buildPrivatePilot(other), /link/i);
 });
+
+test('Google build includes the sign-in script and invitation panel only behind the host', t => {
+  const root = fixture(t);
+  // The full SDK build is exercised by the browser tests. Keep this fixture self-contained.
+  writeFileSync(join(root, 'cloud/google-start.mjs'), 'document.title="Travel Planner";');
+  const stage = buildPrivatePilot(root, { google: true, remote: true });
+  const output = join(stage, '.vercel/output');
+  const rootFunc = join(output, 'functions/pilot.func');
+  const { routes } = JSON.parse(readFileSync(join(output, 'config.json'), 'utf8'));
+  for (const path of ['/google-start.mjs', '/shared/invitations.mjs']) {
+    assert.equal(routes.find(r => new RegExp(r.src).test(path))?.dest, '/pilot');
+    assert.ok(!routes.some(r => r.methods?.includes('POST') && new RegExp(r.src).test(path)));
+  }
+  for (const file of ['google-login.mjs', 'google-roster.mjs', 'google-start.mjs', 'sync/invitations.mjs']) {
+    assert.ok(existsSync(join(rootFunc, 'cloud', file)), file);
+  }
+  assert.ok(!existsSync(join(output, 'static')));
+  assert.throws(() => buildPrivatePilot(root, { google: 'true' }));
+});

@@ -1,0 +1,127 @@
+// The server independently checks the current owner on every operation.
+// Keep addresses in the open panel only. The link carries no invitation data.
+function el(tag, text = '') {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  return node;
+}
+
+function button(text, click) {
+  const node = el('button', text);
+  node.type = 'button';
+  node.onclick = click;
+  return node;
+}
+
+export function mountInvitations(container, { client, state }) {
+  if (state.phase !== 'confirmed' || state.role !== 'owner' || !state.features?.includes('invitations')) {
+    return () => {};
+  }
+  const section = el('section');
+  section.className = 'invitations';
+  const toggle = button('Manage access', () => {
+    if (panel.hidden) {
+      panel.hidden = false;
+      toggle.setAttribute('aria-expanded', 'true');
+      void run({ action: 'list' });
+    } else close();
+  });
+  const panel = el('div');
+  panel.id = 'trip-invitations';
+  toggle.setAttribute('aria-controls', panel.id);
+  section.append(toggle, panel);
+  container.append(section);
+  let sequence = 0;
+
+  function close() {
+    sequence++;
+    panel.hidden = true;
+    panel.replaceChildren();
+    toggle.setAttribute('aria-expanded', 'false');
+  }
+
+  function guestRow({ email, status, role }) {
+    const row = el('article');
+    const controls = el('div');
+    controls.className = 'line';
+    const label = status === 'active' ? 'Active' : 'Pending';
+    const permission = role === 'editor' ? 'Can edit' : 'Can view';
+    const remove = button('Remove', () => {
+      const cancel = button('Cancel', () => {
+        controls.replaceChildren(remove);
+        remove.focus();
+      });
+      const confirm = button('Confirm removal', () => run({ action: 'revoke', email }));
+      controls.replaceChildren(el('p', 'Remove access for ' + email + '?'), cancel, confirm);
+      cancel.focus();
+    });
+    remove.setAttribute('aria-label', 'Remove ' + email);
+    controls.append(remove);
+    row.append(el('strong', email), el('small', label + ' · ' + permission), controls);
+    return row;
+  }
+
+  function render(members) {
+    const form = el('form');
+    form.autocomplete = 'off';
+    const address = el('input');
+    address.type = 'email';
+    address.autocomplete = 'off';
+    address.spellcheck = false;
+    address.autocapitalize = 'none';
+    address.required = true;
+    address.maxLength = 254;
+    const who = el('label', 'Google account email');
+    who.append(address);
+    const role = el('select');
+    role.add(new Option('Can view', 'viewer'));
+    role.add(new Option('Can edit', 'editor'));
+    const permission = el('label', 'Permission');
+    permission.append(role);
+    const submit = el('button', 'Invite');
+    submit.className = 'primary';
+    form.append(who, permission, submit);
+    form.onsubmit = event => {
+      event.preventDefault();
+      if (!submit.disabled) void run({ action: 'invite', email: address.value.trim(), role: role.value });
+    };
+    const link = el('a', location.origin + '/');
+    link.href = link.textContent;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    const help = el('small', 'No email is sent. Share this link with guests and ask them to sign in with the invited Google account. ');
+    help.append(link);
+    const guests = members.filter(member => member.role === 'viewer' || member.role === 'editor');
+    return [form, help, el('h2', 'Guests · ' + guests.length), ...guests.map(guestRow)];
+  }
+
+  async function run(input) {
+    const current = ++sequence;
+    let message = panel.querySelector('[role="status"]');
+    if (!message) {
+      message = el('p');
+      message.role = 'status';
+      panel.replaceChildren(el('h2', 'Who can open this trip'), message);
+    }
+    message.textContent = input.action === 'list' ? 'Checking access…' : 'Updating access…';
+    for (const control of panel.querySelectorAll('input, button, select')) control.disabled = true;
+    try {
+      const { members } = await client.extension('invitations', input);
+      if (!section.isConnected || sequence !== current) return;
+      panel.replaceChildren(el('h2', 'Who can open this trip'), message, ...render(members));
+      message.textContent = input.action === 'list' ? '' :
+        input.action === 'invite' ? 'Invitation saved. Share the sign-in link below.' : 'Access removed.';
+    } catch {
+      if (!section.isConnected || sequence !== current) return;
+      message.textContent = input.action === 'list' ? 'Could not load guests.' :
+        'Could not confirm the change. Check access before trying again.';
+      panel.replaceChildren(message, button('Refresh access', () => run({ action: 'list' })));
+    }
+  }
+
+  close();
+  return () => {
+    close();
+    section.remove();
+  };
+}

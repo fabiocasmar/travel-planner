@@ -221,6 +221,10 @@ host with a signed-in session. It listens for saved changes, protects an open
 draft when another editor changes the trip and retries interrupted writes.
 Run the root install and Chromium setup before the shared browser tests.
 
+The [Google sign-in pilot](docs/google-sign-in.md) lets the owner admit a
+specific Google account as a viewer or editor. Share the sign-in address
+after adding the guest. The shared page address carries no permissions.
+
 The host can separately enable [private files](docs/private-files.md). Only
 the uploader with current access can read a saved file. Expired files cannot
 be downloaded. Purge them to remove their stored bytes.

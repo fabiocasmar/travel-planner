@@ -6,6 +6,7 @@ import { devNull } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { privateCategories } from './privacy-rules.mjs';
+import { buildGoogleLogin } from './build-google-login.mjs';
 
 const modules = (folder, names) => names.map(name => folder + '/' + name + '.mjs');
 const files = [
@@ -56,8 +57,8 @@ function inspectDependencies(directory) {
   }
 }
 
-export function buildPrivatePilot(directory, { remote = false } = {}) {
-  if (typeof remote !== 'boolean') throw new TypeError('Choose a pilot mode.');
+export function buildPrivatePilot(directory, { remote = false, google = false } = {}) {
+  if (typeof remote !== 'boolean' || typeof google !== 'boolean') throw new TypeError('Choose a pilot mode.');
   const root = realpathSync(directory);
   const parent = join(root, '.private');
   mkdirSync(parent, { recursive: true, mode: 0o700 });
@@ -67,7 +68,9 @@ export function buildPrivatePilot(directory, { remote = false } = {}) {
   const func = join(output, 'functions/pilot.func');
   const cloud = join(func, 'cloud');
   try {
-    const inputs = remote ? [...files, 'cloud/pilot-consent.mjs', 'cloud/sync/remote-chat.mjs'] : files;
+    const inputs = [...files];
+    if (remote) inputs.push('cloud/pilot-consent.mjs', 'cloud/sync/remote-chat.mjs');
+    if (google) inputs.push('cloud/google-login.mjs', 'cloud/google-roster.mjs', 'cloud/sync/invitations.mjs');
     for (const name of inputs) {
       const source = join(root, name);
       if (realpathSync(source) !== source) throw new Error('Linked pilot input.');
@@ -93,7 +96,13 @@ export function buildPrivatePilot(directory, { remote = false } = {}) {
     const dependencies = join(cloud, 'node_modules');
     if (existsSync(dependencies)) inspectDependencies(dependencies);
     writeFileSync(join(func, '.vc-config.json'), JSON.stringify(runtime, null, 2));
-    const config = { version: 3, routes: [...routes, ...(remote ? remoteRoutes : []), { src: '^/.*$', status: 404 }] };
+    const config = { version: 3, routes: [...routes, ...(remote ? remoteRoutes : [])] };
+    if (google) {
+      writeFileSync(join(cloud, 'google-start.mjs'), buildGoogleLogin(root), { flag: 'wx' });
+      config.routes.push({ src: '^/(?:google-start|shared/invitations)[.]mjs$', methods: ['GET'],
+        caseSensitive: true, dest: '/pilot' });
+    }
+    config.routes.push({ src: '^/.*$', status: 404 });
     writeFileSync(join(output, 'config.json'), JSON.stringify(config, null, 2));
     return stage;
   } catch (error) {
@@ -104,9 +113,11 @@ export function buildPrivatePilot(directory, { remote = false } = {}) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const root = fileURLToPath(new URL('../', import.meta.url));
-  const [mode, ...extra] = process.argv.slice(2);
-  if (extra.length || mode !== undefined && mode !== '--with-remote') {
-    throw new Error('Usage: node scripts/build-private-pilot.mjs [--with-remote]');
+  const options = process.argv.slice(2);
+  if (options.some(opt => !['--with-remote', '--with-google'].includes(opt))) {
+    throw new Error('Usage: node scripts/build-private-pilot.mjs [--with-remote] [--with-google]');
   }
-  console.log(relative(root, buildPrivatePilot(root, { remote: mode === '--with-remote' })));
+  console.log(relative(root, buildPrivatePilot(root, {
+    remote: options.includes('--with-remote'), google: options.includes('--with-google'),
+  })));
 }

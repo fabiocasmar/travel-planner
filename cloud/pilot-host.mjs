@@ -56,7 +56,7 @@ function limit(now, maximum) {
   };
 }
 
-export function createPilotHost({ origin, access, sessions, tripId, allowedUids, verify, loginPage, remote, now = Date.now }) {
+export function createPilotHost({ origin, access, sessions, tripId, allowedUids, verify, loginPage, google, remote, now = Date.now }) {
   const site = new URL(origin);
   validateId(tripId);
   if (site.protocol !== 'https:' || site.origin !== origin || !Array.isArray(allowedUids) || !allowedUids.length
@@ -66,6 +66,8 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
     throw new TypeError('Configure a private pilot site.');
   }
   const allowed = new Set(allowedUids);
+  if (google !== undefined && (!google?.script || [google.admit, google.isMember, google.extension]
+    .some(fn => typeof fn !== 'function'))) throw new TypeError('Invalid Google access configuration.');
 
   // The sync handler calls this again after each watch. Never cache a result
   // on the request, since the cookie may have been revoked during the wait.
@@ -73,12 +75,19 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
     const id = sid(req);
     if (!id) return null;
     const value = await sessions.read(id);
-    return value?.tripId === tripId && allowed.has(value.uid) && value.expiresAt > now() ? value : null;
+    if (!value || value.tripId !== tripId || value.expiresAt <= now()) return null;
+    if (!google) return !value.membershipVersion && allowed.has(value.uid) ? value : null;
+    // Revocation followed by a new invitation must never revive an old cookie.
+    if (!value.membershipVersion || !await google.isMember(value.uid)) return null;
+    // The sync handler compares versions inside its own authorization
+    // transaction on both sides of each watch. Avoid a second transaction.
+    if (req.url === '/shared/api') return value;
+    return await membership(value) === value.membershipVersion ? value : null;
   }
 
-  async function member({ token, uid }) {
+  async function membership({ token, uid }) {
     try {
-      return await access.withTrip(token, tripId, 'read', scope => scope.uid) === uid;
+      return await access.withTrip(token, tripId, 'read', scope => scope.uid === uid && scope.membershipVersion);
     } catch (error) {
       if (error.message === 'Trip access denied.') return false;
       throw error;
@@ -94,11 +103,14 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
   // trip must no longer grant access even if membership is still active.
   const scoped = remote ? { ...access, delegated: verifyClaims => access.delegated(async token => {
     const claims = await verifyClaims(token);
-    if (!allowed.has(claims.sub) || claims.trip_id !== tripId) throw new Rejected(401);
+    if (claims.trip_id !== tripId || !(google ? await google.isMember(claims.sub) : allowed.has(claims.sub))) {
+      throw new Rejected(401);
+    }
     return claims;
   }) } : access;
   const planner = createPrivateHost({
     enabled: true, origin, access: scoped, session, signOut, trustedTlsEdge: true,
+    invitations: google?.extension,
     remote: remote && { enabled: true, issuer: remote.issuer, jwks: remote.jwks,
       bindingKey: remote.bindingKey, clients: ['claude-pilot'] },
   });
@@ -120,8 +132,10 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
     const seconds = Math.floor((expiresAt - current) / 1000);
     if (!Number.isSafeInteger(signed) || !Number.isSafeInteger(exp) || age < 0 || age > 5 * 60000
         || seconds < 1 || claims.email_verified !== true) throw new Rejected(401);
-    if (!allowed.has(uid) || !await member({ token, uid })) throw new Rejected(403);
-    const id = await sessions.create({ token, uid, tripId, expiresAt }, sid(req));
+    if (!(google ? await google.admit(claims) : allowed.has(uid))) throw new Rejected(403);
+    const membershipVersion = await membership({ token, uid });
+    if (!membershipVersion) throw new Rejected(403);
+    const id = await sessions.create({ token, uid, tripId, expiresAt, ...(google && { membershipVersion }) }, sid(req));
     res.setHeader('Set-Cookie', cookie + id + attributes + seconds);
   }
 
@@ -156,15 +170,24 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
         else await signOut(req, res);
         return res.writeHead(204).end();
       }
+      if (google && req.method === 'GET' && req.url === '/google-start.mjs') {
+        res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
+        return res.end(google.script);
+      }
       const chat = consent && req.url === '/shared/remote-chat.mjs';
-      if (req.method !== 'GET' || (req.url !== '/' && !assets.has(req.url) && !chat)) throw new Rejected(404);
+      const invitations = google && req.url === '/shared/invitations.mjs';
+      if (req.method !== 'GET' || (req.url !== '/' && !assets.has(req.url) && !chat && !invitations)) throw new Rejected(404);
       const identity = await session(req);
-      const active = identity && await member(identity);
+      const active = identity && (google || await membership(identity));
       if (req.url === '/') {
         if (active) return res.writeHead(303, { Location: '/shared/' }).end();
         res.setHeader('Content-Security-Policy', loginPage.csp);
+        if (google) res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         return res.end(loginPage.html);
+      }
+      if (!active && google && req.url === '/shared/' && req.headers['sec-fetch-mode'] === 'navigate') {
+        return res.writeHead(303, { Location: '/' }).end();
       }
       if (!active) throw new Rejected(identity ? 403 : 401);
       if (req.url === '/shared/offline-ui.mjs') {

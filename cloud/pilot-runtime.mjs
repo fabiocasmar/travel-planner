@@ -2,7 +2,7 @@
 // The Google workload provider checks the signed deployment identity. No
 // service account private key or refresh token is part of the deployment.
 import { createPublicKey } from 'node:crypto';
-import { existsSync, mkdtempSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { applicationDefault, initializeApp } from 'firebase-admin/app';
@@ -78,19 +78,34 @@ async function provision(env, subject) {
   const consent = new URL('./pilot-consent.mjs', import.meta.url);
   const config = existsSync(consent) && configureRemote(env);
   const createConsent = config && (await import(consent)).createPilotConsent;
+  const bootstrap = new URL('./google-start.mjs', import.meta.url);
+  const google = existsSync(bootstrap);
+  const allowedUids = env.PILOT_UIDS.split(',');
+  if (google !== (env.PILOT_AUTH === 'google') || (google && allowedUids.length !== 1)
+      || (!google && env.PILOT_AUTH !== undefined)) throw new TypeError('Inconsistent login configuration.');
+  const { createGoogleRoster } = google ? await import('./google-roster.mjs') : {};
+  const { createGoogleLogin } = google ? await import('./google-login.mjs') : {};
   if (pilot) return pilot; // A concurrent cold start may have completed the import.
   process.env.GOOGLE_APPLICATION_CREDENTIALS = federation.file;
   process.env.GOOGLE_CLOUD_PROJECT = projectId;
   const key = Buffer.from(env.PILOT_SESSION_KEY, 'base64url');
   const app = initializeApp({ projectId, credential: applicationDefault() }, 'private-pilot');
   const db = getFirestore(app);
+  const auth = getAuth(app);
+  const access = createTripAccess({ enabled: true, app, projectId });
+  const tripId = env.PILOT_TRIP_ID;
   pilot = createPilotHost({
-    origin: env.PILOT_ORIGIN, tripId: env.PILOT_TRIP_ID, allowedUids: env.PILOT_UIDS.split(','),
-    loginPage: createPilotLogin(env.PILOT_WEB_KEY),
-    access: createTripAccess({ enabled: true, app, projectId }),
+    origin: env.PILOT_ORIGIN, tripId, allowedUids, access,
+    google: google ? {
+      ...createGoogleRoster({ db, auth, access, ownerUid: allowedUids[0], tripId }),
+      script: readFileSync(bootstrap, 'utf8'),
+    } : undefined,
+    loginPage: google ? createGoogleLogin({
+      apiKey: env.PILOT_WEB_KEY, authDomain: projectId + '.firebaseapp.com', projectId,
+    }) : createPilotLogin(env.PILOT_WEB_KEY),
     sessions: createPilotSessions({ db, key }),
     remote: config ? { ...config, db, createConsent } : undefined,
-    verify: token => getAuth(app).verifyIdToken(token, true),
+    verify: token => auth.verifyIdToken(token, true),
   });
   return pilot;
 }
