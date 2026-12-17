@@ -87,10 +87,13 @@ keeps the permissions you granted.
 To reassign, choose a different traveler and save. To unlink, choose
 **No linked traveler** and save. The guest sees only their own link in
 the shared view. The link applies to this trip only. It does not change
-the account's role or the trip's financial records. After renaming or
-removing a traveler, review any unresolved links and explicitly select the
-right traveler again. See [traveler links](validation/r14.md) for checks
-and privacy boundaries.
+the account's role or the trip's financial records. After changing the
+roster, review any unresolved links. Changing one of several identically
+named travelers can clear links for all of them. Select the right traveler
+again and save each link explicitly. If the traveler list or invitation
+changes while the picker is open, use **Refresh access** before choosing
+again. See [traveler links](validation/r14.md) for checks and privacy
+boundaries.
 
 ## Configure an isolated installation
 

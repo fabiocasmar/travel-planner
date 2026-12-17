@@ -44,7 +44,7 @@ export function mountInvitations(container, { client, state }) {
     return 'Traveler ' + person.number + (person.name ? ' · ' + person.name : '');
   }
 
-  function travelerPicker(member, travelers, revision) {
+  function travelerPicker(member, travelers, rosterVersion) {
     const box = el('div');
     box.className = 'traveler-picker';
     const current = travelers.find(person => person.id === member.participantId);
@@ -55,7 +55,7 @@ export function mountInvitations(container, { client, state }) {
     select.value = current?.id ?? '';
     const save = button('Save traveler', () => run({
       action: 'link', email: member.email, expectedVersion: member.version,
-      expectedRevision: revision, participantId: select.value || null,
+      expectedRosterVersion: rosterVersion, participantId: select.value || null,
     }));
     save.setAttribute('aria-label', 'Save traveler for ' + member.email);
     save.disabled = true;
@@ -64,7 +64,7 @@ export function mountInvitations(container, { client, state }) {
     return box;
   }
 
-  function guestRow(member, travelers, revision) {
+  function guestRow(member, travelers, rosterVersion) {
     const { email, status, role, permissions } = member;
     const row = el('article');
     const controls = el('div');
@@ -89,7 +89,7 @@ export function mountInvitations(container, { client, state }) {
     controls.append(edit, remove);
     const labels = [label, permission, 'Itinerary', permissions?.spending && 'Spending', permissions?.reservations && 'Reservations'];
     row.append(el('strong', email), el('small', labels.filter(Boolean).join(' · ')), controls);
-    if (travelers) row.append(travelerPicker(member, travelers, revision));
+    if (travelers) row.append(travelerPicker(member, travelers, rosterVersion));
     return row;
   }
 
@@ -204,7 +204,7 @@ export function mountInvitations(container, { client, state }) {
     return view;
   }
 
-  function render({ members, travelers, revision }) {
+  function render({ members, travelers, rosterVersion }) {
     const form = accessForm();
     const tripId = state.trip?.tripId;
     const link = el('a', location.origin + '/' + (tripId ? '#trip=' + encodeURIComponent(tripId) : ''));
@@ -229,7 +229,7 @@ export function mountInvitations(container, { client, state }) {
     const note = el('p', 'Guests start with just this itinerary. Private notes, provider references and other trips stay hidden.');
     const instructions = el('small', 'Choose a traveler by their position on this trip. Linking does not change access. Choose No linked traveler to remove a link.');
     return [note, form, help, el('h2', 'Guests · ' + guests.length),
-      ...(guests.length && travelers ? [instructions] : []), ...guests.map(member => guestRow(member, travelers, revision))];
+      ...(guests.length && travelers ? [instructions] : []), ...guests.map(member => guestRow(member, travelers, rosterVersion))];
   }
 
   async function run(input) {
@@ -258,10 +258,12 @@ export function mountInvitations(container, { client, state }) {
       message.textContent = input.action === 'list' ? '' :
         input.action === 'link' ? (input.participantId ? 'Traveler linked for this trip.' : 'Traveler link removed.') :
         input.action === 'invite' ? 'Invitation saved. Share the sign-in link below.' : 'Access removed.';
-    } catch {
+    } catch (error) {
       if (!section.isConnected || sequence !== current) return;
       message.textContent = input.action === 'list' ? 'Could not load guests.' :
-        'Could not confirm the change. Check access before trying again.';
+        input.action === 'link' && error?.status === 409
+          ? 'The traveler list or invitation changed. Refresh access and review the travelers before saving.'
+          : 'Could not confirm the change. Check access before trying again.';
       panel.replaceChildren(message, button('Refresh access', () => run({ action: 'list' })));
     }
   }

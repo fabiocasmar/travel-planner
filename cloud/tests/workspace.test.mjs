@@ -912,19 +912,20 @@ test('verified guest links are explicit, trip-specific and independent of role a
   const request = (trip, input) => ({ action: 'invitations', tripId: trip.tripId, input });
   const manage = (trip, input) => owner.json(request(trip, input));
   const invite = trip => manage(trip, { action: 'invite', role: 'viewer', email });
-  const link = (trip, version, participantId) => ({ action: 'link', email, expectedVersion: version,
-    expectedRevision: trip.revision, participantId });
+  const link = (listing, version, participantId) => ({ action: 'link', email, expectedVersion: version,
+    expectedRosterVersion: listing.rosterVersion, participantId });
   const initial = await invite(a);
   const other = await invite(b);
   assert.deepEqual(initial.travelers, a.participants.map(({ id, name }, i) => ({ id, name, number: i + 1 })));
-  assert.equal(initial.revision, a.revision);
+  assert.match(initial.rosterVersion, /^[a-f0-9]{64}$/);
+  assert.notEqual(initial.rosterVersion, other.rosterVersion);
   assert.equal(initial.members[0].participantId, null);
-  const initialLink = link(a, initial.members[0].version, a.participants[1].id);
+  const initialLink = link(initial, initial.members[0].version, a.participants[1].id);
   const pending = (await manage(a, initialLink)).members[0];
   assert.equal(pending.status, 'pending');
   assert.equal(pending.participantId, a.participants[1].id);
   assert.equal((await owner.api(request(a, initialLink))).status, 409);
-  const bad = link(a, pending.version, b.participants[0].id);
+  const bad = link(initial, pending.version, b.participants[0].id);
   assert.equal((await owner.api(request(a, bad))).status, 422);
   assert.equal((await owner.api(request(a, { ...bad, participantId: 'Alex' }))).status, 422);
   assert.equal((await owner.api(request(a, { ...initialLink, guest }))).status, 422);
@@ -951,7 +952,7 @@ test('verified guest links are explicit, trip-specific and independent of role a
   assert.deepEqual(projected.traveler, first.traveler);
   assert.deepEqual(projected.trip, first.trip);
   assert.ok(!JSON.stringify(projected).includes(email));
-  const pick = link(a, pending.version, a.participants[0].id);
+  const pick = link(initial, pending.version, a.participants[0].id);
   assert.equal((await visitor.api(request(a, pick))).status, 403);
   assert.equal((await visitor.send('/shared/api', { action: 'extension', scope: first.scope,
     input: { name: 'invitations', input: pick } })).status, 403);
@@ -964,7 +965,7 @@ test('verified guest links are explicit, trip-specific and independent of role a
   assert.equal(changed.trip.revision, first.trip.revision);
   await select(b);
   assert.equal((await load()).traveler, null);
-  await manage(b, link(b, other.members[0].version, b.participants[1].id));
+  await manage(b, link(other, other.members[0].version, b.participants[1].id));
   assert.deepEqual((await load()).traveler, other.travelers[1]);
   await select(a);
   const edit = { action: 'update', email, role: 'editor', permissions: { spending: false, reservations: false },
@@ -972,7 +973,7 @@ test('verified guest links are explicit, trip-specific and independent of role a
   const promoted = (await manage(a, edit)).members[0];
   assert.equal(promoted.participantId, a.participants[0].id);
   assert.ok([401, 403].includes((await visitor.send('/shared/api', { action: 'load', scope: first.scope })).status));
-  assert.equal((await owner.api(request(a, link(a, linked.version, null)))).status, 409);
+  assert.equal((await owner.api(request(a, link(initial, linked.version, null)))).status, 409);
   await visitor.login(guest);
   await select(a);
   const editor = await load();
@@ -983,13 +984,15 @@ test('verified guest links are explicit, trip-specific and independent of role a
   } });
   assert.equal(apply.status, 200);
   assert.deepEqual((await apply.json()).traveler, editor.traveler);
-  const remove = link(a, promoted.version, null);
-  assert.equal((await owner.api(request(a, remove))).status, 409);
+  // Opening Manage access before another guest edits a visit must still
+  // allow unlinking, since the participant IDs, labels and order are intact.
+  const remove = link(initial, promoted.version, null);
+  const removed = await manage(a, remove);
   const latest = await manage(a, { action: 'list' });
-  const removed = await manage(a, { ...remove, expectedRevision: latest.revision });
   assert.equal(removed.members[0].participantId, null);
   assert.equal((await load()).traveler, null);
-  const fresh = { ...initialLink, expectedRevision: latest.revision, expectedVersion: removed.members[0].version };
+  assert.equal(latest.rosterVersion, initial.rosterVersion);
+  const fresh = { ...initialLink, expectedVersion: removed.members[0].version };
   await manage(a, fresh);
   await manage(a, { action: 'revoke', email });
   assert.ok([401, 403].includes((await visitor.send('/shared/api', { action: 'load' })).status));
@@ -1014,7 +1017,7 @@ test('removing a participant or reusing a position never transfers or resurrects
   const manage = input => owner.json({ action: 'invitations', tripId, input });
   const initial = await manage({ action: 'invite', email, role: 'viewer' });
   const link = (row, id) => manage({ action: 'link', email, expectedVersion: row.members[0].version,
-    expectedRevision: row.revision, participantId: id });
+    expectedRosterVersion: row.rosterVersion, participantId: id });
   await link(initial, trip.participants[0].id);
   advance();
   await visitor.login(guest);
@@ -1045,7 +1048,7 @@ test('two live browser sessions show only the selected traveler and update on re
   const { trip } = await owner.json({ action: 'save', expectedRevision: null,
     trip: createTrip({ title: 'Harbor', relativeDays: 1, participants: ['Alex', 'Alex', 'Private passenger'] }) });
   const email = address(guest);
-  await owner.json({ action: 'invitations', tripId: trip.tripId, input: { action: 'invite', role: 'viewer', email } });
+  await owner.json({ action: 'invitations', tripId: trip.tripId, input: { action: 'invite', role: 'editor', email } });
   advance();
   await visitor.login(guest);
   await visitor.json({ action: 'select', tripId: trip.tripId });
@@ -1068,6 +1071,11 @@ test('two live browser sessions show only the selected traveler and update on re
   assert.equal(await select.inputValue(), '');
   assert.deepEqual(await select.locator('option').allTextContents(),
     ['No linked traveler', 'Traveler 1 · Alex', 'Traveler 2 · Alex', 'Traveler 3 · Private passenger']);
+  // The guest changes the itinerary after the owner opened the picker.
+  await other.getByRole('button', { name: 'Add activity for day 1' }).click();
+  await other.getByLabel('Activity name').fill('Guest walk');
+  await other.getByRole('button', { name: 'Save activity' }).click();
+  await other.getByText('Guest walk', { exact: true }).waitFor();
   for (const i of [1, 0, null]) {
     const participant = i === null ? null : trip.participants[i];
     await select.selectOption(participant?.id ?? '');
@@ -1085,6 +1093,18 @@ test('two live browser sessions show only the selected traveler and update on re
     assert.doesNotMatch(await other.locator('body').innerText(), /@|Private passenger/);
     for (const page of [host, other]) assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   }
+  // A real roster change must invalidate the stale picker. The invitation
+  // itself has not changed since it was unlinked.
+  const loaded = await owner.json({ action: 'load', tripId: trip.tripId });
+  const next = updateTrip(loaded.trip, { participants: ['Alex', 'Private passenger'] });
+  await owner.json({ action: 'save', trip: next, expectedRevision: loaded.trip.revision });
+  await select.selectOption(trip.participants[0].id);
+  await control('Save traveler for ' + email).click();
+  await host.getByText(/traveler list or invitation changed/i).waitFor();
+  await control('Refresh access').click();
+  await row.getByText('Traveler unresolved', { exact: true }).waitFor();
+  assert.equal(await select.inputValue(), '');
+  assert.equal(await select.locator('option').count(), 3);
   await control('Remove ' + email).click();
   await control('Confirm removal').click();
   await other.getByText('Access ended', { exact: true }).waitFor();
@@ -1102,10 +1122,10 @@ test('two guests on the same trip see only their own explicit traveler and canno
   const accounts = [guest, outsider], visitors = [client(), client()];
   for (const [i, uid] of accounts.entries()) {
     const email = address(uid);
-    const { members } = await manage({ action: 'invite', role: 'viewer', email });
+    const { members, rosterVersion } = await manage({ action: 'invite', role: 'viewer', email });
     const row = members.find(row => row.email === email);
     await manage({ action: 'link', email, expectedVersion: row.version,
-      expectedRevision: trip.revision, participantId: trip.participants[i].id });
+      expectedRosterVersion: rosterVersion, participantId: trip.participants[i].id });
   }
   advance();
   for (const [i, person] of trip.participants.entries()) {
@@ -1124,4 +1144,86 @@ test('two guests on the same trip see only their own explicit traveler and canno
     const wrong = await send({ action: 'load', participantId: trip.participants[1 - i].id });
     assert.equal(wrong.status, 422);
   }
+});
+
+for (const name of ['Alex', '', 'Guest']) {
+  test('deleting the first indistinguishable traveler requires an explicit new link for ' + (name || 'blank names'), async t => {
+    const { client, ownerUid, guest, advance } = await setup(t);
+    const owner = client(), visitor = client();
+    await owner.login(ownerUid);
+    const { trip } = await owner.json({ action: 'save', expectedRevision: null,
+      trip: createTrip({ title: 'Duplicate travelers', participants: [name, name] }) });
+    const { tripId } = trip;
+    const email = address(guest);
+    const request = input => ({ action: 'invitations', tripId, input });
+    const manage = input => owner.json(request(input));
+    const initial = await manage({ action: 'invite', email, role: 'viewer' });
+    const link = listing => ({ action: 'link', email, participantId: listing.travelers[0].id,
+      expectedRosterVersion: listing.rosterVersion, expectedVersion: listing.members[0].version });
+    const previous = await manage(link(initial));
+    advance();
+    await visitor.login(guest);
+    await visitor.json({ action: 'select', tripId });
+    const load = async () => (await (await visitor.send('/shared/api', { action: 'load' })).json()).traveler;
+    assert.deepEqual(await load(), initial.travelers[0]);
+    const reduced = updateTrip(trip, { participants: [name] });
+    assert.equal(reduced.participants[0].id, trip.participants[0].id);
+    await owner.json({ action: 'save', trip: reduced, expectedRevision: trip.revision });
+    assert.equal(await load(), null);
+    const current = await manage({ action: 'list' });
+    assert.equal(current.members[0].participantId, null);
+    assert.notEqual(current.members[0].version, previous.members[0].version);
+    assert.notEqual(current.rosterVersion, previous.rosterVersion);
+    assert.equal((await owner.api(request({ ...link(current), expectedRosterVersion: previous.rosterVersion }))).status, 409);
+    assert.equal((await owner.api(request(link(previous)))).status, 409);
+    await manage(link(current));
+    assert.deepEqual(await load(), current.travelers[0]);
+  });
+}
+
+test('removing the first duplicate in the planner clears both open views until the owner explicitly relinks', async t => {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const { client, ownerUid, guest, advance } = await setup(t, assets);
+  const owner = client(), visitor = client();
+  await owner.login(ownerUid);
+  const { trip } = await owner.json({ action: 'save', expectedRevision: null,
+    trip: createTrip({ title: 'Duplicate visitors', relativeDays: 1, participants: ['Alex', 'Alex'] }) });
+  const tripId = trip.tripId, email = address(guest);
+  const manage = input => owner.json({ action: 'invitations', tripId, input });
+  const invitation = await manage({ action: 'invite', role: 'viewer', email });
+  await manage({ action: 'link', email, participantId: trip.participants[0].id,
+    expectedVersion: invitation.members[0].version, expectedRosterVersion: invitation.rosterVersion });
+  advance();
+  await visitor.login(guest);
+  await visitor.json({ action: 'select', tripId });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const host = await browser.newPage(), other = await browser.newPage();
+  for (const page of [host, other]) page.setDefaultTimeout(7000);
+  await routeSession(host, owner);
+  await routeSession(other, visitor);
+  await host.goto(origin + '/planner/#trip=' + tripId);
+  await other.goto(origin + '/shared/');
+  const linked = other.getByText('Your traveler · Traveler 1 · Alex', { exact: true });
+  await linked.waitFor();
+  const click = name => host.getByRole('button', { name, exact: true }).click();
+  await click('Edit trip');
+  const field = host.getByLabel('Travelers', { exact: true });
+  assert.equal(await field.inputValue(), 'Alex, Alex');
+  await field.focus();
+  await field.evaluate(node => node.setSelectionRange(0, 6));
+  await host.keyboard.press('Backspace');
+  assert.equal(await field.inputValue(), 'Alex');
+  await click('Save changes');
+  await other.getByText('Your traveler is unresolved.', { exact: true }).waitFor();
+  assert.equal(await linked.count(), 0);
+  await click('Manage access');
+  const row = host.locator('#trip-invitations article');
+  await row.getByText('Traveler unresolved', { exact: true }).waitFor();
+  const select = row.getByRole('combobox', { name: 'Traveler for ' + email });
+  assert.equal(await select.inputValue(), '');
+  await select.selectOption(trip.participants[0].id);
+  assert.equal((await manage({ action: 'list' })).members[0].participantId, null);
+  await click('Save traveler for ' + email);
+  await linked.waitFor();
 });

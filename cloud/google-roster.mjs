@@ -2,6 +2,7 @@
 // specific email and Firebase UID. Only a fresh Google sign-in activates it.
 import { randomUUID } from 'node:crypto';
 import { guestPermissions } from './access.mjs';
+import { digest } from './records.mjs';
 import { previewGuest, travelerChoices } from './plans.mjs';
 import { requireFields, validateId } from '../src/domain/validation.mjs';
 
@@ -54,12 +55,24 @@ async function provision(auth, email) {
   }
 }
 
-// An edit to a group with no money recorded can reuse IDs by position.
-// Break affected links in the same transaction. Re-adding the old name
-// or ID must never silently associate an account with a replacement.
+// The editor can reuse IDs by position. If one of two identical entries
+// disappears, even a surviving ID at the same position may now represent
+// a different person. Use labels only to invalidate ambiguous links, never
+// to select or reassign the account. Payment identities remain untouched.
+export function changedLinkTargets(before, after) {
+  const label = person => person.name.trim().normalize().toLowerCase();
+  const changed = new Set();
+  for (let i = 0; i < Math.max(before.length, after.length); i++) {
+    const old = before[i], next = after[i];
+    if (old && next && old.id === next.id && old.name === next.name) continue;
+    if (old) changed.add(label(old));
+    if (next) changed.add(label(next));
+  }
+  return new Set(before.filter(person => changed.has(label(person))).map(person => person.id));
+}
+
 export async function clearChangedLinks({ tx, db, trip }, before, after) {
-  const names = new Map(after.map(person => [person.id, person.name]));
-  const removed = new Set(before.filter(person => names.get(person.id) !== person.name).map(person => person.id));
+  const removed = changedLinkTargets(before, after);
   if (!removed.size) return;
   const entries = await tx.get(db.collection('tripAccess').doc(trip.id).collection('googleGuests'));
   for (const row of entries.docs) {
@@ -118,7 +131,7 @@ export function createGoogleRoster({ auth, db, access, ownerUid, tripId, now = D
       preview: ['role', 'permissions', ...(Object.hasOwn(input, 'email') ? ['email', 'expectedVersion'] : [])],
       invite: ['email', 'role', ...(Object.hasOwn(input, 'permissions') ? ['permissions'] : [])],
       update: ['email', 'role', 'permissions', 'expectedVersion'],
-      link: ['email', 'participantId', 'expectedVersion', 'expectedRevision'],
+      link: ['email', 'participantId', 'expectedVersion', 'expectedRosterVersion'],
     };
     requireFields(input, ['action', ...fields[action]]);
     const permissions = guestPermissions(input.permissions);
@@ -153,9 +166,12 @@ export function createGoogleRoster({ auth, db, access, ownerUid, tripId, now = D
       const plan = (await tx.get(trip.collection('parts').doc('core'))).get('trip');
       const core = plan?.tripId === tripId && Array.isArray(plan.participants) ? plan : null;
       const travelers = core ? travelerChoices(core.participants) : [];
+      // Check the ordered choices, independently of itinerary and budget
+      // changes. Use the stored names before hiding contact-like labels.
+      const rosterVersion = core && digest([tripId, core.participants.map(({ id, name }) => [id, name])]);
       const participant = id => travelers.some(person => person.id === id) ? id : null;
       const result = () => ({ members: rows.sort((a, b) => a.email.localeCompare(b.email)),
-        ...(core && { travelers, revision: core.revision }) });
+        ...(core && { travelers, rosterVersion }) });
       const rows = entries.map(doc => {
         const { email, role, status } = doc.data();
         check(doc.id !== ownerUid && uidOK(doc.id) && guestRole(role)
@@ -184,7 +200,7 @@ export function createGoogleRoster({ auth, db, access, ownerUid, tripId, now = D
       }
       if (action === 'link') {
         if (index < 0 || rows[index].version !== input.expectedVersion) throw new Error('Invitation changed.');
-        if (!core || core.revision !== input.expectedRevision) throw new Error('Trip changed.');
+        if (!core || rosterVersion !== input.expectedRosterVersion) throw new Error('Traveler list changed.');
         const { participantId } = input;
         if (participantId !== null && !participant(participantId)) throw new TypeError('Choose a traveler on this trip.');
         const guest = entries[index], row = rows[index];

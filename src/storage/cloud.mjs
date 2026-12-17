@@ -58,6 +58,9 @@ export async function request(body) {
   if (response.status === 410) {
     throw Object.assign(new Error('This Trash entry has expired or was already removed.'), { code: 'TRASH_GONE' });
   }
+  if (response.status === 409 && body.action === 'invitations' && body.input?.action === 'link') {
+    throw Object.assign(new Error('The traveler list or invitation changed.'), { status: 409 });
+  }
   if (response.status === 409 && body.action === 'restoreTrash') {
     throw new Error('A trip with this ID already exists. The deleted copy stays in Trash. Check My trips before trying again.');
   }
