@@ -4,6 +4,7 @@ import { requireFields, validateId } from '../src/domain/validation.mjs';
 import { normalizePreferences } from '../src/domain/preferences.mjs';
 import { validateWishlist } from '../src/domain/wishlist.mjs';
 import { createGoogleRoster } from './google-roster.mjs';
+import { listTrash } from './trash.mjs';
 import { createLibrary } from './library.mjs';
 import { validateOuting } from './outings.mjs';
 import { createOptions } from './options.mjs';
@@ -123,7 +124,15 @@ export function createWorkspace({ db, auth, access, ownerUid, tripId, now = Date
     }
   }
 
-  return { ...roster(tripId), initial, authorizeSelection, extension, dispatch, revokeDrafts,
+  // The scheduled path never takes an owner ID, date or entry from a
+  // request. Use the same server clock and transaction as the owner dialog.
+  async function expireTrash() {
+    await db.runTransaction(async tx => {
+      await listTrash({ db, tx, uid: ownerUid }, now());
+    });
+  }
+
+  return { ...roster(tripId), expireTrash, initial, authorizeSelection, extension, dispatch, revokeDrafts,
     isMember: (uid, id = tripId) => roster(id).isMember(uid),
     ownerUid, assets };
 }

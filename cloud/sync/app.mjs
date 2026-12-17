@@ -520,14 +520,15 @@ export function mountSharedTrip({
       }
       state = next;
       render();
-      extensions.hidden = Boolean(state.refreshing);
+      const checking = state.refreshing || ['loading', 'offline', 'pending'].includes(state.phase);
+      extensions.hidden = Boolean(checking);
       offline.hidden = state.refreshing && !state.showSavedDay;
       if (state.trip) {
         const context = { client, state };
         mountOffline?.(offline, context);
         // Preserve the mounted fields behind the access check. On success
         // the host revalidates each panel's role, features and revision.
-        if (!state.refreshing) mount?.(extensions, context);
+        if (!checking) mount?.(extensions, context);
       } else {
         offline.replaceChildren();
         extensions.replaceChildren();
