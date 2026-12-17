@@ -1,7 +1,7 @@
 import { mountInvitations } from '../../cloud/sync/invitations.mjs';
 import { trashButton } from './cloud-trash.mjs';
 import { usageButton } from './cloud-usage.mjs';
-import { createTripStorage, plannerUsage, request, requestedTrip } from '../storage/cloud.mjs';
+import { createTripStorage, plannerUsage, request, requestedTrip, signOut as endSession } from '../storage/cloud.mjs';
 import { usePrivateWeather } from '../storage/weather.mjs';
 import { loadPrivate, readPrivate, savePrivate } from '../storage/cloud-private.mjs';
 import { button, el } from './controls.mjs';
@@ -11,9 +11,7 @@ async function signOut(event) {
   const control = event.currentTarget;
   control.disabled = true;
   try {
-    const result = await fetch('/logout', { method: 'POST', credentials: 'same-origin', redirect: 'error' });
-    if (!result.ok) throw new Error();
-    plannerUsage.clearSession();
+    await endSession();
     location.replace('/');
   } catch {
     control.disabled = false;

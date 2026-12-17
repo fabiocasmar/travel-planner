@@ -1,8 +1,15 @@
-import { collectionCache } from './cloud-cache.mjs';
+import { clearCollections, library, saved } from './cloud-cache.mjs';
 import { validateId } from '../domain/validation.mjs';
 import { createUsage } from './cloud-usage.mjs';
 
 export const plannerUsage = createUsage();
+
+export async function signOut() {
+  const result = await fetch('/logout', { method: 'POST', credentials: 'same-origin', redirect: 'error' });
+  if (!result.ok) throw new Error('Could not sign out.');
+  clearCollections();
+  plannerUsage.clearSession();
+}
 
 export function requestedTrip() {
   const match = /^#trip=([\w-]+)$/.exec(location.hash);
@@ -24,6 +31,7 @@ export async function request(body) {
     bytes = await response.arrayBuffer();
     if (response.ok) {
       const result = JSON.parse(new TextDecoder().decode(bytes));
+      saved(body);
       success = true;
       return result;
     }
@@ -38,6 +46,7 @@ export async function request(body) {
     finish({ received: bytes?.byteLength ?? 0, failed: !success, timedOut });
   }
   if (response.status === 401) {
+    clearCollections();
     location.replace('/' + (requestedTrip() ? location.hash : ''));
     throw new Error('Your session expired. Sign in again.');
   }
@@ -58,7 +67,6 @@ export async function request(body) {
 
 export function createTripStorage() {
   let pilotTripId;
-  const library = collectionCache('list', 'trips');
   return {
     async listTrips() {
       const list = await library.read(request);

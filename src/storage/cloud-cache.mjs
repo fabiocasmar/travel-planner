@@ -37,3 +37,29 @@ export function collectionCache(action, name) {
     return pending;
   } };
 }
+
+export const library = collectionCache('list', 'trips');
+export const preferences = collectionCache('private', 'entries');
+export const privateValues = new Map();
+let session = 0;
+export const pageSession = () => session;
+
+export function clearCollections() {
+  ++session;
+  library.reset();
+  preferences.reset();
+  privateValues.clear();
+}
+
+// An already dispatched read may predate a write. Do this synchronously
+// before resolving the write so a subsequent navigation sees its effects.
+export function saved(body) {
+  if (body.action === 'delete' || body.action === 'restoreTrash') {
+    library.cancelRead();
+    preferences.cancelRead();
+  } else if (body.action === 'save' || (body.action === 'options' && body.operation === 'promote')) {
+    library.cancelRead();
+  } else if (body.action === 'putPrivate') {
+    preferences.cancelRead();
+  }
+}
