@@ -739,6 +739,16 @@ test('a canceled reservation cannot change the estimate shown by a spending-only
   const owner = (await plans.load('owner', tripId)).trip;
   assert.equal(owner.days[0].visits[0].estimateMinor, estimateMinor + 800);
   assert.deepEqual(owner.reservations, trip.reservations);
+  // A second editor cannot reverse the protected amount through a route undo.
+  const invite = await access.issueInvitation('owner', tripId, { recipientUid: 'route', role: 'editor' });
+  await access.redeemInvitation('route', tripId, invite.code);
+  assert.equal((await plans.load('route', tripId)).trip.undo, null);
+  const undo = { key: 'undo-offer', base: baseOf(owner), operation: { type: 'undo' } };
+  await assert.rejects(plans.apply('route', tripId, undo), /Undo is unavailable|access denied/);
+  assert.deepEqual((await plans.load('owner', tripId)).trip, owner);
+  assert.equal((await plans.load('guest', tripId)).trip.undo, 'approval');
+  await plans.apply('guest', tripId, undo);
+  assert.equal((await plans.load('owner', tripId)).trip.days[0].visits[0].estimateMinor, estimateMinor);
 });
 
 test('guest chat in a mobile browser moves an activity without displaying the canceled booking', async t => {

@@ -18,13 +18,20 @@ service cloud.firestore {
             && grant.permissions.keys().hasOnly(['spending', 'reservations'])
             && grant.permissions.spending is bool && grant.permissions.reservations is bool);
     }
+    // Firestore returns whole documents. The shared API still projects
+    // revisions for every member when this marker also contains a scenario.
+    function visibleMarker(grant) {
+      return (resource.data.get('activeScenarioId', null) == null
+              && resource.data.get('activeScenarioRevisionId', null) == null)
+        || ('permissions' in grant && grant.permissions.spending == true);
+    }
     function member(tripId) {
       let access = /databases/$(database)/documents/tripAccess/$(tripId);
       let owner = get(access).data.ownerUid;
       let grant = get(/databases/$(database)/documents/tripAccess/$(tripId)/members/$(request.auth.uid)).data;
       return owner is string
         && (owner == request.auth.uid ? grant.role == 'owner'
-            : grant.role in ['editor', 'viewer'] && validPermissions(grant));
+            : grant.role in ['editor', 'viewer'] && validPermissions(grant) && visibleMarker(grant));
     }
     function id(value) {
       return value == null || (value is string && value.matches('^[A-Za-z0-9_-]{1,100}$'));

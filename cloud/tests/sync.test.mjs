@@ -6,7 +6,7 @@ import { chromium } from 'playwright-core';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { createEmulatorAccess } from '../access.mjs';
-import { createCloudTrips, baseOf } from '../plans.mjs';
+import { createCloudTrips, baseOf, previewGuest } from '../plans.mjs';
 import { createPrivateFileHandler } from '../files.mjs';
 import { createSyncHandler } from '../sync-handler.mjs';
 import { addVisit, createTrip } from '../../src/domain/trips.mjs';
@@ -1191,4 +1191,56 @@ test('a malformed stored grant ends an open guest session and blocks stale write
   assert.equal(await page.getByLabel('Description').count(), 0);
   assert.doesNotMatch(await page.locator('body').innerText(), /Museum weekend|Unsent purchase|Lookout/);
   assert.deepEqual((await plans.load('host', trip.tripId)).trip, trip);
+});
+
+test('route-only editors can watch scenario revisions but cannot see or submit an undo of spending', async t => {
+  const { trip, post, sessions } = await fixture(t);
+  const { tripId } = trip;
+  const permissions = { spending: false, reservations: true };
+  const invitation = await access.issueInvitation('host', tripId, { recipientUid: 'route', role: 'editor', permissions });
+  await access.redeemInvitation('route', tripId, invitation.code);
+  sessions.set('route', { token: 'route', tripId });
+  const load = async () => {
+    const response = await post('route', { action: 'load' });
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.doesNotMatch(JSON.stringify(result), /selectedScenario|relaxed|autumn|estimateMinor|amountMinor/);
+    return result;
+  };
+  const before = await load();
+  const { scope } = before;
+  const waiting = post('route', { action: 'watch', scope, input: { role: 'editor', revision: trip.revision } });
+  const visitId = trip.days[0].visits[0].visitId;
+  const priced = await plans.apply('partner', tripId, { key: 'price', base: baseOf(trip),
+    operation: { type: 'edit', visitId, changes: { estimateMinor: 5000 } } });
+  assert.equal(priced.trip.undo, 'edit');
+  const wake = await waiting;
+  assert.equal(wake.status, 200);
+  assert.deepEqual(await wake.json(), { changed: true });
+  const updated = await load();
+  assert.equal(updated.trip.revision, trip.revision + 1);
+  assert.equal(updated.trip.undo, null);
+  const preview = rights => access.withTrip('host', tripId, 'owner',
+    context => previewGuest(context, 'editor', rights));
+  assert.deepEqual((await preview(permissions)).trip, updated.trip);
+  assert.equal((await preview({ ...permissions, spending: true })).trip.undo, 'edit');
+  const apply = input => post('route', { action: 'apply', scope, input });
+  const forged = { key: 'undo-cost', base: baseOf(updated.trip), operation: { type: 'undo' } };
+  assert.ok([403, 409].includes((await apply(forged)).status));
+  const owner = async () => (await plans.load('host', tripId)).trip;
+  assert.equal((await owner()).days[0].visits[0].estimateMinor, 5000);
+  assert.equal((await owner()).revision, updated.trip.revision);
+  const complete = { key: 'completed', base: baseOf(updated.trip), operation: {
+    type: 'complete', visitId: trip.days[0].visits[1].visitId, actualDate: trip.days[0].date,
+  } };
+  for (const key of ['completed', 'completed', 'same-fact']) {
+    const response = await apply({ ...complete, key, base: key === 'same-fact' ? baseOf(await owner()) : complete.base });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).trip.undo, null);
+  }
+  const current = await owner();
+  assert.equal(current.routeUndo.previous.estimateMinor, 200);
+  await plans.apply('partner', tripId, { ...forged, base: baseOf(current) });
+  assert.equal((await owner()).days[0].visits[0].estimateMinor, 200);
+  assert.deepEqual((await owner()).visitFacts, current.visitFacts);
 });
