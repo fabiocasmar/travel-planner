@@ -1,23 +1,41 @@
 import { collectionCache } from './cloud-cache.mjs';
 import { validateId } from '../domain/validation.mjs';
+import { createUsage } from './cloud-usage.mjs';
+
+export const plannerUsage = createUsage();
 
 export function requestedTrip() {
   const match = /^#trip=([\w-]+)$/.exec(location.hash);
   try { return match && validateId(match[1]); } catch { return null; }
 }
 
-// Only the hosted build imports this adapter. Do not cache trip data or
-// silently fall back to local writes when the network or session disappears.
+// Hosted metadata lives in this page only. Never fall back to local
+// writes when the network or session disappears.
 export async function request(body) {
-  let response;
+  const payload = JSON.stringify(body);
+  const signal = AbortSignal.timeout(35000);
+  const finish = plannerUsage.begin(new TextEncoder().encode(payload).byteLength);
+  let response, bytes, success = false, timedOut = false;
   try {
     response = await fetch('/planner/api', {
       method: 'POST', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
-      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-      signal: AbortSignal.timeout(35000),
+      headers: { 'Content-Type': 'application/json' }, body: payload, signal,
     });
-  } catch {
-    throw new Error('No response from the planner. Check your connection and reload before trying again.');
+    bytes = await response.arrayBuffer();
+    if (response.ok) {
+      const result = JSON.parse(new TextDecoder().decode(bytes));
+      success = true;
+      return result;
+    }
+  } catch (error) {
+    timedOut = signal.aborted || error?.name === 'TimeoutError';
+    if (bytes) throw new Error('The planner returned an invalid response. Reload before trying again.');
+    if (!response || response.ok) {
+      throw new Error('No response from the planner. Check your connection and reload before trying again.');
+    }
+    // Keep the HTTP error and session handling even if the error body failed.
+  } finally {
+    finish({ received: bytes?.byteLength ?? 0, failed: !success, timedOut });
   }
   if (response.status === 401) {
     location.replace('/' + (requestedTrip() ? location.hash : ''));
@@ -27,8 +45,7 @@ export async function request(body) {
   if (response.status === 409) throw new Error('The saved version changed or already exists. Reload before trying again.');
   if (response.status === 413) throw new Error('This change is too large. Try a smaller trip or update.');
   if (response.status === 422) throw new Error('The planner could not accept this change. Check the details and try again.');
-  if (!response.ok) throw new Error('The planner could not confirm this request. Reload before trying again.');
-  return response.json();
+  throw new Error('The planner could not confirm this request. Reload before trying again.');
 }
 
 export function createTripStorage() {
