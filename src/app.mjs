@@ -29,7 +29,7 @@ function start(config) {
       display(activeTrip, index, true);
     } else {
       document.querySelector('h1').textContent = t('My trips');
-      byId('trip-search').oninput?.();
+      if (!library.hidden) byId('trip-search').oninput?.();
     }
     byId('language').focus({ preventScroll: true });
   });
@@ -103,6 +103,7 @@ async function refreshAfterCopy() {
 }
 
 async function home(requested) {
+  byId('retry-library')?.remove();
   const current = ++navigation;
   site.disconnectChat?.();
   // A slow list refresh can outlive a language change. Once we leave a
@@ -129,6 +130,13 @@ async function home(requested) {
     if (current !== navigation) return;
     storageStatus();
     reportError(() => site.readError);
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.id = 'retry-library';
+    bindText(retry, () => t('Retry'));
+    retry.onclick = () => home(requested);
+    byId('error').after(retry);
+    retry.focus({ preventScroll: true });
   }
 }
 

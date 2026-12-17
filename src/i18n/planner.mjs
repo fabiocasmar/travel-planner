@@ -2,6 +2,8 @@ import { domain } from './domain.mjs';
 
 export const planner = Object.fromEntries([
   ...Object.entries(domain),
+  ["Retry", "Reintentar"],
+  ["Redacted activity names are saved as “Unnamed activity”.", "Los nombres ocultos se guardan como “Unnamed activity” (actividad sin nombre)."],
   [" ({0} selected)", " ({0} seleccionados)"],
   [" Its reservation will stay active with the provider.", " La reserva seguirá activa con el proveedor."],
   [" Leave the end date blank to use the current length of {0} days.", " Deja en blanco la fecha de fin para mantener la duración actual de {0} días."],

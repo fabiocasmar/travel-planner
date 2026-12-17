@@ -1,4 +1,4 @@
-import { calendarDate, feedback, t } from '../i18n/language.mjs';
+import { calendarDate, feedback, t, travelMode } from '../i18n/language.mjs';
 import { recoverySnapshot, searchRecovery } from '../domain/recovery.mjs';
 import { dayRules, stopRules } from '../domain/routes.mjs';
 import { button, el, field, money, select } from './controls.mjs';
@@ -19,7 +19,7 @@ function path(trip, candidate) {
     item.dataset.visitId = row.visitId;
     const summary = el('div');
     const leg = candidate.legs.find(leg => leg.legId === row.legId);
-    if (leg) summary.append(el('small', t(leg.mode) + ' · ' + leg.minutes + t(' min')));
+    if (leg) summary.append(el('small', travelMode(leg.mode) + ' · ' + leg.minutes + t(' min')));
     const stop = row.number + '. ' + row.name + ' · ' + row.start;
     summary.append(el(row.visitId === candidate.visitId ? 'strong' : 'span', stop));
     summary.append(el('small', [row.durationMinutes + t(' min visit'), row.waitMinutes && row.waitMinutes + t(' min wait'),

@@ -1,4 +1,4 @@
-import { calendarDate, decimalText, feedback, t } from '../i18n/language.mjs';
+import { calendarDate, decimalText, feedback, t, travelMode } from '../i18n/language.mjs';
 import { site } from './site.mjs';
 import { openPriceTracker } from './quotes.mjs';
 import {
@@ -145,7 +145,7 @@ function comparisonCard(row, comparison, selected, actions) {
   line('people', t('Group size'), s.people);
   line('pace', t('Pace'), s.pace);
   line('travelMinutes', t('Travel time'), s.travelMinutes === null ? '' : s.travelMinutes + t(' min'));
-  line('stops', t('Route'), s.stops.map(stop => t('Day ') + stop.day + ' · ' + stop.name + (stop.mode ? ' (' + t(stop.mode) + ')' : '')).join(' → '));
+  line('stops', t('Route'), s.stops.map(stop => t('Day ') + stop.day + ' · ' + stop.name + (stop.mode ? ' (' + travelMode(stop.mode) + ')' : '')).join(' → '));
   line('currency', t('Currency'), s.currency);
   line('budgetMinor', t('Ceiling'), format(s.budgetMinor));
   for (const [key, label] of categories) line(key, t(label), format(s.costs[key]));

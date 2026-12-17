@@ -8,6 +8,8 @@ export const pilot = Object.fromEntries([
   ['Signing in…', 'Iniciando sesión…'],
   ['Use your assigned test account only.', 'Usa solo la cuenta de prueba que se te asignó.'],
   ['Email', 'Correo electrónico'],
+  ['Enter a valid email address.', 'Introduce un correo electrónico válido.'],
+  ['Please complete this field.', 'Completa este campo.'],
   ['Password', 'Contraseña'],
   ['Plan a fictional trip only. Leave out real names, booking details and personal information.',
     'Planifica solo viajes ficticios. Omite nombres reales, datos de reservas e información personal.'],

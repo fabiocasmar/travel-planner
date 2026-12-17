@@ -1,4 +1,4 @@
-import { feedback, t } from '../i18n/language.mjs';
+import { feedback, t, travelMode } from '../i18n/language.mjs';
 import { labelLeg, operatorKey, servicesFor } from './transport.mjs';
 import {
   applyOrder, configureRoute, dayRules, saveMeal, stopRules, suggestOrder, validateRoute,
@@ -211,7 +211,7 @@ function previewForm(trip, day, save) {
   ];
   for (const row of preview.timeline) {
     const leg = preview.legs.find(item => item.legId === row.legId);
-    fields.push(el('small', [row.number + '. ' + row.name, leg && t(leg.mode) + ' ' + mins(leg.minutes),
+    fields.push(el('small', [row.number + '. ' + row.name, leg && travelMode(leg.mode) + ' ' + mins(leg.minutes),
       row.start + ' – ' + row.departure, row.breakMinutes + t(' min rest')].filter(Boolean).join(' · '), 'wide'));
   }
   const available = preview.changed && preview.status === 'verified';

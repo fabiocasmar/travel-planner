@@ -239,3 +239,35 @@ test('switching languages during a split review preserves new travelers and leav
   assert.deepEqual((await db.loadTrip(trip.tripId)).expenses[0].allocations,
     trip.participants.map(({ id }) => ({ budgetOwnerId: id, amountMinor: 600 })));
 });
+
+test('an interrupted return offers an in-page retry in both languages without reviving a departing trip', async t => {
+  const { page, url, click, button } = await setup(t);
+  await page.goto(url);
+  await button('My trips').waitFor();
+  let failList = true;
+  await page.route('**/planner/api', route => failList && route.request().postDataJSON().action === 'list'
+    ? route.fulfill({ status: 503 }) : route.fallback());
+  await click('My trips');
+  await page.locator('#error').waitFor();
+  await button('Retry').waitFor();
+  assert.equal(await page.locator('#workspace').isVisible(), false);
+  await page.locator('#language').selectOption('es');
+  assert.equal(await page.title(), planner['My trips · Travel Planner']);
+  assert.equal(await page.locator('#workspace').isVisible(), false);
+  failList = false;
+  await click(planner.Retry);
+  await button('Harbor').waitFor();
+  assert.equal(await page.locator('#error').isVisible(), false);
+  assert.equal(await page.locator('#retry-library').count(), 0);
+});
+
+test('changing the library language updates the browser title even after a trip was opened', async t => {
+  const { page, url, click, button } = await setup(t);
+  await page.goto(url);
+  await click('My trips');
+  await button('Harbor').waitFor();
+  for (const language of ['es', 'en']) {
+    await page.locator('#language').selectOption(language);
+    assert.equal(await page.title(), language === 'es' ? planner['My trips · Travel Planner'] : 'My trips · Travel Planner');
+  }
+});

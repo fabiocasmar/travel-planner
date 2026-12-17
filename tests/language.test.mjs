@@ -73,3 +73,12 @@ test('preference removal uses a localized whole question and a distinct action l
     assert.equal(t(question, t(action)), action + '? Copies on other trips will stay unchanged.');
   }
 });
+
+test('only known transport IDs are translated, including in shared reviews', async () => {
+  const { travelMode } = await import('../src/i18n/language.mjs');
+  for (const catalog of [planner, shared]) {
+    chooseLanguage('es', catalog);
+    for (const { id } of modes) assert.equal(travelMode(id), t(id));
+    for (const label of ['Paid', 'Rest', 'Save', 'Custom ferry', '']) assert.equal(travelMode(label), label);
+  }
+});

@@ -1,4 +1,4 @@
-import { calendarDate, feedback, t } from '../i18n/language.mjs';
+import { calendarDate, feedback, t, travelMode } from '../i18n/language.mjs';
 import { approveProposal, makeProposal, previewProposal, undoProposal } from '../domain/proposals.mjs';
 import { button, editor, el, money } from './controls.mjs';
 
@@ -14,9 +14,9 @@ function route(title, snapshot, amount) {
     const row = snapshot.timeline[i];
     const text = [visit.time, visit.name, row.fixed && t('Fixed'), visit.meal && t('Meal'),
       visit.durationMinutes && visit.durationMinutes + t(' min'), visit.timeZone,
-      visit.location, visit.city, t(visit.mode), amount(visit.estimateMinor),
+      visit.location, visit.city, travelMode(visit.mode), amount(visit.estimateMinor),
       row.breakMinutes && row.breakMinutes + t(' min rest'), row.waitMinutes && row.waitMinutes + t(' min wait')];
-    if (leg) panel.append(el('small', [t(leg.mode) || t('Mode unknown'),
+    if (leg) panel.append(el('small', [travelMode(leg.mode) || t('Mode unknown'),
       leg.minutes == null ? t('Unknown travel time') : leg.minutes + t(' min'),
       leg.walkingMinutes != null && leg.walkingMinutes + t(' min walking'),
       amount(leg.estimateMinor)].filter(Boolean).join(' · ')));

@@ -118,7 +118,7 @@ export function copyName(trip, translate = key => key) {
   return label ? (translate('Copy of ') + label).slice(0, 200).replace(/[\uD800-\uDBFF]$/, '') : translate('New trip');
 }
 
-export function inspectDuplicate(source, options, translate = key => key) {
+export function inspectDuplicate(source, options) {
   validateTrip(source);
   const hasAttempt = Object.hasOwn(options, 'attemptId');
   requireFields(options, ['title', 'startDate', 'tasks', 'estimates', 'locations', ...(hasAttempt ? ['attemptId'] : [])]);
@@ -147,7 +147,7 @@ export function inspectDuplicate(source, options, translate = key => key) {
   const days = new Map(), visits = new Map([[null, null]]), places = new Map();
   function fresh(visit) {
     const next = createVisit({
-      name: label(visit.name, translate('Unnamed activity')), location: locations ? label(visit.location) : '',
+      name: label(visit.name, 'Unnamed activity'), location: locations ? label(visit.location) : '',
       city: label(visit.city), mode: label(visit.mode), time: visit.time, timeZone: visit.timeZone,
       durationMinutes: visit.durationMinutes, estimateMinor: estimates ? visit.estimateMinor : null,
       placeId: places.get(visit.placeId),
