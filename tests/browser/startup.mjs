@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright-core';
 import { buildClient } from '../../scripts/build.mjs';
+import { createTrip, toBackup } from '../../src/domain/trips.mjs';
 import { sample, workspace } from '../client-fixture.mjs';
 
 let browser;
@@ -12,7 +13,7 @@ before(async () => { browser = await chromium.launch(); });
 after(async () => { await browser?.close(); });
 
 async function open(t, dist, width = 1280) {
-  const page = await browser.newPage({ offline: true, viewport: { width, height: 820 } });
+  const page = await browser.newPage({ offline: true, timezoneId: 'America/Los_Angeles', viewport: { width, height: 820 } });
   t.after(() => page.close());
   page.setDefaultTimeout(3000);
   const requests = [];
@@ -38,6 +39,7 @@ for (const width of [360, 1280]) {
     assert.equal(await page.getByRole('button', { name: /example/i }).count(), 0);
     assert.equal(await page.getByRole('button', { name: /cloud usage/i }).count(), 0);
     assert.equal(await page.locator('#trips > *').count(), 0);
+    assert.equal(await page.getByRole('searchbox').count(), 0);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     assert.ok(await page.evaluate(() => [...document.images].every(img => img.naturalWidth)));
     const input = page.locator('#template');
@@ -100,3 +102,120 @@ for (const attribute of ['data-storage="remote"', 'data-unexpected="hidden"']) {
     assert.doesNotMatch(await page.locator('body').innerText(), /remote|hidden/);
   });
 }
+
+test('keyboard creation, search, filtering, archive and recovery keep the correct trip open', async t => {
+  const { root, dist } = workspace(t);
+  await buildClient(root);
+  const { page } = await open(t, dist);
+  // The local departure date is still the 28th.
+  await page.clock.setFixedTime('2032-02-29T01:00:00Z');
+  const button = name => page.getByRole('button', { name, exact: true });
+  const tabTo = async control => {
+    for (let steps = 0; steps < 32; steps++) {
+      if (await control.evaluate(node => node === document.activeElement)) return;
+      await page.keyboard.press('Tab');
+    }
+    assert.fail('Could not reach the control with Tab');
+  };
+  const activate = async name => {
+    await tabTo(button(name));
+    await page.keyboard.press('Enter');
+  };
+  const fill = (name, value) => page.getByLabel(name, { exact: true }).fill(value);
+  const back = async () => {
+    await page.locator('#workspace').waitFor();
+    await activate('My trips');
+    await page.locator('#library').waitFor();
+  };
+  await activate('Save an idea');
+  await fill('Trip name', 'Harbor weekend');
+  await fill('Time window', 'Late spring');
+  await activate('Save idea');
+  await back();
+  await activate('Create my trip');
+  await fill('Trip name', 'Harbor weekend');
+  await fill('Destinations', 'Bay, Île Verte');
+  await fill('Start date', '2032-02-28');
+  await fill('End date', '2032-03-01');
+  await activate('Create trip');
+  await back();
+  const cards = page.locator('#trips > li');
+  assert.equal(await cards.count(), 2);
+  assert.match(await cards.first().innerText(), /Late spring/);
+  assert.match(await cards.last().innerText(), /Bay.*Île Verte/);
+  assert.match(await cards.last().innerText(), /Feb 28.*Mar 1.*2032/);
+  const search = page.getByRole('searchbox', { name: 'Search trips' });
+  await tabTo(search);
+  await page.keyboard.type('ile VERTE');
+  assert.equal(await cards.count(), 1);
+  await page.keyboard.press('Tab');
+  const filter = page.getByRole('combobox', { name: 'Filter trips' });
+  assert.ok(await filter.evaluate(node => node === document.activeElement));
+  await page.keyboard.press('u');
+  assert.equal(await filter.inputValue(), 'upcoming');
+  await activate('Harbor weekend');
+  await page.locator('.summary').filter({ hasText: 'Île Verte' }).waitFor();
+  await activate('Archive');
+  await button('Unarchive').waitFor();
+  await back();
+  await page.getByRole('heading', { name: 'No matching trips' }).waitFor();
+  assert.equal(await cards.count(), 0);
+  assert.equal(await page.getByText('No trips yet').isVisible(), false);
+  await activate('Clear filters');
+  assert.ok(await search.evaluate(node => node === document.activeElement));
+  assert.equal(await search.inputValue(), '');
+  assert.equal(await cards.count(), 2);
+  await filter.selectOption('archived');
+  assert.equal(await cards.count(), 1);
+  assert.match(await cards.first().innerText(), /Archived.*Planning/);
+  await filter.selectOption('undated');
+  await tabTo(search);
+  await page.keyboard.type('harbor');
+  assert.equal(await cards.count(), 1);
+  await activate('Harbor weekend');
+  await button('Add dates').waitFor();
+});
+
+test('identical long titles retain separate identities, local artwork and a usable card at 320px', async t => {
+  const { root, dist } = workspace(t);
+  await buildClient(root);
+  const { page } = await open(t, dist, 320);
+  const title = '<b>' + 'X'.repeat(197);
+  for (const notes of ['First notebook', 'Second notebook']) {
+    const trip = createTrip({ title, destinations: ['Y'.repeat(150)],
+      planning: { stage: 'Dreaming', timeWindow: '', archived: false, notes } });
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'),
+      page.getByRole('button', { name: 'Restore backup' }).click()]);
+    await chooser.setFiles({
+      name: 'saved.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(toBackup(trip))),
+    });
+    await page.getByRole('button', { name: 'My trips' }).click();
+    await page.locator('#library').waitFor();
+  }
+  const cards = page.locator('#trips > li');
+  const buttons = page.getByRole('button', { name: title, exact: true });
+  assert.equal(await buttons.count(), 2);
+  assert.equal(await cards.locator('b').count(), 0);
+  const descriptions = await buttons.evaluateAll(nodes => nodes.map(node =>
+    node.getAttribute('aria-describedby')?.split(' ').map(id => document.getElementById(id).textContent).join(' ')));
+  assert.equal(new Set(descriptions).size, 2);
+  const opened = [];
+  for (const [index, width] of [320, 1280].entries()) {
+    await page.setViewportSize({ width, height: 800 });
+    const [one, two] = await cards.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect()));
+    assert.equal(one.y === two.y, width > 320);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    const artwork = cards.locator('.trip-art');
+    assert.equal(await artwork.count(), 2);
+    assert.ok(await artwork.evaluateAll(nodes => nodes.every(node => node.getBBox().width > 0)));
+    for (const box of await artwork.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect()))) {
+      assert.ok(box.width >= 240 && box.width <= 480 && box.height >= 90 && box.height <= 180);
+    }
+    await buttons.nth(index).click();
+    await page.locator('.notes').waitFor();
+    opened.push(await page.locator('.notes').innerText());
+    await page.getByRole('button', { name: 'My trips' }).click();
+    await page.locator('#library').waitFor();
+  }
+  assert.deepEqual(opened.sort(), ['First notebook', 'Second notebook']);
+});

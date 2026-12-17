@@ -5,6 +5,7 @@ import { chromium } from 'playwright-core';
 import { buildClient } from '../../scripts/build.mjs';
 import { createMemoryTripStorage } from '../../src/storage/trips.mjs';
 import { createTrip } from '../../src/domain/trips.mjs';
+import { tripSummary } from '../plans.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const origin = 'https://planner.example.test';
@@ -22,7 +23,8 @@ test('the hosted bundle exposes the full planner and trip-specific invitations w
   page.on('pageerror', error => errors.push(error.message));
   page.setDefaultTimeout(5000);
   const trips = createMemoryTripStorage();
-  const demo = await trips.saveTrip(createTrip({ title: 'Example trip' }));
+  const demo = await trips.saveTrip(createTrip({ title: 'Example trip', destinations: ['Old port'] }));
+  let loads = 0;
   const changes = [];
   let conflict = false, expired = false, signedOut = false;
   await page.addInitScript(() => {
@@ -48,8 +50,15 @@ test('the hosted bundle exposes the full planner and trip-specific invitations w
     if (expired) return route.fulfill({ status: 401 });
     switch (action) {
       case 'private': return route.fulfill({ json: { entries: [] } });
-      case 'list': return route.fulfill({ json: { pilotTripId: demo.tripId, trips: await trips.listTrips() } });
-      case 'load': return route.fulfill({ json: { trip: await trips.loadTrip(tripId) } });
+      case 'list': {
+        const summaries = (await trips.listTrips()).map(tripSummary);
+        // Older owner summaries predate the destination field.
+        delete summaries.find(item => item.tripId === demo.tripId).destinations;
+        return route.fulfill({ json: { pilotTripId: demo.tripId, trips: summaries } });
+      }
+      case 'load':
+        loads++;
+        return route.fulfill({ json: { trip: await trips.loadTrip(tripId) } });
       case 'save':
         if (conflict) return route.fulfill({ status: 409 });
         return route.fulfill({ json: { trip: await trips.saveTrip(trip, expectedRevision) } });
@@ -69,11 +78,16 @@ test('the hosted bundle exposes the full planner and trip-specific invitations w
   const fill = (name, value) => page.getByLabel(name, { exact: true }).fill(value);
   const fits = async () => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.goto(base);
+  await page.getByRole('button', { name: 'Example trip' }).waitFor();
+  assert.match(await page.locator('#trips').innerText(), /Open for destination/);
+  assert.equal(loads, 0);
   await click('Example trip');
+  await page.locator('.summary').filter({ hasText: 'Old port' }).waitFor();
   assert.equal(await page.getByRole('button', { name: 'Delete trip' }).count(), 0);
   await click('My trips');
   await click('Create my trip');
   await fill('Trip name', 'Weekend');
+  await fill('Destinations', 'Bay, Harbor');
   await fill('Start date', '2030-08-01');
   await fill('End date', '2030-08-03');
   await fill('Currency', 'EUR');
@@ -115,6 +129,11 @@ test('the hosted bundle exposes the full planner and trip-specific invitations w
   await page.goto(base);
   await page.getByRole('button', { name: 'Weekend' }).waitFor();
   await fits();
+  const beforeSearch = loads;
+  await page.getByRole('searchbox').fill('harbor');
+  assert.match(await page.locator('#trips').innerText(), /Bay.*Harbor/);
+  assert.equal(await page.locator('#trips li').count(), 1);
+  assert.equal(loads, beforeSearch);
   await click('Weekend');
   await page.waitForURL(base + '#trip=' + tripId);
   expired = true;

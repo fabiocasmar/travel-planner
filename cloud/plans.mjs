@@ -36,9 +36,9 @@ export async function readSharedPlan({ tx, trip }) {
 // Keep the owner's picker in sync with writes from both the planner and
 // shared view. The public revision marker must never contain this data.
 export function tripSummary(value) {
-  const { tripId, title, startDate, endDate, revision, days } = value;
+  const { tripId, title, destinations, startDate, endDate, revision, days } = value;
   const { stage, timeWindow, archived } = planningOf(value);
-  return { tripId, title, startDate, endDate, revision, planning: { stage, timeWindow, archived },
+  return { tripId, title, destinations, startDate, endDate, revision, planning: { stage, timeWindow, archived },
     days: days.map(({ dayId, date, offset }) => ({ dayId, date, offset })) };
 }
 
