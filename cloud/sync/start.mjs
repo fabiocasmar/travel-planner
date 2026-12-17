@@ -225,6 +225,12 @@ if (offline.planner) {
 }
 mountSharedTrip({
   ...offline,
+  onChange(next) {
+    offline.onChange?.(next);
+    // Keep ordinary form inputs, but a proposal that was already granted
+    // must be fetched and reviewed again after losing connectivity.
+    if (next.phase === 'offline' && pendingReview) closeChat();
+  },
   mount(container, context) {
     mountAccess(container, context);
     mountFiles(container, context);

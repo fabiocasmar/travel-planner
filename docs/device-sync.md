@@ -62,8 +62,14 @@ The check respects any existing retry deadline. An expired session or a
 revoked membership clears the view and the optional saved day. Closing the
 tab still discards in-memory changes.
 
-If the server restores the trip with view-only access, a pending edit
-shows **Change rejected**. The page removes the edit from the queue and
+The hosted server binds each session to the membership version. A role
+change replaces that version. An old read or watch receives a denial
+even if the same person still has view access through a new invitation.
+The tab shows **Access ended** and clears its copy. Sign in again for
+the new permissions. An interrupted edit never crosses this boundary.
+
+For adapters that support a view-only downgrade within the same scope,
+a pending edit shows **Change rejected**. The page removes the edit from the queue and
 updates the saved day to view-only. Check the latest plan to see whether
 an earlier attempt reached the server.
 
