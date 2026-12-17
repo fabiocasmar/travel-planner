@@ -56,14 +56,17 @@ async function setup(t, assets = new Map([['index.html', 'Owner planner'], ['app
   await once(server, 'listening');
   t.after(async () => { server.closeAllConnections(); server.close(); await deleteApp(app); });
   function client() {
-    let cookie = '';
+    let cookie = '', reset = '';
     const send = async (path, data, from = origin) => {
       const result = await fetch('http://127.0.0.1:' + server.address().port + path, {
-        headers: { host: 'trips.invalid', origin: from, 'Content-Type': 'application/json', cookie },
+        headers: { host: 'trips.invalid', origin: from, 'Content-Type': 'application/json', cookie: [cookie, reset].filter(Boolean).join('; ') },
         method: data ? 'POST' : 'GET', body: JSON.stringify(data), redirect: 'manual',
       });
-      const changed = result.headers.get('set-cookie');
-      if (changed) cookie = changed.split(';')[0];
+      for (const value of result.headers.getSetCookie()) {
+        const pair = value.split(';')[0];
+        if (pair.startsWith('__Host-draft-reset=')) reset = pair;
+        else cookie = pair;
+      }
       return result;
     };
     const api = value => send('/planner/api', value);
@@ -72,7 +75,7 @@ async function setup(t, assets = new Map([['index.html', 'Owner planner'], ['app
       assert.equal(response.status, 200, value.action);
       return response.json();
     };
-    return { send, api, json, login: token => send('/session', { token }) };
+    return { send, api, json, expireCookie: () => { cookie = ''; }, login: token => send('/session', { token }) };
   }
   return { client, ownerUid, guest, outsider, tripId, advance: (duration = 2000) => { clock += duration; } };
 }
@@ -187,7 +190,7 @@ test('a signed-in owner recovers after expiry and can review a lost expense resp
   assert.equal(await page.evaluate(() => sessionStorage.length), 0);
 });
 
-test('a parked sign-in tab cannot recover after explicit owner logout even without messaging', async t => {
+for (const mode of ['fresh', 'expired', 'cookie removed']) test('a parked tab cannot recover after explicit logout with ' + mode + ' session', async t => {
   const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
   const { client, ownerUid, tripId, advance } = await setup(t, assets);
   const owner = client();
@@ -205,13 +208,15 @@ test('a parked sign-in tab cannot recover after explicit owner logout even witho
   await planner.getByRole('button', { name: 'Add activity' }).click();
   await planner.getByLabel('Activity name').fill('Unfinished visit');
   await planner.getByText(/Draft saved in this tab/).waitFor();
+  await second.goto(origin + '/planner/');
+  await second.getByRole('button', { name: 'Sign out' }).waitFor();
   advance(31 * 60000);
   await planner.getByRole('button', { name: 'Save activity' }).click();
   await planner.waitForURL(origin + '/#trip=' + tripId);
   await planner.getByText('Sign in', { exact: true }).waitFor();
   assert.ok(await planner.evaluate(() => sessionStorage.length > 0));
-  await owner.login(ownerUid);
-  await second.goto(origin + '/planner/');
+  if (mode === 'fresh') await owner.login(ownerUid);
+  if (mode === 'cookie removed') owner.expireCookie();
   await second.getByRole('button', { name: 'Sign out' }).click();
   await second.waitForURL(origin + '/');
   await owner.login(ownerUid);

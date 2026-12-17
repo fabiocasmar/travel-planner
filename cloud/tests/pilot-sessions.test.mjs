@@ -97,15 +97,19 @@ test('explicit logout commits the session deletion and owner cleanup together', 
   assert.equal(await sessions.read(sid), null);
 });
 
-test('an expired or tampered session cannot invalidate another draft while signing out', async () => {
+test('only a genuine record, including a just expired session, can revoke an owner draft on explicit sign-out', async () => {
   let clock = start;
   const sessions = store(() => clock);
   const id = await sessions.create(session);
   const tampered = await sessions.create(session);
   const wrongKey = createPilotSessions({ db, key: randomBytes(32), now: () => clock });
-  const denied = () => assert.fail('Only a live session can rotate the owner draft key.');
+  const denied = () => assert.fail('Only an authentic session can rotate the owner draft key.');
   await wrongKey.remove(tampered, denied);
   clock = session.expiresAt;
+  let revoked;
+  assert.equal(await sessions.read(id), null);
+  await sessions.remove(id, (_tx, uid) => { revoked = uid; });
+  assert.equal(revoked, session.uid);
   await sessions.remove(id, denied);
   assert.equal((await records.get()).size, 0);
 });
@@ -119,7 +123,8 @@ test('expiry is inclusive, does not slide on read and abandoned records are prun
   assert.deepEqual(await sessions.read(sid), session);
   current++;
   assert.equal(await sessions.read(sid), null);
-  assert.equal((await records.get()).size, 1);
+  // Read denies expiry. The next login performs bounded cleanup.
+  assert.equal((await records.get()).size, 2);
   const fresh = await sessions.create({ ...session, expiresAt: current + 60000 });
   assert.equal((await records.get()).size, 1);
   assert.equal((await sessions.read(fresh)).uid, session.uid);

@@ -61,7 +61,7 @@ export function createWorkspace({ db, auth, access, ownerUid, tripId, now = Date
     return { trips };
   }
 
-  async function personal({ token }, input) {
+  async function personal({ token, draftReset }, input) {
     if (input.action === 'private') {
       requireFields(input, ['action']);
       return access.withTrip(token, tripId, 'read', async ({ uid, tx, role, membershipVersion }) => {
@@ -74,7 +74,7 @@ export function createWorkspace({ db, auth, access, ownerUid, tripId, now = Date
           const derive = purpose => createHmac('sha256', draftSecret)
             .update(JSON.stringify([uid, tripId, membershipVersion, purpose])).digest('base64');
           result.draftScope = derive('slot');
-          result.draftKey = derive(['key', epoch]);
+          result.draftKey = derive(['key', epoch, draftReset ?? null]);
         }
         return result;
       });

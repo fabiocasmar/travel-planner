@@ -94,7 +94,7 @@ export function createPilotSessions({ db, key, now = Date.now }) {
     if (!validSid(sid)) return null;
     const doc = await ref(sid).get();
     const record = unpack(doc);
-    if (record?.expired) await doc.ref.delete();
+    // Keep an authentic record for explicit logout. Login bounds cleanup.
     return record && !record.expired ? record.session : null;
   }
 
@@ -102,17 +102,18 @@ export function createPilotSessions({ db, key, now = Date.now }) {
     if (!validSid(sid)) return;
     const doc = ref(sid);
     if (!onSignOut) return doc.delete();
-    // Couple owner cleanup to removal of the authentic, live cookie. A
-    // retry, an invalid record or automatic expiry must not rotate keys.
-    await db.runTransaction(async tx => {
+    // Explicit logout can revoke drafts after expiry, but cannot revive
+    // a session. A missing or unauthentic record never identifies an owner.
+    return db.runTransaction(async tx => {
       const row = await tx.get(doc);
       if (!row.exists) return;
       const record = unpack(row);
-      if (record && !record.expired) {
+      if (record) {
         const { uid, membershipVersion } = record.session;
         await onSignOut(tx, uid, membershipVersion);
       }
       tx.delete(doc);
+      return Boolean(record);
     });
   }
 
