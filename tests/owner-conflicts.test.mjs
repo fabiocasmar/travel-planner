@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { compareFields, locateDraft } from '../src/domain/owner-conflicts.mjs';
+import { compareFields, locateDraft, unsavedInput } from '../src/domain/owner-conflicts.mjs';
 import { addVisit, addExpense, createTrip } from '../src/domain/trips.mjs';
 
 const fields = values => Object.entries(values).map(([name, value]) => ({ name, value }));
@@ -58,4 +58,37 @@ test('reapplying an allowed control cannot clear a conflicting dependent value b
   const review = compareFields(base, mine, saved);
   assert.equal(review.matches(mine, new Set()), false);
   assert.equal(review.matches(mine, new Set(['reimburse'])), true);
+});
+
+test('the copy after denial omits unchanged values, linked names, keys and automatic defaults', () => {
+  const base = fields({ title: 'Stored name', note: 'Old note', fixed: true, payerId: 'first', estimate: '20.00' });
+  const input = unsavedInput({ base, fields: [
+    { name: 'title', label: 'Trip name', value: 'Stored name' },
+    { name: 'note', label: 'Note', value: 'New note' },
+    { name: 'fixed', label: 'Fixed time', value: false },
+    { name: 'payerId', label: 'Paid by', value: 'private-id', choice: 'Sensitive name' },
+    { name: 'exact-private-id', label: 'Share for Sensitive name', value: '7.35' },
+    { name: 'equal-private-id', label: 'Share with Sensitive name', value: true },
+    { name: 'equal-other-id', label: 'Share with Another name', value: false },
+    { name: 'estimate', label: 'Estimate · EUR', value: '' },
+  ] });
+  assert.match(input, /New note/);
+  assert.match(input, /Fixed time.*No/);
+  assert.match(input, /7.35/);
+  assert.match(input, /Share 2.*No/);
+  assert.match(input, /Estimate.*Empty/);
+  assert.doesNotMatch(input, /Stored|Old note|first|private-id|Sensitive|20.00|EUR|Yes/);
+});
+
+test('a partial list edit or appended note never copies an intact saved value', () => {
+  const base = fields({ travelers: 'Saved traveler, Old', destinations: 'First city, Saved city', notes: 'Existing details' });
+  const input = unsavedInput({ base, fields: [
+    { name: 'travelers', label: 'Travelers', value: 'Saved traveler, New' },
+    { name: 'destinations', label: 'Destinations', value: 'New city, Saved city' },
+    { name: 'notes', label: 'Notes', value: 'Existing details\nCheck ferry' },
+  ] });
+  assert.match(input, /Travelers.*New/);
+  assert.match(input, /New city/);
+  assert.match(input, /Check ferry/);
+  assert.doesNotMatch(input, /Saved|Old|First city|Existing details/);
 });

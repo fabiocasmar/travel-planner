@@ -44,9 +44,9 @@ function reviewDates(before, after, apply) {
         await apply();
         resolve();
       } catch (error) {
-        // A failed cloud write belongs to the original trip editor. A new
-        // revision requires a fresh impact review before retrying.
-        if (error.status == null) throw error;
+        // Keep an insert's reviewed copy (including its child IDs) for
+        // retry. Only an existing trip edit has a revision to reconcile.
+        if (!after.revision || error.status == null) throw error;
         reject(error);
       }
     });

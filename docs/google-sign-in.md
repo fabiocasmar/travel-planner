@@ -64,6 +64,16 @@ If a response goes missing, wait for the check or choose **Check again**.
 An existing payment ID prevents a second insertion. Check the saved
 expense before entering a new payment.
 
+If the planner cannot verify access or receives the wrong trip or an older
+version, it hides the saved details and blocks saving. Select and copy
+**Your unsaved input** before leaving. Linked selections omit names and IDs.
+An ellipsis can stand for saved text or an unchanged list item. Choose
+**Check again** to verify access before continuing.
+
+If **Add dates** loses the save response and cannot check the result, keep
+the review open. Retry **Apply dates** after reconnecting to reuse the same
+dated copy.
+
 ## Invite or remove someone
 
 The owner opens **Manage access**, enters the exact Google account email,

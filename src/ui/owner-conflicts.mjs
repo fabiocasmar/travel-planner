@@ -1,4 +1,4 @@
-import { compareFields, locateDraft } from '../domain/owner-conflicts.mjs';
+import { compareFields, locateDraft, unsavedInput } from '../domain/owner-conflicts.mjs';
 import { request } from '../storage/cloud.mjs';
 import { button, el } from './controls.mjs';
 import { tripFields } from './trips.mjs';
@@ -92,7 +92,28 @@ function changes(section, draft, latest, blocked, retry) {
   } else section.append(el('p', 'No remaining changes to reapply.'));
 }
 
-let view, editor, banner, sequence = 0;
+let view, editor, banner, restricted, sequence = 0;
+
+function restrictView(subject) {
+  if (!restricted) {
+    const main = document.querySelector('main');
+    main.classList.add('access-restricted');
+    restricted = el('div', null, 'access-notice');
+    restricted.append(button('Reopen planner', () => location.reload()));
+    main.append(restricted);
+  }
+  if (subject?.form) subject.setTitle('Unsaved changes');
+  else if (subject) subject.section.parentElement.classList.add('restricted-draft');
+}
+
+function releaseView() {
+  if (!restricted) return;
+  editor?.setTitle?.();
+  document.querySelector('main .restricted-draft')?.classList.remove('restricted-draft');
+  restricted.remove();
+  restricted = null;
+  document.querySelector('main').classList.remove('access-restricted');
+}
 
 function attach(subject) {
   editor?.dismiss?.();
@@ -100,6 +121,11 @@ function attach(subject) {
   sequence++;
   if (subject.form) {
     const dialog = subject.form.closest('dialog');
+    const original = dialog.getAttribute('aria-label');
+    subject.setTitle = (title = original) => {
+      dialog.setAttribute('aria-label', title);
+      subject.form.querySelector('h2').textContent = title;
+    };
     dialog.addEventListener('close', () => {
       if (editor === subject) editor = null;
     });
@@ -107,10 +133,11 @@ function attach(subject) {
 }
 
 function reset(context) {
+  if (context) releaseView();
   sequence++;
   banner?.remove();
   banner = editor = null;
-  view = context?.trip ? context : null;
+  view = context?.trip ? { ...context, revision: context.trip.revision } : null;
 }
 
 function render(subject, message) {
@@ -130,10 +157,22 @@ function render(subject, message) {
 }
 
 function checkFailed(subject, message, offline = false) {
+  if (!offline) restrictView(subject);
   const section = render(subject, message);
   if (subject) {
     subject.reviewed = null;
-    if (offline && subject.form) subject.form.querySelector('.fields').hidden = false;
+    if (restricted) {
+      // Failed offline retries cannot disclose a form hidden by a prior denial.
+      const previousError = subject.form?.querySelector(':scope > .error');
+      if (previousError) previousError.hidden = true;
+      section.querySelector('h3').role = 'alert';
+      const value = unsavedInput(subject.read());
+      if (value) {
+        const label = el('label', 'Your unsaved input');
+        label.append(Object.assign(el('textarea'), { readOnly: true, value, rows: 5 }));
+        section.append(el('p', 'Select and copy your edits before leaving. Saved details are hidden.'), label);
+      }
+    } else if (subject.form) subject.form.querySelector('.fields').hidden = false;
   }
   section.append(button('Check again', () => check()));
 }
@@ -169,9 +208,11 @@ async function check({ reload, revision, plan, selected, denied } = {}) {
   }
   // Never use a cross-trip response or let a late read replace a newer view.
   if (!valid()) return;
-  if (latest?.tripId !== trip.tripId || !Number.isSafeInteger(latest.revision) || latest.revision < trip.revision) {
+  if (latest?.tripId !== trip.tripId || !Number.isSafeInteger(latest.revision) || latest.revision < view.revision) {
     return checkFailed(subject, 'Trip unavailable. Check your access.');
   }
+  view.revision = latest.revision;
+  releaseView();
   if (reload) {
     subject?.discard();
     return display(latest);
@@ -207,6 +248,9 @@ async function check({ reload, revision, plan, selected, denied } = {}) {
 }
 
 function foreground() {
+  // Submit stays disabled until the post-save read finishes, even after
+  // the error is announced. Do not supersede that read with a focus event.
+  if (editor?.form?.querySelector('button[type=submit]').disabled) return;
   if (document.visibilityState === 'visible') void check();
 }
 window.addEventListener('focus', foreground);

@@ -385,3 +385,182 @@ test('new form values survive a stale save when encrypted tab storage is unavail
   assert.equal(saved.expenses.length, 1);
   assert.equal(saved.expenses[0].expenseId, writes()[0].trip.expenses[0].expenseId);
 });
+
+test('Add dates keeps the reviewed copy when both the insert response and fallback read fail', async t => {
+  const { page, url, db, click, field, button, control, writes, errors } = await setup(t);
+  const idea = await db.saveTrip(createTrip({ title: 'Weekend idea', relativeDays: 2 }));
+  await page.goto(url.split('#')[0] + '#trip=' + idea.tripId);
+  await click('Add dates');
+  await field('Start date').fill('2032-07-01');
+  await click('Create dated trip');
+  control.lostAck = control.interrupt = true;
+  await click('Apply dates');
+  await page.getByRole('alert').filter({ hasText: /No response/ }).waitFor();
+  assert.equal(writes().length, 1);
+  const inserted = await db.loadTrip(writes()[0].trip.tripId);
+  assert.equal(inserted.startDate, '2032-07-01');
+  assert.equal(await button('Apply dates').isVisible(), true);
+  control.lostAck = control.interrupt = false;
+  await click('Apply dates');
+  await page.getByRole('dialog').first().waitFor({ state: 'hidden' });
+  assert.deepEqual(writes()[1], writes()[0]);
+  assert.equal(writes().length, 2);
+  assert.deepEqual(await db.loadTrip(idea.tripId), idea);
+  assert.deepEqual(await db.loadTrip(inserted.tripId), inserted);
+  assert.equal((await db.listTrips()).filter(entry => entry.title === idea.title && entry.startDate).length, 1);
+  assert.deepEqual(errors, []);
+});
+
+test('returning to the foreground cannot unlock an unconfirmed payment while a read is pending', async t => {
+  const { page, url, click, field, control, writes } = await setup(t);
+  await page.goto(url);
+  await click('Add expense');
+  await field('Description').fill('Boat fare');
+  await field('Amount').fill('11');
+  control.lostAck = true;
+  const first = Promise.withResolvers(), later = Promise.withResolvers();
+  let reads = 0;
+  await page.route('**/planner/api', async route => {
+    if (route.request().postDataJSON().action === 'load') {
+      await (++reads === 1 ? first.promise : later.promise);
+    }
+    await route.fallback();
+  });
+  const isLoad = req => req.postDataJSON()?.action === 'load';
+  const pending = page.waitForRequest(isLoad);
+  const checked = page.waitForResponse(r => isLoad(r.request()));
+  const submit = page.locator('dialog[open] button[type=submit]');
+  try {
+    await click('Save expense');
+    await pending;
+    assert.ok(await submit.isDisabled());
+    await foreground(page);
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    first.resolve();
+    await (await checked).finished();
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    assert.ok(await submit.isDisabled() || !await submit.isVisible());
+    assert.equal(writes().length, 1);
+  } finally {
+    first.resolve();
+    later.resolve();
+  }
+  await page.getByText(/already saved/).waitFor();
+  assert.equal(writes().length, 1);
+});
+
+const copyOfInput = page => page.getByRole('textbox', { name: 'Your unsaved input', exact: true });
+
+test('a denied save leaves only changed input available for manual copy, even if the next check is offline', async t => {
+  const { page, url, trip, db, field, click, button, control, storage } = await setup(t);
+  const privateTrip = await db.saveTrip(updateTrip(trip, {
+    title: 'Stored title', destinations: ['Stored destination'], participants: ['Private traveler'],
+  }), trip.revision);
+  await page.goto(url);
+  await click('Edit trip');
+  await field('Notes').fill('Text I typed\n<mark>keep</mark>');
+  await field('Budget').fill('55');
+  await page.route('**/planner/api', route => route.request().postDataJSON().action === 'save'
+    ? route.fulfill({ status: 403 }) : route.fallback());
+  await click('Save changes');
+  await button('Check again').waitFor();
+  const copy = copyOfInput(page);
+  assert.ok(await copy.isVisible());
+  assert.ok(await copy.evaluate(node => node.readOnly && !node.disabled));
+  assert.match(await copy.inputValue(), /Text I typed\n<mark>keep<\/mark>/);
+  assert.match(await copy.inputValue(), /55/);
+  assert.doesNotMatch(await copy.inputValue(), /Stored|Private traveler/);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Stored|Private traveler/);
+  assert.equal(await button('Save changes').count(), 0);
+  assert.equal(await comparison(page).count(), 0);
+  assert.equal((await storage()).includes('Text I typed'), false);
+  control.interrupt = true;
+  await click('Check again');
+  await page.getByText(/Could not check the latest trip/).waitFor();
+  assert.ok(await copy.isVisible());
+  assert.equal(await field('Travelers').isVisible(), false);
+  control.interrupt = false;
+  await click('Check again');
+  await button('Save changes').waitFor();
+  assert.equal(await copy.count(), 0);
+  assert.equal(await field('Notes').inputValue(), 'Text I typed\n<mark>keep</mark>');
+  await click('Cancel');
+  await page.getByRole('heading', { name: privateTrip.title, level: 1 }).waitFor();
+});
+
+test('cross-trip and older reads expose no saved values or account-specific labels in the unsaved copy', async t => {
+  const { page, url, trip, db, field, click, button, control, writes } = await setup(t);
+  const current = await db.saveTrip(updateTrip(trip, { title: 'Private trip', participants: ['Aria', 'Bea'] }), trip.revision);
+  await page.goto(url);
+  await click('Add expense');
+  await field('Description').fill('Train fare');
+  await field('Amount').fill('12');
+  await field('Paid by').selectOption({ label: 'Bea' });
+  await field('Split').selectOption('exact');
+  await field('Share for Aria').fill('4.25');
+  await field('Share for Bea').fill('7.75');
+  control.other = await db.saveTrip(createTrip({ title: 'Other trip' }));
+  await foreground(page);
+  await page.getByText(/Trip unavailable/).waitFor();
+  const copy = copyOfInput(page);
+  assert.ok(await copy.isVisible());
+  const text = await copy.inputValue();
+  assert.match(text, /Train fare/);
+  assert.match(text, /4\.25/);
+  assert.match(text, /7\.75/);
+  assert.doesNotMatch(text, /Aria|Bea|Private trip|Other trip|2030-/);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Aria|Bea|Private trip|Other trip|EUR/);
+  for (const { id } of current.participants) assert.equal(text.includes(id), false);
+  control.other = trip;
+  const checked = page.waitForResponse(r => r.request().postDataJSON()?.action === 'load');
+  await click('Check again');
+  await (await checked).finished();
+  assert.equal(await copy.inputValue(), text);
+  assert.equal(await button('Save expense').count(), 0);
+  assert.equal(await button('Reapply reviewed changes').count(), 0);
+  assert.equal(writes().length, 0);
+});
+
+test('a denied check on a stored draft hides the previously opened full review', async t => {
+  const { page, url, db, trip, click, field, saved, button, control } = await setup(t);
+  await page.goto(url);
+  await click('Edit trip');
+  await field('Notes').fill('Keep just this input');
+  await saved();
+  await db.saveTrip(updateTrip(trip, { title: 'Shared replacement' }), trip.revision);
+  await page.reload();
+  await page.getByText('Review draft').click();
+  await page.getByText(/Trip name · Harbor/).waitFor();
+  control.denied = true;
+  await click('Compare changes');
+  await button('Check again').waitFor();
+  assert.ok(await copyOfInput(page).isVisible());
+  assert.match(await copyOfInput(page).inputValue(), /Keep just this input/);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Harbor|Shared replacement|One, Two/);
+  assert.equal(await comparison(page).count(), 0);
+  await click('Discard draft');
+  assert.equal(await copyOfInput(page).count(), 0);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Harbor|Shared replacement/);
+});
+
+
+test('a response older than the last review cannot reopen or reveal an earlier saved version', async t => {
+  const { page, url, trip, db, field, click, control, button, writes } = await setup(t);
+  await page.goto(url);
+  await click('Edit trip');
+  await field('Notes').fill('Typed here');
+  const earlier = await db.saveTrip(updateTrip(trip, { title: 'Private earlier' }), trip.revision);
+  await db.saveTrip(updateTrip(earlier, { title: 'Private latest' }), earlier.revision);
+  await foreground(page);
+  await comparison(page).getByText('Private latest').waitFor();
+  control.other = earlier;
+  await click('Reapply reviewed changes');
+  await page.getByText(/Trip unavailable/).waitFor();
+  assert.match(await copyOfInput(page).inputValue(), /Typed here/);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Private earlier|Private latest/);
+  assert.equal(await button('Reapply reviewed changes').count(), 0);
+  control.other = undefined;
+  await click('Check again');
+  await comparison(page).getByText('Private latest').waitFor();
+  assert.equal(writes().length, 0);
+});

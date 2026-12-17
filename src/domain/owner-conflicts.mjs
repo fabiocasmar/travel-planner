@@ -77,3 +77,40 @@ export function locateDraft(draft, trip) {
   }
   return { day, item };
 }
+
+function inputText(name, value, before) {
+  if (name.endsWith('Id')) return 'Selection changed';
+  if (typeof value === 'boolean') return value ? 'Yes' : 'No';
+  if (!value) return 'Empty';
+  // Omit unchanged people and places even when another list item was
+  // edited. Appending to a saved text field must not copy its old contents.
+  if (before && ['travelers', 'destinations'].includes(name)) {
+    const saved = new Set(before.split(',').map(entry => entry.trim()));
+    return value.split(',').map(entry => saved.has(entry.trim()) ? '…' : entry.trim()).join(', ');
+  }
+  if (before && ['title', 'notes', 'timeWindow', 'note', 'name', 'description', 'location', 'city'].includes(name)) {
+    return value.replaceAll(before, '…');
+  }
+  return value;
+}
+
+// Denied reads must never expose original values, linked record IDs, or
+// saved names embedded in dynamic controls. Keep only changed user inputs.
+export function unsavedInput({ base, fields }) {
+  const original = index(base);
+  const changes = [];
+  const positions = { exact: 0, equal: 0, benefit: 0 };
+  for (const { name, label, value } of fields) {
+    const kind = name.match(/^(exact|equal|benefit)-/)?.[1];
+    if (kind) positions[kind]++;
+    const before = original.get(name)?.value;
+    if (before === value) continue;
+    // Equal shares start selected, while beneficiary boxes start clear.
+    const defaultValue = typeof value === 'boolean' ? kind === 'equal' : '';
+    if (before === undefined && value === defaultValue) continue;
+    const title = kind ? (kind === 'benefit' ? 'Beneficiary ' : 'Share ') + positions[kind]
+      : name === 'estimate' ? 'Estimate' : label;
+    changes.push(title + ' · ' + inputText(name, value, before));
+  }
+  return changes.join('\n');
+}
