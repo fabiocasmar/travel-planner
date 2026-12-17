@@ -1,6 +1,6 @@
 // Opt-in only, behind an isolated HTTPS edge that preserves the Host header.
 // Browsers may request a switch. Only a fresh server check can bind a session.
-import { randomBytes } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { requireFields, validateId } from '../src/domain/validation.mjs';
 import { createPrivateHost } from './private-host.mjs';
 
@@ -8,8 +8,8 @@ const assets = new Set(['', 'style.css', 'start.mjs', 'app.mjs', 'client.mjs', '
   'i18n/language.mjs', 'i18n/shared.mjs', 'i18n/domain.mjs']
   .map(file => '/shared/' + file));
 const cookie = '__Host-pilot=';
-const attributes = '; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=';
-
+const secure = '; Path=/; Secure; HttpOnly; SameSite=Strict';
+const attributes = secure + '; Max-Age=';
 const resetCookie = '__Host-draft-reset=';
 function sid(req, prefix = cookie) {
   const matches = (req.headers.cookie ?? '').split(';').map(part => part.trim()).filter(part => part.startsWith(prefix));
@@ -64,7 +64,7 @@ function limit(now, maximum) {
   };
 }
 
-export function createPilotHost({ origin, access, sessions, tripId, allowedUids, verify, loginPage, google, remote, now = Date.now }) {
+export function createPilotHost({ origin, access, sessions, tripId, allowedUids, verify, loginPage, google, remote, cleanupSecret, now = Date.now }) {
   const site = new URL(origin);
   validateId(tripId);
   if (site.protocol !== 'https:' || site.origin !== origin || !Array.isArray(allowedUids) || !allowedUids.length
@@ -106,15 +106,11 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
   }
 
   async function signOut(req, res) {
-    const identified = await sessions.remove(sid(req), workspace?.revokeDrafts);
+    await sessions.remove(sid(req));
     const clear = cookie + attributes + '0';
-    // A browser may already have dropped its expired session cookie. In
-    // that case isolate any parked drafts in this browser only. The reset
-    // marker contains no account data and grants no access to the planner.
-    if (workspace?.revokeDrafts && !identified) {
-      const reset = resetCookie + randomBytes(32).toString('base64url') + '; Path=/; Secure; HttpOnly; SameSite=Strict';
-      res.setHeader('Set-Cookie', [clear, reset]);
-    } else res.setHeader('Set-Cookie', clear);
+    // Clear this browser's draft context even after automatic expiry has
+    // removed the login cookie or its server record. Never affect other devices.
+    res.setHeader('Set-Cookie', workspace?.draftsEnabled ? [clear, resetCookie + attributes + '0'] : clear);
   }
 
   // A valid delegation issued before a change to the pilot allowlist or
@@ -156,16 +152,23 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
         || seconds < 1 || claims.email_verified !== true) throw new Rejected(401);
     const selected = workspace ? await workspace.initial(claims) : tripId;
     if (!selected || (!workspace && !(google ? await google.admit(claims) : allowed.has(uid)))) throw new Rejected(403);
-    await bind(req, res, { token, uid, expiresAt }, selected);
+    await bind(req, res, { token, uid, expiresAt }, selected, true);
   }
 
-  async function bind(req, res, { token, uid, expiresAt }, selected) {
+  async function bind(req, res, { token, uid, expiresAt }, selected, signingIn = false) {
     const membershipVersion = await membership({ token, uid, tripId: selected });
     if (!membershipVersion) throw new Rejected(403);
     const remaining = Math.floor((expiresAt - now()) / 1000);
     if (remaining < 1) throw new Rejected(401);
     const id = await sessions.create({ token, uid, tripId: selected, expiresAt, ...(google && { membershipVersion }) }, sid(req));
-    res.setHeader('Set-Cookie', cookie + id + attributes + remaining);
+    const login = cookie + id + attributes + remaining;
+    // Only verified hosted owners need the random, identity-free context.
+    // A browser session cookie outlives the shorter login and is never
+    // accepted for authentication. Reauthentication preserves drafts.
+    if (signingIn && workspace?.draftsEnabled && uid === workspace.ownerUid && !sid(req, resetCookie)) {
+      const context = resetCookie + randomBytes(32).toString('base64url') + secure;
+      res.setHeader('Set-Cookie', [login, context]);
+    } else res.setHeader('Set-Cookie', login);
   }
 
   async function api(req, res) {
@@ -233,6 +236,14 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
     res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
     try {
       if (req.headers.host !== site.host) throw new Rejected(403);
+      if (workspace && req.method === 'GET' && req.url === '/planner/expire-trash') {
+        if (typeof cleanupSecret !== 'string' || !/^[A-Za-z0-9_-]{32,128}$/.test(cleanupSecret)) throw new Rejected(403);
+        const expected = Buffer.from('Bearer ' + cleanupSecret);
+        const received = Buffer.from(req.headers.authorization ?? '');
+        if (received.length !== expected.length || !timingSafeEqual(received, expected)) throw new Rejected(403);
+        await workspace.expireTrash();
+        return res.writeHead(204).end();
+      }
       if (workspace && req.method === 'POST' && req.url === '/planner/api') return await api(req, res);
       if (workspace && req.method === 'GET' && req.url.startsWith(home)) return await serveWorkspace(req, res);
       if (consent) {

@@ -124,7 +124,7 @@ async function home(requested) {
     window.scrollTo(0, 0);
     if (typeof requested === 'string' && trips.some(t => t.tripId === requested)) return openTrip(requested);
     site.setTrip?.(null);
-    site.drafts?.offer({ trips, save, preferences, openTrip });
+    site.drafts?.offer({ trips, save, preferences, openTrip, storageStatus });
   } catch {
     if (current !== navigation) return;
     storageStatus();
@@ -237,7 +237,10 @@ function display(trip, index = 0, redraw = false) {
   if (redraw) return;
   navigate(trip.title, true);
   site.setTrip?.(trip.tripId);
-  site.drafts?.offer({ trip, save, display, preferences });
+  // The picker also changes days without calling display. Read it when
+  // resolving a conflict, including after a delayed foreground request.
+  const currentDay = () => Number(workspace.querySelector('.picker select')?.value ?? 0);
+  site.drafts?.offer({ trip, save, display, preferences, currentDay, storageStatus });
   if (workspace.dataset.active !== trip.tripId) window.scrollTo(0, 0);
   workspace.dataset.active = trip.tripId;
 }

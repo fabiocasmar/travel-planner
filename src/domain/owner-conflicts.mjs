@@ -8,10 +8,29 @@ function group(name) {
 }
 
 const index = fields => new Map(fields.map(field => [field.name, field]));
-const same = (a, b) => a?.value === b?.value && a?.invalidSeparator === b?.invalidSeparator;
+// A select's label may change with a name, day or amount. Its submitted
+// value identifies the record. Keep the label on each row for display.
+const same = (a, b) => a && b ? a.value === b.value && a.invalidSeparator === b.invalidSeparator : a === b;
 
 export function compareFields(original, edited, latest) {
   const [base, local, cloud] = [original, edited, latest].map(index);
+  // The beneficiary controls identify every traveler even when the saved
+  // split uses one budget and has no individual share inputs. A new person
+  // has no share in the draft. Include that decision in the comparison and
+  // the patch so a fresh equal split cannot silently select them.
+  const split = local.get('split')?.value;
+  if ((split === 'equal' || split === 'exact')
+    && edited.some(field => group(field.name) === 'split' && !same(field, base.get(field.name)))) {
+    for (const { name, label } of latest) {
+      if (!name.startsWith('benefit-') || base.has(name) || local.has(name)) continue;
+      const share = split + '-' + name.slice('benefit-'.length);
+      if (base.has(share) || local.has(share)) continue;
+      local.set(share, {
+        name: share, label: (split === 'equal' ? 'Share with ' : 'Share for ') + label,
+        value: split === 'equal' ? false : '', addedShare: true,
+      });
+    }
+  }
   const rows = [], decisions = new Map();
   for (const name of new Set([...base.keys(), ...local.keys(), ...cloud.keys()])) {
     const before = base.get(name), mine = local.get(name), saved = cloud.get(name);
@@ -37,7 +56,7 @@ export function compareFields(original, edited, latest) {
     // Preserve form order so dynamic controls exist before their values
     // are set. Untouched fields always come from the latest editor.
     patch(selected) {
-      return edited.filter(field => useMine(field.name, selected) && !same(field, cloud.get(field.name)));
+      return [...local.values()].filter(field => useMine(field.name, selected) && !same(field, cloud.get(field.name)));
     },
     matches(fields, selected) {
       const result = index(fields);

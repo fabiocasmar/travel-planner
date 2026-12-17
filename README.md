@@ -27,9 +27,10 @@ private **Trash**. Guests and connected assistants immediately lose access.
 The protected example stays in **My trips**.
 
 You have **30 days to restore** the trip. The server blocks restoration at
-the deadline. An expired copy can remain stored until you next open **My
-trips** or use Trash. Without another successful cleanup it can remain
-stored indefinitely. Choose **Delete forever** in Trash for earlier removal.
+the deadline. The private site checks daily for expired copies, even when
+nobody signs in. Opening **My trips** or using Trash also triggers cleanup.
+Expired copies remain stored until a successful check. Choose **Delete
+forever** in Trash for earlier removal.
 
 Choose **My trips → Trash → Restore trip** to recover the itinerary, expenses,
 trip preferences, weather, operator settings, shortlist and scenarios. The trip

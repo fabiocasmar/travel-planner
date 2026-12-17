@@ -8,6 +8,7 @@ import { visitForm } from './visits.mjs';
 import { expenseForm } from './ledger.mjs';
 
 let store, pending, panel, timer, channel, context, submitting;
+let recoverable = false;
 let generation = 0;
 
 // On navigation the shared owner's sign-out handler only needs the opaque
@@ -34,9 +35,13 @@ function rememberSlot() {
 window.addEventListener('pagehide', rememberSlot);
 const unavailable = () => t('Draft recovery unavailable. Save your changes before leaving.');
 
-function clear() {
+function clear(message, { focusHeading = false } = {}) {
   generation++;
   clearTimeout(timer);
+  if (panel?.isConnected && (focusHeading || panel.contains(document.activeElement))) {
+    document.querySelector('#page-heading h1')?.focus({ preventScroll: true });
+  }
+  if (message && panel?.isConnected) context.storageStatus(message);
   panel?.remove();
   pending = null;
   try { store?.clear(); } catch { /* Storage may be blocked after loading. */ }
@@ -58,7 +63,7 @@ function endSession() {
 function expire(status) {
   clearTimeout(timer);
   timer = setTimeout(() => {
-    clear();
+    clear(() => t('Draft expired.'));
     if (status) status.textContent = t('Draft expired. Edit a field to save another copy in this tab.');
   }, Math.max(0, store.expires - Date.now()));
 }
@@ -93,7 +98,10 @@ async function connect({ key, scope }) {
 
 function open(trip, draft, { day, item }) {
   const { save, preferences } = context;
-  if (draft.kind === 'trip') tripForm(trip, draft.idea, save, preferences, draft);
+  if (draft.kind === 'trip') {
+    const persist = trip ? next => save(next, context.currentDay()) : save;
+    tripForm(trip, draft.idea, persist, preferences, draft);
+  }
   if (draft.kind === 'activity') visitForm(trip, day, save, item, draft);
   if (draft.kind === 'expense') expenseForm(trip, day, save, item, draft);
 }
@@ -111,7 +119,7 @@ function compare(read, discard, form, section = el('section'), dismiss) {
     },
     reopen(trip, draft, target) {
       this.discard();
-      context.display(trip, target.day?.offset);
+      context.display(trip, target.day?.offset ?? context.currentDay());
       open(trip, draft, target);
     },
   });
@@ -141,13 +149,21 @@ function watch(target, recovered) {
       status.textContent = t('Draft recovered. Check your changes before saving.');
       if (writable && !recovered.reviewed) expire(status);
     }
-    if (!writable) {
-      status.textContent = store
-        ? t('Another draft is waiting in My trips. This form will not replace it.') : unavailable();
+    // A blocked tab slot still permits an in-memory conflict review.
+    if (!store) status.textContent = unavailable();
+    else if (!writable) {
+      const hint = pending.tripId === target.tripId
+        ? t('The unfinished draft for this trip is above. ') : t('The unfinished draft is above. ');
+      const guidance = panel?.isConnected
+        ? hint + (recoverable ? t('Recover or discard it first.') : t('Review or discard it first.'))
+        : t('Find the other unfinished draft in My trips.');
+      status.textContent = t('Draft saving is off for this form. Save your edits before leaving. ') + guidance;
     }
     async function capture(event) {
       if (!writable || (event && !grid.contains(event.target))) return;
       const current = ++change;
+      // A previous confirmation no longer describes the visible inputs.
+      status.textContent = t('Saving draft in this tab…');
       try {
         const draft = read();
         const written = await store.put(draft);
@@ -156,7 +172,9 @@ function watch(target, recovered) {
         status.textContent = t('Draft saved in this tab for 30 minutes. Cancel discards it.');
         expire(status);
       } catch {
-        if (current === change) status.textContent = unavailable();
+        if (current !== change) return;
+        clear();
+        status.textContent = unavailable();
       }
     }
     form.addEventListener('input', capture);
@@ -190,6 +208,7 @@ function offer(options) {
   conflicts.reset(options);
   const { trip, trips, openTrip } = options;
   panel?.remove();
+  recoverable = false;
   const draft = pending;
   if (!draft || (trip && trip.tripId !== draft.tripId)) return;
   if (store.expires <= Date.now()) return clear();
@@ -226,6 +245,7 @@ function offer(options) {
       actions.append(compareButton);
     }
   } else {
+    recoverable = true;
     panel.append(live('p', () => t('Recover your changes in this tab. Nothing will be submitted until you save.')));
     actions.append(action(() => t('Recover draft'), () => {
       if (store.expires <= Date.now()) return clear();
@@ -233,7 +253,9 @@ function offer(options) {
       open(trip, draft, { day, item });
     }, ''));
   }
-  actions.append(action(() => t('Discard draft'), clear, 'quiet danger'));
+  actions.append(action(() => t('Discard draft'), () => {
+    clear(() => t('Draft discarded.'), { focusHeading: true });
+  }, 'quiet danger'));
   panel.append(actions);
   document.getElementById('page-heading').after(panel);
 }
@@ -253,6 +275,6 @@ export const drafts = {
       // A transient event only. No owner, key or form data leaves this tab.
       localStorage.setItem(signOutSlot, 'signedOut');
       localStorage.removeItem(signOutSlot);
-    } catch { /* The server already rotated the key. */ }
+    } catch { /* Logout already cleared this browser's draft cookie. */ }
   },
 };

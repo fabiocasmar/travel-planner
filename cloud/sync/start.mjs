@@ -2,6 +2,7 @@ import { shared } from './i18n/shared.mjs';
 import { bindText, calendarDate, installLanguage, locale, t } from './i18n/language.mjs';
 import { createOfflineDay } from './offline-ui.mjs';
 import { mountSharedTrip, refreshLanguage } from './app.mjs';
+import { syncRequest } from './client.mjs';
 
 const accessPanel = document.createElement('div');
 let accessScope, unmountAccess;
@@ -181,6 +182,18 @@ installLanguage(shared, () => {
 const offline = await createOfflineDay({ t, locale, calendarDate, bindText });
 if (offline.planner) {
   let owner = false, signOut;
+  offline.request = async (action, ...args) => {
+    try {
+      return await syncRequest(action, ...args);
+    } catch (error) {
+      // The shared API cannot authorize an expired session. Only an explicit
+      // owner sign-out may use the host's same-origin logout in that case.
+      if (action !== 'signOut' || !owner || error.status !== 401) throw error;
+      const response = await fetch('/logout', { method: 'POST', credentials: 'same-origin', redirect: 'error' });
+      if (response.status !== 204) throw error;
+      return { ended: true };
+    }
+  };
   const clearDraft = () => {
     try {
       // Only the originating owner's opaque slot can be removed here.
@@ -212,7 +225,7 @@ if (offline.planner) {
     try {
       localStorage.setItem(signal, 'signedOut');
       localStorage.removeItem(signal);
-    } catch { /* The server already rotated the key. */ }
+    } catch { /* Logout already cleared this browser's draft cookie. */ }
   };
   library = document.createElement('button');
   library.type = 'button';
@@ -223,6 +236,12 @@ if (offline.planner) {
 }
 mountSharedTrip({
   ...offline,
+  onChange(next) {
+    offline.onChange?.(next);
+    // Keep ordinary form inputs, but a proposal that was already granted
+    // must be fetched and reviewed again after losing connectivity.
+    if (pendingReview && ['offline', 'pending', 'refreshFailed'].includes(next.phase)) closeChat();
+  },
   mount(container, context) {
     mountAccess(container, context);
     mountFiles(container, context);

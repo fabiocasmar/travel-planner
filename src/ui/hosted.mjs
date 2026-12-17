@@ -65,7 +65,7 @@ export const site = {
   setTrip: tripId => history.replaceState(null, '', location.pathname + (tripId ? '#trip=' + tripId : '')),
   get saved() { return t('Saved to cloud'); },
   get readError() { return t('Could not load your trips. Check your connection and reload the planner.'); },
-  get deletion() { return t('Move this trip, private settings, shortlist and scenarios to Trash. Guests lose access immediately and assistant access ends. Restore it without sharing within 30 days from My trips → Trash. Expired copies can stay stored until you next open My trips or use Trash.'); },
+  get deletion() { return t('Move this trip, private settings, shortlist and scenarios to Trash. Guests lose access immediately and assistant access ends. Restore it without sharing within 30 days from My trips → Trash. Expired copies stay stored until cleanup. The hosted service checks daily and when you open My trips or use Trash.'); },
   get privateLocation() { return t('in your private cloud account'); },
   get cancellation() { return t('Cancellation planned privately.'); },
 };

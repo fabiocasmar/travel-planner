@@ -81,6 +81,8 @@ async function fixture(t) {
     const response = await send('/session', { body: { token }, cookie: previous });
     assert.equal(response.status, 204);
     assert.equal(response.text, '');
+    // Password pilots and Google shared-only hosts issue no owner draft cookie.
+    assert.equal(response.headers['set-cookie'].length, 1);
     const [set] = response.headers['set-cookie'];
     assert.match(set, /^__Host-pilot=[a-zA-Z0-9_-]{43};/);
     for (const part of ['Secure', 'HttpOnly', 'SameSite=Strict', 'Path=/']) assert.ok(set.split('; ').includes(part));

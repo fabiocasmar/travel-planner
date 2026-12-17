@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { shared } from '../../src/i18n/shared.mjs';
 import { owner } from '../../src/i18n/owner.mjs';
 import { planner as offline } from '../../src/i18n/planner.mjs';
 import { addExpense, addVisit, updateTrip } from '../../src/domain/trips.mjs';
 import { setup } from './helpers/owner-page.mjs';
 
-const planner = { ...offline, ...owner };
+const planner = { ...offline, ...shared, ...owner };
 
 test('an English draft can be recovered in Spanish with exact decimal shares and a single submission', async t => {
   const { page, url, click, field, saved, writes, db, trip } = await setup(t);
@@ -186,4 +187,55 @@ test('Spanish private copy retries use one attempt and distinguish a stale origi
   assert.equal(attempts.length, 5);
   assert.ok(attempts[0].options.attemptId);
   for (const input of attempts) assert.deepEqual(input, attempts[0]);
+});
+
+test('blocked draft guidance and discard status follow the language without replacing the waiting edit', async t => {
+  const { page, url, click, field, saved, writes } = await setup(t);
+  await page.goto(url);
+  await click('Add activity');
+  await field('Activity name').fill('Keep this draft');
+  await saved();
+  await page.reload();
+  await page.getByText('Unfinished activity').waitFor();
+  const menu = page.locator('#language');
+  await menu.selectOption('es');
+  await click(planner['Edit trip']);
+  const warning = await page.getByRole('dialog').getByRole('status').innerText();
+  assert.equal(warning, planner['Draft saving is off for this form. Save your edits before leaving. ']
+    + planner['The unfinished draft for this trip is above. '] + planner['Recover or discard it first.']);
+  await click(planner.Cancel);
+  // WebKit and assistive activation can trigger a click without moving
+  // focus to the button first. The removed panel still needs a fallback.
+  await page.getByRole('button', { name: planner['Discard draft'] }).dispatchEvent('click');
+  assert.ok(await page.locator('#page-heading h1').evaluate(node => node === document.activeElement));
+  assert.equal(await page.locator('#storage-status').innerText(), planner['Draft discarded.']);
+  await menu.selectOption('en');
+  assert.equal(await page.locator('#storage-status').innerText(), 'Draft discarded.');
+  assert.equal(writes().length, 0);
+});
+
+test('switching languages during a split review preserves new travelers and leaves them unbilled', async t => {
+  const { page, db, trip, url, click, field, saved, writes } = await setup(t);
+  const base = await db.saveTrip(addExpense(trip, trip.days[0].dayId,
+    { description: 'Taxi', amountMinor: 1200 }), trip.revision);
+  await page.goto(url);
+  await click('Edit expense');
+  await field('Split').selectOption('equal');
+  await saved();
+  await db.saveTrip(updateTrip(base, { participants: ['One', 'Two', 'Trip name'] }), base.revision);
+  await page.reload();
+  await click('Compare changes');
+  const notice = 'New travelers have no share in your draft. Review their shares before saving.';
+  await page.getByText(notice).waitFor();
+  await page.locator('#language').selectOption('es');
+  assert.equal(await page.locator('.owner-conflict .notice').innerText(), planner[notice]);
+  const share = planner['Share with '] + 'Trip name';
+  await page.getByRole('table', { name: planner['Review changes'] }).getByText(share).waitFor();
+  await click(planner['Reapply reviewed changes']);
+  assert.equal(await field(share).isChecked(), false);
+  assert.equal(writes().length, 0);
+  await click(planner['Save expense']);
+  await page.getByText(planner['Saved to cloud']).waitFor();
+  assert.deepEqual((await db.loadTrip(trip.tripId)).expenses[0].allocations,
+    trip.participants.map(({ id }) => ({ budgetOwnerId: id, amountMinor: 600 })));
 });

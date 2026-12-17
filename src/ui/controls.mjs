@@ -86,14 +86,16 @@ export function editor(title, submitLabel, fields, save, watch) {
       await save(data);
       close();
     } catch (cause) {
+      // A foreground conflict can close a nested confirmation and replace
+      // this form with its review. Keep focus on that review.
+      if (submit.hidden || !dialog.open) return;
       error.textContent = feedback(cause.message) || t('Could not save. Please try again.');
       form.removeAttribute('aria-busy');
       error.hidden = false;
       error.focus({ preventScroll: true });
       error.scrollIntoView({ block: 'nearest' });
-      // Keep submit locked until the cloud editor checks a possible
-      // commit. A dropped response must not enable a second payment.
-      cancel.disabled = false;
+      // Keep Save, Cancel and Escape locked until the cloud editor checks
+      // whether the payment committed. Closing early would erase its ID.
       await draft?.failed?.(cause);
     } finally {
       form.removeAttribute('aria-busy');

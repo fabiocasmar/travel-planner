@@ -65,6 +65,9 @@ function changes(section, draft, latest, blocked, retry) {
       choices.get(decision.key).push(field);
     }
   }
+  if (review.rows.some(row => row.mine?.addedShare)) {
+    section.append(live('p', () => t('New travelers have no share in your draft. Review their shares before saving.'), 'notice'));
+  }
   if (review.rows.length) section.append(table);
   if (blocked) return section.append(live('p', () => feedback(blocked)));
   const apply = action(() => t('Reapply reviewed changes'), () => retry(review, new Set(selected)), '');
@@ -89,9 +92,15 @@ function changes(section, draft, latest, blocked, retry) {
   } else section.append(live('p', () => t('No remaining changes to reapply.')));
 }
 
-let view, editor, banner, restricted, sequence = 0;
+let view, editor, banner, restricted, explicitRead, sequence = 0;
 
 function restrictView(subject) {
+  // Dialogs occupy the browser's top layer outside the restricted workspace.
+  // Retain only the watched form that provides the redacted manual copy.
+  const current = subject?.form?.closest('dialog');
+  for (const dialog of document.querySelectorAll('dialog[open]')) {
+    if (dialog !== current) dialog.close();
+  }
   if (!restricted) {
     const main = document.querySelector('main');
     main.classList.add('access-restricted');
@@ -137,10 +146,12 @@ function reset(context) {
   view = context?.trip ? { ...context, revision: context.trip.revision } : null;
 }
 
-function render(subject, message) {
+function render(subject, message, notice = false) {
   const section = subject?.section ?? (banner ??= el('section', null, 'panel'));
-  if (!subject) document.getElementById('page-heading').after(section);
-  else if (subject.form) {
+  if (!subject) {
+    section.toggleAttribute('data-reload', notice);
+    if (!section.isConnected) document.getElementById('page-heading').after(section);
+  } else if (subject.form) {
     const grid = subject.form.querySelector('.fields');
     grid.before(section);
     grid.hidden = subject.form.querySelector('button[type=submit]').hidden = true;
@@ -148,8 +159,9 @@ function render(subject, message) {
   section.classList.add('owner-conflict');
   const title = live('h3', typeof message === 'function' ? message : () => feedback(message));
   title.tabIndex = -1;
+  if (notice) title.role = 'status';
   section.replaceChildren(title);
-  title.focus();
+  if (!notice) title.focus();
   return section;
 }
 
@@ -194,23 +206,30 @@ function review(subject, trip) {
   section.append(action(() => t('Discard draft and reload'), () => check({ reload: true }), 'quiet danger'));
 }
 
-async function check({ reload, revision, plan, selected, denied } = {}) {
+async function check({ reload, revision, plan, selected, denied, passive = false, dateReview } = {}) {
   if (editor && !editor.form && !editor.section.isConnected) editor = null;
   const subject = editor;
-  if (!view || subject?.form?.hasAttribute('aria-busy')) return;
+  const available = () => dateReview
+    ? dateReview.open && !dateReview.querySelector('form[aria-busy]')
+    : !subject?.form?.hasAttribute('aria-busy');
+  if (!view || !available()) return;
   const { trip, display } = view;
   const run = ++sequence;
   const valid = () => run === sequence && subject === editor
     && (!subject || (subject.form ? subject.form.closest('dialog').open : subject.section.isConnected))
-    && !subject?.form?.hasAttribute('aria-busy');
+    && available();
   if (denied) return checkFailed(subject, 'Access denied. Check your account.');
   let latest;
+  if (!passive) explicitRead = run;
   try {
     latest = (await request({ action: 'load', tripId: trip.tripId })).trip;
   } catch (error) {
-    if (valid()) checkFailed(subject, error.status === 403 ? 'Access denied. Check your account.'
+    if (!valid()) return;
+    dateReview?.close();
+    return checkFailed(subject, error.status === 403 ? 'Access denied. Check your account.'
       : 'Could not check the latest trip. Check your connection.', error.status !== 403);
-    return;
+  } finally {
+    if (explicitRead === run) explicitRead = undefined;
   }
   // Never use a cross-trip response or let a late read replace a newer view.
   if (!valid()) return;
@@ -221,11 +240,14 @@ async function check({ reload, revision, plan, selected, denied } = {}) {
   releaseView();
   if (reload) {
     subject?.discard();
-    return display(latest);
+    return display(latest, view.currentDay());
   }
   if (!subject) {
     if (trip.revision === latest.revision) return banner?.remove();
-    const section = render(null, 'Trip changed. Reload to see the latest edits.');
+    // This notice always reloads the latest revision. Keep the existing
+    // control and the reader's position across repeated foreground checks.
+    if (banner?.isConnected && banner.hasAttribute('data-reload')) return;
+    const section = render(null, 'Trip changed. Reload to see the latest edits.', true);
     section.append(action(() => t('Reload trip'), () => check({ reload: true })));
     return;
   }
@@ -237,6 +259,9 @@ async function check({ reload, revision, plan, selected, denied } = {}) {
     }
     return;
   }
+  // Approval was for the previous revision. Close the pending date review
+  // and require a fresh impact check after the owner resolves the conflict.
+  dateReview?.close();
   if (!plan || revision !== latest.revision) return review(subject, latest);
   const target = locateDraft(draft, latest);
   if (target.blocked) return review(subject, latest);
@@ -254,10 +279,13 @@ async function check({ reload, revision, plan, selected, denied } = {}) {
 }
 
 function foreground() {
-  // Submit stays disabled until the post-save read finishes, even after
-  // the error is announced. Do not supersede that read with a focus event.
-  if (editor?.form?.querySelector('button[type=submit]').disabled) return;
-  if (document.visibilityState === 'visible') void check();
+  // Never supersede an explicit resolution or a post-save verification.
+  // A nested date review is still waiting for the owner's decision.
+  if (document.visibilityState !== 'visible' || explicitRead === sequence) return;
+  const dateReview = editor?.form?.hasAttribute('aria-busy')
+    ? document.querySelector('dialog[open][data-date-review]') : null;
+  if (!dateReview && editor?.form?.querySelector('button[type=submit]').disabled) return;
+  void check({ passive: true, dateReview });
 }
 window.addEventListener('focus', foreground);
 document.addEventListener('visibilitychange', foreground);

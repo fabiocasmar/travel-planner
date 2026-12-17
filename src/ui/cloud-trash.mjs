@@ -73,7 +73,7 @@ function showTrash(request, home) {
     try {
       const { entries, limit, retentionDays } = await request({ action: 'trash' });
       if (!dialog.open) return;
-      status.textContent = t('{0} of {1} trips. You have {2} days to restore a trip with its private settings. Restored trips are unshared. Expired copies can stay stored until you next open My trips or use Trash.', entries.length, limit, retentionDays);
+      status.textContent = t('{0} of {1} trips. You have {2} days to restore a trip with its private settings. Restored trips are unshared. Expired copies stay stored until cleanup. The hosted service checks daily and when you open My trips or use Trash.', entries.length, limit, retentionDays);
       list.append(...entries.map(row));
       if (!entries.length) list.append(el('p', t('Trash is empty.')));
       if (gone) report(gone);

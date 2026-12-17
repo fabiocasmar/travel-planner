@@ -63,8 +63,16 @@ function choose(trip) {
       const link = el('a');
       link.href = URL.createObjectURL(file);
       link.download = 'itinerary.ics';
-      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-      link.click();
+      const url = link.href;
+      link.hidden = true;
+      document.body.append(link);
+      try {
+        link.click();
+      } finally {
+        link.remove();
+        // WebKit may wait for the user to confirm the download.
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+      }
     } catch {
       throw new Error(t('Could not create the calendar file. Check the itinerary and try again.'));
     }
