@@ -70,7 +70,7 @@ the new permissions. An interrupted edit never crosses this boundary.
 
 For adapters that support a view-only downgrade within the same scope,
 a pending edit shows **Change rejected**. The page removes the edit from the queue and
-updates the saved day to view-only. Check the latest plan to see whether
+updates the saved day to view-only. Offline controls and permitted private files remain available. Check the latest plan to see whether
 an earlier attempt reached the server.
 
 ### Reopen a move after the plan changes

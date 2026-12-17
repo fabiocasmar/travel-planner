@@ -444,8 +444,9 @@ function render() {
     conflict: 'Conflict · compare your draft', rejected: 'Change rejected', closed: 'Closed' };
   const conflict = draft && trip && (draft.conflict || draft.base.revision !== trip.revision);
   const label = state.refreshing && phase === 'offline' ? 'Offline · waiting to check access'
+    : phase === 'confirmed' && state.skippedEdit ? labels.rejected
     : phase === 'confirmed' && conflict ? 'Conflict · draft not saved' : labels[phase];
-  status.className = phase === 'confirmed' && !conflict ? 'line' : 'line waiting';
+  status.className = phase === 'confirmed' && !conflict && !state.skippedEdit ? 'line' : 'line waiting';
   status.replaceChildren(el('strong', label));
   if (state.refreshing || phase === 'pending' || phase === 'offline') status.append(action('Retry', client.retry));
   summary.replaceChildren();

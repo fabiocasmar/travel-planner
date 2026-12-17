@@ -871,7 +871,7 @@ for (const reason of ['expired session', 'revoked membership', 'changed membersh
 }
 
 test('a read-only resume rejects the queued visit visibly and updates the saved day', async t => {
-  const { phone, trip } = await fixture(t);
+  const { phone, trip } = await fixture(t, { files: true });
   const { page, tap, text, context } = await phone('partner');
   await page.getByText('Offline access', { exact: true }).click();
   await tap('Save day offline');
@@ -902,6 +902,9 @@ test('a read-only resume rejects the queued visit visibly and updates the saved 
   assert.match(status, /change rejected/i);
   assert.match(status, /not retried/i);
   assert.doesNotMatch(status, /confirmed/i);
+  assert.equal(await page.getByRole('button', { name: 'My private files' }).count(), 1);
+  await page.getByText('Offline access', { exact: true }).click();
+  assert.equal(await page.getByRole('button', { name: 'Save day offline' }).count(), 1);
   assert.deepEqual(calls, ['load', 'watch']);
   assert.equal(await page.getByRole('button', { name: 'Complete Lookout' }).count(), 0);
   const saved = await page.evaluate(async () => {
