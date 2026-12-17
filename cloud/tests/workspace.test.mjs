@@ -23,7 +23,7 @@ assert.match(process.env.FIRESTORE_EMULATOR_HOST, /^127\.0\.0\.1:\d+$/);
 const address = name => [name, 'example.test'].join('@');
 const origin = 'https://trips.invalid';
 
-async function setup(t, assets = new Map([['index.html', 'Owner planner'], ['app.js', 'planner']])) {
+async function setup(t, assets = new Map([['index.html', 'Owner planner'], ['app.js', 'planner']]), browser = null) {
   const app = initializeApp({ projectId }, randomUUID());
   const db = getFirestore(app);
   const ownerUid = randomUUID(), guest = randomUUID(), outsider = randomUUID();
@@ -47,15 +47,23 @@ async function setup(t, assets = new Map([['index.html', 'Owner planner'], ['app
     bindingKey: randomBytes(32), exchangeKey: randomBytes(32).toString('base64url'), createConsent: createPilotConsent };
   const cleanupSecret = randomBytes(32).toString('base64url');
   const site = createPilotHost({ origin, remote, access, sessions, cleanupSecret, tripId, allowedUids: [ownerUid], verify,
-    google: { ...google, script: 'void 0' }, now, loginPage: { html: 'Sign in', csp: "default-src 'none'" } });
+    google: { ...google, script: 'void 0' }, now, loginPage: browser?.loginPage ?? { html: 'Sign in', csp: "default-src 'none'" } });
   await site.plans.migrate(ownerUid, pilot);
   const server = createServer((req, res) => {
     req.headers.host = 'trips.invalid';
+    // A loopback browser cannot set the HTTPS-only synthetic session cookie.
+    // Forward only that fixture's credentials from the dedicated local origin.
+    if (browser && req.headers['user-agent']?.includes('Chrome/')) {
+      if (req.headers.origin && req.headers.origin !== browser.origin) return res.writeHead(403).end();
+      if (req.headers.origin) req.headers.origin = origin;
+      req.headers.cookie = [...browser.identity.cookies.values()].join('; ');
+    }
     return site.handler(req, res);
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(async () => { server.closeAllConnections(); server.close(); await deleteApp(app); });
+  if (browser) browser.origin = 'http://127.0.0.1:' + server.address().port;
   function client() {
     const cookies = new Map();
     const send = async (path, data, from = origin, cookie = [...cookies.values()].join('; ')) => {
@@ -774,7 +782,8 @@ test('owner sees only this page’s API traffic across a saved trip, conflicting
   await page.route('**/*', async route => {
     const req = route.request(), url = new URL(req.url());
     const post = req.method() === 'POST';
-    if (url.origin !== origin || (post ? url.pathname !== '/planner/api' : !url.pathname.startsWith('/planner/'))) {
+    const install = ['/install.js', '/app.webmanifest', '/install-worker.js'].includes(url.pathname);
+    if (url.origin !== origin || (post ? url.pathname !== '/planner/api' : !install && !url.pathname.startsWith('/planner/'))) {
       errors.push('Unexpected request');
       return route.abort();
     }
@@ -1169,4 +1178,104 @@ test('daily private cleanup sweeps only expired copies without a signed-in owner
   advance(5000);
   assert.equal((await sweep(cleanupSecret)).status, 204);
   assert.equal((await items.get()).size, 0);
+});
+
+test('the install surface is public and independent of the session while planner data stays private', async t => {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const { client, ownerUid, tripId } = await setup(t, assets);
+  const owner = client();
+  const resource = async path => {
+    const response = await owner.send(path);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('set-cookie'), null);
+    assert.match(response.headers.get('cache-control'), /no-store/);
+    return response;
+  };
+  const manifest = await resource('/app.webmanifest');
+  assert.match(manifest.headers.get('content-type'), /application\/manifest\+json/);
+  const data = await manifest.json();
+  assert.equal(data.start_url, '/');
+  assert.equal(data.scope, '/');
+  assert.equal(data.id, '/');
+  assert.equal(data.display, 'standalone');
+  assert.equal(data.name, 'Travel Planner');
+  assert.deepEqual(data.icons.map(x => x.sizes), ['192x192', '512x512']);
+  for (const size of [180, 192, 512]) {
+    const path = size === 180 ? '/app-180.png' : data.icons.find(x => x.sizes === size+'x'+size).src;
+    const response = await resource(path);
+    assert.equal(response.headers.get('content-type'), 'image/png');
+    const png = Buffer.from(await response.arrayBuffer());
+    assert.equal(png.subarray(1, 4).toString(), 'PNG');
+    assert.equal(png.readUInt32BE(16), size);
+    assert.equal(png.readUInt32BE(20), size);
+  }
+  const worker = await (await resource('/install-worker.js')).text();
+  assert.ok(!worker.includes(tripId));
+  assert.equal((await owner.send('/planner/')).status, 401);
+  assert.equal((await owner.login(ownerUid)).status, 204);
+  const doc = await owner.send('/planner/');
+  assert.match(doc.headers.get('content-security-policy'), /worker-src 'self'/);
+  const html = await doc.text();
+  assert.match(html, /rel="manifest" href="\/app.webmanifest"/);
+  assert.match(html, /rel="apple-touch-icon" href="\/app-180.png"/);
+  assert.match(html, /src="\/install.js"/);
+  assert.equal(await (await resource('/install-worker.js')).text(), worker);
+  assert.equal((await owner.send('/logout', {})).status, 204);
+  assert.equal((await owner.send('/planner/app.js')).status, 401);
+  assert.deepEqual(await (await resource('/app.webmanifest')).json(), data);
+  for (const path of ['/app-48.png', '/app.webmanifest?test', '/install-worker.js/extra']) {
+    assert.equal((await owner.send(path)).status, 404);
+  }
+});
+
+test('standalone launch keeps a deep link and rechecks expiry, sign-out and guest revocation', async t => {
+  const { createGoogleLogin } = await import('../google-login.mjs');
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const apiKey = randomBytes(27).toString('base64url');
+  const proxy = { loginPage: createGoogleLogin({ projectId, apiKey,
+    authDomain: projectId + '.firebaseapp.com', planner: true }) };
+  const { client, ownerUid, guest, tripId, advance } = await setup(t, assets, proxy);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 360, height: 800 } });
+  page.setDefaultTimeout(9000);
+  await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.name));
+  const owner = proxy.identity = client();
+  const home = proxy.origin + '/', link = home + 'planner/#trip=' + tripId;
+  const signedOut = async () => {
+    await page.getByRole('button', { name: 'Continue with Google' }).waitFor();
+    assert.doesNotMatch(await page.locator('body').innerText(), /Original trip|My trips/);
+  };
+  await page.goto(link);
+  await signedOut();
+  await page.waitForFunction(() => navigator.serviceWorker.controller);
+  assert.equal(page.url(), home + '#trip=' + tripId);
+  assert.equal((await owner.login(ownerUid)).status, 204);
+  await page.reload();
+  await page.getByRole('heading', { name: 'Original trip', level: 1 }).waitFor();
+  assert.equal(page.url(), link);
+  assert.equal(await page.getByText('Install Travel Planner').isVisible(), false);
+  advance(1800001);
+  await page.reload();
+  await signedOut();
+  await owner.login(ownerUid);
+  await page.goto(home);
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await signedOut();
+  await page.goto(link);
+  await signedOut();
+  await owner.login(ownerUid);
+  await owner.json({ action: 'invitations', tripId, input: { action: 'invite', email: address(guest), role: 'viewer' } });
+  advance();
+  proxy.identity = client();
+  assert.equal((await proxy.identity.login(guest)).status, 204);
+  await page.goto(home);
+  await page.getByRole('heading', { name: 'Shared with me' }).waitFor();
+  await owner.json({ action: 'invitations', tripId, input: { action: 'revoke', email: address(guest) } });
+  await page.goto(home);
+  await signedOut();
+  assert.deepEqual(await page.evaluate(() => caches.keys()), []);
+  assert.deepEqual(errors, []);
 });

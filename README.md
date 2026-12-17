@@ -20,6 +20,17 @@ the address yourself. The guest opens the shared day view. The owner can
 also choose **Open shared view** for live collaboration, then **My trips** to
 return to the library. Reopen a trip in the full planner to see fresh edits.
 
+### Install the private planner
+
+Open **Install Travel Planner** on the sign-in page or in **My trips**.
+On iPhone, use Safari’s Share menu, choose **Add to Home Screen** and
+turn on **Open as Web App** if shown. On Chrome, use **Install app**
+when available or look in the browser menu for the installation option.
+Launch Travel Planner from the new icon and sign in when prompted.
+The icon opens the planner home page. Keep individual invitation links
+separately. A new offline launch shows a reconnect message. Installing the
+app does not save trips for offline use.
+
 ### Recover a deleted cloud trip
 
 Choose **Delete trip → Confirm deletion** to move a personal trip into your

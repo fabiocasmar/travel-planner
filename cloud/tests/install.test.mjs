@@ -1,0 +1,148 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { chromium } from 'playwright-core';
+import { installAsset, installPage } from '../install.mjs';
+
+async function site(t) {
+  const state = { online: true, version: 1 };
+  const server = createServer((req, res) => {
+    if (!state.online) return req.socket.destroy();
+    res.setHeader('Cache-Control', 'private, no-store');
+    if (req.url === '/install-worker.js' && state.version === 2) {
+      res.setHeader('Content-Type', 'text/javascript');
+      return res.end(readFileSync(new URL('../install-worker.mjs', import.meta.url), 'utf8')
+        .replace('You are offline', 'You are still offline'));
+    }
+    if (installAsset(req.url, res)) return;
+    if (req.url === '/planner/api') return res.end('Private response');
+    if (req.url !== '/' && req.url !== '/planner/') return res.writeHead(404).end();
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.end(installPage('<!doctype html><html lang="en"><head><title>Travel Planner</title></head>'
+      + '<body><main><h1>Private title</h1></main></body></html>'));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  return { state, url: 'http://127.0.0.1:' + server.address().port };
+}
+
+test('Chromium opens, updates and recovers offline without persisting a single private response', { timeout: 45000 }, async t => {
+  const { state, url } = await site(t);
+  const other = await site(t);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const context = await browser.newContext({ viewport: { width: 320, height: 750 }, locale: 'en-US' });
+  const page = await context.newPage();
+  page.setDefaultTimeout(8000);
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.name));
+  const deep = url + '/planner/#trip=synthetic';
+  await page.goto(deep);
+  await page.getByText('Install Travel Planner', { exact: true }).click();
+  const guide = await page.locator('details').innerText();
+  assert.match(guide, /Safari.*Add to Home Screen/);
+  assert.match(guide, /Chrome.*Install app/);
+  await page.waitForFunction(() => navigator.serviceWorker.controller);
+  assert.equal(await page.evaluate(async () => (await navigator.serviceWorker.ready).scope), url + '/');
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  const cdp = await page.context().newCDPSession(page);
+  const report = await cdp.send('Page.getAppManifest');
+  assert.deepEqual(report.errors, []);
+  assert.equal(JSON.parse(report.data).start_url, '/');
+  assert.deepEqual(await page.evaluate(async () => Promise.all([180, 192, 512].map(async n => {
+    const icon = new Image();
+    icon.src = '/app-' + n + '.png';
+    await icon.decode();
+    return [icon.naturalWidth, icon.naturalHeight];
+  }))), [[180, 180], [192, 192], [512, 512]]);
+  const data = () => page.evaluate(async () => (await fetch('/planner/api', { method: 'POST' })).text());
+  assert.equal(await data(), 'Private response');
+  await page.reload();
+  assert.equal(page.url(), deep);
+  assert.deepEqual(await page.evaluate(() => caches.keys()), []);
+  state.online = false;
+  await assert.rejects(data());
+  const offline = await page.reload();
+  assert.equal(offline.status(), 503);
+  assert.equal(page.url(), deep);
+  assert.match(await page.locator('main').innerText(), /You are offline/);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Private|synthetic/);
+  assert.equal(await page.evaluate(() => fetch('/oauth/authorize').then(() => true, () => false)), false);
+  for (const path of ['/planner/api', '/planner/?external=1', '/oauth/authorize', '/session']) {
+    const isolated = await page.context().newPage();
+    await assert.rejects(isolated.goto(url + path));
+    await isolated.close();
+  }
+  state.online = true;
+  await page.reload();
+  await page.getByText('Private title').waitFor();
+  state.version++;
+  await page.evaluate(async () => {
+    const reg = await navigator.serviceWorker.ready;
+    const changed = new Promise(resolve => navigator.serviceWorker.addEventListener('controllerchange', () => resolve(), { once: true }));
+    await reg.update();
+    await changed;
+  });
+  state.online = false;
+  await page.reload();
+  await page.getByText('You are still offline').waitFor();
+  assert.deepEqual(await page.evaluate(() => caches.keys()), []);
+  await page.goto(other.url + '/outside');
+  assert.equal(await page.evaluate(() => navigator.serviceWorker.controller), null);
+  assert.deepEqual(errors, []);
+});
+
+test('installation guidance follows the app language, prompt dismissal and standalone launch', async t => {
+  const { url } = await site(t);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  await page.goto(url);
+  await page.evaluate(() => { document.documentElement.lang = 'es'; });
+  await page.getByText('Instalar Travel Planner').click();
+  assert.match(await page.locator('details').innerText(), /Safari.*Compartir/);
+  await page.evaluate(() => {
+    const event = new Event('beforeinstallprompt', { cancelable: true });
+    event.prompt = () => { document.title = 'Requested'; };
+    event.userChoice = Promise.resolve({ outcome: 'dismissed' });
+    window.dispatchEvent(event);
+  });
+  await page.getByRole('button', { name: 'Instalar aplicación' }).click();
+  assert.equal(await page.title(), 'Requested');
+  assert.equal(await page.locator('summary').evaluate(e => e === document.activeElement), true);
+  await page.evaluate(() => window.dispatchEvent(new Event('appinstalled')));
+  assert.equal(await page.locator('details').isVisible(), false);
+  await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
+  await page.reload();
+  assert.equal(await page.locator('details').isVisible(), false);
+});
+
+test('a failed registration keeps sign-in available and explains the limitation', async t => {
+  const { url } = await site(t);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  await page.addInitScript(() => {
+    navigator.serviceWorker.register = async () => { throw new Error('Installation disabled'); };
+  });
+  await page.goto(url);
+  await page.getByText('Install Travel Planner', { exact: true }).click();
+  assert.match(await page.getByRole('status').innerText(), /Offline launch is unavailable/);
+  assert.ok(await page.getByText('Private title').isVisible());
+  assert.deepEqual(await page.evaluate(() => caches.keys()), []);
+});
+
+test('the static install handler never serves extra sizes, query variants or other endpoints', () => {
+  for (const path of ['/app-2048.png', '/install.js?x', '/app.webmanifest/', '/planner/api', '/session',
+    '/shared/', '/install-worker.js/../app.webmanifest', 'https://example.test/app.webmanifest']) {
+    assert.equal(installAsset(path, {}), false);
+  }
+  const html = installPage('<html><head></head><body>Unchanged</body></html>');
+  assert.ok(html.endsWith('</head><body>Unchanged</body></html>'));
+  assert.equal(html.match(/rel="manifest"/g).length, 1);
+});
