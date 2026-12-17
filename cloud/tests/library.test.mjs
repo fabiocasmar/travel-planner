@@ -322,3 +322,30 @@ test('an old duplicate request without an attempt ID cannot take over a deleted 
   await call({ action: 'restoreTrash', trashId });
   assert.deepEqual(await load(trip.tripId), { ...trip, revision: trip.revision + 1 });
 });
+
+test('a hosted copy with location and price options keeps meal stops and unpriced legs serializable', async () => {
+  const { configureRoute } = await import('../../src/domain/routes.mjs');
+  const { save, call, load } = await fixture();
+  let trip = createTrip({ title: 'Market day', currency: 'USD', relativeDays: 1 });
+  const { dayId } = trip.days[0];
+  trip = addVisit(trip, dayId, { name: 'Lunch' });
+  const { visitId } = trip.days[0].visits[0];
+  const source = await save(configureRoute(trip, {
+    days: [{ dayId, origin: 'Station' }],
+    stops: [{ visitId, meal: true }],
+    legs: [{ dayId, fromId: null, toId: visitId, mode: 'walking', minutes: 10 }],
+  }));
+  const { trip: copy } = await call({ action: 'duplicate', tripId: source.tripId, expectedRevision: source.revision,
+    options: { title: 'Another market', startDate: '', tasks: false, estimates: true, locations: true } });
+  const saved = await load(copy.tripId);
+  assert.deepEqual(saved, copy);
+  assert.deepEqual(saved.routeData, JSON.parse(JSON.stringify(saved.routeData)));
+  const { stops: [meal], legs: [leg] } = saved.routeData;
+  assert.equal(meal.meal, true);
+  assert.equal(meal.latitude, null);
+  assert.equal(meal.longitude, null);
+  assert.equal(leg.estimateMinor, null);
+  assert.equal(leg.minutes, 10);
+  assert.equal(leg.toId, meal.visitId);
+  assert.notEqual(meal.visitId, visitId);
+});
