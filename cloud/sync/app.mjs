@@ -224,7 +224,9 @@ function renderDraft() {
   if (!draft) return clearDraft();
   if (state.refreshing && !state.showSavedDay) return hideDraft();
   const { type, visitId, dayId, base, index } = draft;
-  const stale = draft.conflict || base.revision !== state.trip.revision;
+  // The resumed read may already contain this tab's unacknowledged write.
+  // Only the replay receipt can settle that edit or establish a conflict.
+  const stale = draft.conflict || (!state.pending && base.revision !== state.trip.revision);
   const waiting = Boolean(state.pending || draft.loading);
   const latest = state.trip.days.flatMap(d => d.visits).find(v => v.visitId === visitId);
   if (state.showSavedDay && (draft.savedDayId !== state.trip.days[0].dayId || type !== 'complete' || !latest)) {
@@ -442,7 +444,7 @@ function render() {
     loading: 'Connecting…', confirmed: 'Confirmed', offline: 'Offline · last confirmed plan',
     pending: 'Pending · waiting for confirmation', signingOut: 'Signing out…', signedOut: 'Signed out', denied: 'Access ended',
     conflict: 'Conflict · compare your draft', rejected: 'Change rejected', closed: 'Closed' };
-  const conflict = draft && trip && (draft.conflict || draft.base.revision !== trip.revision);
+  const conflict = draft && trip && (draft.conflict || (!state.pending && draft.base.revision !== trip.revision));
   const label = state.refreshing && phase === 'offline' ? 'Offline · waiting to check access'
     : phase === 'confirmed' && state.skippedEdit ? labels.rejected
     : phase === 'confirmed' && conflict ? 'Conflict · draft not saved' : labels[phase];
