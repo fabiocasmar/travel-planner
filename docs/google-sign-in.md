@@ -87,9 +87,17 @@ corrected, the reopened expense shows the current label for the selected
 record. Check the payer, planned item and deposit before saving. A
 replacement with the same name still requires a new selection.
 
+If another session adds travelers while you edit an equal or exact split,
+the comparison shows their shares. Your draft leaves each new traveler
+unchecked for equal shares or blank for exact amounts. If the saved
+expense already assigns someone a share, compare both versions before
+choosing **Use mine**. Reapplying only reopens the form. Check each
+traveler and amount before selecting **Save expense**.
+
 A moved, removed or completed activity cannot be recreated from a stale
 edit. Changed dates, currency or payment options may require a new form.
-If a response goes missing, wait for the check or choose **Check again**.
+If a response goes missing, wait for the check. Save, Cancel and Escape
+stay locked during confirmation. If the check fails, choose **Check again**.
 An existing payment ID prevents a second insertion. Check the saved
 expense before entering a new payment.
 

@@ -775,3 +775,141 @@ test('date review stays open at the same revision and yields to a newer foregrou
   await button('Apply dates').waitFor();
   assert.equal(writes().length, 0);
 });
+
+for (const exit of ['Cancel', 'Escape']) {
+  test(exit + ' cannot close an expense during a pending confirmation read after a lost save response', async t => {
+    const { page, db, url, trip, click, field, button, control, writes, saved, clear } = await setup(t);
+    await page.goto(url);
+    await click('Add expense');
+    await field('Description').fill('Boat transfer');
+    await field('Amount').fill('11');
+    await saved();
+    control.lostAck = true;
+    const waiting = Promise.withResolvers(), release = Promise.withResolvers();
+    await page.route('**/planner/api', async route => {
+      if (route.request().postDataJSON().action === 'load') {
+        waiting.resolve();
+        await release.promise;
+      }
+      return route.fallback();
+    });
+    try {
+      await click('Save expense');
+      await waiting.promise;
+      if (exit === 'Escape') await page.keyboard.press('Escape');
+      else await button('Cancel').evaluate(button => button.click());
+      assert.equal(await page.locator('dialog[open]').count(), 1);
+      assert.ok(await button('Cancel').isDisabled());
+      assert.ok(await button('Save expense').isDisabled());
+      assert.ok(await page.evaluate(() => sessionStorage.length > 0));
+    } finally { release.resolve(); }
+    await page.getByText(/already saved/).waitFor();
+    assert.equal(await button('Reapply reviewed changes').count(), 0);
+    await click('Discard draft and reload');
+    await page.getByRole('dialog').waitFor({ state: 'hidden' });
+    await page.locator('#workspace').getByText('Boat transfer', { exact: true }).first().waitFor();
+    assert.equal(writes().length, 1);
+    const current = await db.loadTrip(trip.tripId);
+    assert.deepEqual(current.expenses.map(e => e.amountMinor), [1100]);
+    await clear();
+  });
+}
+
+for (const mode of ['equal', 'exact', 'existing exact']) {
+  test('an added traveler is reviewed without being billed on reapply of ' + mode + ' shares', async t => {
+    const { page, db, trip, url, click, field, writes, errors } = await setup(t);
+    const amounts = amountMinor => trip.participants.map(p => ({ budgetOwnerId: p.id, amountMinor }));
+    const existing = mode === 'existing exact';
+    const original = await db.saveTrip(addExpense(trip, trip.days[0].dayId, {
+      description: 'Taxi', amountMinor: 1200, ...(existing && { allocations: amounts(600) }),
+    }), trip.revision);
+    const id = original.expenses[0].expenseId;
+    await page.goto(url);
+    await click('Edit expense');
+    if (!existing) await field('Split').selectOption(mode);
+    if (mode !== 'equal') {
+      await field('Share for One').fill('5');
+      await field('Share for Two').fill('7');
+    }
+    let other = updateTrip(original, { participants: ['One', 'Two', 'Three'] });
+    if (existing) other = correctExpense(other, id, {
+      allocations: other.participants.map(person => ({ budgetOwnerId: person.id, amountMinor: 400 })),
+    });
+    const latest = await db.saveTrip(other, original.revision);
+    await click('Save expense');
+    await comparison(page).waitFor();
+    assert.match(await page.locator('.owner-conflict').innerText(), /New travelers have no share in your draft/);
+    const share = mode === 'equal' ? 'Share with Three' : 'Share for Three';
+    const row = comparison(page).locator('tbody').filter({ hasText: share });
+    assert.equal(await row.locator('td').first().innerText(), mode === 'equal' ? 'No' : 'Empty');
+    if (existing) {
+      assert.equal(await row.locator('td').last().innerText(), '4.00');
+      await page.getByRole('checkbox', { name: /Use mine for .*Share for/ }).check();
+    }
+    await click('Reapply reviewed changes');
+    await page.getByText(/Review your changes before saving/).waitFor();
+    assert.equal(writes().length, 1);
+    assert.deepEqual(await db.loadTrip(trip.tripId), latest);
+    if (mode === 'equal') {
+      assert.ok(await field('Share with One').isChecked());
+      assert.ok(await field('Share with Two').isChecked());
+      assert.equal(await field(share).isChecked(), false);
+    } else {
+      assert.equal(await field('Share for One').inputValue(), '5');
+      assert.equal(await field('Share for Two').inputValue(), '7');
+      assert.equal(await field(share).inputValue(), '');
+    }
+    await click('Save expense');
+    await page.getByText('Saved to cloud').waitFor();
+    const current = await db.loadTrip(trip.tripId);
+    assert.equal(current.revision, latest.revision + 1);
+    assert.deepEqual(current.expenses.map(e => e.expenseId), [id]);
+    const expected = amounts(600);
+    if (mode !== 'equal') {
+      expected[0].amountMinor = 500;
+      expected[1].amountMinor = 700;
+    }
+    assert.deepEqual(current.expenses[0].allocations, expected);
+    assert.deepEqual(errors, []);
+  });
+}
+
+test('repeated foreground notices preserve keyboard focus, scroll and the existing reload control', async t => {
+  const { page, db, trip, url, button, click, control, writes } = await setup(t);
+  await page.goto(url);
+  await button('Add expense').waitFor();
+  const latest = await db.saveTrip(updateTrip(trip, { title: 'Other owner edit' }), trip.revision);
+  await foreground(page);
+  await button('Reload trip').waitFor();
+  const reload = await button('Reload trip').elementHandle();
+  const current = await button('Add expense').elementHandle();
+  await current.focus();
+  const position = await page.evaluate(() => {
+    scrollTo(0, document.documentElement.scrollHeight);
+    return scrollY;
+  });
+  assert.ok(position > 0);
+  async function refresh(event) {
+    const load = page.waitForResponse(r => r.request().postDataJSON()?.action === 'load');
+    await page.evaluate(event => {
+      (event === 'focus' ? window : document).dispatchEvent(new Event(event));
+    }, event);
+    await (await load).finished();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  }
+  for (const event of ['focus', 'visibilitychange']) {
+    await refresh(event);
+    assert.ok(await reload.evaluate(node => node.isConnected));
+    assert.ok(await current.evaluate(node => node === document.activeElement));
+    assert.equal(await page.evaluate(() => scrollY), position);
+  }
+  control.interrupt = true;
+  await foreground(page);
+  await button('Check again').waitFor();
+  control.interrupt = false;
+  await click('Check again');
+  await button('Reload trip').waitFor();
+  await click('Reload trip');
+  await page.getByRole('heading', { level: 1, name: latest.title }).waitFor();
+  assert.equal(writes().length, 0);
+});

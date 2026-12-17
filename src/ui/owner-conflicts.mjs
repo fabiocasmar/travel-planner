@@ -70,6 +70,9 @@ function changes(section, draft, latest, blocked, retry) {
       choices.get(decision.key).push(label);
     }
   }
+  if (review.rows.some(row => row.mine?.addedShare)) {
+    section.append(el('p', 'New travelers have no share in your draft. Review their shares before saving.', 'notice'));
+  }
   if (review.rows.length) section.append(table);
   if (blocked) return section.append(el('p', blocked));
   const apply = button('Reapply reviewed changes', () => retry(review, new Set(selected)), '');
@@ -148,10 +151,12 @@ function reset(context) {
   view = context?.trip ? { ...context, revision: context.trip.revision } : null;
 }
 
-function render(subject, message) {
+function render(subject, message, notice = false) {
   const section = subject?.section ?? (banner ??= el('section', null, 'panel'));
-  if (!subject) document.getElementById('page-heading').after(section);
-  else if (subject.form) {
+  if (!subject) {
+    section.toggleAttribute('data-reload', notice);
+    if (!section.isConnected) document.getElementById('page-heading').after(section);
+  } else if (subject.form) {
     const grid = subject.form.querySelector('.fields');
     grid.before(section);
     grid.hidden = subject.form.querySelector('button[type=submit]').hidden = true;
@@ -159,8 +164,9 @@ function render(subject, message) {
   section.classList.add('owner-conflict');
   const title = el('h3', message);
   title.tabIndex = -1;
+  if (notice) title.role = 'status';
   section.replaceChildren(title);
-  title.focus();
+  if (!notice) title.focus();
   return section;
 }
 
@@ -234,7 +240,10 @@ async function check({ reload, revision, plan, selected, denied, passive = false
   }
   if (!subject) {
     if (trip.revision === latest.revision) return banner?.remove();
-    const section = render(null, 'Trip changed. Reload to see the latest edits.');
+    // This notice always reloads the latest revision. Keep the existing
+    // control and the reader's position across repeated foreground checks.
+    if (banner?.isConnected && banner.hasAttribute('data-reload')) return;
+    const section = render(null, 'Trip changed. Reload to see the latest edits.', true);
     section.append(button('Reload trip', () => check({ reload: true })));
     return;
   }
