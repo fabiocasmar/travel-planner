@@ -99,8 +99,10 @@ test('clock boundaries refresh an open overview while missing prices keep the pr
   await panel.getByText(/Day 1 · Early/).waitFor();
   assert.match(await panel.innerText(), /Missing prices/);
   assert.doesNotMatch(await panel.innerText(), /Projected left · EUR/);
+  await panel.getByRole('button', { name: 'Open stop' }).focus();
   await page.clock.fastForward(125000);
   await panel.getByText('No upcoming stops').waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'overview-stop');
   assert.match(await panel.innerText(), /1 overdue/);
   assert.equal(await page.locator('dialog[open]').count(), 0);
 });

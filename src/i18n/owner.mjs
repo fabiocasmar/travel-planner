@@ -75,4 +75,9 @@ export const owner = Object.fromEntries([
   ['Selection changed', 'Selección modificada'],
   ['Share ', 'Parte '],
   ['Beneficiary ', 'Beneficiario '],
+  ["No response confirming your copy. Retry here with the same choices, or check My trips and Trash.", "No se recibió la confirmación de la copia. Vuelve a intentarlo aquí con las mismas opciones o revisa Mis viajes y la papelera."],
+  ["The original changed. Cancel, check My trips for a previous copy and reopen the original trip to review the latest version.", "El original cambió. Cancela, busca una copia anterior en Mis viajes y vuelve a abrir el viaje original para revisar la última versión."],
+  ["This copy may already exist. Check My trips and Trash before starting another copy. If necessary, reopen the original trip.", "Puede que esta copia ya exista. Revisa Mis viajes y la papelera antes de crear otra copia. Si es necesario, vuelve a abrir el viaje original."],
+  ["The original trip was deleted. Cancel and check Trash in My trips for a recovery copy.", "El viaje original se eliminó. Cancela y revisa la papelera en Mis viajes para buscar una copia que puedas restaurar."],
+  ["Copy not confirmed. Retry here with the same choices, or check My trips and Trash.", "Copia sin confirmar. Vuelve a intentarlo aquí con las mismas opciones o revisa Mis viajes y la papelera."],
 ]);

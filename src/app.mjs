@@ -81,6 +81,27 @@ function navigate(title, inTrip) {
 }
 
 let navigation = 0;
+function renderLibrary(trips) {
+  showTrips(trips, {
+    onFile: file => preview(() => readTemplate(file)),
+    onExample: document.documentElement.dataset.example === 'true' ? () => preview(loadExample) : null,
+    onOpen: openTrip,
+  });
+}
+
+// A copy can finish after its dialog has gone away. Refresh only the visible
+// collection, keeping its filters and never superseding a later navigation.
+async function refreshAfterCopy() {
+  if (library.hidden) return;
+  const current = navigation;
+  try {
+    const trips = await storage.listTrips();
+    if (current === navigation && !library.hidden) renderLibrary(trips);
+  } catch {
+    if (current === navigation && !library.hidden) reportError(() => t('Copy saved. Reload My trips to see it.'));
+  }
+}
+
 async function home(requested) {
   const current = ++navigation;
   site.disconnectChat?.();
@@ -98,11 +119,7 @@ async function home(requested) {
   try {
     const [trips] = await Promise.all([storage.listTrips(), site.loadPrivate?.()]);
     if (current !== navigation) return;
-    showTrips(trips, {
-      onFile: file => preview(() => readTemplate(file)),
-      onExample: document.documentElement.dataset.example === 'true' ? () => preview(loadExample) : null,
-      onOpen: openTrip,
-    });
+    renderLibrary(trips);
     navigate(t('My trips'), false);
     window.scrollTo(0, 0);
     if (typeof requested === 'string' && trips.some(t => t.tripId === requested)) return openTrip(requested);
@@ -184,6 +201,15 @@ function display(trip, index = 0, redraw = false) {
   showTrip(workspace, trip, index, {
     sharing: redraw && workspace.querySelector('.sharing'),
     home: () => home(), save, preferences, wishlist, storage, openTrip,
+    duplicate: async (options, isOpen) => {
+      const current = navigation;
+      const copy = await storage.duplicateTrip(trip, options);
+      if (current !== navigation || !isOpen() || workspace.dataset.active !== trip.tripId) {
+        return refreshAfterCopy();
+      }
+      display(copy);
+      storageStatus(() => site.saved);
+    },
     remove: async () => {
       try {
         await storage.deleteTrip(trip.tripId, trip.revision);

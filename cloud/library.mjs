@@ -1,5 +1,6 @@
 // The full planner is available only to the configured owner. Collaborators
 // continue to use the projected day view and its typed edit operations.
+import { duplicateTrip } from '../src/domain/ideas.mjs';
 import { openTaskCount } from '../src/domain/checklist.mjs';
 import { archive, listTrash, takeFromTrash } from './trash.mjs';
 import { invalidate, marker, refresh } from './manifest.mjs';
@@ -11,9 +12,9 @@ function authorize(valid) {
   if (!valid) throw new Error('Trip access denied.');
 }
 
-function sameRevision(actual, expected) {
+function sameRevision(actual, expected, code) {
   if (!Number.isSafeInteger(expected) || expected < 1 || actual !== expected) {
-    throw new Error('Trip changed. Reopen the latest version.');
+    throw Object.assign(new Error('Trip changed. Reopen the latest version.'), { code });
   }
 }
 
@@ -35,12 +36,16 @@ function references(db, uid, id) {
 
 // Also used for atomic scenario promotion. The caller must already hold
 // the owner's verified transaction. Never adopt orphaned data or access.
-export async function insertTrip({ db, tx, uid }, value, minimumRevision = 0) {
+export async function insertTrip({ db, tx, uid }, value, { minimumRevision = 0, requireUnused = false } = {}) {
   const next = structuredClone(checkTrip(value));
   if (next.revision !== 0) throw new TypeError('Expected a new trip.');
   const { trip, registry, counter, settings, collections } = references(db, uid, next.tripId);
   const [marker, acl, last, ...existing] = await tx.getAll(trip, registry, counter, ...settings);
-  if (marker.exists || acl.exists || existing.some(doc => doc.exists)) throw new Error('Trip already exists.');
+  // Replaying a copy after deletion must never reclaim the ID reserved
+  // for its restoration. The counter is already part of this transaction.
+  if (marker.exists || acl.exists || existing.some(doc => doc.exists) || (requireUnused && last.exists)) {
+    throw new Error('Trip already exists.');
+  }
   for (const collection of collections) {
     if (!(await tx.get(collection.limit(1).select())).empty) throw new Error('Trip storage already exists.');
   }
@@ -149,6 +154,21 @@ export function createLibrary({ db, access, ownerUid, pilotTripId, now = Date.no
       authorize(scope.uid === ownerUid && scope.role === 'owner');
       return work(scope);
     });
+    const existing = async work => {
+      try {
+        return await owner(input.tripId, work);
+      } catch (error) {
+        if (error.message !== 'Trip access denied.') throw error;
+        // Authenticate against the pilot before checking an owner-specific
+        // tombstone. Never reveal whether another owner's trip exists.
+        return owner(pilotTripId, async ({ tx }) => {
+          const { registry, counter } = references(db, uid, input.tripId);
+          const [active, removed] = await tx.getAll(registry, counter);
+          if (active.exists || !removed.exists) throw error;
+          throw Object.assign(new Error('Trip already removed.'), { code: 'TRASH_GONE' });
+        });
+      }
+    };
     switch (input?.action) {
       case 'list':
         requireFields(input, Object.hasOwn(input, 'manifest') ? ['action', 'manifest'] : ['action']);
@@ -186,6 +206,14 @@ export function createLibrary({ db, access, ownerUid, pilotTripId, now = Date.no
       case 'load':
         requireFields(input, ['action', 'tripId']);
         return owner(input.tripId, async scope => ({ trip: (await readSharedPlan(scope)).value }));
+      case 'duplicate':
+        requireFields(input, ['action', 'tripId', 'expectedRevision', 'options']);
+        return existing(async scope => {
+          const { value } = await readSharedPlan(scope);
+          sameRevision(value.revision, input.expectedRevision, 'COPY_STALE');
+          const copy = await duplicateTrip(value, input.options);
+          return { trip: await insertTrip(scope, copy, { requireUnused: true }) };
+        });
       case 'save': {
         requireFields(input, ['action', 'trip', 'expectedRevision']);
         const { trip, expectedRevision } = input;
@@ -206,19 +234,7 @@ export function createLibrary({ db, access, ownerUid, pilotTripId, now = Date.no
         requireFields(input, ['action', 'tripId', 'expectedRevision',
           ...(input.confirmedPermanent === true ? ['confirmedPermanent'] : [])]);
         authorize(input.tripId !== pilotTripId);
-        try {
-          return await owner(input.tripId, scope => remove(scope, input, now));
-        } catch (error) {
-          if (error.message !== 'Trip access denied.') throw error;
-          // Authenticate against the pilot before checking an owner-specific
-          // tombstone. Never reveal whether another owner's trip exists.
-          return owner(pilotTripId, async ({ tx }) => {
-            const { registry, counter } = references(db, uid, input.tripId);
-            const [active, removed] = await tx.getAll(registry, counter);
-            if (active.exists || !removed.exists) throw error;
-            throw Object.assign(new Error('Trip already removed.'), { code: 'TRASH_GONE' });
-          });
-        }
+        return existing(scope => remove(scope, input, now));
       case 'trash':
         requireFields(input, ['action']);
         return owner(pilotTripId, scope => listTrash(scope, now()));
@@ -230,7 +246,7 @@ export function createLibrary({ db, access, ownerUid, pilotTripId, now = Date.no
         const trashId = validateId(input.trashId);
         const result = await owner(pilotTripId, scope => takeFromTrash(scope, now(), trashId, purge ? null : trip => {
           authorize(trip.tripId !== pilotTripId);
-          return insertTrip(scope, { ...trip, revision: 0 }, trip.revision);
+          return insertTrip(scope, { ...trip, revision: 0 }, { minimumRevision: trip.revision });
         }));
         if (!result) throw Object.assign(new Error('Trash changed.'), { code: 'TRASH_GONE' });
         return result;

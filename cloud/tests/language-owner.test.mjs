@@ -154,3 +154,36 @@ test('a denied Spanish review hides original names, preserves changed input and 
   assert.doesNotMatch(await page.locator('body').innerText(), /Harbor|Private replacement|One, Two/);
   assert.equal(writes().length, 0);
 });
+
+test('Spanish private copy retries use one attempt and distinguish a stale original from a missing response', async t => {
+  const { page, url, click } = await setup(t);
+  const attempts = [];
+  await page.route('**/planner/api', async route => {
+    const body = route.request().postDataJSON();
+    if (body.action !== 'duplicate') return route.fallback();
+    attempts.push(body);
+    if (attempts.length === 1) return route.abort();
+    if (attempts.length === 2) return route.fulfill({ status: 409, json: { code: 'COPY_STALE' } });
+    if (attempts.length === 3) return route.fulfill({ status: 409 });
+    if (attempts.length === 4) return route.fulfill({ status: 410 });
+    return route.fulfill({ status: 503 });
+  });
+  await page.goto(url);
+  await page.locator('#language').selectOption('es');
+  await click(planner['Duplicate trip']);
+  const status = page.locator('dialog[open] .error');
+  for (const key of [
+    'No response confirming your copy. Retry here with the same choices, or check My trips and Trash.',
+    'The original changed. Cancel, check My trips for a previous copy and reopen the original trip to review the latest version.',
+    'This copy may already exist. Check My trips and Trash before starting another copy. If necessary, reopen the original trip.',
+    'The original trip was deleted. Cancel and check Trash in My trips for a recovery copy.',
+    'Copy not confirmed. Retry here with the same choices, or check My trips and Trash.',
+  ]) {
+    await click(planner['Create private copy']);
+    await status.filter({ hasText: planner[key] }).waitFor();
+    assert.equal(await status.innerText(), planner[key]);
+  }
+  assert.equal(attempts.length, 5);
+  assert.ok(attempts[0].options.attemptId);
+  for (const input of attempts) assert.deepEqual(input, attempts[0]);
+});

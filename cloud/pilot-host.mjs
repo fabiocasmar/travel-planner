@@ -203,7 +203,8 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
           : error instanceof TypeError || error instanceof RangeError ? 422 : 503;
       // Distinguish a checked recovery limit from a request rejected at
       // the HTTP size limit. Never return raw storage or trip details.
-      if (!res.destroyed) res.writeHead(status).end(error.code === 'TRASH_SIZE' ? '{"code":"TRASH_SIZE"}' : '{}');
+      const details = ['TRASH_SIZE', 'COPY_STALE'].includes(error.code) ? { code: error.code } : {};
+      if (!res.destroyed) res.writeHead(status).end(JSON.stringify(details));
     }
   }
 
