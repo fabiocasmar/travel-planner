@@ -7,8 +7,10 @@ import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { digest } from '../records.mjs';
 import { createEmulatorAccess } from '../access.mjs';
 import { createCloudTrips, baseOf } from '../plans.mjs';
-import { createTrip, updateTrip } from '../../src/domain/trips.mjs';
+import { saveReservation } from '../../src/domain/reservations.mjs';
+import { addVisit, createTrip, updateTrip } from '../../src/domain/trips.mjs';
 import { createWorkspace } from '../workspace.mjs';
+import { collectionCache } from '../../src/storage/cloud-cache.mjs';
 import { buildClient } from '../../scripts/build.mjs';
 
 const projectId = process.env.GCLOUD_PROJECT;
@@ -83,6 +85,67 @@ test('an old manifest cannot hide legacy destinations and the owner repairs summ
   assert.ok(initial.updateTime.isEqual((await refs[0].get()).updateTime));
 });
 
+test('an incomplete task count retries without a trip edit and preserves the independent destinations repair', async () => {
+  const { send, save, uid, count } = await setup();
+  const start = createTrip({ title: 'Weekend', destinations: ['Harbor'],
+    startDate: '2032-02-29', endDate: '2032-03-01', currency: 'EUR' });
+  const { dayId, date } = start.days[0];
+  const trip = addVisit(start, dayId, { name: 'Boat', time: '11:00', timeZone: 'UTC' });
+  const saved = await save(saveReservation(trip, {
+    dayId, date, visitId: trip.days[0].visits[0].visitId, time: '11:00', timeZone: 'UTC',
+    attendeeIds: [trip.participants[0].id], status: 'confirmed', deadline: date + 'T09:00',
+    amountMinor: 1000, depositMinor: 0, penaltyMinor: 0, feeMinor: 0,
+    providerReference: 'Private identifier', paymentIds: [],
+  }));
+  const registry = db.doc('tripAccess/' + saved.tripId);
+  const core = db.doc('trips/' + saved.tripId + '/parts/core');
+  const generation = async () => (await db.doc('plannerManifests/' + uid).get()).get('trips');
+  const before = await generation();
+  await registry.update({ 'summary.destinations': FieldValue.delete(), 'summary.openTasks': FieldValue.delete() });
+  await core.update({ 'counts.reserved': 2 });
+  const get = list => list.trips.find(row => row.tripId === saved.tripId);
+  const cache = collectionCache('list', 'trips');
+  const first = await cache.read(send);
+  assert.deepEqual(get(first).destinations, ['Harbor']);
+  assert.equal(get(first).openTasks, undefined);
+  const partial = await registry.get();
+  assert.deepEqual(partial.get('summary.destinations'), ['Harbor']);
+  assert.equal(partial.get('summary.openTasks'), undefined);
+  assert.equal(first.stamp, null);
+
+  await core.update({ 'counts.reserved': 0 });
+  const retry = await send({ action: 'list', manifest: known(first) });
+  assert.equal(get(retry).openTasks, undefined);
+  assert.equal(retry.stamp, null);
+  assert.ok(partial.updateTime.isEqual((await registry.get()).updateTime));
+
+  await core.update({ 'counts.reserved': 1 });
+  const complete = await cache.read(input => {
+    assert.deepEqual(input, { action: 'list' });
+    return send(input);
+  });
+  assert.equal(get(complete).openTasks, 1);
+  assert.equal((await registry.get()).get('summary.openTasks'), 1);
+  assert.equal(typeof complete.stamp, 'string');
+  assert.equal(await generation(), before);
+  assert.doesNotMatch(JSON.stringify([first, retry, complete]), /Private identifier|Boat|deadline/);
+  const reads = count();
+  assert.deepEqual((await send({ action: 'list', manifest: known(complete) })).trips, []);
+  assert.equal(count() - reads, 1);
+});
+
+test('a cached v3 summary with missing task counts is refreshed even at the same revision', async () => {
+  const { send, save, uid, pilot } = await setup();
+  const trip = await save(createTrip({ title: 'Old trip' }));
+  await db.doc('tripAccess/' + trip.tripId).update({ 'summary.openTasks': FieldValue.delete() });
+  const generation = (await db.doc('plannerManifests/' + uid).get()).get('trips');
+  const revisions = [pilot, trip].map(row => [row.tripId, row.revision]).sort();
+  const stamp = generation + '.' + digest([3, uid, 'trips', generation, revisions]);
+  const result = await send({ action: 'list', manifest: { stamp, revisions } });
+  assert.equal(result.replace, true);
+  assert.equal(result.trips.find(row => row.tripId === trip.tripId).openTasks, 0);
+});
+
 test('a legacy summary never acquires destinations from an inconsistent core', async () => {
   const { send, save } = await setup();
   const a = await save(createTrip({ title: 'Legacy', destinations: ['Private place'] }));
@@ -93,6 +156,7 @@ test('a legacy summary never acquires destinations from an inconsistent core', a
     await core.update(change);
     const list = await send({ action: 'list' });
     assert.equal(list.trips.find(row => row.tripId === a.tripId).destinations, undefined);
+    assert.equal(list.stamp, null);
     assert.equal((await registry.get()).get('summary.destinations'), undefined);
   }
 });

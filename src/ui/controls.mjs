@@ -72,7 +72,7 @@ export function editor(title, submitLabel, fields, save, watch) {
   };
   form.onsubmit = async event => {
     event.preventDefault();
-    if (submit.disabled) return;
+    if (submit.disabled || submit.hidden) return;
     submit.disabled = cancel.disabled = true;
     error.hidden = true;
     form.setAttribute('aria-busy', 'true');
@@ -90,6 +90,10 @@ export function editor(title, submitLabel, fields, save, watch) {
       error.hidden = false;
       error.focus({ preventScroll: true });
       error.scrollIntoView({ block: 'nearest' });
+      // Keep submit locked until the cloud editor checks a possible
+      // commit. A dropped response must not enable a second payment.
+      cancel.disabled = false;
+      await draft?.failed?.(cause);
     } finally {
       form.removeAttribute('aria-busy');
       if (draft) {

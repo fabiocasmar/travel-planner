@@ -37,9 +37,9 @@ export async function request(body) {
     }
   } catch (error) {
     timedOut = signal.aborted || error?.name === 'TimeoutError';
-    if (bytes) throw new Error('The planner returned an invalid response. Reload before trying again.');
+    if (bytes) throw Object.assign(new Error('The planner returned an invalid response. Reload before trying again.'), { status: 0 });
     if (!response || response.ok) {
-      throw new Error('No response from the planner. Check your connection and reload before trying again.');
+      throw Object.assign(new Error('No response from the planner. Check your connection and reload before trying again.'), { status: 0 });
     }
     // Keep the HTTP error and session handling even if the error body failed.
   } finally {
@@ -50,7 +50,8 @@ export async function request(body) {
     location.replace('/' + (requestedTrip() ? location.hash : ''));
     throw new Error('Your session expired. Sign in again.');
   }
-  if (response.status === 403) throw new Error('Access denied. Check your Google account and reopen the planner.');
+  const failure = message => Object.assign(new Error(message), { status: response.status });
+  if (response.status === 403) throw failure('Access denied. Check your Google account and reopen the planner.');
   if (response.status === 507) throw new Error('Trash is full. Go to My trips and open Trash to restore a trip or delete one forever.');
   if (response.status === 410 && body.action === 'delete') {
     throw new Error('This trip was already removed. Go to My trips and open Trash to check for a recovery copy.');
@@ -72,10 +73,10 @@ export async function request(body) {
     }
     throw error;
   }
-  if (response.status === 409) throw new Error('The saved version changed or already exists. Reload before trying again.');
+  if (response.status === 409) throw failure('The saved version changed or already exists. Reload before trying again.');
   if (response.status === 413) throw new Error('This change is too large. Try a smaller trip or update.');
   if (response.status === 422) throw new Error('The planner could not accept this change. Check the details and try again.');
-  throw new Error('The planner could not confirm this request. Reload before trying again.');
+  throw failure('The planner could not confirm this request. Reload before trying again.');
 }
 
 export function createTripStorage() {

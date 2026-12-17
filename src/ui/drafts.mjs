@@ -1,10 +1,11 @@
+import { conflicts, snapshot, restore } from './owner-conflicts.mjs';
 import { openDrafts } from '../storage/cloud-drafts.mjs';
 import { button, el } from './controls.mjs';
 import { tripForm } from './trips.mjs';
 import { visitForm } from './visits.mjs';
 import { expenseForm } from './ledger.mjs';
 
-let store, pending, panel, timer, channel, submitting;
+let store, pending, panel, timer, channel, context, submitting;
 let generation = 0;
 
 // On navigation the shared owner's sign-out handler only needs the opaque
@@ -31,35 +32,6 @@ function rememberSlot() {
 window.addEventListener('pagehide', rememberSlot);
 const unavailable = 'Draft recovery unavailable. Save your changes before leaving.';
 
-// Scope this to the three owner forms. Never retain confirmations, unnamed
-// profile choices, read-only values, hidden inputs, files or credentials.
-function snapshot(form) {
-  const fields = [];
-  for (const input of form.elements) {
-    if (!input.name || input.name === 'confirmed' || input.readOnly || input.disabled
-        || !['text', 'date', 'time', 'number', 'checkbox', 'textarea', 'select-one'].includes(input.type)) continue;
-    const label = input.closest('label');
-    const title = label.querySelector('span')?.textContent ?? label.firstChild.textContent;
-    const value = input.type === 'checkbox' ? input.checked : input.value;
-    fields.push({ name: input.name, label: title, value, choice: input.selectedOptions?.[0]?.text });
-  }
-  return fields;
-}
-
-function restore(form, fields) {
-  // Rebuild dependent controls (e.g. Split) first. Reapply the saved values
-  // after defaults such as the deposit's planned item have been calculated.
-  for (const notify of [true, false]) {
-    for (const { name, value } of fields) {
-      const input = form.elements.namedItem(name);
-      if (!input || input.readOnly || input.disabled || name === 'confirmed') continue;
-      if (input.type === 'checkbox') input.checked = value;
-      else input.value = value;
-      if (notify && input.type === 'select-one') input.dispatchEvent(new Event('change', { bubbles: true }));
-    }
-  }
-}
-
 function clear() {
   generation++;
   clearTimeout(timer);
@@ -69,6 +41,7 @@ function clear() {
 }
 
 function endSession() {
+  conflicts.reset();
   clear();
   store = null;
   try {
@@ -116,27 +89,64 @@ async function connect({ key, scope }) {
   } catch { return; }
 }
 
+function open(trip, draft, { day, item }) {
+  const { save, preferences } = context;
+  if (draft.kind === 'trip') tripForm(trip, draft.idea, save, preferences, draft);
+  if (draft.kind === 'activity') visitForm(trip, day, save, item, draft);
+  if (draft.kind === 'expense') expenseForm(trip, day, save, item, draft);
+}
+
+function compare(read, discard, form, section = el('section'), dismiss) {
+  conflicts.attach({
+    form, section, read, dismiss,
+    discard() {
+      discard();
+      // The close event runs later. Remove stale inputs before opening
+      // another editor with the same field names and labels.
+      const previous = form?.closest('dialog');
+      previous?.close();
+      previous?.remove();
+    },
+    reopen(trip, draft, target) {
+      this.discard();
+      context.display(trip, target.day?.offset);
+      open(trip, draft, target);
+    },
+  });
+}
+
 function watch(target, recovered) {
   return form => {
     form.autocomplete = 'off';
     const status = el('small');
     status.role = 'status';
-    form.querySelector('.fields').after(status);
-    if (!store || (pending && recovered !== pending)) {
-      status.textContent = store
-        ? 'Another draft is waiting in My trips. This form will not replace it.' : unavailable;
-      return;
-    }
+    const grid = form.querySelector('.fields');
+    grid.after(status);
+    // Compare with the unmodified editor, never with restored inputs.
+    const base = target.revision ? snapshot(form) : undefined;
+    const read = () => ({ ...target, base, fields: snapshot(form) });
+    const writable = store && (!pending || recovered === pending);
+    let change = 0;
+    const discard = () => {
+      change++;
+      if (writable) clear();
+    };
+    if (target.revision) compare(read, discard, form);
     if (recovered) {
       restore(form, recovered.fields);
+      if (recovered.reviewed) grid.before(el('p', 'Review your changes before saving. The trip has not been updated.'));
       status.textContent = 'Draft recovered. Check your changes before saving.';
-      expire(status);
+      if (writable && !recovered.reviewed) expire(status);
     }
-    let change = 0;
-    async function capture() {
+    if (!writable) {
+      status.textContent = store
+        ? 'Another draft is waiting in My trips. This form will not replace it.' : unavailable;
+    }
+    async function capture(event) {
+      if (!writable || (event && !grid.contains(event.target))) return;
       const current = ++change;
       try {
-        const draft = { ...target, fields: snapshot(form) };
+        const draft = read();
         const written = await store.put(draft);
         if (!written || current !== change) return;
         pending = draft;
@@ -148,7 +158,7 @@ function watch(target, recovered) {
     }
     form.addEventListener('input', capture);
     form.addEventListener('change', capture);
-    const discard = () => { change++; clear(); };
+    if (recovered?.reviewed) void capture();
     return {
       clear: discard,
       flush() {
@@ -156,6 +166,9 @@ function watch(target, recovered) {
         return bounded(capture());
       },
       settled() { submitting = null; },
+      failed(error) {
+        if (target.revision && error.status != null) return conflicts.check({ denied: error.status === 403 });
+      },
     };
   };
 }
@@ -170,7 +183,10 @@ function review(fields) {
   return details;
 }
 
-function offer({ trip, trips, openTrip, save, preferences }) {
+function offer(options) {
+  context = options;
+  conflicts.reset(options);
+  const { trip, trips, openTrip } = options;
   panel?.remove();
   const draft = pending;
   if (!draft || (trip && trip.tripId !== draft.tripId)) return;
@@ -189,21 +205,33 @@ function offer({ trip, trips, openTrip, save, preferences }) {
   } else if (!revision && (listed || trip)) {
     panel.append(el('p', 'This trip already exists. Check the saved trip before making any more changes.'), review(draft.fields));
   } else if (revision && (!trip || trip.revision !== revision || (dayId && !day) || (itemId && !item))) {
-    panel.append(el('p', 'The trip changed or is unavailable. Compare your draft with the latest trip. This copy is read-only.'),
-      review(draft.fields));
+    panel.append(el('p', 'The trip changed or is unavailable. Check the latest trip before saving.'), review(draft.fields));
+    // Drafts from older versions have no original values to compare.
+    if (trip && draft.base && trip.revision > revision) {
+      const compareButton = button('Compare changes', () => {
+        if (store.expires <= Date.now()) return clear();
+        const section = el('section');
+        compareButton.hidden = true;
+        panel.append(section);
+        compare(() => draft, clear, null, section, () => {
+          section.remove();
+          compareButton.hidden = false;
+        });
+        void conflicts.check();
+      });
+      actions.append(compareButton);
+    }
   } else {
     panel.append(el('p', 'Recover your changes in this tab. Nothing will be submitted until you save.'));
     actions.append(button('Recover draft', () => {
       if (store.expires <= Date.now()) return clear();
       panel.remove();
-      if (kind === 'trip') tripForm(trip, draft.idea, save, preferences, draft);
-      if (kind === 'activity') visitForm(trip, day, save, item, draft);
-      if (kind === 'expense') expenseForm(trip, day, save, item, draft);
+      open(trip, draft, { day, item });
     }, ''));
   }
   actions.append(button('Discard draft', clear, 'quiet danger'));
   panel.append(actions);
-  document.querySelector('main h1').after(panel);
+  document.getElementById('page-heading').after(panel);
 }
 
 export const drafts = {

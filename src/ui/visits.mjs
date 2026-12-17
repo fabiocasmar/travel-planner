@@ -40,7 +40,7 @@ function guardedEditor(title, submit, fields, warnings, save, watch) {
   refresh();
 }
 
-export function visitForm(trip, day, save, visit, recovered) {
+export function activityFields(trip, visit) {
   const zone = field('Time zone', 'timeZone', visit?.timeZone);
   zone.querySelector('input').setAttribute('list', 'zones');
   const options = [['', 'Choose travel mode'], ...modes.map(({ id, label }) => [id, label])];
@@ -58,6 +58,12 @@ export function visitForm(trip, day, save, visit, recovered) {
   if (trip.currency) fields.push(field('Estimate · ' + trip.currency, 'estimate',
     decimal(visit?.estimateMinor, trip.currency), { inputMode: 'decimal' }));
 
+  return fields;
+}
+
+export function visitForm(trip, day, save, visit, recovered) {
+  const fields = activityFields(trip, visit);
+  const visitId = visit?.visitId ?? recovered?.visitId ?? (site.drafts && crypto.randomUUID());
   const values = data => ({
     name: data.name.trim(), location: data.location.trim(), city: data.city.trim(), timeZone: data.timeZone.trim(),
     mode: data.mode.trim(), time: data.time, durationMinutes: data.duration ? Number(data.duration) : null,
@@ -73,10 +79,10 @@ export function visitForm(trip, day, save, visit, recovered) {
     const input = values(data);
     input.estimateMinor = data.estimate?.trim() ? parseAmount(data.estimate, trip.currency) : null;
     const next = visit ? editVisit(trip, visit.visitId, input, { confirmed: Boolean(data.confirmed) })
-      : addVisit(trip, day.dayId, input);
+      : addVisit(trip, day.dayId, input, visitId);
     return save(next, day.offset);
   }, site.drafts?.watch({ kind: 'activity', tripId: trip.tripId, revision: trip.revision,
-    dayId: day.dayId, itemId: visit?.visitId }, recovered));
+    dayId: day.dayId, date: day.date, currency: trip.currency, itemId: visit?.visitId, visitId }, recovered));
 }
 
 function moveForm(trip, day, visit, save) {

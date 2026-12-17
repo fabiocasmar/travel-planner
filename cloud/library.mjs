@@ -1,5 +1,6 @@
 // The full planner is available only to the configured owner. Collaborators
 // continue to use the projected day view and its typed edit operations.
+import { openTaskCount } from '../src/domain/checklist.mjs';
 import { archive, listTrash, takeFromTrash } from './trash.mjs';
 import { invalidate, marker, refresh } from './manifest.mjs';
 import { requireFields, validateId } from '../src/domain/validation.mjs';
@@ -86,26 +87,48 @@ async function remove(scope, { expectedRevision, confirmedPermanent }, now) {
 
 // Repair only owner summaries selected by the verified registry query. Read
 // core fields in batches and finish all reads before updating any documents.
-async function prepareDestinationRepairs({ db, tx }, trips) {
-  const missing = trips.filter(row => !Array.isArray(row.destinations));
+async function prepareSummaryRepairs({ db, tx }, trips) {
+  const incomplete = row => !Array.isArray(row.destinations) || row.openTasks == null;
+  const missing = trips.filter(incomplete);
   const repairs = [];
   let bytes = 0;
   for (let start = 0; start < missing.length; start += 100) {
     const batch = missing.slice(start, start + 100);
     const refs = batch.map(row => db.collection('trips').doc(row.tripId).collection('parts').doc('core'));
-    const cores = await tx.getAll(...refs, { fieldMask: ['trip.tripId', 'trip.revision', 'trip.destinations'] });
+    const cores = await tx.getAll(...refs, { fieldMask: ['trip.tripId', 'trip.revision', 'trip.destinations', 'trip.checklist', 'counts.reserved'] });
     for (const [index, row] of batch.entries()) {
       const value = cores[index].get('trip');
       if (value?.tripId !== row.tripId || value.revision !== row.revision || !Array.isArray(value.destinations)
           || !value.destinations.every(place => typeof place === 'string' && place.trim() && place.length <= 150)) continue;
-      row.destinations = value.destinations;
-      // Return every valid destination even if a large collection needs
-      // another cold visit to persist the rest within Firestore write limits.
-      bytes += Buffer.byteLength(JSON.stringify(row.destinations));
-      if (repairs.length < 100 && bytes <= 4000000) repairs.push(row);
+      const changes = {};
+      if (!Array.isArray(row.destinations)) {
+        row.destinations = value.destinations;
+        changes['summary.destinations'] = row.destinations;
+      }
+      if (row.openTasks == null) {
+        const count = cores[index].get('counts.reserved');
+        // Trips without a reservations array have no reserved partition.
+        // For an explicit count, even zero, verify the projected records.
+        let reservations = [];
+        if (count !== undefined) {
+          const query = refs[index].parent.where('kind', '==', 'reserved')
+            .select('value.reservationId', 'value.status', 'value.deadline');
+          const { docs } = await tx.get(query);
+          reservations = docs.map(doc => doc.get('value'));
+        }
+        if (count === undefined || reservations.length === count) {
+          row.openTasks = openTaskCount({ checklist: value.checklist, reservations });
+          changes['summary.openTasks'] = row.openTasks;
+        }
+      }
+      // Persist independently verified fields, even if another field is
+      // temporarily unavailable. Bound writes and retry deferred updates.
+      if (!Object.keys(changes).length) continue;
+      bytes += Buffer.byteLength(JSON.stringify(changes));
+      if (repairs.length < 100 && bytes <= 4000000) repairs.push({ tripId: row.tripId, changes });
     }
   }
-  return repairs;
+  return { repairs, retry: missing.some(incomplete) || repairs.length < missing.length };
 }
 
 export function createLibrary({ db, access, ownerUid, pilotTripId, now = Date.now }) {
@@ -121,7 +144,7 @@ export function createLibrary({ db, access, ownerUid, pilotTripId, now = Date.no
         requireFields(input, Object.hasOwn(input, 'manifest') ? ['action', 'manifest'] : ['action']);
         return owner(pilotTripId, async scope => {
           const state = await scope.tx.get(marker(db, ownerUid));
-          let repairs = [];
+          let pending;
           const result = await refresh(scope, 'trips', input.manifest, async () => {
             const query = db.collection('tripAccess').where('ownerUid', '==', ownerUid).select('summary');
             const { docs } = await scope.tx.get(query);
@@ -132,16 +155,19 @@ export function createLibrary({ db, access, ownerUid, pilotTripId, now = Date.no
               // The pilot predates summaries. Read it without requiring a migration.
               else if (doc.id === pilotTripId) trips.push(tripSummary((await readSharedPlan(scope)).value));
             }
-            repairs = await prepareDestinationRepairs(scope, trips);
+            pending = await prepareSummaryRepairs(scope, trips);
             return trips;
           }, state);
           const expiry = state.get('trashExpiresAt');
-          if (expiry != null && expiry <= now()) await listTrash(scope, now());
+          if (expiry != null && expiry <= now()) await listTrash(scope, now(), state);
           // The expiry sweep reads the bin before queuing its deletes.
           // All library writes must wait until those reads have finished.
-          for (const { tripId, destinations } of repairs) {
-            scope.tx.update(db.collection('tripAccess').doc(tripId), { 'summary.destinations': destinations });
+          for (const { tripId, changes } of pending?.repairs ?? []) {
+            scope.tx.update(db.collection('tripAccess').doc(tripId), changes);
           }
+          // Repairs do not advance trip revisions. A partial snapshot must
+          // force a cold read next time, even if no other trip was edited.
+          if (pending?.retry) result.stamp = null;
           return { pilotTripId, ...result };
         });
       case 'load':

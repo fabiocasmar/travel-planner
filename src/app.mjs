@@ -93,7 +93,7 @@ async function home(requested) {
   }
 }
 
-async function openTrip(id) {
+async function openTrip(id, prepare = false) {
   const current = ++navigation;
   storageStatus(site.loading);
   try {
@@ -101,6 +101,14 @@ async function openTrip(id) {
     if (current !== navigation) return;
     if (!trip) return home();
     display(trip);
+    if (prepare === true) {
+      // Use the current trip so a recently completed task is never targeted.
+      const details = workspace.querySelector('[data-preparation]');
+      details.open = true;
+      const task = details.querySelector('[data-open-task] button') ?? details.querySelector('summary');
+      task.focus({ preventScroll: true });
+      task.scrollIntoView({ block: 'center' });
+    }
   } catch {
     if (current !== navigation) return;
     storageStatus();
@@ -178,7 +186,7 @@ function display(trip, index = 0) {
   });
   navigate(trip.title, true);
   site.setTrip?.(trip.tripId);
-  site.drafts?.offer({ trip, save });
+  site.drafts?.offer({ trip, save, display, preferences });
   if (workspace.dataset.active !== trip.tripId) window.scrollTo(0, 0);
   workspace.dataset.active = trip.tripId;
 }

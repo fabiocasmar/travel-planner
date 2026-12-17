@@ -24,7 +24,7 @@ import { button, decimal, editor, el, field, money, select } from './controls.mj
 const parts = text => text ? text.split(',').map(value => value.trim()) : [];
 
 
-export function tripForm(trip, idea, save, preferences, recovered) {
+export function tripFields(trip, idea) {
   const currency = field('Currency', 'currency', trip?.currency, { maxLength: 3 });
   currency.querySelector('input').setAttribute('list', 'currencies');
   const people = field('Travelers', 'travelers', trip?.participants.map(p => p.name).join(', '),
@@ -41,6 +41,11 @@ export function tripForm(trip, idea, save, preferences, recovered) {
     people, ...ideaFields(trip),
   ];
   people.className = 'wide';
+  return inputs;
+}
+
+export function tripForm(trip, idea, save, preferences, recovered) {
+  const inputs = tripFields(trip, idea);
   const chooser = el('div', null, 'wide');
   const selected = trip ? () => ({}) : preferences.setupSelection(chooser);
   if (chooser.hasChildNodes()) inputs.push(chooser);

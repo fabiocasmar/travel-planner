@@ -39,6 +39,7 @@ export function checklist(trip, save, container) {
   for (const note of reminders(trip)) box.append(el('p', 'Reminder · ' + note.owner + ' · ' + deadline(note)));
   const details = el('details');
   details.id = 'trip-preparation';
+  details.dataset.preparation = '';
   details.append(el('summary', 'Prepare for departure'),
     el('small', 'Keep document details private. Checking off tasks never purchases or cancels anything.'));
   details.open = container.dataset.preparing === trip.tripId;
@@ -62,6 +63,7 @@ export function checklist(trip, save, container) {
       details.append(el('h3', date), list);
     }
     const row = el('li');
+    if (task.status === 'open') row.dataset.openTask = '';
     const owner = trip.participants.findIndex(p => p.id === task.ownerId);
     const person = owner < 0 ? 'Unassigned' : trip.participants[owner].name || 'Traveler ' + (owner + 1);
     const content = el('div');
