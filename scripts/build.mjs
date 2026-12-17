@@ -10,6 +10,7 @@ const modules = [
   'app.mjs', 'integrations/browser-uuid.mjs', 'domain/validation.mjs', 'domain/template.mjs', 'domain/library.mjs', 'ui/views.mjs',
   'storage/trips.mjs', 'integrations/templates.mjs', 'domain/trips.mjs',
   'domain/visits.mjs', 'ui/visits.mjs',
+  'domain/calendar.mjs', 'ui/calendar.mjs',
   'domain/weather.mjs', 'ui/weather.mjs', 'storage/weather.mjs',
   'domain/copy-template.mjs', 'ui/copy-template.mjs',
   'domain/route-data.mjs', 'domain/routes.mjs', 'ui/routes.mjs',
@@ -26,6 +27,7 @@ const modules = [
   'domain/history.mjs', 'ui/history.mjs',
   'domain/exchange.mjs', 'domain/receipts.mjs', 'domain/reconciliation.mjs', 'ui/reconciliation.mjs',
   'domain/ledger.mjs', 'ui/ledger.mjs',
+  'domain/overview.mjs', 'ui/overview.mjs',
   'domain/forecast.mjs', 'ui/forecast.mjs',
   'domain/wrap-up.mjs', 'ui/wrap-up.mjs',
   'domain/checklist.mjs', 'ui/checklist.mjs',
@@ -46,7 +48,9 @@ const hostedAliases = new Map([
   ['storage/wishlist.mjs', 'storage/cloud-wishlist.mjs'],
 ]);
 const hostedModules = new Set([
-  'i18n/shared.mjs', 'storage/cloud-usage.mjs', 'ui/cloud-usage.mjs',
+  'i18n/shared.mjs', 'i18n/owner.mjs', 'ui/draft-fields.mjs',
+  'storage/cloud-drafts.mjs', 'ui/drafts.mjs', 'ui/owner-conflicts.mjs', 'domain/owner-conflicts.mjs',
+  'storage/cloud-usage.mjs', 'ui/cloud-usage.mjs', 'ui/cloud-trash.mjs', 'storage/cloud-cache.mjs',
   ...hostedAliases.values(), 'storage/cloud.mjs', 'storage/cloud-private.mjs', '../cloud/sync/invitations.mjs',
 ]);
 const assets = ['index.html', 'icon.svg', 'landscape.svg', 'styles.css'];

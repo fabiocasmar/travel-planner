@@ -39,6 +39,7 @@
           <button type="button" class="secondary" id="idea" data-i18n>Save an idea</button>
         </div>
       </section>
+      <section id="departures" data-i18n aria-label="Upcoming departures" hidden></section>
       <div id="trip-controls" hidden>
         <label class="trip-search">
           <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
@@ -53,6 +54,7 @@
           <select id="trip-filter" aria-label="Filter trips" data-i18n>
             <option value="all" data-i18n>All trips</option>
             <option value="upcoming" data-i18n>Upcoming</option>
+            <option value="past" data-i18n>Past</option>
             <option value="completed" data-i18n>Completed</option>
             <option value="archived" data-i18n>Archived</option>
             <option value="undated" data-i18n>Undated</option>
@@ -70,6 +72,7 @@
         </label>
         <span id="trip-count" role="status" aria-atomic="true"></span>
       </div>
+      <p id="trip-search-warning" data-i18n hidden>Some destinations are unavailable. Search those trips by name.</p>
       <ul id="trips" aria-label="Saved trips" data-i18n></ul>
       <section id="no-matches" hidden aria-labelledby="matches-title">
         <h2 id="matches-title" data-i18n>No matching trips</h2>

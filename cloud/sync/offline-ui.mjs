@@ -25,6 +25,18 @@ async function install() {
   if (!await cache.match(new URL('./', location.href))) throw new Error('Offline support unavailable.');
 }
 
+const localTrip = trip => ({ ...trip, expenses: [], offlineDay: true });
+
+// A tab switch must not turn the full in-memory trip into an offline copy.
+// Re-read the opt-in projection so removal and expiry also apply on return.
+export function savedDay(store, { scope, role, trip, pending }) {
+  const saved = store.read();
+  if (!saved || saved.snapshot.scope !== scope || saved.snapshot.role !== role
+      || saved.snapshot.trip.tripId !== trip?.tripId
+      || (saved.pending && saved.pending.key !== pending?.key)) return;
+  return localTrip(saved.snapshot.trip);
+}
+
 // Never use a snapshot captured before an asynchronous session check. A
 // different tab may have signed out, changed trips, or queued a completion.
 export async function resumeDay(store, request = syncRequest) {
@@ -49,12 +61,14 @@ export async function resumeDay(store, request = syncRequest) {
   const current = store.read();
   if (!current || current.snapshot.scope !== scope || current.dayId !== initial.dayId) return {};
   const snapshot = unreachable ? {
-    ...current.snapshot, trip: { ...current.snapshot.trip, expenses: [], offlineDay: true },
+    ...current.snapshot, trip: localTrip(current.snapshot.trip),
   } : current.pending ? { scope } : undefined;
   return { snapshot, pending: current.pending, wait };
 }
 
-export async function createOfflineDay({ t, locale, calendarDate }) {
+export async function createOfflineDay({ t, locale, calendarDate, bindText }) {
+  // Translate the existing controls so the chosen day and a pending save survive.
+  const labelFor = (tag, read) => bindText(element(tag, ''), read);
   let store;
   try {
     store = offlineStore(localStorage);
@@ -69,6 +83,8 @@ export async function createOfflineDay({ t, locale, calendarDate }) {
     return {};
   }
   let state, client, timer, age, saving = false, closed = false;
+  let savedRequest = resume.pending?.key;
+  let live = false;
   const panel = element('div', '');
   panel.id = 'offline-day';
 
@@ -78,16 +94,23 @@ export async function createOfflineDay({ t, locale, calendarDate }) {
     panel.replaceChildren();
   }
 
+  function removeCopy() {
+    clear();
+    if (!state?.trip?.offlineDay) return render();
+    // A projection used during a visibility check is temporary. Preserve
+    // the live session and its online handler until it can verify access.
+    if (live) client.hideSavedDay();
+    else client.close();
+  }
+
   function followAge() {
     clearInterval(timer);
     timer = setInterval(() => {
       const saved = store.read();
       if (!saved) {
-        clear();
-        if (state?.trip?.offlineDay) client.close();
-        return;
+        return removeCopy();
       }
-      if (age) age.textContent = describe(saved);
+      if (age) bindText(age, () => describe(saved));
     }, 15000);
   }
 
@@ -101,13 +124,9 @@ export async function createOfflineDay({ t, locale, calendarDate }) {
     panel.replaceChildren();
     const saved = store.read();
     if (saved) {
-      age = element('small', describe(saved));
-      const remove = element('button', t('Remove offline copy'));
-      remove.onclick = () => {
-        clear();
-        if (state.trip.offlineDay) client.close();
-        else render();
-      };
+      age = labelFor('small', () => describe(saved));
+      const remove = labelFor('button', () => t('Remove offline copy'));
+      remove.onclick = removeCopy;
       panel.append(age, remove);
       followAge();
     }
@@ -116,12 +135,15 @@ export async function createOfflineDay({ t, locale, calendarDate }) {
     if (!days.length) return;
     const details = element('details', '');
     const picker = element('select', '');
-    const label = element('label', t('Day to keep offline'));
-    for (const day of days) picker.add(new Option(t('Day ') + (day.offset + 1) + ' · ' + calendarDate(day.date), day.dayId));
+    const label = labelFor('label', () => t('Day to keep offline'));
+    for (const day of days) {
+      const text = () => t('Day ') + (day.offset + 1) + ' · ' + calendarDate(day.date);
+      picker.add(bindText(new Option('', day.dayId), text));
+    }
     if (saved) picker.value = saved.dayId;
     label.append(picker);
-    const save = element('button', t('Save day offline'));
-    const note = element('small', t('Personal devices only. Anyone using this browser can see the saved day, including locations. One completion can wait for reconnection. Local access can outlast a permission change until you reconnect or the copy expires after 24 hours.'));
+    const save = labelFor('button', () => t('Save day offline'));
+    const note = labelFor('small', () => t('Personal devices only. Anyone using this browser can see the saved day, including locations. One completion can wait for reconnection. Local access can outlast a permission change until you reconnect or the copy expires after 24 hours.'));
     save.onclick = async () => {
       const snapshot = state;
       const selected = picker.value;
@@ -133,12 +155,12 @@ export async function createOfflineDay({ t, locale, calendarDate }) {
         store.save(snapshot, selected);
         render();
       } catch {
-        note.textContent = t('Could not save the day. Check browser storage and try again while connected.');
+        bindText(note, () => t('Could not save the day. Check browser storage and try again while connected.'));
       } finally {
         saving = save.disabled = false;
       }
     };
-    details.append(element('summary', t('Offline access')), note, label, save);
+    details.append(labelFor('summary', () => t('Offline access')), note, label, save);
     panel.append(details);
   }
 
@@ -159,13 +181,20 @@ export async function createOfflineDay({ t, locale, calendarDate }) {
       action();
     } catch {
       clearInterval(timer);
-      panel.replaceChildren(element('small', t('Offline storage unavailable. Keep this page open until changes are confirmed.')));
+      panel.replaceChildren(labelFor('small', () => t('Offline storage unavailable. Keep this page open until changes are confirmed.')));
     }
   }
   return {
     ...resume,
+    readSavedDay(current) {
+      try {
+        return savedDay(store, current);
+      } catch {
+        return undefined;
+      }
+    },
     canReplay(request, scope) {
-      if (request.key !== resume.pending?.key) return true;
+      if (request.key !== savedRequest) return true;
       try {
         const latest = store.read();
         return latest?.snapshot.scope === scope && latest.pending?.key === request.key;
@@ -173,9 +202,10 @@ export async function createOfflineDay({ t, locale, calendarDate }) {
         return false;
       }
     },
-    mount(container, context) {
+    mountOffline(container, context) {
       client = context.client;
       state = context.state;
+      if (state.trip && !state.trip.offlineDay && !state.refreshing) live = true;
       if (!panel.isConnected) container.append(panel);
       safely(render);
     },
@@ -183,7 +213,18 @@ export async function createOfflineDay({ t, locale, calendarDate }) {
       store.refresh(snapshot);
       render();
     }),
-    onPending: (value, scope, key) => safely(() => store.queue(value, scope, key)),
+    onPending: (value, scope, key) => safely(() => {
+      // A quota failure leaves the edit in this tab only. Do not require
+      // the missing persisted key when replaying it after reauthorization.
+      store.queue(value, scope, key);
+      if (value && state?.trip?.offlineDay && store.read()?.pending?.key === value.key) savedRequest = value.key;
+      // The read-only snapshot is valid for offline viewing even though
+      // the queued edit was rejected and no confirmation hook will run.
+      if (!value && state?.role === 'viewer') {
+        store.refresh(state);
+        render();
+      }
+    }),
     onExit: forgetOnExit,
   };
 }

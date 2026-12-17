@@ -1,7 +1,7 @@
 // A single Vercel Node function for the isolated, invitation-only QA site.
 // The Google workload provider checks the signed deployment identity. No
 // service account private key or refresh token is part of the deployment.
-import { createPublicKey } from 'node:crypto';
+import { createPublicKey, hkdfSync } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -108,7 +108,9 @@ async function provision(env, subject) {
   pilot = createPilotHost({
     origin: env.PILOT_ORIGIN, tripId, allowedUids, access,
     google: google ? {
-      ...(hosted ? createWorkspace({ ...setup, assets }) : createGoogleRoster(setup)),
+      ...(hosted ? createWorkspace({ ...setup, assets,
+        draftSecret: hkdfSync('sha256', key, env.PILOT_ORIGIN, 'planner:drafts:v1', 32),
+      }) : createGoogleRoster(setup)),
       script: readFileSync(bootstrap, 'utf8'),
     } : undefined,
     loginPage: google ? createGoogleLogin({

@@ -1,14 +1,18 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { planner } from '../../src/i18n/planner.mjs';
+import { owner } from '../../src/i18n/owner.mjs';
 import { login } from '../../src/i18n/login.mjs';
 import { shared } from '../../src/i18n/shared.mjs';
 
 test('hosted controls, sign-in and shared modules have translated message keys', () => {
   for (const [catalog, files] of [
     [login, ['google-start']],
+    [{ ...planner, ...shared, ...owner }, ['../src/ui/hosted', '../src/ui/cloud-usage', '../src/ui/cloud-trash',
+      '../src/ui/draft-fields', '../src/ui/drafts', '../src/ui/owner-conflicts']],
     [shared, ['guest', 'sync/app', 'sync/start', 'sync/offline-ui', 'sync/invitations', 'sync/remote-chat',
-      '../src/ui/cloud-usage', '../src/ui/hosted', '../src/integrations/private-files']],
+      '../src/integrations/private-files']],
   ]) {
     for (const [key, translation] of Object.entries(catalog)) {
       assert.deepEqual(translation.match(/\{\d+\}/g)?.sort(), key.match(/\{\d+\}/g)?.sort(), key);

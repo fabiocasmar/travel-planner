@@ -18,7 +18,7 @@ function taskTitle(task) {
   return task.reservationId ? t(prefix) + task.title.slice(prefix.length) : task.title;
 }
 
-function editTask(trip, save, task) {
+export function editTask(trip, save, task) {
   const owners = trip.participants.map((p, i) => [p.id, p.name || t('Traveler ') + (i + 1)]);
   const remind = field(t('Show an in-app reminder'), 'remind', 'yes', { type: 'checkbox', checked: !!task?.remind });
   remind.className = 'choice wide';
@@ -45,6 +45,8 @@ export function checklist(trip, save, container) {
   const box = el('div');
   for (const note of reminders(trip)) box.append(el('p', t('Reminder · ') + note.owner + ' · ' + deadline(note)));
   const details = el('details');
+  details.id = 'trip-preparation';
+  details.dataset.preparation = '';
   details.append(el('summary', t('Prepare for departure')),
     el('small', t('Keep document details private. Checking off tasks never purchases or cancels anything.')));
   details.open = container.dataset.preparing === trip.tripId;
@@ -68,6 +70,7 @@ export function checklist(trip, save, container) {
       details.append(el('h3', calendarDate(date)), list);
     }
     const row = el('li');
+    if (task.status === 'open') row.dataset.openTask = '';
     const owner = trip.participants.findIndex(p => p.id === task.ownerId);
     const person = owner < 0 ? t('Unassigned') : trip.participants[owner].name || t('Traveler ') + (owner + 1);
     const content = el('div');

@@ -279,4 +279,12 @@ export const shared = Object.fromEntries([
   ["viewer", "lector"],
   ["visit", "visita"],
   ["Close", "Cerrar"],
+  ["Access check failed · change unconfirmed · select Retry", "No se pudo verificar el acceso · Cambio sin confirmar · Pulsa Reintentar"],
+  ["Access check failed · select Retry", "No se pudo verificar el acceso · Pulsa Reintentar"],
+  ["Offline · waiting to check access", "Sin conexión · Esperando para verificar el acceso"],
+  ["Choose a valid completion date.", "Elige una fecha de finalización válida."],
+  ["Discard hidden draft", "Descartar borrador oculto"],
+  ["An unsaved draft is waiting for reconnection. Discard it to complete a visit offline.", "Hay un borrador sin guardar a la espera de conexión. Descártalo para completar una visita sin conexión."],
+  ["You now have view-only access. Your queued change was not retried. Check the latest plan.", "Ahora solo puedes ver el viaje. No se volvió a enviar el cambio pendiente. Revisa el plan actualizado."],
+  ["Only visits on the saved day can be completed offline.", "Sin conexión solo puedes completar visitas del día guardado."],
 ]);

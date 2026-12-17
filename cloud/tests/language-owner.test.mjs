@@ -1,0 +1,156 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { owner } from '../../src/i18n/owner.mjs';
+import { planner as offline } from '../../src/i18n/planner.mjs';
+import { addExpense, addVisit, updateTrip } from '../../src/domain/trips.mjs';
+import { setup } from './helpers/owner-page.mjs';
+
+const planner = { ...offline, ...owner };
+
+test('an English draft can be recovered in Spanish with exact decimal shares and a single submission', async t => {
+  const { page, url, click, field, saved, writes, db, trip } = await setup(t);
+  await page.goto(url);
+  await click('Add expense');
+  await field('Description').fill('Save expense');
+  await field('Amount').fill('12.34');
+  await field('Split').selectOption('exact');
+  await field('Share for One').fill('5.60');
+  await field('Share for Two').fill('6.74');
+  await saved();
+  await page.reload();
+  await page.getByRole('button', { name: 'Recover draft' }).waitFor();
+  await page.locator('#language').selectOption('es');
+  await click(planner['Recover draft']);
+  assert.equal(await page.locator('[name=amount]').inputValue(), '12,34');
+  assert.deepEqual(await page.locator('input[name^=exact-]').evaluateAll(rows => rows.map(row => row.value)), ['5,60', '6,74']);
+  await click(planner['Save expense']);
+  await page.locator('dialog').filter({ has: page.locator('[name=amount]') }).waitFor({ state: 'detached' });
+  assert.equal(writes().length, 1);
+  const [charge] = (await db.loadTrip(trip.tripId)).expenses;
+  assert.equal(charge.description, 'Save expense');
+  assert.equal(charge.amountMinor, 1234);
+  assert.deepEqual(charge.allocations.map(row => row.amountMinor), [560, 674]);
+});
+
+test('a rejected Spanish decimal cannot become a valid amount by recovering in English', async t => {
+  const { page, url, click, db, trip, writes } = await setup(t);
+  await db.saveTrip(updateTrip(trip, { currency: 'KWD' }), trip.revision);
+  await page.goto(url);
+  await page.locator('#language').selectOption('es');
+  await click(planner['Add expense']);
+  await page.locator('[name=description]').fill('Coffee');
+  await page.locator('[name=amount]').fill('1.234');
+  await click(planner['Save expense']);
+  await page.locator('dialog [role=alert]').waitFor();
+  await page.reload();
+  await page.locator('#language').selectOption('en');
+  await click('Recover draft');
+  await click('Save expense');
+  await page.locator('dialog [role=alert]').waitFor();
+  assert.equal(writes().length, 0);
+  await page.locator('[name=amount]').fill('1.234');
+  await click('Save expense');
+  await page.getByText('Saved to cloud').waitFor();
+  assert.equal((await db.loadTrip(trip.tripId)).expenses[0].amountMinor, 1234);
+});
+
+test('a stale recovered draft switches languages during comparison without losing the owner choice', async t => {
+  const { page, url, click, db, trip, writes, field, saved } = await setup(t);
+  await page.goto(url);
+  await click('Edit trip');
+  await field('Trip name').fill('Next stop');
+  await field('Budget').fill('24.90');
+  await saved();
+  await db.saveTrip(updateTrip(trip, { title: 'Saved trip' }), trip.revision);
+  await page.reload();
+  await click('Compare changes');
+  await field('Use mine for Trip name').check();
+  await page.locator('#language').selectOption('es');
+  const table = page.getByRole('table', { name: planner['Review changes'] });
+  await table.getByText('Next stop', { exact: true }).waitFor();
+  assert.ok((await table.innerText()).includes('24,90'));
+  assert.ok((await table.innerText()).includes(planner.Budget));
+  assert.ok(await page.getByRole('checkbox', { name: planner['Use mine for '] + planner['Trip name'] }).isChecked());
+  await click(planner['Reapply reviewed changes']);
+  assert.equal(await page.locator('dialog [name=budget]').inputValue(), '24,90');
+  await click(planner['Save changes']);
+  await page.getByRole('heading', { name: 'Next stop', level: 1 }).waitFor();
+  assert.equal(writes().length, 1);
+  assert.equal((await db.loadTrip(trip.tripId)).budgetMinor, 2490);
+});
+
+test('the hosted Trash dialog localizes restore dates, actions and provider-independent warnings', async t => {
+  const { page, url, click, writes } = await setup(t);
+  const now = Date.UTC(2030, 1, 14, 12);
+  await page.route('**/planner/api', route => route.request().postDataJSON().action === 'trash'
+    ? route.fulfill({ json: { entries: [{ trashId: 'sample', title: 'Trash', deletedAt: now, expiresAt: now + 30 * 86400000 }],
+      limit: 10, retentionDays: 30 } }) : route.fallback());
+  await page.goto(url);
+  await click('My trips');
+  await page.locator('#library').waitFor();
+  await page.locator('#language').selectOption('es');
+  await click(planner.Trash);
+  const bin = page.getByRole('dialog', { name: planner.Trash });
+  await bin.getByRole('button', { name: planner['Restore trip'] }).waitFor();
+  assert.equal(await bin.locator('article h3').innerText(), 'Trash');
+  const stamp = await page.evaluate(value => new Intl.DateTimeFormat('es-ES', { dateStyle: 'medium', timeStyle: 'medium' }).format(value), now);
+  assert.ok((await bin.innerText()).includes(stamp));
+  await click(planner['Delete forever']);
+  const question = page.getByRole('dialog', { name: planner['Delete forever?'] });
+  await question.waitFor();
+  assert.match(await question.innerText(), /¿.*Trash.*\?/);
+  await click(planner.Cancel);
+  assert.equal(writes().length, 0);
+});
+
+test('stored linked labels use the selected language without translating personal text or changing stored links', async t => {
+  const { page, db, trip, url, click, saved, field, writes } = await setup(t);
+  const day = trip.days[1];
+  const plan = addVisit(trip, day.dayId, { name: 'Next stop' });
+  const base = await db.saveTrip(addExpense(plan, day.dayId, {
+    description: 'Save expense', amountMinor: 1234, isDeposit: true,
+  }), trip.revision);
+  await page.goto(url);
+  await click('Add expense');
+  await field('Description').fill('Calendar');
+  await field('Amount').fill('4.56');
+  await page.locator('[name=plannedItemId]').selectOption(base.days[1].visits[0].visitId);
+  await page.locator('[name=depositId]').selectOption(base.expenses[0].expenseId);
+  await saved();
+  await db.saveTrip(updateTrip(base, { budgetMinor: 50000 }), base.revision);
+  await page.reload();
+  await page.getByText('Review draft', { exact: true }).click();
+  await page.locator('#language').selectOption('es');
+  const review = page.locator('main > section.panel details[open]');
+  const text = await review.innerText();
+  assert.ok(text.includes(planner['Day '] + '2 · Next stop'));
+  assert.match(text, /Save expense.*12,34.*10\/09\/2030/);
+  await click(planner['Compare changes']);
+  await click(planner['Reapply reviewed changes']);
+  assert.equal(await page.locator('[name=depositId]').inputValue(), base.expenses[0].expenseId);
+  assert.equal(await page.locator('[name=plannedItemId]').inputValue(), base.days[1].visits[0].visitId);
+  assert.equal(writes().length, 0);
+});
+
+test('a denied Spanish review hides original names, preserves changed input and switches back safely', async t => {
+  const { page, db, trip, url, click, saved, field, control, writes } = await setup(t);
+  await page.goto(url);
+  await click('Edit trip');
+  await field('Notes').fill('My text');
+  await field('Budget').fill('1.23');
+  await saved();
+  await db.saveTrip(updateTrip(trip, { title: 'Private replacement' }), trip.revision);
+  await page.reload();
+  await page.getByRole('button', { name: 'Compare changes' }).waitFor();
+  await page.locator('#language').selectOption('es');
+  control.denied = true;
+  await click(planner['Compare changes']);
+  const area = page.getByLabel(planner['Your unsaved input'], { exact: true });
+  await area.waitFor();
+  assert.match(await area.inputValue(), /My text/);
+  assert.match(await area.inputValue(), /1,23/);
+  await page.locator('#language').selectOption('en');
+  assert.match(await field('Your unsaved input').inputValue(), /1\.23/);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Harbor|Private replacement|One, Two/);
+  assert.equal(writes().length, 0);
+});

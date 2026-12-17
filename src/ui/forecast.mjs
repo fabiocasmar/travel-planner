@@ -99,7 +99,7 @@ export function renderForecast(trip, day, save, options = {}) {
   }
   const settings = forecastSettings(trip);
   const persist = next => save(next, day.offset);
-  const plan = forecast(trip, options);
+  const plan = options.plan ?? forecast(trip, options);
   const current = plan.days.find(row => row.dayId === day.dayId);
   const display = value => value == null ? t('Unknown') : (value < 0 ? '−' : '') + money(Math.abs(value), currency);
   const heading = el('div', null, 'row');

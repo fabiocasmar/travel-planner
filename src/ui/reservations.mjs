@@ -90,6 +90,12 @@ function refundForm(trip, record, payments, save) {
   })));
 }
 
+export function editReservation(trip, record, save) {
+  const bookedDay = trip.days.find(day => day.visits.some(visit => visit.visitId === record.visitId))
+    ?? trip.days.find(day => day.dayId === record.dayId);
+  reservationForm(trip, bookedDay, [], save, record);
+}
+
 export function renderReservations(trip, day, save) {
   const panel = el('section', null, 'panel');
   const records = trip.reservations ?? [];
@@ -101,6 +107,7 @@ export function renderReservations(trip, day, save) {
   }
   const persist = next => save(next, day.offset);
   const details = el('details');
+  details.id = 'trip-bookings';
   details.append(el('summary', t('Reservations')),
     el('small', t('Manual records only. No action here books, changes or cancels anything with a provider.')));
   const open = day.visits.filter(v => !records.some(r => r.visitId === v.visitId));
@@ -131,8 +138,7 @@ export function renderReservations(trip, day, save) {
       : t('Cancellation fee · ') + price(record.feeMinor)));
     for (const refund of record.refunds) details.append(el('small', t('Refund · ') + calendarDate(refund.date) + ' · ' + price(refund.amountMinor)));
     const tools = el('div', null, 'actions tools');
-    const bookedDay = trip.days.find(d => d.visits.includes(visit)) ?? trip.days.find(d => d.dayId === record.dayId);
-    tools.append(button(t('Edit reservation'), () => reservationForm(trip, bookedDay, [], persist, record)));
+    tools.append(button(t('Edit reservation'), () => editReservation(trip, record, persist)));
     if (payment.netMinor > 0) tools.append(button(t('Record refund'), () => refundForm(trip, record, payment.payments, persist)));
     if (!record.refunds.length) tools.append(button(t('Remove reservation'), () => editor(t('Remove local record?'), t('Confirm removal'), [
       el('p', t('This removes the local record and restores the activity estimate. Existing payments stay recorded. A provider booking remains active until you cancel it directly.'), 'wide'),

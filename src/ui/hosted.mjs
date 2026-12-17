@@ -1,20 +1,22 @@
+import { owner } from '../i18n/owner.mjs';
 import { shared as messages } from '../i18n/shared.mjs';
 import { bindText, feedback, t } from '../i18n/language.mjs';
 import { mountInvitations } from '../../cloud/sync/invitations.mjs';
+import { confirmOversizedDeletion, trashButton } from './cloud-trash.mjs';
 import { usageButton } from './cloud-usage.mjs';
-import { createTripStorage, plannerUsage, request, requestedTrip } from '../storage/cloud.mjs';
+import { createTripStorage, plannerUsage, request, requestedTrip, signOut as endSession } from '../storage/cloud.mjs';
 import { usePrivateWeather } from '../storage/weather.mjs';
 import { loadPrivate, readPrivate, savePrivate } from '../storage/cloud-private.mjs';
 import { button, el } from './controls.mjs';
 import { reportError } from './views.mjs';
+import { drafts } from './drafts.mjs';
 
 async function signOut(event) {
   const control = event.currentTarget;
   control.disabled = true;
   try {
-    const result = await fetch('/logout', { method: 'POST', credentials: 'same-origin', redirect: 'error' });
-    if (!result.ok) throw new Error();
-    plannerUsage.clearSession();
+    await endSession();
+    drafts.signedOut();
     location.replace('/');
   } catch {
     control.disabled = false;
@@ -22,7 +24,8 @@ async function signOut(event) {
   }
 }
 
-function setup() {
+function setup({ home }) {
+  document.querySelector('#library .tools').append(trashButton(request, home));
   usePrivateWeather({ readPrivate, savePrivate });
   // Keep the pending sign-out tied to the original disabled control.
   const label = () => t('Sign out');
@@ -55,13 +58,14 @@ function sharing(container, tripId) {
 }
 
 export const site = {
-  mode: 'cloud', messages, readPrivate, savePrivate,
-  createTripStorage, loadPrivate, setup, sharing, requestedTrip,
+  mode: 'cloud', messages: { ...messages, ...owner }, readPrivate, savePrivate,
+  createTripStorage, setup, sharing, requestedTrip, drafts, confirmOversizedDeletion,
+  loadPrivate: async () => drafts.connect(await loadPrivate()),
   get loading() { return t('Loading your planner…'); },
   setTrip: tripId => history.replaceState(null, '', location.pathname + (tripId ? '#trip=' + tripId : '')),
   get saved() { return t('Saved to cloud'); },
   get readError() { return t('Could not load your trips. Check your connection and reload the planner.'); },
-  get deletion() { return t('This deletes the cloud trip, shortlist, scenarios, activities and expenses for everyone. Guests lose access.'); },
+  get deletion() { return t('Move this trip, private settings, shortlist and scenarios to Trash. Guests lose access immediately and assistant access ends. Restore it without sharing within 30 days from My trips → Trash. Expired copies can stay stored until you next open My trips or use Trash.'); },
   get privateLocation() { return t('in your private cloud account'); },
   get cancellation() { return t('Cancellation planned privately.'); },
 };

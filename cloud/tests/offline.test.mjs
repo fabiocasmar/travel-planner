@@ -206,3 +206,45 @@ test('sign-out hides shared data immediately and confirms only after the server 
     }
   }
 });
+
+test('a hidden-to-offline return rechecks the saved day, limits writes and expires the local view', async t => {
+  const { createSyncClient } = await import('../sync/client.mjs');
+  const { savedDay } = await import('../sync/offline-ui.mjs');
+  const { snapshot, pending, cache, tick } = setup();
+  cache.save(snapshot, 'day0');
+  let state;
+  const calls = [];
+  const client = createSyncClient({
+    readSavedDay: current => savedDay(cache, current),
+    onChange: next => { state = next; },
+    request: async action => {
+      calls.push(action);
+      return action === 'watch' ? new Promise(() => {}) : snapshot;
+    },
+  });
+  t.after(client.close);
+  await client.start();
+  client.disconnected();
+  client.setHidden(true);
+  await client.setHidden(false);
+  assert.equal(state.trip.offlineDay, true);
+  assert.deepEqual(state.trip.days.map(day => day.dayId), ['day0']);
+  assert.deepEqual(state.trip.expenses, []);
+  assert.throws(() => client.apply({ type: 'undo' }));
+  assert.throws(() => client.apply({ ...pending.operation, visitId: 'visit1' }));
+  await assert.rejects(client.extension('privateFiles', { action: 'list' }));
+  client.setHidden(true);
+  tick(86400000);
+  await client.setHidden(false);
+  assert.throws(() => client.apply(pending.operation));
+  assert.deepEqual(calls, ['load', 'watch']);
+});
+
+test('offline visibility checks reject a foreign trip, replaced membership or changed role', async () => {
+  const { savedDay } = await import('../sync/offline-ui.mjs');
+  const { snapshot, cache } = setup();
+  cache.save(snapshot, 'day0');
+  for (const patch of [{ scope: 'different' }, { role: 'viewer' }, { trip: { tripId: 'different' } }]) {
+    assert.equal(savedDay(cache, { ...snapshot, ...patch }), undefined);
+  }
+});

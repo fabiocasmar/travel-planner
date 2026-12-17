@@ -1,0 +1,116 @@
+// Treat linked controls as one decision. For instance, selecting an exact
+// split removes the single budget owner, even though the latter has no input.
+function group(name) {
+  if (/^(split$|budgetOwnerId$|exact-|equal-)/.test(name)) return 'split';
+  if (['type', 'plannedItemId', 'depositId'].includes(name)) return 'type';
+  if (['currency', 'budget'].includes(name)) return 'currency';
+  return name;
+}
+
+const index = fields => new Map(fields.map(field => [field.name, field]));
+const same = (a, b) => a?.value === b?.value && a?.invalidSeparator === b?.invalidSeparator;
+
+export function compareFields(original, edited, latest) {
+  const [base, local, cloud] = [original, edited, latest].map(index);
+  const rows = [], decisions = new Map();
+  for (const name of new Set([...base.keys(), ...local.keys(), ...cloud.keys()])) {
+    const before = base.get(name), mine = local.get(name), saved = cloud.get(name);
+    if (same(before, mine) && same(before, saved)) continue;
+    const key = group(name);
+    const decision = decisions.get(key) ?? { key };
+    decision.local ||= !same(before, mine);
+    decision.remote ||= !same(before, saved);
+    decision.differs ||= !same(mine, saved);
+    decisions.set(key, decision);
+    rows.push({ name, before, mine, saved, decision });
+  }
+  for (const row of rows) {
+    const { local, remote, differs } = row.decision;
+    row.conflict = local && remote && differs;
+  }
+  function useMine(name, selected) {
+    const decision = decisions.get(group(name));
+    return decision?.local && (!decision.remote || selected.has(decision.key));
+  }
+  return {
+    rows,
+    // Preserve form order so dynamic controls exist before their values
+    // are set. Untouched fields always come from the latest editor.
+    patch(selected) {
+      return edited.filter(field => useMine(field.name, selected) && !same(field, cloud.get(field.name)));
+    },
+    matches(fields, selected) {
+      const result = index(fields);
+      for (const name of new Set([...cloud.keys(), ...local.keys(), ...result.keys()])) {
+        const intended = useMine(name, selected) ? local : cloud;
+        if (!same(intended.get(name), result.get(name))) return false;
+      }
+      return true;
+    },
+  };
+}
+
+export function locateDraft(draft, trip) {
+  const { tripId, kind, itemId, dayId, expenseId, visitId } = draft;
+  if (!trip || trip.tripId !== tripId) return { blocked: 'Trip unavailable.' };
+  if (kind === 'trip') return {};
+  const day = trip.days.find(d => d.dayId === dayId);
+  if (!day) return { blocked: 'This day was removed.' };
+  const activity = kind === 'activity';
+  const item = activity ? day.visits.find(v => v.visitId === itemId)
+    : trip.expenses.find(e => e.expenseId === itemId && e.dayId === dayId);
+  if (itemId && (!item || (activity && trip.visitFacts?.some(f => f.visitId === itemId)))) {
+    return { blocked: 'This item was moved, removed or completed.' };
+  }
+  if (!itemId) {
+    const existing = activity
+      ? trip.days.some(d => d.visits.some(v => v.visitId === visitId))
+        || trip.pendingVisits?.some(v => v.visitId === visitId)
+      : trip.expenses.some(e => e.expenseId === expenseId);
+    if (existing) return { blocked: 'This ' + kind + ' was already saved. Check the saved record before editing again.' };
+  }
+  if (draft.currency != null && draft.currency !== trip.currency) {
+    return { blocked: 'The currency changed. Check the amounts in a new form.' };
+  }
+  if (draft.date != null && day.date !== draft.date) {
+    return { blocked: 'The day changed. Check the date in a new form.' };
+  }
+  return { day, item };
+}
+
+function inputText(name, value, before, translate) {
+  if (name.endsWith('Id')) return translate('Selection changed');
+  if (typeof value === 'boolean') return translate(value ? 'Yes' : 'No');
+  if (!value) return translate('Empty');
+  // Omit unchanged people and places even when another list item was
+  // edited. Appending to a saved text field must not copy its old contents.
+  if (before && ['travelers', 'destinations'].includes(name)) {
+    const saved = new Set(before.split(',').map(entry => entry.trim()));
+    return value.split(',').map(entry => saved.has(entry.trim()) ? '…' : entry.trim()).join(', ');
+  }
+  if (before && ['title', 'notes', 'timeWindow', 'note', 'name', 'description', 'location', 'city'].includes(name)) {
+    return value.replaceAll(before, '…');
+  }
+  return value;
+}
+
+// Denied reads must never expose original values, linked record IDs, or
+// saved names embedded in dynamic controls. Keep only changed user inputs.
+export function unsavedInput({ base, fields }, translate = text => text) {
+  const original = index(base);
+  const changes = [];
+  const positions = { exact: 0, equal: 0, benefit: 0 };
+  for (const { name, label, value } of fields) {
+    const kind = name.match(/^(exact|equal|benefit)-/)?.[1];
+    if (kind) positions[kind]++;
+    const before = original.get(name)?.value;
+    if (before === value) continue;
+    // Equal shares start selected, while beneficiary boxes start clear.
+    const defaultValue = typeof value === 'boolean' ? kind === 'equal' : '';
+    if (before === undefined && value === defaultValue) continue;
+    const title = kind ? translate(kind === 'benefit' ? 'Beneficiary ' : 'Share ') + positions[kind]
+      : name === 'estimate' ? translate('Estimate') : label;
+    changes.push(title + ' · ' + inputText(name, value, before, translate));
+  }
+  return changes.join('\n');
+}
