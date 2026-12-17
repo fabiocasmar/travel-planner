@@ -28,6 +28,8 @@ test('an idea becomes a separate dated trip with preferences, retry protection a
     await select('Stage').selectOption({ label: name });
     await click('Save stage');
   };
+  const cardStage = (name, stage) => page.locator('#trips > li').filter({ has: button(name) })
+    .getByText(stage, { exact: true }).waitFor();
   const openIdea = async () => page.locator('#trips > li').filter({ hasText: 'Idea' }).getByRole('button').click();
 
   await click('Save an idea');
@@ -47,7 +49,7 @@ test('an idea becomes a separate dated trip with preferences, retry protection a
   await fill('Activity name', 'Pier');
   await click('Save activity');
   await click('My trips');
-  await heading('Exploring');
+  await cardStage('Harbor weekend', 'Exploring');
   await page.reload();
   await openIdea();
   const convert = async () => {
@@ -87,16 +89,16 @@ test('an idea becomes a separate dated trip with preferences, retry protection a
   await click('Save idea');
   await heading('New horizon');
   await click('My trips');
-  await heading('Completed');
+  await cardStage('Harbor weekend', 'Completed');
   assert.equal(await page.locator('#trips > li').count(), 3);
   await click('New horizon');
   await click('Archive');
   await click('My trips');
-  await heading('Archived');
+  await cardStage('New horizon', 'Archived · Dreaming');
   await click('New horizon');
   await click('Unarchive');
   await click('My trips');
-  await heading('Dreaming');
+  await cardStage('New horizon', 'Dreaming');
   assert.equal(await page.locator('#trips > li').count(), 3);
   assert.deepEqual(errors, []);
 });

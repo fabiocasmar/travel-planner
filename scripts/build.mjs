@@ -6,7 +6,7 @@ import { privateCategories } from './privacy-rules.mjs';
 import { validateTemplate } from '../src/domain/template.mjs';
 
 const modules = [
-  'app.mjs', 'integrations/browser-uuid.mjs', 'domain/validation.mjs', 'domain/template.mjs', 'ui/views.mjs',
+  'app.mjs', 'integrations/browser-uuid.mjs', 'domain/validation.mjs', 'domain/template.mjs', 'domain/library.mjs', 'ui/views.mjs',
   'storage/trips.mjs', 'integrations/templates.mjs', 'domain/trips.mjs',
   'domain/visits.mjs', 'ui/visits.mjs',
   'domain/weather.mjs', 'ui/weather.mjs', 'storage/weather.mjs',
