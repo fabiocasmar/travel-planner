@@ -163,3 +163,77 @@ test('switching languages keeps a restore failure visible until another action',
   await page.locator('#language').selectOption('en');
   assert.equal(await page.locator('#error').innerText(), message);
 });
+
+async function spanishIdea(t) {
+  const { planner } = await import('../../src/i18n/planner.mjs');
+  const { root, dist } = workspace(t);
+  await buildClient(root);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ offline: true, viewport: { width: 320, height: 740 } });
+  page.setDefaultTimeout(4000);
+  await page.goto(pathToFileURL(join(dist, 'index.html')).href);
+  const menu = page.locator('#language');
+  await menu.selectOption('es');
+  const click = key => page.getByRole('button', { name: planner[key], exact: true }).click();
+  await click('Save an idea');
+  await page.locator('[name=title]').fill('Weekend');
+  await page.locator('[name=currency]').fill('EUR');
+  await click('Save idea');
+  await page.locator('#workspace').waitFor();
+  return { page, click, planner };
+}
+
+for (const kind of ['Traveler profile', 'Trip preferences']) {
+  test('the Spanish ' + kind + ' removal question is complete and canceling keeps the data', async t => {
+    const { page, click, planner } = await spanishIdea(t);
+    const profile = kind === 'Traveler profile';
+    if (profile) await click('My trips');
+    await click(kind);
+    await page.locator('[name=interests]').fill('Coffee');
+    await click(profile ? 'Save profile' : 'Save preferences');
+    await page.locator('dialog[open]').waitFor({ state: 'detached' });
+    await click(kind);
+    const action = profile ? 'Delete profile' : 'Delete trip preferences';
+    const pending = page.waitForEvent('dialog');
+    const pressing = click(action);
+    const dialog = await pending;
+    const question = dialog.message();
+    await dialog.dismiss();
+    await pressing;
+    assert.ok(question.startsWith('¿' + planner[action] + '? '));
+    assert.equal(question, planner['{0}? Copies on other trips will stay unchanged.'].replace('{0}', planner[action]));
+    assert.equal(await page.locator('dialog[open] [name=interests]').inputValue(), 'Coffee');
+    await click('Cancel');
+    await click(kind);
+    assert.equal(await page.locator('dialog[open] [name=interests]').inputValue(), 'Coffee');
+  });
+}
+
+for (const kind of ['Review request', 'Track prices']) {
+  test('the Spanish ' + kind + ' dialog uses an action label distinct from task status', async t => {
+    const { page, click, planner } = await spanishIdea(t);
+    if (kind === 'Review request') {
+      await click('Compare destinations');
+      await click('Set criteria');
+      await page.locator('[name=brief]').fill('Quiet time');
+      await click('Save criteria');
+    } else {
+      await click('Compare scenarios');
+      await click('New scenario');
+      await page.locator('dialog[open] [name=name]').fill('Short break');
+      await page.locator('dialog[open] [name=destination]').fill('Harbor');
+      await click('Save scenario');
+    }
+    await click(kind);
+    const dialog = page.getByRole('dialog', { name: planner[kind], exact: true });
+    await dialog.waitFor();
+    assert.equal(await dialog.getByRole('button', { name: planner.Done, exact: true }).count(), 0);
+    await dialog.getByRole('button', { name: planner.Close, exact: true }).click();
+    await dialog.waitFor({ state: 'hidden' });
+    await page.keyboard.press('Escape');
+    await page.getByText(planner['Prepare for departure'], { exact: true }).click();
+    await click('Add task');
+    assert.equal(await page.locator('[name=status] option[value=done]').innerText(), planner.Done);
+  });
+}

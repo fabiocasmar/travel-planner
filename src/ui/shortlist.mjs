@@ -105,7 +105,7 @@ function editCandidate(list, save, item) {
 }
 
 function preview(request) {
-  editor(t('Review request'), t('Done'), [
+  editor(t('Review request'), t('Close'), [
     el('p', t('Only copy this request if you want to share it. Review personal details first. Nothing is sent automatically.'), 'wide'),
     area(t('Request JSON'), 'request', JSON.stringify(request, null, 2), true),
     el('p', t('Ask for 1–20 destinations in this response format. Keep the request ID and give each candidate a destination name using the destination field.'), 'wide'),

@@ -434,6 +434,7 @@ function render() {
   const status = byId('status'), summary = byId('summary'), plan = byId('plan');
   const labels = { loading: t('Connecting…'), confirmed: t('Confirmed'), offline: t('Offline · last confirmed plan'),
     pending: t('Pending · waiting for confirmation'), signingOut: t('Signing out…'), signedOut: t('Signed out'), denied: t('Access ended'),
+    signOutIncomplete: t('Sign-out incomplete. Sign out of the host and clear site data on this device.'),
     conflict: t('Conflict · compare your draft'), rejected: t('Change rejected'), closed: t('Closed') };
   const conflict = draft && trip && (draft.conflict || draft.base.revision !== trip.revision);
   const label = phase === 'confirmed' && conflict ? t('Conflict · draft not saved') : labels[phase];
@@ -444,7 +445,7 @@ function render() {
   plan.replaceChildren();
   if (!trip) {
     clearDraft();
-    signOut.hidden = ['closed', 'denied', 'signingOut', 'signedOut'].includes(phase);
+    signOut.hidden = ['closed', 'denied', 'signingOut', 'signedOut', 'signOutIncomplete'].includes(phase);
     return;
   }
   if (role === 'viewer') clearDraft();
@@ -506,7 +507,10 @@ export function mountSharedTrip({ snapshot, pending, wait, canReplay, onChange, 
     },
   });
   signOut.onclick = () => client.signOut().catch(() => {
-    byId('status').textContent = t('Sign-out incomplete. Sign out of the host and clear site data on this device.');
+    // The client has stopped. Keep just the warning phase so a language
+    // change cannot dismiss the instructions for clearing the device.
+    state = { phase: 'signOutIncomplete' };
+    render();
   });
   window.addEventListener('online', client.retry);
   window.addEventListener('offline', client.disconnected);

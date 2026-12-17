@@ -112,7 +112,7 @@ export const planner = Object.fromEntries([
   ["1 traveler", "1 viajero"],
   ["1 trip", "1 viaje"],
   ["100% keeps the saved walking time. Use 125% for a slower pace.", "El 100 % mantiene el tiempo guardado. Usa el 125 % para un ritmo más lento."],
-  ["? Copies on other trips will stay unchanged.", "? Las copias de otros viajes no cambiarán."],
+  ["{0}? Copies on other trips will stay unchanged.", "¿{0}? Las copias de otros viajes no cambiarán."],
   ["A few days by the coast with short walks and local food", "Unos días en la costa con paseos cortos y comida local"],
   ["A hold remains outside spending until you approve the final charge.", "Las retenciones se excluyen de los gastos hasta que apruebes el cargo final."],
   ["A similar authorization is pending. If this is the same purchase, cancel and use Finalize charge on that hold.", "Hay una autorización similar pendiente. Si es la misma compra, cancela y usa Finalizar cargo en esa retención."],

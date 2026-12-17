@@ -62,3 +62,14 @@ test('closed dynamic vocabularies have translations in both planner and shared c
     assert.deepEqual(keys.filter(key => !Object.hasOwn(messages, key) || !messages[key].trim()), []);
   }
 });
+
+test('preference removal uses a localized whole question and a distinct action label', () => {
+  const question = '{0}? Copies on other trips will stay unchanged.';
+  for (const action of ['Delete profile', 'Delete trip preferences']) {
+    chooseLanguage('es', planner);
+    assert.doesNotMatch(t(action), /[¿?]/);
+    assert.ok(t(question, t(action)).startsWith('¿' + t(action) + '? '));
+    chooseLanguage('en', planner);
+    assert.equal(t(question, t(action)), action + '? Copies on other trips will stay unchanged.');
+  }
+});

@@ -24,7 +24,6 @@ let activeTrip;
 
 function start(config) {
   installLanguage({ ...planner, ...site.messages }, () => {
-    site.renderMode?.();
     if (activeTrip) {
       const index = Number(workspace.querySelector('select[name=day]')?.value ?? 0);
       display(activeTrip, index, true);
@@ -85,6 +84,16 @@ let navigation = 0;
 async function home(requested) {
   const current = ++navigation;
   site.disconnectChat?.();
+  // A slow list refresh can outlive a language change. Once we leave a
+  // trip, no redraw should offer its editor again, especially after delete.
+  if (activeTrip) {
+    activeTrip = null;
+    workspace.hidden = true;
+    workspace.replaceChildren();
+    delete workspace.dataset.active;
+    site.setTrip?.(null);
+    document.querySelector('h1').textContent = t('My trips');
+  }
   storageStatus(() => site.loading ?? '');
   try {
     const [trips] = await Promise.all([storage.listTrips(), site.loadPrivate?.()]);
@@ -94,14 +103,12 @@ async function home(requested) {
       onExample: document.documentElement.dataset.example === 'true' ? () => preview(loadExample) : null,
       onOpen: openTrip,
     });
-    activeTrip = null;
-    workspace.replaceChildren();
     navigate(t('My trips'), false);
-    delete workspace.dataset.active;
     window.scrollTo(0, 0);
     if (typeof requested === 'string' && trips.some(t => t.tripId === requested)) return openTrip(requested);
     site.setTrip?.(null);
   } catch {
+    if (current !== navigation) return;
     storageStatus();
     reportError(() => site.readError);
   }

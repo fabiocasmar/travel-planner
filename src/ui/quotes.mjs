@@ -105,7 +105,7 @@ export function openPriceTracker(trip, list, scenarioId, onChange) {
   const dialog = el('dialog');
   dialog.setAttribute('aria-label', t('Track prices'));
   const heading = el('div', null, 'row');
-  heading.append(el('h2', t('Track prices')), button(t('Done'), () => dialog.close()));
+  heading.append(el('h2', t('Track prices')), button(t('Close'), () => dialog.close()));
   const content = el('div');
   const error = el('p', null, 'error');
   error.role = 'alert';

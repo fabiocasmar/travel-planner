@@ -1,4 +1,4 @@
-import { locale, t } from '../i18n/language.mjs';
+import { bindText, locale, t } from '../i18n/language.mjs';
 import { button, el } from './controls.mjs';
 
 const metrics = () => [
@@ -46,7 +46,8 @@ function showUsage(usage) {
 }
 
 export function usageButton(usage) {
-  const control = button(t('Cloud usage'), () => showUsage(usage), 'cloud-badge');
+  const label = () => t('Cloud usage');
+  const control = button(label(), () => showUsage(usage), 'cloud-badge');
   control.setAttribute('aria-haspopup', 'dialog');
-  return control;
+  return bindText(control, label, label);
 }

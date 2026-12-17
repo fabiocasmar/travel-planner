@@ -22,14 +22,12 @@ async function signOut(event) {
   }
 }
 
-function renderMode() {
-  const mode = document.querySelector('.mode');
-  mode.replaceChildren(usageButton(plannerUsage), button(t('Sign out'), signOut, 'quiet'));
-}
-
 function setup() {
   usePrivateWeather({ readPrivate, savePrivate });
-  renderMode();
+  // Keep the pending sign-out tied to the original disabled control.
+  const label = () => t('Sign out');
+  const exit = bindText(button(label(), signOut, 'quiet'), label, label);
+  document.querySelector('.mode').replaceChildren(usageButton(plannerUsage), exit);
   // Do not restore a signed-out account's data from back/forward cache.
   window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
 }
@@ -57,7 +55,7 @@ function sharing(container, tripId) {
 }
 
 export const site = {
-  mode: 'cloud', messages, renderMode, readPrivate, savePrivate,
+  mode: 'cloud', messages, readPrivate, savePrivate,
   createTripStorage, loadPrivate, setup, sharing, requestedTrip,
   get loading() { return t('Loading your planner…'); },
   setTrip: tripId => history.replaceState(null, '', location.pathname + (tripId ? '#trip=' + tripId : '')),

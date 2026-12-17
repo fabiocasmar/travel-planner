@@ -138,7 +138,7 @@ function editor(store, tripId) {
   if (hasData) {
     const label = editingProfile ? t('Delete profile') : t('Delete trip preferences');
     actions.append(button(label, async () => {
-      if (!confirm(label + t('? Copies on other trips will stay unchanged.'))) return;
+      if (!confirm(t('{0}? Copies on other trips will stay unchanged.', label))) return;
       try {
         if (editingProfile) await store.deleteProfile();
         else await store.deleteTrip(tripId);
