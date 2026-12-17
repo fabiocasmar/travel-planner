@@ -185,7 +185,9 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
         : error.code === 'TRASH_FULL' ? 507 : error.code === 'TRASH_SIZE' ? 413 : error.code === 'TRASH_GONE' ? 410
         : /access denied/i.test(error.message) ? 403 : /changed|already exists/i.test(error.message) ? 409
           : error instanceof TypeError || error instanceof RangeError ? 422 : 503;
-      if (!res.destroyed) res.writeHead(status).end('{}');
+      // Distinguish a checked recovery limit from a request rejected at
+      // the HTTP size limit. Never return raw storage or trip details.
+      if (!res.destroyed) res.writeHead(status).end(error.code === 'TRASH_SIZE' ? '{"code":"TRASH_SIZE"}' : '{}');
     }
   }
 

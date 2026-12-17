@@ -23,8 +23,13 @@ return to the library. Reopen a trip in the full planner to see fresh edits.
 ### Recover a deleted cloud trip
 
 Choose **Delete trip → Confirm deletion** to move a personal trip into your
-private **Trash** for 30 days. Guests and connected assistants immediately
-lose access. The protected example stays in **My trips**.
+private **Trash**. Guests and connected assistants immediately lose access.
+The protected example stays in **My trips**.
+
+You have **30 days to restore** the trip. The server blocks restoration at
+the deadline. An expired copy can remain stored until you next open **My
+trips** or use Trash. Without another successful cleanup it can remain
+stored indefinitely. Choose **Delete forever** in Trash for earlier removal.
 
 Choose **My trips → Trash → Restore trip** to recover the itinerary, expenses,
 trip preferences, weather, operator settings, shortlist and scenarios. The trip
@@ -34,8 +39,11 @@ between copies.
 
 Trash holds up to 10 trips. When full, restore an entry or choose **Delete
 forever → Confirm permanent deletion** to make room. If a trip exceeds the
-[recovery size limits](docs/validation/r05.md), deletion leaves the trip active.
-The offline client deletes trips directly.
+[recovery size limits](docs/validation/r05.md), it stays active and a separate
+dialog offers **Delete permanently (no recovery)**. Cancel to download a
+backup first, or check the acknowledgement and confirm to remove this
+trip and its private settings without a recovery copy. The offline client
+deletes trips directly.
 
 ## Open the local client
 

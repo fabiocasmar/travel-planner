@@ -94,18 +94,29 @@ export async function listTrash(scope, now) {
   return { entries: bin.entries, limit, retentionDays };
 }
 
-export async function archive(scope, now, trip, settings, options) {
+export async function archive(scope, now, { trip, partCount, settings, options, confirmedPermanent }) {
   const { db, tx, uid } = scope;
-  await tx.get(marker(db, uid));
-  const bin = await open(scope, now);
-  if (bin.entries.length >= limit) throw Object.assign(new Error('Trash is full.'), { code: 'TRASH_FULL' });
   const snapshot = {
     trip,
     settings: Object.fromEntries(settings.filter(doc => doc.get('value') !== undefined).map(doc => [doc.id, doc.get('value')])),
     options: Object.fromEntries(options.filter(doc => Object.hasOwn(validators, doc.id)).map(doc => [doc.id, doc.data()])),
   };
   const trashId = randomUUID();
-  const data = packTrash(uid, trashId, now, snapshot);
+  // Recheck the actual snapshot under the same transaction as revocation.
+  // A full bin, validation error or stale client cannot bypass recovery.
+  let data;
+  try {
+    size(partCount <= 480);
+    data = packTrash(uid, trashId, now, snapshot);
+  } catch (error) {
+    if (error.code !== 'TRASH_SIZE' || confirmedPermanent !== true) throw error;
+    await listTrash(scope, now);
+    return;
+  }
+  if (confirmedPermanent) throw new TypeError('This trip fits in Trash. Use normal deletion.');
+  await tx.get(marker(db, uid));
+  const bin = await open(scope, now);
+  if (bin.entries.length >= limit) throw Object.assign(new Error('Trash is full.'), { code: 'TRASH_FULL' });
   tx.create(bin.items.doc(trashId), data);
   bin.entries.unshift({ expiresAt: now + lifetime });
   bin.commit();

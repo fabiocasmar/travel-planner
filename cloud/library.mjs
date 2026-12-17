@@ -55,11 +55,10 @@ export async function insertTrip({ db, tx, uid }, value, minimumRevision = 0) {
   return next;
 }
 
-async function remove(scope, expectedRevision, now) {
+async function remove(scope, { expectedRevision, confirmedPermanent }, now) {
   const { db, uid, tx, trip } = scope;
   const { value, parts } = await readSharedPlan(scope);
   sameRevision(value.revision, expectedRevision);
-  if (parts.size > 480) throw Object.assign(new Error('Trip too large for Trash.'), { code: 'TRASH_SIZE' });
   const { registry, settings, counter, collections, guests } = references(db, uid, trip.id);
   const refs = [trip, registry, ...settings];
   const privateRows = await tx.getAll(...settings);
@@ -76,7 +75,9 @@ async function remove(scope, expectedRevision, now) {
       if (collection === guests) refs.push(db.collection('plannerGuests').doc(doc.id).collection('trips').doc(trip.id));
     }
   }
-  await archive(scope, now(), value, privateRows, options);
+  await archive(scope, now(), {
+    trip: value, partCount: parts.size, settings: privateRows, options, confirmedPermanent,
+  });
   invalidate(scope, 'trips', 'entries');
   for (const ref of refs) tx.delete(ref);
   tx.set(counter, { revision: expectedRevision });
@@ -163,10 +164,11 @@ export function createLibrary({ db, access, ownerUid, pilotTripId, now = Date.no
         });
       }
       case 'delete':
-        requireFields(input, ['action', 'tripId', 'expectedRevision']);
+        requireFields(input, ['action', 'tripId', 'expectedRevision',
+          ...(input.confirmedPermanent === true ? ['confirmedPermanent'] : [])]);
         authorize(input.tripId !== pilotTripId);
         try {
-          return await owner(input.tripId, scope => remove(scope, input.expectedRevision, now));
+          return await owner(input.tripId, scope => remove(scope, input, now));
         } catch (error) {
           if (error.message !== 'Trip access denied.') throw error;
           // Authenticate against the pilot before checking an owner-specific

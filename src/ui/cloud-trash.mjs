@@ -1,4 +1,4 @@
-import { button, editor, el } from './controls.mjs';
+import { button, editor, el, field } from './controls.mjs';
 
 const time = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'medium' });
 
@@ -36,6 +36,7 @@ function showTrash(request, home) {
       await home();
     } catch (cause) {
       for (const control of controls) control.disabled = false;
+      if (cause.code === 'TRASH_GONE') return load(cause);
       report(cause);
     }
   }
@@ -44,14 +45,19 @@ function showTrash(request, home) {
     const item = el('article');
     const name = el('h3', title);
     name.id = 'deleted-' + trashId;
-    const dates = el('small', 'Deleted ' + time.format(deletedAt) + ' · Expires ' + time.format(expiresAt));
+    const dates = el('small', 'Deleted ' + time.format(deletedAt) + ' · Restore until ' + time.format(expiresAt));
     dates.id = 'time-' + trashId;
     const actions = el('div', null, 'actions tools');
     const purge = () => editor('Delete forever?', 'Confirm permanent deletion', [
       el('p', 'Permanently remove “' + title + '” and its private settings from Trash? This cannot be undone.', 'wide'),
       el('small', dates.textContent, 'wide'),
     ], async () => {
-      await request({ action: 'purgeTrash', trashId, confirmed: true });
+      try {
+        await request({ action: 'purgeTrash', trashId, confirmed: true });
+      } catch (cause) {
+        if (cause.code !== 'TRASH_GONE') throw cause;
+        return load(cause);
+      }
       await load();
     });
     actions.append(button('Restore trip', () => restore(trashId)), button('Delete forever', purge, 'quiet danger'));
@@ -60,7 +66,7 @@ function showTrash(request, home) {
     return item;
   }
 
-  async function load() {
+  async function load(gone) {
     list.replaceChildren();
     status.textContent = 'Loading Trash…';
     error.hidden = true;
@@ -68,11 +74,13 @@ function showTrash(request, home) {
       const { entries, limit, retentionDays } = await request({ action: 'trash' });
       if (!dialog.open) return;
       status.textContent = entries.length + ' of ' + limit + ' trips. You have ' + retentionDays
-        + ' days to restore a trip with its private settings. Restored trips are unshared.';
+        + ' days to restore a trip with its private settings. Restored trips are unshared. '
+        + 'Expired copies can stay stored until you next open My trips or use Trash.';
       list.append(...entries.map(row));
       if (!entries.length) list.append(el('p', 'Trash is empty.'));
+      if (gone) report(gone);
     } catch (cause) {
-      status.textContent = '';
+      status.textContent = gone?.message ?? '';
       report(cause);
     }
   }
@@ -86,4 +94,19 @@ export function trashButton(request, home) {
   const control = button('Trash', () => showTrash(request, home), 'quiet');
   control.setAttribute('aria-haspopup', 'dialog');
   return control;
+}
+
+export function confirmOversizedDeletion(trip, remove) {
+  const confirm = field('I understand this trip cannot be restored from Trash.', 'confirmed', 'yes',
+    { type: 'checkbox', required: true });
+  confirm.className = 'choice wide';
+  editor('Delete without recovery?', 'Delete permanently (no recovery)', [
+    el('p', '“' + trip.title + '” is too large for Trash and is still active. Cancel to download a backup first.', 'wide'),
+    el('p', 'Permanent deletion removes this trip, private settings, shortlist and scenarios. '
+      + 'Guest and assistant access ends immediately. This cannot be undone.', 'wide'),
+    confirm,
+  ], input => {
+    if (!input.confirmed) throw new Error('Confirm that this trip cannot be restored.');
+    return remove();
+  });
 }

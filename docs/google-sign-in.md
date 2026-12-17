@@ -13,11 +13,18 @@ Restore cannot overwrite an existing ID. Download a backup before deleting
 a trip. The original pilot is required for owner authorization and cannot be
 deleted. Archive it to move it out of the active list.
 
-Personal trips and ideas go to **My trips → Trash** for 30 days. Only the
-owner can restore them or confirm permanent removal. Recovery includes the
-trip settings, shortlist and scenarios. Invite guests and authorize assistants
-again if you want to share a restored trip. See [recovery limits and
-cleanup](validation/r05.md).
+Only the owner can restore a deleted trip or idea from **My trips → Trash**.
+Restoration expires after 30 days. An expired copy can remain stored until
+the owner next opens **My trips** or uses Trash. If the owner never returns,
+the expired data can remain stored indefinitely. Choose **Delete forever**
+in Trash to remove a copy early. Recovery includes the trip settings,
+shortlist and scenarios. Invite guests and authorize assistants again to
+share a restored trip.
+
+A trip over the [recovery size limits](validation/r05.md) stays active.
+Cancel to download a backup, or acknowledge the warning and choose
+**Delete permanently (no recovery)**. The server verifies the size and
+current trip revision again. A full Trash requires freeing space.
 
 The hosted planner needs a connection. Wait for **Saved to cloud** and
 reopen a trip for the latest edits. The full editor checks the saved revision
@@ -101,8 +108,8 @@ Run the second command after deployment. The single-trip build omits
 directly and cannot load other trips. The multi-trip build uses the existing
 Firestore trip parts, membership and revision markers. Keep the default
 deny rules on `plannerPrivate`, `plannerGuests`, `plannerRevisions`,
-`plannerManifests`, `plannerTrash` and `ownerOptions`. Deletion moves the trip
-and its settings into private recovery and removes all grants and invitations.
+`plannerManifests`, `plannerTrash` and `ownerOptions`. Both deletion paths
+remove all grants and invitations. Only a move to Trash saves a recovery copy.
 A revision counter prevents stale tabs from overwriting a restored trip. Backup files exclude owner settings,
 guest lists, comparisons and provider references.
 

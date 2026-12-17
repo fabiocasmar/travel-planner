@@ -1,5 +1,5 @@
 import { mountInvitations } from '../../cloud/sync/invitations.mjs';
-import { trashButton } from './cloud-trash.mjs';
+import { confirmOversizedDeletion, trashButton } from './cloud-trash.mjs';
 import { usageButton } from './cloud-usage.mjs';
 import { createTripStorage, plannerUsage, request, requestedTrip, signOut as endSession } from '../storage/cloud.mjs';
 import { usePrivateWeather } from '../storage/weather.mjs';
@@ -50,12 +50,14 @@ function sharing(container, tripId) {
 
 export const site = {
   mode: 'cloud', readPrivate, savePrivate,
-  createTripStorage, loadPrivate, setup, sharing, requestedTrip,
+  createTripStorage, loadPrivate, setup, sharing, requestedTrip, confirmOversizedDeletion,
   loading: 'Loading your planner…',
   setTrip: tripId => history.replaceState(null, '', location.pathname + (tripId ? '#trip=' + tripId : '')),
   saved: 'Saved to cloud',
   readError: 'Could not load your trips. Check your connection and reload the planner.',
-  deletion: 'Move this trip and its private settings, shortlist and scenarios to Trash for 30 days. Guests lose access immediately and assistant access ends. Restore the trip without sharing from My trips → Trash.',
+  deletion: 'Move this trip, private settings, shortlist and scenarios to Trash. Guests lose access immediately and assistant access ends. '
+    + 'Restore it without sharing within 30 days from My trips → Trash. '
+    + 'Expired copies can stay stored until you next open My trips or use Trash.',
   privateLocation: 'in your private cloud account',
   cancellation: 'Cancellation planned privately.',
 };

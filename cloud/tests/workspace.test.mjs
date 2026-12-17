@@ -360,7 +360,7 @@ test('owner restores a private trip on a phone, old guest sessions stay revoked 
   assert.equal((await watch).status, 401);
   assert.equal((await shared()).status, 401);
   assert.match(await bin.innerText(), /30 days/);
-  assert.match(await bin.innerText(), /Expires/);
+  assert.match(await bin.innerText(), /Restore until/);
   assert.doesNotMatch(await bin.innerText(), /Harbor walks/);
   assert.ok(await bin.evaluate(node => node.scrollWidth <= node.clientWidth));
   interrupted = true;
@@ -437,3 +437,106 @@ test('measured library reads include sessions, membership and collection access 
   const empty = await measure('empty private', { action: 'private' });
   assert.equal(empty.data, 2);
 });
+
+async function trashPage(t) {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const site = await setup(t, assets);
+  const owner = site.client(), second = site.client();
+  await owner.login(site.ownerUid);
+  await second.login(site.ownerUid);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 730 } });
+  page.setDefaultTimeout(6000);
+  const deletions = [], errors = [];
+  page.on('pageerror', error => errors.push(error.name));
+  await page.route('**/*', async route => {
+    const req = route.request(), url = new URL(req.url());
+    if (url.origin !== origin) return route.abort();
+    const data = req.method() === 'POST' ? req.postDataJSON() : undefined;
+    if (data?.action === 'delete') deletions.push(data);
+    const response = await owner.send(url.pathname, data);
+    return route.fulfill({ status: response.status, contentType: response.headers.get('content-type'),
+      body: Buffer.from(await response.arrayBuffer()) });
+  });
+  const save = async trip => (await owner.json({ action: 'save', trip, expectedRevision: trip.revision || null })).trip;
+  const button = name => page.getByRole('button', { name, exact: true });
+  const click = name => button(name).click();
+  const bin = page.getByRole('dialog', { name: 'Trash', exact: true });
+  const open = trip => page.goto(origin + '/planner/' + (trip ? '#trip=' + trip.tripId : ''));
+  return { ...site, owner, second, page, save, button, click, bin, open, errors, deletions };
+}
+
+test('an oversized hosted trip needs separate confirmation and cancel keeps the selected trip active', async t => {
+  const { owner, save, tripId, page, button, click, bin, open, errors, deletions } = await trashPage(t);
+  const fits = await save(createTrip({ title: 'Long itinerary', relativeDays: 479 }));
+  const large = await save(updateTrip(fits, { relativeDays: 480 }));
+  const selected = async () => (await (await owner.send('/shared/api', { action: 'load' })).json()).trip.tripId;
+  await owner.json({ action: 'select', tripId: large.tripId });
+  await open(large);
+  await click('Delete trip');
+  assert.equal(await button('Delete permanently (no recovery)').count(), 0);
+  await click('Confirm deletion');
+  const permanent = button('Delete permanently (no recovery)');
+  await permanent.waitFor();
+  assert.equal(deletions.length, 1);
+  assert.equal(await selected(), large.tripId);
+  assert.equal(await permanent.evaluate(el => el.closest('dialog').scrollWidth <= el.closest('dialog').clientWidth), true);
+  await click('Cancel');
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  assert.equal((await owner.json({ action: 'load', tripId: large.tripId })).trip.title, large.title);
+  await click('Delete trip');
+  await click('Confirm deletion');
+  await permanent.click();
+  assert.equal(deletions.length, 2);
+  await page.getByRole('checkbox', { name: /cannot be restored/ }).check();
+  await permanent.click();
+  await button('Original trip').waitFor();
+  assert.equal(await selected(), tripId);
+  assert.deepEqual(deletions.map(d => d.confirmedPermanent), [undefined, undefined, true]);
+  assert.equal(await button(large.title).count(), 0);
+  await click('Trash');
+  await bin.getByText('Trash is empty.').waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test('the deletion dialog and Trash distinguish the restoration deadline from stored copy cleanup', async t => {
+  const { save, click, page, bin, open } = await trashPage(t);
+  const trip = await save(createTrip({ title: 'Weekend' }));
+  await open(trip);
+  await click('Delete trip');
+  const notice = await page.getByRole('dialog').innerText();
+  assert.match(notice, /restore.*30 days/i);
+  assert.match(notice, /stored.*until/i);
+  await click('Confirm deletion');
+  await click('Trash');
+  await bin.getByText(trip.title, { exact: true }).waitFor();
+  assert.match(await bin.innerText(), /stored.*until/i);
+  assert.match(await bin.innerText(), /Restore until/);
+});
+
+for (const action of ['Restore trip', 'Delete forever']) {
+  test('Trash refreshes after a second session removes an entry before ' + action, async t => {
+    const { owner, second, save, click, page, bin, open, errors } = await trashPage(t);
+    const move = async title => {
+      const trip = await save(createTrip({ title }));
+      await owner.json({ action: 'delete', tripId: trip.tripId, expectedRevision: trip.revision });
+    };
+    await move('First entry');
+    const [{ trashId }] = (await owner.json({ action: 'trash' })).entries;
+    await open();
+    await click('Trash');
+    await bin.getByText('First entry').waitFor();
+    if (action === 'Restore trip') await second.json({ action: 'purgeTrash', trashId, confirmed: true });
+    else await second.json({ action: 'restoreTrash', trashId });
+    await move('Another entry');
+    await click(action);
+    if (action === 'Delete forever') await click('Confirm permanent deletion');
+    await bin.getByText('Another entry').waitFor();
+    await bin.getByRole('alert').filter({ hasText: /expired or was already removed/ }).waitFor();
+    assert.equal(await bin.getByText('First entry').count(), 0);
+    assert.equal(await page.getByRole('dialog').count(), 1);
+    assert.ok(await bin.getByRole('button', { name: 'Restore trip' }).isEnabled());
+    assert.deepEqual(errors, []);
+  });
+}

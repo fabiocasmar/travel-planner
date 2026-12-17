@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import test, { after } from 'node:test';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { FieldValue, getFirestore } from 'firebase-admin/firestore';
-import { createTrip, fromBackup, toBackup } from '../../src/domain/trips.mjs';
+import { createTrip, createVisit, fromBackup, toBackup, updateTrip } from '../../src/domain/trips.mjs';
 import { emptyShortlist, upsertCandidate } from '../../src/domain/shortlist.mjs';
 import { emptyScenarios, upsertScenario } from '../../src/domain/scenarios.mjs';
 import { createEmulatorAccess } from '../access.mjs';
@@ -20,6 +21,7 @@ after(() => deleteApp(app));
 const day = 86400000;
 const trash = { action: 'trash' };
 const remove = trip => ({ action: 'delete', tripId: trip.tripId, expectedRevision: trip.revision });
+const permanent = trip => ({ ...remove(trip), confirmedPermanent: true });
 const restore = trashId => ({ action: 'restoreTrash', trashId });
 const purge = trashId => ({ action: 'purgeTrash', trashId, confirmed: true });
 
@@ -172,6 +174,7 @@ test('a full bin refuses deletion, exact expiry frees space without evicting liv
   const last = await create('Stay active');
   advance(29 * day - 1);
   await assert.rejects(send(remove(last)), /full/);
+  await assert.rejects(send(permanent(last)), /fits in Trash/);
   assert.deepEqual((await send({ action: 'load', tripId: last.tripId })).trip, last);
   assert.equal((await send(trash)).entries.length, 10);
   advance(1);
@@ -251,7 +254,9 @@ test('corrupt payload and missing revision counter fail closed without consuming
 });
 
 test('one cold list repairs a legacy card and sweeps expired Trash after all Firestore reads', async () => {
-  const { save, create, send, advance, items, uid } = await fixture();
+  const { save, create, send, advance, items, uid, pilot } = await fixture();
+  // A migrated pilot may also lack its entire compact summary.
+  await db.doc('tripAccess/' + pilot.tripId).update({ summary: FieldValue.delete() });
   const legacy = await save(createTrip({ title: 'Summer', destinations: ['Harbor'] }));
   const registry = db.doc('tripAccess/' + legacy.tripId);
   await registry.update({ 'summary.destinations': FieldValue.delete() });
@@ -260,6 +265,7 @@ test('one cold list repairs a legacy card and sweeps expired Trash after all Fir
   await send(remove(await create('Live')));
   advance(29 * day);
   const list = await send({ action: 'list' });
+  assert.equal(list.trips.find(row => row.tripId === pilot.tripId).title, pilot.title);
   assert.deepEqual(list.trips.find(row => row.tripId === legacy.tripId).destinations, ['Harbor']);
   assert.deepEqual((await registry.get()).get('summary.destinations'), ['Harbor']);
   const remaining = await items.get();
@@ -272,3 +278,66 @@ test('one cold list repairs a legacy card and sweeps expired Trash after all Fir
   assert.equal((await items.get()).empty, true);
   assert.equal((await marker.get()).get('trashExpiresAt'), null);
 });
+
+test('only an oversized active trip can be removed without recovery, with owner confirmation on the current revision', async () => {
+  const { save, send, access, plans, uid, pilot, abort, items } = await fixture();
+  const fits = await save(createTrip({ title: 'Long tour', relativeDays: 479 }));
+  await assert.rejects(send(permanent(fits)), /fits in Trash/);
+  await assert.rejects(send(permanent(pilot)), /denied/);
+  const trip = await save(updateTrip(fits, { relativeDays: 480 }));
+  const { tripId } = trip;
+  await send({ action: 'putPrivate', key: 'trip-' + tripId, value: { interests: 'Coast' }, revision: null });
+  const { code } = await access.issueInvitation(uid, tripId, { recipientUid: 'guest', role: 'editor' });
+  await access.redeemInvitation('guest', tripId, code);
+  await db.doc('tripAccess/' + tripId + '/googleGuests/guest').set({ role: 'editor' });
+  const link = db.doc('plannerGuests/guest/trips/' + tripId);
+  await link.set({ tripId });
+  for (const name of ['assistantGrants', 'ownerOptions', 'privateFiles', 'requests']) {
+    await db.doc('trips/' + tripId + '/' + name + '/data').set({ active: true });
+  }
+  await assert.rejects(send(remove(trip)), { code: 'TRASH_SIZE' });
+  for (const confirmedPermanent of [false, 1, 'true', null]) {
+    await assert.rejects(send({ ...remove(trip), confirmedPermanent }), TypeError);
+  }
+  await assert.rejects(send(permanent(fits)), /changed/);
+  await assert.rejects(send(permanent(trip), { uid: 'guest', token: 'guest' }), /denied/);
+  await assert.rejects(send(permanent(trip), { uid, token: 'guest' }), /denied/);
+  await assert.rejects(abort(permanent(trip)), /Interrupted/);
+  assert.equal((await plans.load('guest', tripId)).trip.revision, trip.revision);
+  assert.equal((await send({ action: 'private' })).entries.length, 1);
+  const list = await send({ action: 'list' });
+  await send(permanent(trip));
+  await assert.rejects(send(permanent(trip)), { code: 'TRASH_GONE' });
+  assert.equal((await items.get()).empty, true);
+  for (const ref of [link, db.doc('trips/' + tripId), db.doc('tripAccess/' + tripId)]) {
+    assert.equal((await ref.get()).exists, false);
+    assert.deepEqual(await ref.listCollections(), []);
+  }
+  await assert.rejects(plans.load('guest', tripId), /denied/);
+  assert.deepEqual((await send({ action: 'private' })).entries, []);
+  const manifest = { stamp: list.stamp, revisions: list.trips.map(row => [row.tripId, row.revision]) };
+  assert.deepEqual((await send({ action: 'list', manifest })).removed, [tripId]);
+  const backup = await save(fromBackup(toBackup(fits)));
+  assert.equal(backup.revision, trip.revision + 1);
+  await assert.rejects(send(permanent(trip)), /changed/);
+});
+
+for (const compressed of [true, false]) {
+  test('an oversized ' + (compressed ? 'compressed' : 'uncompressed') + ' snapshot requires a second owner decision', async () => {
+    const { send, save, items } = await fixture();
+    // Each day fits its own document. Editing days separately can grow the
+    // full trip beyond a single recovery copy.
+    const draft = createTrip({ title: 'Detailed itinerary', relativeDays: compressed ? 3 : 8 });
+    for (const day of draft.days) {
+      day.visits = Array.from({ length: 250 }, () => createVisit({
+        name: 'Station', note: compressed ? randomBytes(1350).toString('base64') : 'a'.repeat(2000),
+      }));
+    }
+    const trip = await save(draft);
+    await assert.rejects(send(remove(trip)), { code: 'TRASH_SIZE' });
+    assert.equal((await send({ action: 'load', tripId: trip.tripId })).trip.title, trip.title);
+    await send(permanent(trip));
+    assert.equal((await items.get()).empty, true);
+    await assert.rejects(send({ action: 'load', tripId: trip.tripId }), /denied/);
+  });
+}

@@ -55,12 +55,22 @@ export async function request(body) {
   if (response.status === 410 && body.action === 'delete') {
     throw new Error('This trip was already removed. Go to My trips and open Trash to check for a recovery copy.');
   }
-  if (response.status === 410) throw new Error('This entry has expired or was already removed. Reopen Trash to refresh the list.');
+  if (response.status === 410) {
+    throw Object.assign(new Error('This Trash entry has expired or was already removed.'), { code: 'TRASH_GONE' });
+  }
   if (response.status === 409 && body.action === 'restoreTrash') {
     throw new Error('A trip with this ID already exists. The deleted copy stays in Trash. Check My trips before trying again.');
   }
   if (response.status === 413 && body.action === 'delete') {
-    throw new Error('This trip is too large for Trash. It stays active. Download a backup before reducing its size.');
+    const error = new Error('This trip is too large for Trash. It stays active. Download a backup before reducing its size.');
+    // A proxy or a rejected request can also return 413. Only the owner
+    // service's recovery check can offer a second deletion decision.
+    if (!body.confirmedPermanent && bytes) {
+      try {
+        if (JSON.parse(new TextDecoder().decode(bytes))?.code === 'TRASH_SIZE') error.code = 'TRASH_SIZE';
+      } catch { /* Ignore unrecognized response details. */ }
+    }
+    throw error;
   }
   if (response.status === 409) throw new Error('The saved version changed or already exists. Reload before trying again.');
   if (response.status === 413) throw new Error('This change is too large. Try a smaller trip or update.');
@@ -80,6 +90,8 @@ export function createTripStorage() {
     loadTrip: async tripId => (await request({ action: 'load', tripId })).trip,
     saveTrip: async (trip, expectedRevision) =>
       (await request({ action: 'save', trip, expectedRevision })).trip,
-    deleteTrip: (tripId, expectedRevision) => request({ action: 'delete', tripId, expectedRevision }),
+    deleteTrip: (tripId, expectedRevision, confirmedPermanent) => request({
+      action: 'delete', tripId, expectedRevision, ...(confirmedPermanent === true && { confirmedPermanent }),
+    }),
   };
 }

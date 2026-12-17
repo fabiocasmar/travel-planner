@@ -151,7 +151,15 @@ function display(trip, index = 0) {
   showTrip(workspace, trip, index, {
     home: () => home(), save, preferences, wishlist, storage, openTrip,
     remove: async () => {
-      await storage.deleteTrip(trip.tripId, trip.revision);
+      try {
+        await storage.deleteTrip(trip.tripId, trip.revision);
+      } catch (cause) {
+        if (cause.code !== 'TRASH_SIZE' || !site.confirmOversizedDeletion) throw cause;
+        return site.confirmOversizedDeletion(trip, async () => {
+          await storage.deleteTrip(trip.tripId, trip.revision, true);
+          await home();
+        });
+      }
       await home();
       // Hosted deletion already moved these records atomically. A second
       // write could erase settings restored from another window.
