@@ -138,11 +138,11 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
     const identity = await session(req);
     check(identity?.token && identity.tripId, 401);
     const { token, tripId } = identity;
-    return access.withTrip(token, tripId, 'read', ({ uid, db, trip, role, membershipVersion }) => {
+    return access.withTrip(token, tripId, 'read', ({ uid, db, trip, role, membershipVersion, tripRevision }) => {
       check(identity.membershipVersion === undefined || identity.membershipVersion === membershipVersion, 401);
       const scope = digest([uid, tripId, membershipVersion]);
       check(expected === undefined || expected === scope, 403);
-      return { token, tripId, role, scope, trip, member: db.doc('tripAccess/' + tripId + '/members/' + uid) };
+      return { token, tripId, role, scope, trip, tripRevision, member: db.doc('tripAccess/' + tripId + '/members/' + uid) };
     });
   }
 
@@ -163,9 +163,15 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
         return { ...project(await plans.load(token, tripId), scope), features: visible };
       case 'watch': {
         requireFields(input, ['revision', 'role']);
+        // Both required authorization reads already include the trip marker.
+        // A delayed or lost listener callback must not hide an intervening edit.
+        const changed = current => current.role !== input.role
+          || (Number.isSafeInteger(current.tripRevision) && current.tripRevision !== input.revision);
+        if (changed(context)) return { changed: true };
         const hint = await watch(res, context, input);
-        if (!res.destroyed) await authorize(req, scope);
-        return hint;
+        if (res.destroyed) return hint;
+        const fresh = await authorize(req, scope);
+        return { changed: hint.changed || changed(fresh) };
       }
       case 'delay':
         check(role !== 'viewer', 403);

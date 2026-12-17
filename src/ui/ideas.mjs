@@ -50,7 +50,9 @@ function reviewDates(before, after, apply) {
         reject(error);
       }
     });
-    form.closest('dialog').addEventListener('close', () => reject(new Error('No dates changed.')));
+    const dialog = form.closest('dialog');
+    dialog.dataset.dateReview = '';
+    dialog.addEventListener('close', () => reject(new Error('No dates changed.')));
   });
 }
 

@@ -60,7 +60,7 @@ export const site = {
   readError: 'Could not load your trips. Check your connection and reload the planner.',
   deletion: 'Move this trip, private settings, shortlist and scenarios to Trash. Guests lose access immediately and assistant access ends. '
     + 'Restore it without sharing within 30 days from My trips → Trash. '
-    + 'Expired copies can stay stored until you next open My trips or use Trash.',
+    + 'Expired copies stay stored until cleanup. The hosted service checks daily and when you open My trips or use Trash.',
   privateLocation: 'in your private cloud account',
   cancellation: 'Cancellation planned privately.',
 };

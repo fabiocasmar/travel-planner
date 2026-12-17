@@ -149,3 +149,15 @@ test('the selected itinerary excludes identities, private notes, provider refere
   }
   assert.doesNotMatch(output.replace(event.uid, ''), /12345678|34567812|45678123/);
 });
+
+test('an older restored route cannot move the sequence backwards for an exported event', async () => {
+  const old = plan('2031-09-03', { time: '10:00', timeZone: 'UTC' });
+  const [visit] = ids(old);
+  const next = editVisit(editVisit(old, visit, { name: 'Museum' }), visit, { name: 'Morning' });
+  const [before] = parse(await exportCalendar(next, [visit], new Date('2030-03-10T12:00:00Z')));
+  const restored = editVisit(fromBackup(toBackup(old)), visit, { time: '11:00' });
+  const [after] = parse(await exportCalendar(restored, [visit], new Date('2030-03-10T12:05:00Z')));
+  assert.equal(after.uid, before.uid);
+  assert.ok(after.sequence > before.sequence);
+  assert.equal(after.startDate.toString(), '2031-09-03T11:00:00Z');
+});
