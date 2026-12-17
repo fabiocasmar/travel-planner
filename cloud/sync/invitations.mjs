@@ -89,7 +89,9 @@ export function mountInvitations(container, { client, state }) {
     controls.append(edit, remove);
     const labels = [label, permission, 'Itinerary', permissions?.spending && 'Spending', permissions?.reservations && 'Reservations'];
     row.append(el('strong', email), el('small', labels.filter(Boolean).join(' · ')), controls);
-    if (travelers) row.append(travelerPicker(member, travelers, rosterVersion));
+    if (travelers && permissions === null) {
+      row.append(el('small', 'Repair access or remove this guest before linking a traveler.'));
+    } else if (travelers) row.append(travelerPicker(member, travelers, rosterVersion));
     return row;
   }
 

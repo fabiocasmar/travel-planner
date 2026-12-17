@@ -17,6 +17,21 @@ function samePermissions(a, b) {
   return Boolean(a && b && a.spending === b.spending && a.reservations === b.reservations);
 }
 
+function recordPermissions(doc) {
+  try { return guestPermissions(doc.get('permissions')); }
+  catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    return null;
+  }
+}
+
+// Ownership was verified before reading this guest. A broken invitation
+// must not end the owner's session or silently grant a new membership.
+function checkMembership(row, member) {
+  const matches = row.status === 'pending' ? !member.exists : member.get('role') === row.role;
+  if (!matches) throw new Error('Invitation changed.');
+}
+
 function check(valid) {
   if (!valid) throw new Error('Trip access denied.');
 }
@@ -179,8 +194,7 @@ export function createGoogleRoster({ auth, db, access, ownerUid, tripId, now = D
         const version = invitationVersion(doc);
         // A damaged grant is unusable. Keep its row available to the
         // owner for removal or an explicit repair.
-        let permissions = null;
-        try { permissions = guestPermissions(doc.get('permissions')); } catch { /* Inactive. */ }
+        const permissions = recordPermissions(doc);
         return { email, role, status, permissions, version,
           ...(core && { participantId: participant(doc.get('participantId')) }) };
       });
@@ -205,8 +219,10 @@ export function createGoogleRoster({ auth, db, access, ownerUid, tripId, now = D
         if (participantId !== null && !participant(participantId)) throw new TypeError('Choose a traveler on this trip.');
         const guest = entries[index], row = rows[index];
         const member = await tx.get(members.doc(guest.id));
-        check(row.status === 'pending' ? !member.exists
-          : member.get('role') === row.role && samePermissions(row.permissions, guestPermissions(member.get('permissions'))));
+        checkMembership(row, member);
+        if (!row.permissions || (member.exists && !samePermissions(row.permissions, recordPermissions(member)))) {
+          throw new Error('Invitation changed.');
+        }
         if (row.participantId !== participantId) {
           // A link confers no access. Preserve the membership and its session.
           const change = { participantId, version: randomUUID() };
@@ -221,7 +237,7 @@ export function createGoogleRoster({ auth, db, access, ownerUid, tripId, now = D
           return result();
         }
         const member = await tx.get(members.doc(guest.id));
-        check(rows[index].status === 'active' ? member.get('role') === rows[index].role : !member.exists);
+        checkMembership(rows[index], member);
         const grants = await tx.get(trip.collection('assistantGrants').where('ownerUid', '==', guest.id).select());
         for (const grant of grants.docs) tx.delete(grant.ref);
         tx.delete(invitations.doc(guest.id));
