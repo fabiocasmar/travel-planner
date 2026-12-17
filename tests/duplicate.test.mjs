@@ -159,13 +159,17 @@ test('a concurrent save, stale preview or repeated submission never overwrites a
 
 test('reference detection handles tight separators independently of generic label checks', () => {
   const sample = 'SAMPLE' + '5'.repeat(3);
-  for (const separator of [':', '#', '=', '-', ' · ', ' ', '']) {
-    for (const prefix of ['Booking', 'Booking ref', 'Confirmation', 'Reservation ID', 'PNR', 'Record locator']) {
+  for (const separator of [':', '#', '=', '-', ' · ', '.', '. ', '.: ', ' ', '']) {
+    for (const prefix of ['Booking', 'Booking ref', 'Confirmation', 'Reservation ID', 'PNR', 'Record locator', 'Confirmation no', 'Reservation nr', 'Booking num']) {
       const text = 'Gate · ' + prefix + separator + sample;
       assert.ok(plans.hasBookingReference(text));
     }
   }
-  for (const label of ['Port', 'Bookingham village', 'Reservations', 'Confirm attendance']) {
+  for (const marker of ['Booking ref.', 'Confirmation no.', 'Reservation nr.', 'Booking num.', 'Reserva núm.']) {
+    assert.equal(plans.hasBookingReference(marker + ' ' + sample), true);
+  }
+  for (const label of ['Port', 'Bookingham village', 'Reservations', 'Confirm attendance',
+    'Booking office no. 5 entrance', 'Reservation desk at noon', 'Reserva natural']) {
     assert.equal(plans.hasBookingReference(label), false);
   }
 });

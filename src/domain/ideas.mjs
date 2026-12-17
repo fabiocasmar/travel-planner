@@ -95,12 +95,15 @@ export async function datedCopy(idea, { startDate, endDate }) {
 // or instruction. Keep those words unless the token contains a digit, is
 // capitalized like a code, or follows an explicit identifier marker.
 export function hasBookingReference(value) {
-  const numbered = /\b(?:booking|confirmation|reservation|pnr|record[\s_-]*locator)(?:[\s_-]*(?:code|ref(?:erence)?|id|number))?[\s:#=·_-]*(?=[a-z\d_-]*\d)[a-z\d][a-z\d_-]{3,}\b/i;
-  const explicit = /\b(?:pnr|record[\s_-]*locator|(?:booking|confirmation|reservation)[\s_-]*(?:code|ref(?:erence)?|id|number))[\s:#=·_-]+[a-z\d][a-z\d_-]{3,}\b/i;
-  const marked = /\b(?:booking|confirmation|reservation)\s*[#=]\s*[a-z\d][a-z\d_-]{3,}\b/i;
-  if (numbered.test(value) || explicit.test(value) || marked.test(value)) return true;
+  // Normalize punctuation for classification only. Preserve the owner's
+  // original spelling in safe labels. Check abbreviations in both locales.
+  const text = value.normalize('NFKC').replace(/[.·:–—]/g, ' ');
+  const numbered = /\b(?:booking|confirmation|reservation|reserva|confirmaci[oó]n|pnr|record[\s_-]*locator)(?:[\s_-]*(?:code|ref(?:erence)?|id|number|no|nr|n[uú]m(?:ero)?|c[oó]digo))?[\s#=_-]*(?=[a-z\d_-]*\d)[a-z\d][a-z\d_-]{3,}\b/i;
+  const explicit = /\b(?:pnr|record[\s_-]*locator|(?:booking|confirmation|reservation|reserva|confirmaci[oó]n)[\s_-]*(?:code|ref(?:erence)?|id|number|no|nr|n[uú]m(?:ero)?|c[oó]digo))[\s#=_-]+[a-z\d][a-z\d_-]{3,}\b/i;
+  const marked = /\b(?:booking|confirmation|reservation|reserva|confirmaci[oó]n)\s*[#=]\s*[a-z\d][a-z\d_-]{3,}\b/i;
+  if (numbered.test(text) || explicit.test(text) || marked.test(text)) return true;
   // Look ahead so a second marker in "booking confirmation" is checked too.
-  for (const [, word] of value.matchAll(/\b(?:booking|confirmation|reservation)(?=[\s:·_-]+([a-z][a-z_-]{3,})\b)/gi)) {
+  for (const [, word] of text.matchAll(/\b(?:booking|confirmation|reservation|reserva|confirmaci[oó]n)(?=[\s_-]+([a-z][a-z_-]{3,})\b)/gi)) {
     if (word === word.toUpperCase()) return true;
   }
   return false;
