@@ -77,6 +77,27 @@ async function setup(t, assets = new Map([['index.html', 'Owner planner'], ['app
   return { client, ownerUid, guest, outsider, tripId, advance: () => { clock += 2000; } };
 }
 
+test('failed deletion keeps the selected shared view and repeating a successful delete points to Trash', async t => {
+  const { client, ownerUid, tripId } = await setup(t);
+  const owner = client();
+  await owner.login(ownerUid);
+  const create = async title => (await owner.json({ action: 'save',
+    trip: createTrip({ title, relativeDays: 1 }), expectedRevision: null })).trip;
+  const remove = trip => ({ action: 'delete', tripId: trip.tripId, expectedRevision: trip.revision });
+  const selected = async () => (await (await owner.send('/shared/api', { action: 'load' })).json()).trip.tripId;
+  const active = await create('Keep selected');
+  await owner.json({ action: 'select', tripId: active.tripId });
+  for (let i = 0; i < 10; i++) await owner.json(remove(await create('Previous ' + i)));
+  assert.equal((await owner.api(remove(active))).status, 507);
+  assert.equal(await selected(), active.tripId);
+  const [{ trashId }] = (await owner.json({ action: 'trash' })).entries;
+  await owner.json({ action: 'purgeTrash', trashId, confirmed: true });
+  await owner.json(remove(active));
+  assert.equal(await selected(), tripId);
+  assert.equal((await owner.api(remove(active))).status, 410);
+  assert.equal((await owner.api(remove({ ...active, tripId: randomUUID() }))).status, 403);
+});
+
 test('a Google guest can open only the individually authorized trips and loses each grant independently', async t => {
   const { client, ownerUid, guest, outsider, tripId, advance } = await setup(t);
   const owner = client(), other = client();

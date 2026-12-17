@@ -134,7 +134,19 @@ export function createLibrary({ db, access, ownerUid, pilotTripId, now = Date.no
       case 'delete':
         requireFields(input, ['action', 'tripId', 'expectedRevision']);
         authorize(input.tripId !== pilotTripId);
-        return owner(input.tripId, scope => remove(scope, input.expectedRevision, now));
+        try {
+          return await owner(input.tripId, scope => remove(scope, input.expectedRevision, now));
+        } catch (error) {
+          if (error.message !== 'Trip access denied.') throw error;
+          // Authenticate against the pilot before checking an owner-specific
+          // tombstone. Never reveal whether another owner's trip exists.
+          return owner(pilotTripId, async ({ tx }) => {
+            const { registry, counter } = references(db, uid, input.tripId);
+            const [active, removed] = await tx.getAll(registry, counter);
+            if (active.exists || !removed.exists) throw error;
+            throw Object.assign(new Error('Trip already removed.'), { code: 'TRASH_GONE' });
+          });
+        }
       case 'trash':
         requireFields(input, ['action']);
         return owner(pilotTripId, scope => listTrash(scope, now()));

@@ -13,6 +13,7 @@ test('restore conflicts and expired entries direct the owner to reopen Trash', a
   t.mock.method(globalThis, 'fetch', async () => new Response('Private details', { status }));
   await assert.rejects(request({ action: 'restoreTrash' }), /already exists.*Trash/);
   status = 410;
+  await assert.rejects(request({ action: 'delete' }), /already removed.*My trips.*Trash/);
   await assert.rejects(request({ action: 'restoreTrash' }), /expired.*Trash/);
   await assert.rejects(request({ action: 'purgeTrash' }), /expired.*Trash/);
 });

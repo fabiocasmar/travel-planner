@@ -173,12 +173,12 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
         if (identity.tripId !== selected) await bind(req, res, identity, selected);
         return res.end('{}');
       }
-      // Keep the owner signed in when removing the selected collaboration.
+      const result = await workspace.dispatch(identity, input);
+      // A rejected deletion must leave the existing shared selection intact.
       if (input.action === 'delete' && identity.uid === workspace.ownerUid
           && input.tripId === identity.tripId && identity.tripId !== tripId) {
         await bind(req, res, identity, tripId);
       }
-      const result = await workspace.dispatch(identity, input);
       return res.end(JSON.stringify(result));
     } catch (error) {
       const status = error instanceof Rejected ? error.status

@@ -118,7 +118,7 @@ test('only the authenticated owner can see and dispose of one exact deletion', a
   const trip = await create('Mine');
   await assert.rejects(send(remove(pilot)), /denied/);
   await send(remove(trip));
-  await assert.rejects(send(remove(trip)), /denied/);
+  await assert.rejects(send(remove(trip)), { code: 'TRASH_GONE' });
   const { entries } = await send(trash);
   assert.equal(entries.length, 1);
   const [{ trashId }] = entries;

@@ -52,6 +52,9 @@ export async function request(body) {
   }
   if (response.status === 403) throw new Error('Access denied. Check your Google account and reopen the planner.');
   if (response.status === 507) throw new Error('Trash is full. Go to My trips and open Trash to restore a trip or delete one forever.');
+  if (response.status === 410 && body.action === 'delete') {
+    throw new Error('This trip was already removed. Go to My trips and open Trash to check for a recovery copy.');
+  }
   if (response.status === 410) throw new Error('This entry has expired or was already removed. Reopen Trash to refresh the list.');
   if (response.status === 409 && body.action === 'restoreTrash') {
     throw new Error('A trip with this ID already exists. The deleted copy stays in Trash. Check My trips before trying again.');
