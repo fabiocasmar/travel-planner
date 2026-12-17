@@ -61,19 +61,36 @@ Only **Saved to cloud** confirms that the trip was updated.
 The owner opens **Manage access**, enters the exact Google account email,
 chooses **Can view** or **Can edit**, and selects **Invite**. Share the
 sign-in link shown there separately. Saving an invitation sends no email.
-The first successful Google login activates the invitation. A guest can
-view the itinerary and shared expense descriptions and amounts. An editor
-can change activities, move visits, confirm visits and add expenses.
+The first successful Google login activates the invitation. Guests start
+with itinerary access. **Share spending** and **Share reservations** are
+independent options. An editor can change activities, move visits and
+confirm visits. Adding expenses also requires spending access.
 Private notes, provider references, checklists, cash settings, comparisons,
 profile, wishlist and guest lists stay with the owner. Only the owner can
 connect remote chat on this installation. Review the proposed scope first.
 Keep sensitive information out of shared text fields.
 
-Use **Remove** and **Confirm removal** to revoke a pending or active
-invitation. To change permissions, remove the guest and invite them again.
-The guest needs a fresh sign-in. Removal drops trip membership and chat
-grants. It retains the identity in Firebase Authentication. Only the owner
-can see the invitation list. A shared address does not convey ownership.
+Use **Change access** to edit permissions. A change requires a fresh
+guest sign-in and preserves the guest's traveler link. Use **Remove** and
+**Confirm removal** to revoke a pending or active invitation. This removes
+trip membership, any traveler link and chat grants. The identity remains
+in Firebase Authentication. Only the owner can see the invitation list.
+
+## Link a guest to a traveler
+
+In **Manage access**, find the pending or active account on this trip.
+Choose the traveler by position in the trip roster, then choose **Save
+traveler**. The position distinguishes people with identical names.
+If unsure, leave **No linked traveler** selected. An unresolved guest
+keeps the permissions you granted.
+
+To reassign, choose a different traveler and save. To unlink, choose
+**No linked traveler** and save. The guest sees only their own link in
+the shared view. The link applies to this trip only. It does not change
+the account's role or the trip's financial records. After renaming or
+removing a traveler, review any unresolved links and explicitly select the
+right traveler again. See [traveler links](validation/r14.md) for checks
+and privacy boundaries.
 
 ## Configure an isolated installation
 

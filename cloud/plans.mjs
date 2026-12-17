@@ -143,15 +143,45 @@ export function sharedView(trip, role, permissions) {
   };
 }
 
-function forCaller(result, scope) {
-  return scope.role === 'owner' ? result : { ...result, trip: sharedView(result.trip, scope.role, scope.permissions) };
+// Only an ordinal and a display label belong beside the trip-local ID.
+// An owner may have entered contact information instead of a name.
+export function travelerChoices(participants) {
+  return participants.map(({ id, name }, index) => ({
+    id, number: index + 1,
+    name: /@|https?:|mailto:|tel:|www\./i.test(name) || name.replace(/\D/g, '').length >= 7 ? '' : name,
+  }));
 }
 
-export async function previewGuest(scope, role, permissions) {
+export function travelerVersion(entry) {
+  return digest([entry.updateTime.seconds, entry.updateTime.nanoseconds]);
+}
+
+// The link is private to this Google invitation. Read it inside the same
+// transaction as the plan and before an operation can enqueue any writes.
+async function guestLink(scope, googleGuests) {
+  if (!googleGuests || scope.role === 'owner') return;
+  const row = await scope.tx.get(scope.db.doc('tripAccess/' + scope.trip.id + '/googleGuests/' + scope.uid));
+  if (row.get('status') !== 'active' || row.get('role') !== scope.role) return;
+  return { id: row.get('participantId'), version: travelerVersion(row) };
+}
+
+function linkedTraveler(trip, id) {
+  return id ? travelerChoices(trip.participants).find(person => person.id === id) ?? null : null;
+}
+
+function forCaller(result, scope, link) {
+  if (scope.role === 'owner') return result;
+  const trip = sharedView(result.trip, scope.role, scope.permissions);
+  if (!link) return { ...result, trip };
+  const traveler = linkedTraveler(result.trip, link.id);
+  return { ...result, trip, traveler, travelerVersion: link.version };
+}
+
+export async function previewGuest(scope, role, permissions, participantId) {
   check(scope.role === 'owner' && ['viewer', 'editor'].includes(role), 'Trip access denied.');
   const { value } = await readSharedPlan(scope);
   const visible = await canUndo({ ...scope, role }, value) ? value : hideUndo(value);
-  return { role, trip: sharedView(visible, role, permissions) };
+  return { role, trip: sharedView(visible, role, permissions), traveler: linkedTraveler(visible, participantId) };
 }
 
 function verifyScope(scope, expected) {
@@ -253,11 +283,12 @@ export function createCloudTrips(access) {
       });
     },
 
-    async load(token, id, expectedScope) {
+    async load(token, id, expectedScope, googleGuests = false) {
       return access.withTrip(token, id, 'read', async scope => {
         verifyScope(scope, expectedScope);
         const { value } = await readSharedPlan(scope);
-        return forCaller({ trip: await canUndo(scope, value) ? value : hideUndo(value), role: scope.role }, scope);
+        const link = await guestLink(scope, googleGuests);
+        return forCaller({ trip: await canUndo(scope, value) ? value : hideUndo(value), role: scope.role }, scope, link);
       });
     },
 
@@ -293,7 +324,7 @@ export function createCloudTrips(access) {
       });
     },
 
-    async apply(token, id, input, expectedScope) {
+    async apply(token, id, input, expectedScope, googleGuests = false) {
       const request = structuredClone(input);
       return access.withTrip(token, id, 'edit', async scope => {
         verifyScope(scope, expectedScope);
@@ -302,7 +333,8 @@ export function createCloudTrips(access) {
             && request.operation.preview.proposal?.operations?.length === 1
             && request.operation.preview.proposal.operations[0]?.type === 'moveVisit', 'Trip access denied.');
         }
-        return forCaller(await applySharedRequest(scope, request), scope);
+        const link = await guestLink(scope, googleGuests);
+        return forCaller(await applySharedRequest(scope, request), scope, link);
       });
     },
   };

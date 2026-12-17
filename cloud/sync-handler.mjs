@@ -2,7 +2,7 @@
 // trip ID, Firebase credential or role as a selector from the browser.
 import { readFile } from 'node:fs/promises';
 import { requireFields } from '../src/domain/validation.mjs';
-import { sharedView, createCloudTrips } from './plans.mjs';
+import { sharedView, createCloudTrips, travelerVersion } from './plans.mjs';
 import { digest } from './records.mjs';
 
 const assets = new Map([
@@ -37,8 +37,9 @@ async function readRequest(req) {
 }
 
 // The storage adapter already limits guest records inside its transaction.
-function project({ trip, role, replayed = false }, scope) {
-  return { scope, role, replayed, trip: role === 'owner' ? sharedView(trip, role) : trip };
+function project({ trip, role, replayed = false, traveler, travelerVersion }, scope) {
+  return { scope, role, replayed, trip: role === 'owner' ? sharedView(trip, role) : trip,
+    ...(travelerVersion && { traveler, travelerVersion }) };
 }
 
 function validateMove(proposal) {
@@ -65,7 +66,7 @@ function validateOperation(op) {
 
 // A listener can only wake the client. It never forwards raw snapshots.
 // End the wait on membership changes, disconnect, or a short session renewal.
-function watch(res, { trip, member, membershipVersion }, { revision, role }) {
+function watch(res, { trip, member, membershipVersion, guest }, { revision, role, travelerVersion: stamp }) {
   return new Promise((resolve, reject) => {
     const subscriptions = [];
     function finish(changed, error) {
@@ -80,6 +81,11 @@ function watch(res, { trip, member, membershipVersion }, { revision, role }) {
     res.once('close', closed);
     if (res.destroyed) return closed();
     try {
+      if (stamp) {
+        subscriptions.push(guest.onSnapshot(snapshot => {
+          if (!snapshot.exists || travelerVersion(snapshot) !== stamp) finish(true);
+        }, error => finish(false, error)));
+      }
       for (const [ref, field, expected] of [[trip, 'revision', revision], [member, 'role', role]]) {
         subscriptions.push(ref.onSnapshot(snapshot => {
           if (!snapshot.exists || snapshot.get(field) !== expected
@@ -124,7 +130,9 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
       check(identity.membershipVersion === undefined || identity.membershipVersion === membershipVersion, 401);
       const scope = digest([uid, tripId, membershipVersion]);
       check(expected === undefined || expected === scope, 403);
-      return { token, tripId, role, scope, trip, membershipVersion, member: db.doc('tripAccess/' + tripId + '/members/' + uid) };
+      const registry = db.collection('tripAccess').doc(tripId);
+      return { token, tripId, role, scope, trip, membershipVersion, member: registry.collection('members').doc(uid),
+        guest: canInvite && role !== 'owner' ? registry.collection('googleGuests').doc(uid) : null };
     });
   }
 
@@ -142,9 +150,12 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
       : ownerChatOnly && role !== 'owner' ? features.filter(name => name !== 'remoteMcp') : features;
     switch (action) {
       case 'load':
-        return { ...project(await plans.load(token, tripId, scope), scope), features: visible };
+        return { ...project(await plans.load(token, tripId, scope, canInvite), scope), features: visible };
       case 'watch': {
-        requireFields(input, ['revision', 'role']);
+        const linked = input && Object.hasOwn(input, 'travelerVersion');
+        requireFields(input, ['revision', 'role', ...(linked ? ['travelerVersion'] : [])]);
+        if (linked) check(context.guest && typeof input.travelerVersion === 'string'
+          && /^[a-f0-9]{64}$/.test(input.travelerVersion));
         const hint = await watch(res, context, input);
         if (!res.destroyed) await authorize(req, scope);
         return hint;
@@ -159,7 +170,7 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
       case 'apply':
         check(role !== 'viewer', 403);
         validateOperation(input?.operation);
-        return { ...project(await plans.apply(token, tripId, input, scope), scope), features: visible };
+        return { ...project(await plans.apply(token, tripId, input, scope, canInvite), scope), features: visible };
       case 'extension':
         requireFields(input, ['name', 'input']);
         if (input.name === 'remoteMcp' && ownerChatOnly) check(role === 'owner', 403);

@@ -40,7 +40,31 @@ export function mountInvitations(container, { client, state }) {
     toggle.setAttribute('aria-expanded', 'false');
   }
 
-  function guestRow(member) {
+  function travelerLabel(person) {
+    return 'Traveler ' + person.number + (person.name ? ' · ' + person.name : '');
+  }
+
+  function travelerPicker(member, travelers, revision) {
+    const box = el('div');
+    box.className = 'traveler-picker';
+    const current = travelers.find(person => person.id === member.participantId);
+    const select = el('select');
+    select.setAttribute('aria-label', 'Traveler for ' + member.email);
+    select.add(new Option('No linked traveler', ''));
+    for (const person of travelers) select.add(new Option(travelerLabel(person), person.id));
+    select.value = current?.id ?? '';
+    const save = button('Save traveler', () => run({
+      action: 'link', email: member.email, expectedVersion: member.version,
+      expectedRevision: revision, participantId: select.value || null,
+    }));
+    save.setAttribute('aria-label', 'Save traveler for ' + member.email);
+    save.disabled = true;
+    select.onchange = () => { save.disabled = select.value === (current?.id ?? ''); };
+    box.append(el('small', current ? travelerLabel(current) : 'Traveler unresolved'), select, save);
+    return box;
+  }
+
+  function guestRow(member, travelers, revision) {
     const { email, status, role, permissions } = member;
     const row = el('article');
     const controls = el('div');
@@ -65,6 +89,7 @@ export function mountInvitations(container, { client, state }) {
     controls.append(edit, remove);
     const labels = [label, permission, 'Itinerary', permissions?.spending && 'Spending', permissions?.reservations && 'Reservations'];
     row.append(el('strong', email), el('small', labels.filter(Boolean).join(' · ')), controls);
+    if (travelers) row.append(travelerPicker(member, travelers, revision));
     return row;
   }
 
@@ -122,7 +147,8 @@ export function mountInvitations(container, { client, state }) {
       const active = () => request === version && form.isConnected;
       content.replaceChildren(el('p', 'Checking guest view…'));
       try {
-        const result = await client.extension('invitations', { action: 'preview', ...rights() });
+        const result = await client.extension('invitations', { action: 'preview', ...rights(),
+          ...(member && { email: member.email, expectedVersion: member.version }) });
         if (active()) content.replaceChildren(guestPreview(result));
       } catch {
         if (active()) content.replaceChildren(el('p', 'Could not preview this trip. Check access and retry.'));
@@ -147,12 +173,13 @@ export function mountInvitations(container, { client, state }) {
     return form;
   }
 
-  function guestPreview({ role, trip }) {
+  function guestPreview({ role, trip, traveler }) {
     const view = el('section');
     view.setAttribute('aria-label', 'Guest preview');
     const scenario = trip.selectedScenario;
     view.append(el('h2', trip.title), el('small', 'Revision ' + trip.revision + ' · Route ' + trip.routeRevision
       + ' · Visits ' + trip.factsRevision + ' · ' + role), el('small', 'Active version ' + trip.currentVersionId));
+    view.append(el('small', traveler ? 'Your traveler · ' + travelerLabel(traveler) : 'Your traveler is unresolved.'));
     if (scenario) view.append(el('small', 'Scenario ' + scenario.scenarioId + ' · ' + scenario.revisionId));
     for (const day of trip.days) {
       view.append(el('h3', ['Day ' + (day.offset + 1), day.date].filter(Boolean).join(' · ')));
@@ -177,7 +204,7 @@ export function mountInvitations(container, { client, state }) {
     return view;
   }
 
-  function render(members) {
+  function render({ members, travelers, revision }) {
     const form = accessForm();
     const tripId = state.trip?.tripId;
     const link = el('a', location.origin + '/' + (tripId ? '#trip=' + encodeURIComponent(tripId) : ''));
@@ -200,7 +227,9 @@ export function mountInvitations(container, { client, state }) {
     }
     const guests = members.filter(member => member.role === 'viewer' || member.role === 'editor');
     const note = el('p', 'Guests start with just this itinerary. Private notes, provider references and other trips stay hidden.');
-    return [note, form, help, el('h2', 'Guests · ' + guests.length), ...guests.map(guestRow)];
+    const instructions = el('small', 'Choose a traveler by their position on this trip. Linking does not change access. Choose No linked traveler to remove a link.');
+    return [note, form, help, el('h2', 'Guests · ' + guests.length),
+      ...(guests.length && travelers ? [instructions] : []), ...guests.map(member => guestRow(member, travelers, revision))];
   }
 
   async function run(input) {
@@ -214,10 +243,11 @@ export function mountInvitations(container, { client, state }) {
     message.textContent = input.action === 'list' ? 'Checking access…' : 'Updating access…';
     for (const control of panel.querySelectorAll('input, button, select')) control.disabled = true;
     try {
-      const { members } = await client.extension('invitations', input);
+      const result = await client.extension('invitations', input);
       if (!section.isConnected || sequence !== current) return;
-      panel.replaceChildren(el('h2', 'Who can open this trip'), message, ...render(members));
+      panel.replaceChildren(el('h2', 'Who can open this trip'), message, ...render(result));
       message.textContent = input.action === 'list' ? '' :
+        input.action === 'link' ? (input.participantId ? 'Traveler linked for this trip.' : 'Traveler link removed.') :
         input.action === 'invite' ? 'Invitation saved. Share the sign-in link below.' :
           input.action === 'update' ? 'Access updated. The guest should sign in again.' : 'Access removed.';
     } catch {

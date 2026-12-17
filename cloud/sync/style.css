@@ -29,4 +29,5 @@ article .line { margin-top: 8px; }
 .invitations h2 { margin: 16px 0 8px; }
 .invitations [role=status]:not(:empty) { border-radius: 10px; background: #def1e6; padding: 10px; }
 .invitations form { margin-bottom: 10px; }
+.invitations .traveler-picker { margin-top: 8px; display: grid; gap: 6px; }
 .invitations article small { margin-top: 3px; }

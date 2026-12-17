@@ -73,11 +73,20 @@
   border-top: 1px solid #cfdbd3;
 }
 .sharing article .line { grid-column: 2; grid-row: 1 / 3; }
+.sharing .traveler-picker {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 12px;
+  margin-top: 8px;
+}
+.sharing .traveler-picker small { grid-column: 1 / -1; }
 .sharing h2 + article, .sharing small + h2 { margin-top: 20px; }
 .sharing .line button { margin-block: 5px; }
 .sharing [role=status]:empty { display: none; }
 @media (max-width: 630px) {
-  .sharing form, .sharing article { grid-template-columns: minmax(0, 1fr); }
+  .sharing form, .sharing article, .sharing .traveler-picker { grid-template-columns: minmax(0, 1fr); }
   .sharing article .line { grid-area: auto; }
   .sharing button { padding: 10px 12px; font-size: 14px; }
   .mode button { padding-inline: 4px; font-size: 14px; }

@@ -1,5 +1,6 @@
 // The full planner is available only to the configured owner. Collaborators
 // continue to use the projected day view and its typed edit operations.
+import { clearChangedLinks } from './google-roster.mjs';
 import { archive, listTrash, takeFromTrash } from './trash.mjs';
 import { invalidate, marker, refresh } from './manifest.mjs';
 import { requireFields, validateId } from '../src/domain/validation.mjs';
@@ -159,6 +160,7 @@ export function createLibrary({ db, access, ownerUid, pilotTripId, now = Date.no
           const current = await readSharedPlan(scope);
           sameRevision(current.value.revision, expectedRevision);
           next.revision = expectedRevision + 1;
+          await clearChangedLinks(scope, current.value.participants, next.participants);
           writeSharedPlan(scope, next, current, 'planner');
           return { trip: next };
         });
