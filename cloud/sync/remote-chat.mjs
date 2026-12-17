@@ -49,6 +49,7 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
   const clientLabel = el('label', 'Chat client');
   clientLabel.append(select);
   let sequence = 0;
+  let proposalsAllowed = false;
   const command = (action, input = {}) => client.extension('remoteMcp', { action, clientId: select.value, ...input });
   const unavailable = 'Chat unavailable or access ended. Continue planning manually below. Refresh to check the latest trip.';
 
@@ -84,14 +85,15 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
       const row = el('label', label);
       const input = el('input');
       input.type = 'checkbox';
-      if (name === 'proposals' && state.role === 'viewer') input.disabled = true;
+      if (name === 'proposals' && !proposalsAllowed) input.disabled = true;
       if (name === 'costs' && !Object.hasOwn(state.trip, 'expenses')) input.disabled = true;
       fields[name] = input;
       row.prepend(input);
       body.append(row);
     }
+    if (!proposalsAllowed) body.append(el('small', 'You can grant read access. Proposals are unavailable with your current access.'));
     body.append(button('Preview chat access', async () => {
-      const choices = Object.fromEntries(Object.entries(fields).map(([key, input]) => [key, input.checked]));
+      const choices = Object.fromEntries(Object.entries(fields).map(([key, input]) => [key, !input.disabled && input.checked]));
       const draft = await command('preview', { fields: choices });
       body.replaceChildren(el('strong', 'Outgoing context for ' + select.value), el('pre', JSON.stringify(draft.context, null, 2)),
         el('p', 'Access lasts up to 15 minutes or until the trip changes. The client can retain shared data. Only you can approve a proposal here.'),
@@ -141,6 +143,7 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
   async function status() {
     const result = await command('status');
     if (!panel.isConnected) return;
+    proposalsAllowed = state.role !== 'viewer' && result.proposalsAllowed === true;
     onStatus(result);
     if (!result.enabled) return setup();
     body.replaceChildren(el('p', 'Chat access ends by ' + new Date(result.expires).toLocaleTimeString() + '.'),

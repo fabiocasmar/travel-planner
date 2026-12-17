@@ -212,7 +212,9 @@ export function travelerActions(access, clients) {
       if (action === 'status') {
         fields();
         const enabled = Boolean(valid(ctx, active));
-        return { enabled, expires: enabled ? active.expires : null, proposals: Boolean(enabled && active.fields.proposals),
+        // Eligibility for a new grant is separate from the active grant's scope.
+        const proposalsAllowed = permitted(ctx, { costs: false, proposals: true });
+        return { enabled, proposalsAllowed, expires: enabled ? active.expires : null, proposals: Boolean(enabled && active.fields.proposals),
           pending: Boolean(enabled && active.pending && active.offer.expires > now()) };
       }
       if (action === 'preview') {

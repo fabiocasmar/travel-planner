@@ -21,6 +21,16 @@ export function guestPermissions(value = { spending: false, reservations: false 
   return { spending, reservations };
 }
 
+// A malformed stored membership is an authorization failure. Keep input
+// validation errors distinct for owners entering new invitation choices.
+function storedPermissions(value) {
+  try { return guestPermissions(value); }
+  catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    requireAccess(false);
+  }
+}
+
 function validUid(uid) {
   return typeof uid === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(uid) && !/^__.*__$/.test(uid);
 }
@@ -104,7 +114,7 @@ function adapter(app, verifyIdToken, now) {
       const version = membership.updateTime;
       const membershipVersion = version.seconds + ':' + version.nanoseconds;
       const permissions = role === 'owner' ? { spending: true, reservations: true }
-        : guestPermissions(membership.get('permissions'));
+        : storedPermissions(membership.get('permissions'));
       return work({ db, tx, trip, uid, role, ownerUid: owner, now, membershipVersion, permissions });
     }, { readOnly: permission === 'read' });
   }

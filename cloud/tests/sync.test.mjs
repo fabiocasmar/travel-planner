@@ -1177,3 +1177,18 @@ test('an itinerary-only editor can review a delay around an ordinary fixed stop 
   assert.equal(approved.status, 200);
   assert.doesNotMatch(await approved.text(), /expenses|currency|amountMinor/);
 });
+
+test('a malformed stored grant ends an open guest session and blocks stale writes', async t => {
+  const { trip, post, phone } = await fixture(t);
+  const { page, tap, text, fill } = await phone('partner');
+  const { scope } = await (await post('partner', { action: 'load' })).json();
+  await tap('Add expense for day 1');
+  await fill('Description', 'Unsent purchase');
+  await db.doc('tripAccess/' + trip.tripId + '/members/partner').update({ permissions: null });
+  assert.equal((await post('partner', { action: 'load' })).status, 403);
+  assert.equal((await post('partner', { action: 'apply', scope, input: {} })).status, 403);
+  await text('Access ended');
+  assert.equal(await page.getByLabel('Description').count(), 0);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Museum weekend|Unsent purchase|Lookout/);
+  assert.deepEqual((await plans.load('host', trip.tripId)).trip, trip);
+});

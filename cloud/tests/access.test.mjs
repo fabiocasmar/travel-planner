@@ -283,3 +283,21 @@ test('a missing trip marker or inconsistent owner record disables further access
   await assert.rejects(access.redeemInvitation('guest', 'spring', code), denied);
   await assert.rejects(access.createTrip('host', 'spring', undefined, currentRole), denied);
 });
+
+test('the direct marker rejects malformed permissions and accepts old and valid memberships', async () => {
+  await db.doc('trips/port').set({ tripId: 'port' });
+  await db.doc('tripAccess/port').set({ ownerUid: 'host' });
+  const guest = client('guest');
+  const member = db.doc('tripAccess/port/members/guest');
+  for (const role of ['viewer', 'editor']) {
+    await member.set({ role });
+    await assertSucceeds(read(guest, 'trips/port'));
+    await member.set({ role, permissions: { spending: false, reservations: true } });
+    await assertSucceeds(read(guest, 'trips/port'));
+    for (const permissions of [null, { spending: false }, { reservations: true }, { spending: 1, reservations: true },
+      { spending: true, reservations: false, extra: true }]) {
+      await member.set({ role, permissions });
+      await assertFails(read(guest, 'trips/port'));
+    }
+  }
+});

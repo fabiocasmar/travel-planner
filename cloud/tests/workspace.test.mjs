@@ -879,6 +879,12 @@ test('owner previews and changes the open guest view, including a same-role down
   await visitor.getByRole('button', { name: 'Add expense for day 1' }).click();
   await visitor.getByLabel('Description').fill('Unsent purchase');
   await button('Change access for ' + email).click();
+  await button('Save access').click();
+  await panel.getByRole('status').filter({ hasText: /No changes to save/ }).waitFor();
+  assert.doesNotMatch(await panel.getByRole('status').innerText(), /sign in again/);
+  assert.equal(await visitor.getByLabel('Description').inputValue(), 'Unsent purchase');
+  assert.equal((await other.send('/shared/api', { action: 'load' })).status, 200);
+  await button('Change access for ' + email).click();
   await check('Share spending').uncheck();
   await check('Share reservations').uncheck();
   await button('Save access').click();

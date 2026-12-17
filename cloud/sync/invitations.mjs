@@ -246,10 +246,18 @@ export function mountInvitations(container, { client, state }) {
       const result = await client.extension('invitations', input);
       if (!section.isConnected || sequence !== current) return;
       panel.replaceChildren(el('h2', 'Who can open this trip'), message, ...render(result));
+      if (input.action === 'update') {
+        // The server checks the expected version even for an unchanged form.
+        const saved = result.members.find(member => member.email === input.email);
+        if (!saved) throw new Error('Missing guest.');
+        if (saved.version === input.expectedVersion) message.textContent = 'No changes to save.';
+        else message.textContent = saved.status === 'active'
+          ? 'Access updated. The guest should sign in again.' : 'Access updated.';
+        return;
+      }
       message.textContent = input.action === 'list' ? '' :
         input.action === 'link' ? (input.participantId ? 'Traveler linked for this trip.' : 'Traveler link removed.') :
-        input.action === 'invite' ? 'Invitation saved. Share the sign-in link below.' :
-          input.action === 'update' ? 'Access updated. The guest should sign in again.' : 'Access removed.';
+        input.action === 'invite' ? 'Invitation saved. Share the sign-in link below.' : 'Access removed.';
     } catch {
       if (!section.isConnected || sequence !== current) return;
       message.textContent = input.action === 'list' ? 'Could not load guests.' :

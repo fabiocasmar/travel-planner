@@ -373,3 +373,25 @@ test('Google-only host rejects prior cookies and password tokens, and binds gues
   assert.equal((await send('/shared/api', { cookie: guest, body: { action: 'load' } })).status, 401);
   assert.equal((await load((await login('google-unlisted')).cookie)).role, 'editor');
 });
+
+test('malformed guest permissions deny the shared page, assets, API and another login', async t => {
+  const { send, login, config } = await fixture(t);
+  const { cookie } = await login('viewer');
+  const member = getFirestore(app).doc('tripAccess/' + config.tripId + '/members/viewer');
+  for (const permissions of [null, { spending: 1 }, { spending: false }, { reservations: true },
+    { spending: 1, reservations: true }, { spending: false, reservations: false, extra: true }]) {
+    await member.set({ role: 'viewer', permissions });
+    const denied = await Promise.all([
+      send('/shared/api', { cookie, body: { action: 'load' } }), send('/shared/', { cookie }),
+      send('/shared/app.mjs', { cookie }), send('/session', { body: { token: 'viewer' } }),
+    ]);
+    assert.deepEqual(denied.map(result => result.status), [403, 403, 403, 403]);
+    for (const response of denied) assert.doesNotMatch(response.text, /permissions|Invalid|Unexpected|Pilot harbor/);
+  }
+  await member.set({ role: 'viewer' });
+  const legacy = await send('/shared/api', { body: { action: 'load' }, cookie });
+  assert.equal(legacy.status, 200);
+  const { trip } = JSON.parse(legacy.text);
+  assert.equal('expenses' in trip, false);
+  assert.equal('reservations' in trip, false);
+});
