@@ -273,7 +273,14 @@ function renderDraft() {
     case 'complete':
       input('Actual date', 'actualDate', 'date');
       label = 'Confirm visit';
-      save = () => ({ type, visitId, actualDate: draft.actualDate });
+      save = () => {
+        const { actualDate } = draft;
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(actualDate) || !Number.isFinite(Date.parse(actualDate))
+            || new Date(actualDate).toISOString().slice(0, 10) !== actualDate) {
+          throw new Error('Choose a valid completion date.');
+        }
+        return { type, visitId, actualDate };
+      };
       break;
     case 'expense':
       input('Description', 'description');
