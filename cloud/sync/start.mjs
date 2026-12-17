@@ -179,7 +179,6 @@ if (offline.planner) {
 mountSharedTrip({
   ...offline,
   mount(container, context) {
-    offline.mount?.(container, context);
     mountAccess(container, context);
     mountFiles(container, context);
     mountChat(container, context);

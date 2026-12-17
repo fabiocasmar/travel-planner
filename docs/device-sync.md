@@ -41,11 +41,18 @@ clears the page.
 
 When the browser marks the shared page hidden, the page cancels its live
 wait and pauses automatic retries. Returning to a visible tab checks the
-current session and membership before showing the trip or sending a pending
-edit. The page keeps the open itinerary draft in memory during this check.
-An intervening change may require comparison with the latest plan.
+current session and membership before showing the full trip or sending a
+pending edit. The page keeps the open itinerary draft in memory during
+this check. An intervening change may require comparison with the latest
+plan. Owner tools stay hidden until access is verified. A successful
+check preserves invitation fields and a selected private file when the
+same role and features remain available. Chat also checks the trip revision.
 
-If the page is offline on return, leave it open until it reconnects.
+If the page is offline on return, only an unexpired
+[day saved on this device](offline-day.md) can appear. Editors can
+queue one visit completion on that day. Other drafts and the rest of the
+trip stay hidden until the page reconnects and checks access.
+
 If the server rejects a refresh, the page shows **Access check failed**.
 The trip stays hidden and any queued change remains unconfirmed. Choose
 **Retry** to request another check before editing or replaying a change.
