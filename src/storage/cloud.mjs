@@ -1,4 +1,4 @@
-import { collectionCache } from './cloud-cache.mjs';
+import { library, saved } from './cloud-cache.mjs';
 import { validateId } from '../domain/validation.mjs';
 import { createUsage } from './cloud-usage.mjs';
 
@@ -24,6 +24,7 @@ export async function request(body) {
     bytes = await response.arrayBuffer();
     if (response.ok) {
       const result = JSON.parse(new TextDecoder().decode(bytes));
+      saved(body);
       success = true;
       return result;
     }
@@ -50,7 +51,6 @@ export async function request(body) {
 
 export function createTripStorage() {
   let pilotTripId;
-  const library = collectionCache('list', 'trips');
   return {
     async listTrips() {
       const list = await library.read(request);

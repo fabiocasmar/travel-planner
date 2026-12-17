@@ -59,3 +59,28 @@ test('a private save during a refresh transparently retries once with the confir
   assert.equal(a.entries[0].revision, 'saved');
   assert.deepEqual(a, b);
 });
+
+for (const action of ['save', 'delete', 'promote']) {
+  test(action + ' invalidates an older in-flight library read', async t => {
+    const { createTripStorage, request } = await import('../../src/storage/cloud.mjs');
+    const store = createTripStorage();
+    const first = { tripId: 'a', revision: 1 }, second = { tripId: 'a', revision: 2 };
+    const fresh = action === 'delete' ? [] : [second];
+    let release, reads = 0;
+    t.mock.method(globalThis, 'fetch', async (_, { body }) => {
+      const input = JSON.parse(body);
+      if (input.action !== 'list') return Response.json({ trip: second });
+      if (++reads === 1) return new Promise(resolve => { release = resolve; });
+      return Response.json({ trips: fresh });
+    });
+    const old = store.listTrips();
+    if (action === 'delete') await store.deleteTrip('a', 1);
+    else if (action === 'save') await store.saveTrip(first, 1);
+    else await request({ action: 'options', operation: 'promote' });
+    const next = store.listTrips();
+    release(Response.json({ trips: [first] }));
+    assert.deepEqual(await next, fresh);
+    assert.deepEqual(await old, fresh);
+    assert.equal(reads, 2);
+  });
+}
