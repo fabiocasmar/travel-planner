@@ -1038,9 +1038,20 @@ test('an unreachable resume uses a valid saved day and masks unrelated draft dat
   assert.ok(await page.getByText('Gallery', { exact: true }).isVisible());
   assert.equal(await page.getByLabel('Activity name').count(), 0);
   assert.doesNotMatch(await page.locator('body').innerText(), /Day 2/);
+  assert.ok(await page.getByText(/unsaved draft is waiting for reconnection/).isVisible());
+  assert.ok(await page.getByRole('button', { name: 'Discard hidden draft' }).isVisible());
+  assert.equal(await page.getByRole('button', { name: 'Complete Gallery' }).count(), 0);
   reachable = true;
   await text('Confirmed');
   assert.equal(await page.getByLabel('Activity name').inputValue(), 'Other day draft');
+  await visibility(page, true);
+  reachable = false;
+  await visibility(page, false);
+  await text('Offline · waiting to check access');
+  await tap('Discard hidden draft');
+  await tap('Complete Gallery');
+  assert.ok(await page.getByRole('button', { name: 'Confirm visit' }).isVisible());
+  assert.doesNotMatch(await page.locator('body').innerText(), /Other day draft|Day 2/);
 });
 
 test('owner invitation, file and chat inputs survive reauthorization and disappear after session denial', async t => {

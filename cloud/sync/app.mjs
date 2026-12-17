@@ -228,7 +228,11 @@ function renderDraft() {
   const waiting = Boolean(state.pending || draft.loading);
   const latest = state.trip.days.flatMap(d => d.visits).find(v => v.visitId === visitId);
   if (state.showSavedDay && (draft.savedDayId !== state.trip.days[0].dayId || type !== 'complete' || !latest)) {
-    return hideDraft();
+    if (waiting) return hideDraft();
+    panel.hidden = false;
+    panel.replaceChildren(el('p', 'An unsaved draft is waiting for reconnection. Discard it to complete a visit offline.'),
+      action('Discard hidden draft', () => { clearDraft(); render(); }));
+    return;
   }
   panel.hidden = false;
   panel.replaceChildren(el('h2', state.showSavedDay ? 'Complete ' + latest.name : draft.title));

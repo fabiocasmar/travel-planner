@@ -50,8 +50,10 @@ same role and features remain available. Chat also checks the trip revision.
 
 If the page is offline on return, only an unexpired
 [day saved on this device](offline-day.md) can appear. Editors can
-queue one visit completion on that day. Other drafts and the rest of the
-trip stay hidden until the page reconnects and checks access.
+queue one visit completion on that day. An open draft from the full
+trip keeps its editing slot. Reconnect to resume it or choose **Discard
+hidden draft** to free the slot for a completion. The contents of that
+draft and the rest of the trip stay hidden until access is verified.
 
 If the server rejects a refresh, the page shows **Access check failed**.
 The trip stays hidden and any queued change remains unconfirmed. Choose
