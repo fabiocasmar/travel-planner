@@ -10,10 +10,22 @@ let generation = 0;
 // On navigation the shared owner's sign-out handler only needs the opaque
 // slot to delete. No form data or decryption key goes to the shared page.
 const signOutSlot = 'planner-owner-sign-out';
-window.addEventListener('pagehide', () => {
+// All owner tabs on this installation share one login. Sign-out must work
+// before key import, after a timeout and in tabs with no draft of their own.
+try {
+  channel = new BroadcastChannel(signOutSlot);
+  channel.onmessage = event => {
+    if (event.data !== 'signedOut') return;
+    endSession();
+    location.replace('/');
+  };
+} catch { /* Local cleanup is independent of cross-tab messaging. */ }
+
+function rememberSlot() {
   if (!pending) return;
   try { sessionStorage.setItem(signOutSlot, store.slot); } catch { /* Storage blocked. */ }
-});
+}
+window.addEventListener('pagehide', rememberSlot);
 const unavailable = 'Draft recovery unavailable. Save your changes before leaving.';
 
 // Scope this to the three owner forms. Never retain confirmations, unnamed
@@ -51,6 +63,18 @@ function clear() {
   try { store?.clear(); } catch { /* Storage may be blocked after loading. */ }
 }
 
+function endSession() {
+  clear();
+  store = null;
+  try {
+    // Keep the last tab's opaque pointer until key setup succeeds so a
+    // failed import cannot strand the encrypted copy on this device.
+    const slot = sessionStorage.getItem(signOutSlot);
+    if (slot?.startsWith('planner-draft:v1:')) sessionStorage.removeItem(slot);
+    sessionStorage.removeItem(signOutSlot);
+  } catch { /* Storage can be blocked even when messaging is available. */ }
+}
+
 function expire(status) {
   clearTimeout(timer);
   timer = setTimeout(() => {
@@ -69,30 +93,21 @@ async function bounded(work) {
 }
 
 async function connect(key) {
+  // Returning to My trips refreshes the key without a pagehide event.
+  rememberSlot();
   const current = ++generation;
   clearTimeout(timer);
   panel?.remove();
-  channel?.close();
-  channel = pending = store = null;
+  pending = store = null;
   if (!key) return;
   try {
-    sessionStorage.removeItem(signOutSlot);
     const opened = await bounded(openDrafts(key).then(async tab => ({ tab, draft: await tab.read() })));
     if (!opened || current !== generation) return;
+    sessionStorage.removeItem(signOutSlot);
     store = opened.tab;
     pending = opened.draft;
     if (pending) expire();
   } catch { return; }
-  // Session storage is tab-specific, but active owner tabs share a login.
-  // The derived channel name is opaque. No draft or key crosses tabs.
-  try {
-    channel = new BroadcastChannel(store.slot);
-    channel.onmessage = event => {
-      if (event.data !== 'signedOut') return;
-      clear();
-      location.replace('/');
-    };
-  } catch { /* Same-tab recovery still works when channels are blocked. */ }
 }
 
 function watch(target, recovered) {
@@ -181,8 +196,9 @@ function offer({ trip, trips, openTrip, save, preferences }) {
 }
 
 export const drafts = {
-  clear, connect, watch, offer,
+  connect, watch, offer,
   signedOut() {
+    endSession();
     try { channel?.postMessage('signedOut'); } catch { /* Channel closed during navigation. */ }
   },
 };

@@ -174,6 +174,35 @@ test('a signed-in owner recovers after expiry and can review a lost expense resp
   assert.equal(await page.evaluate(() => sessionStorage.length), 0);
 });
 
+test('sign-out from a directly opened shared view clears an open owner planner draft in another tab', async t => {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const { client, ownerUid, tripId } = await setup(t, assets);
+  const owner = client();
+  await owner.login(ownerUid);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const context = await browser.newContext();
+  context.setDefaultTimeout(6000);
+  const planner = await context.newPage(), shared = await context.newPage();
+  await routeSession(planner, owner);
+  await routeSession(shared, owner);
+  await planner.goto(origin + '/planner/#trip=' + tripId);
+  await planner.getByRole('button', { name: 'Edit trip' }).click();
+  await planner.getByLabel('Trip name').fill('Private title');
+  await planner.getByText(/Draft saved in this tab/).waitFor();
+  await shared.goto(origin + '/shared/');
+  await shared.getByRole('heading', { name: 'Original trip', level: 1 }).waitFor();
+  assert.equal(await shared.evaluate(() => sessionStorage.length), 0);
+  await shared.getByRole('button', { name: 'Sign out' }).click();
+  await shared.getByText('Signed out', { exact: true }).waitFor();
+  await planner.waitForURL(origin + '/');
+  assert.equal(await planner.evaluate(() => sessionStorage.length), 0);
+  await owner.login(ownerUid);
+  await planner.goto(origin + '/planner/#trip=' + tripId);
+  await planner.getByRole('button', { name: 'Edit trip' }).waitFor();
+  assert.equal(await planner.getByRole('button', { name: 'Recover draft' }).count(), 0);
+});
+
 test('a Google guest can open only the individually authorized trips and loses each grant independently', async t => {
   const { client, ownerUid, guest, outsider, tripId, advance } = await setup(t);
   const owner = client(), other = client();

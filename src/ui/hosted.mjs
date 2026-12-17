@@ -9,7 +9,6 @@ import { drafts } from './drafts.mjs';
 async function signOut(event) {
   const control = event.currentTarget;
   control.disabled = true;
-  drafts.clear();
   try {
     const result = await fetch('/logout', { method: 'POST', credentials: 'same-origin', redirect: 'error' });
     if (!result.ok) throw new Error();

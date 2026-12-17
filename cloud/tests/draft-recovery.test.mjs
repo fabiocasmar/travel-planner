@@ -4,7 +4,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { buildClient } from '../../scripts/build.mjs';
-import { createTrip, updateTrip } from '../../src/domain/trips.mjs';
+import { addExpense, addVisit, createTrip, updateTrip } from '../../src/domain/trips.mjs';
 import { createMemoryTripStorage } from '../../src/storage/trips.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -30,7 +30,7 @@ async function setup(t) {
     const req = route.request(), target = new URL(req.url());
     assert.equal(target.origin, origin);
     if (target.pathname === '/') return route.fulfill({ body: 'Sign in' });
-    if (target.pathname === '/logout') return route.fulfill({ status: 204 });
+    if (target.pathname === '/logout') return control.logoutFailed ? route.abort() : route.fulfill({ status: 204 });
     if (req.method() === 'GET') {
       const name = target.pathname.slice('/planner/'.length) || 'index.html';
       const types = { js: 'text/javascript', html: 'text/html', css: 'text/css', svg: 'image/svg+xml' };
@@ -61,7 +61,7 @@ async function setup(t) {
     ? page.getByRole('combobox', { name, exact: true }) : page.getByLabel(name, { exact: true });
   const saved = () => page.getByText(/Draft saved in this tab/).waitFor();
   const storage = () => page.evaluate(() => JSON.stringify([localStorage, sessionStorage]));
-  const clear = async () => assert.equal(await storage(), '[{},{}]');
+  const clear = async () => assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
   const writes = () => requests.filter(body => body.action === 'save');
   return { page, db, trip, url, control, button, click, field, saved, storage, clear, requests, writes, messages, errors };
 }
@@ -311,4 +311,134 @@ test('a stalled browser key import leaves the planner and manual save available'
   await page.getByRole('heading', { level: 1, name: 'Still editable' }).waitFor();
   await clear();
   assert.deepEqual(errors, []);
+});
+
+test('an unconfirmed logout leaves the recovery offer and encrypted copy intact for retry', async t => {
+  const { page, url, control, click, field, saved, button, storage, clear } = await setup(t);
+  await page.goto(url);
+  await click('Edit trip');
+  await field('Trip name').fill('Keep this');
+  await saved();
+  await page.reload();
+  await button('Recover draft').waitFor();
+  const before = await storage();
+  control.logoutFailed = true;
+  await click('Sign out');
+  await page.getByText(/Sign-out was not confirmed/).waitFor();
+  assert.equal(await button('Recover draft').count(), 1);
+  assert.equal(await storage(), before);
+  await click('Recover draft');
+  assert.equal(await field('Trip name').inputValue(), 'Keep this');
+  await page.reload();
+  await button('Recover draft').waitFor();
+  control.logoutFailed = false;
+  await click('Sign out');
+  await page.waitForURL(origin + '/');
+  await clear();
+});
+
+test('owner sign-out still reaches sibling tabs when key import is unavailable on both sides', async t => {
+  const { page, url, click, field, saved, clear, button } = await setup(t);
+  await page.goto(url);
+  await click('Edit trip');
+  await field('Trip name').fill('First draft');
+  await saved();
+  const second = await page.context().newPage();
+  second.setDefaultTimeout(4000);
+  await second.goto(url);
+  await second.getByRole('button', { name: 'Edit trip' }).click();
+  await second.getByLabel('Trip name').fill('Second draft');
+  await second.getByText(/Draft saved in this tab/).waitFor();
+  await page.context().addInitScript(() => {
+    SubtleCrypto.prototype.importKey = () => new Promise(() => {});
+  });
+  await Promise.all([page.reload(), second.reload()]);
+  await button('Edit trip').waitFor();
+  await second.getByRole('button', { name: 'Edit trip' }).waitFor();
+  await second.getByRole('button', { name: 'Sign out' }).click();
+  await second.waitForURL(origin + '/');
+  await page.waitForURL(origin + '/');
+  await clear();
+  assert.equal(await second.evaluate(() => sessionStorage.length), 0);
+});
+
+test('tampered ciphertext in browser storage is removed without a recovery offer or a submit', async t => {
+  const { page, url, click, field, saved, button, clear, writes, errors } = await setup(t);
+  await page.goto(url);
+  await click('Edit trip');
+  await field('Trip name').fill('Corrupt this copy');
+  await saved();
+  await page.evaluate(() => {
+    const slot = Object.keys(sessionStorage).find(key => key.startsWith('planner-draft:v1:'));
+    const value = sessionStorage.getItem(slot);
+    sessionStorage.setItem(slot, value.slice(0, 20) + (value[20] === 'a' ? 'b' : 'a') + value.slice(21));
+  });
+  await page.reload();
+  await button('Edit trip').waitFor();
+  assert.equal(await button('Recover draft').count(), 0);
+  assert.equal(await button('Discard draft').count(), 0);
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  assert.equal(writes().length, 0);
+  await clear();
+  assert.deepEqual(errors, []);
+});
+
+for (const kind of ['activity', 'expense']) {
+  test('an interrupted ' + kind + ' edit can be recovered before commit and only reviewed after a lost response', async t => {
+    const { page, db, trip, url, click, field, button, control, writes, clear } = await setup(t);
+    const dayId = trip.days[0].dayId;
+    const activity = kind === 'activity';
+    const original = await db.saveTrip(activity ? addVisit(trip, dayId, { name: 'First' })
+      : addExpense(trip, dayId, { description: 'First', amountMinor: 1200 }), trip.revision);
+    const label = activity ? 'Activity name' : 'Description';
+    await page.goto(url);
+    await click('Edit ' + kind);
+    await field(label).fill('Updated');
+    control.offline = true;
+    await click('Save ' + kind);
+    await page.getByRole('alert').filter({ hasText: /No response/ }).waitFor();
+    assert.deepEqual(await db.loadTrip(trip.tripId), original);
+    await page.reload();
+    await click('Recover draft');
+    assert.equal(await field(label).inputValue(), 'Updated');
+    const before = writes().length;
+    control.offline = false;
+    control.lostAck = true;
+    await click('Save ' + kind);
+    await page.getByRole('alert').filter({ hasText: /No response/ }).waitFor();
+    await page.reload();
+    await page.getByText(/trip changed/i).waitFor();
+    assert.equal(await button('Recover draft').count(), 0);
+    await page.getByText('Review draft').click();
+    await click('Discard draft');
+    const latest = await db.loadTrip(trip.tripId);
+    assert.equal(writes().length - before, 1);
+    assert.equal(latest.revision, original.revision + 1);
+    if (activity) {
+      assert.deepEqual(latest.days[0].visits.map(v => [v.visitId, v.name]),
+        [[original.days[0].visits[0].visitId, 'Updated']]);
+    } else {
+      assert.deepEqual(latest.expenses.map(e => [e.expenseId, e.description, e.amountMinor]),
+        [[original.expenses[0].expenseId, 'Updated', 1200]]);
+    }
+    await clear();
+  });
+}
+
+test('a failed key refresh on My trips cannot strand the previous draft after sign-out', async t => {
+  const { page, url, click, field, saved, button, clear } = await setup(t);
+  await page.goto(url);
+  await click('Edit trip');
+  await field('Trip name').fill('Clear after refresh');
+  await saved();
+  await page.reload();
+  await button('Recover draft').waitFor();
+  await page.evaluate(() => {
+    SubtleCrypto.prototype.importKey = () => Promise.reject(new DOMException('Unavailable'));
+  });
+  await click('My trips');
+  await button('Create my trip').waitFor();
+  await click('Sign out');
+  await page.waitForURL(origin + '/');
+  await clear();
 });

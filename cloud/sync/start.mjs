@@ -169,20 +169,28 @@ function mountChat(container, { state, client }) {
 
 const offline = await createOfflineDay();
 if (offline.planner) {
-  let owner = false;
+  let owner = false, signOut;
+  const clearDraft = () => {
+    try {
+      // Only the originating owner's opaque slot can be removed here.
+      const slot = sessionStorage.getItem('planner-owner-sign-out');
+      if (slot?.startsWith('planner-draft:v1:')) sessionStorage.removeItem(slot);
+      sessionStorage.removeItem('planner-owner-sign-out');
+    } catch { /* Blocked tab storage must not suppress the sign-out signal. */ }
+  };
+  try {
+    signOut = new BroadcastChannel('planner-owner-sign-out');
+    signOut.onmessage = event => {
+      if (!owner || event.data !== 'signedOut') return;
+      clearDraft();
+      location.replace('/');
+    };
+  } catch { /* Local cleanup still works without cross-tab messaging. */ }
   offline.onChange = state => {
     if (state.role) owner = state.role === 'owner';
     if (!owner || state.phase !== 'signedOut') return;
-    try {
-      // Remove only the originating owner's opaque slot, never read the draft.
-      const slot = sessionStorage.getItem('planner-owner-sign-out');
-      if (!slot?.startsWith('planner-draft:v1:')) return;
-      sessionStorage.removeItem(slot);
-      sessionStorage.removeItem('planner-owner-sign-out');
-      const channel = new BroadcastChannel(slot);
-      channel.postMessage('signedOut');
-      channel.close();
-    } catch { /* Tab storage or cross-tab messaging may be blocked. */ }
+    clearDraft();
+    signOut?.postMessage('signedOut');
   };
   const library = document.createElement('button');
   library.type = 'button';
