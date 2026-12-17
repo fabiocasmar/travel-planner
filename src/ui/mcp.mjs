@@ -1,3 +1,4 @@
+import { t } from '../i18n/language.mjs';
 import { createGrant } from '../domain/mcp-grant.mjs';
 import { button, editor, el, select } from './controls.mjs';
 
@@ -15,7 +16,7 @@ async function post(session, path, data = {}) {
     },
     signal: AbortSignal.timeout(8000), body: JSON.stringify(data),
   });
-  if (!response.ok) throw new Error('No connection. Check the local client and any other open sessions.');
+  if (!response.ok) throw new Error(t('No connection. Check the local client and any other open sessions.'));
   return response.json();
 }
 
@@ -50,21 +51,21 @@ async function poll(session) {
   }
   if (current === session) {
     disconnectChat();
-    session.render('Chat access ended. Reopen this trip to grant access again.');
+    session.render(t('Chat access ended. Reopen this trip to grant access again.'));
   }
 }
 
 function consent(trip, connect) {
   const client = marker.dataset.client;
-  const choices = [['dates', 'Calendar dates'], ['times', 'Travel and visit times'], ['costs', 'Estimates and forecast changes']];
-  const permission = select('Permission', 'role', [['read', 'Read only'], ['proposal', 'Read, preview and propose']]);
+  const choices = [['dates', t('Calendar dates')], ['times', t('Travel and visit times')], ['costs', t('Estimates and forecast changes')]];
+  const permission = select(t('Permission'), 'role', [['read', t('Read only')], ['proposal', t('Read, preview and propose')]]);
   const output = el('pre', '', 'notes');
   const details = el('details', null, 'wide');
-  details.append(el('summary', 'Preview outgoing context'), output);
+  details.append(el('summary', t('Preview outgoing context')), output);
   const fields = [
-    el('p', 'Local process · ' + client + ' · ' + trip.title, 'wide'),
-    el('p', 'Verify the process you started. This label is not a verified account. Access lasts up to 15 minutes and ends when you save or leave this trip.', 'wide'),
-    el('p', 'Share day order, visit aliases and fixed status. Names, locations, notes, payments and personal preferences stay here. Proposals also return the proposed order and feasibility status.', 'wide'),
+    el('p', t('Local process · ') + client + ' · ' + trip.title, 'wide'),
+    el('p', t('Verify the process you started. This label is not a verified account. Access lasts up to 15 minutes and ends when you save or leave this trip.'), 'wide'),
+    el('p', t('Share day order, visit aliases and fixed status. Names, locations, notes, payments and personal preferences stay here. Proposals also return the proposed order and feasibility status.'), 'wide'),
     permission,
   ];
   for (const [name, label] of choices) {
@@ -75,11 +76,11 @@ function consent(trip, connect) {
     fields.push(row);
   }
   let grant;
-  const form = editor('Chat access', 'Grant access', [...fields, details], async () => {
+  const form = editor(t('Chat access'), t('Grant access'), [...fields, details], async () => {
     try {
       await connect(grant);
     } catch {
-      throw new Error('Could not connect. Reopen the trip and check that this client is running.');
+      throw new Error(t('Could not connect. Reopen the trip and check that this client is running.'));
     }
   });
   function preview() {
@@ -116,18 +117,18 @@ export function chatControls(trip, storage, review) {
     panel.replaceChildren();
     const session = current;
     if (!session) {
-      panel.append(button('Chat access', () => consent(trip, connect)));
+      panel.append(button(t('Chat access'), () => consent(trip, connect)));
     } else {
       session.render = render;
       session.panel = panel;
-      panel.append(el('small', marker.dataset.client + ' · ' + session.grant.context.access + ' access'),
-        button('Revoke access', async () => {
+      panel.append(el('small', marker.dataset.client + ' · ' + t(session.grant.context.access + ' access')),
+        button(t('Revoke access'), async () => {
           await disconnectChat();
-          render('Chat access revoked.');
+          render(t('Chat access revoked.'));
         }, 'quiet danger'));
       const proposal = session.grant.pending();
       if (proposal) {
-        panel.append(button('Review chat proposal', async () => {
+        panel.append(button(t('Review chat proposal'), async () => {
           try {
             await review.review(proposal, {
               async allowed(latest) {
@@ -138,7 +139,7 @@ export function chatControls(trip, storage, review) {
                 } catch {
                   if (current === session) {
                     disconnectChat();
-                    render('Chat access ended. Reconnect to review a fresh proposal.');
+                    render(t('Chat access ended. Reconnect to review a fresh proposal.'));
                   }
                   return false;
                 }
@@ -151,7 +152,7 @@ export function chatControls(trip, storage, review) {
             });
           } catch {
             session.grant.decide(proposal, 'expired');
-            render('The proposal changed or expired. Request a new preview.');
+            render(t('The proposal changed or expired. Request a new preview.'));
           }
         }));
       }

@@ -120,7 +120,15 @@ test('Google popup works on a narrow screen and exchanges only the Firebase ID t
   await page.evaluate(() => { window.blockPopup = true; });
   assert.match(await deny(), /pop-up/i);
   await page.evaluate(() => { window.blockPopup = false; });
+  await page.locator('#language').selectOption('es');
+  assert.notEqual(await page.locator('h1').innerText(), 'Open your trip');
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.locator('button').click();
+  await alert.waitFor();
+  const translated = await alert.innerText();
+  await page.locator('#language').selectOption('en');
   const denied = await deny();
+  assert.notEqual(translated, denied);
   assert.match(denied, /invit/i);
   assert.deepEqual(requests, []);
   assert.deepEqual(await page.evaluate(() => window.choice),

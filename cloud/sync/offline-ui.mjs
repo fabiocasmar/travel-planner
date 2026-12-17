@@ -54,7 +54,7 @@ export async function resumeDay(store, request = syncRequest) {
   return { snapshot, pending: current.pending, wait };
 }
 
-export async function createOfflineDay() {
+export async function createOfflineDay({ t, locale, calendarDate }) {
   let store;
   try {
     store = offlineStore(localStorage);
@@ -92,9 +92,9 @@ export async function createOfflineDay() {
   }
 
   function describe(saved) {
-    const time = new Date(saved.savedAt).toLocaleString();
-    return 'Saved day · Revision ' + saved.snapshot.trip.revision + ' · ' + time
-      + ' · ' + saved.ageMinutes + ' min ago · Expires ' + new Date(saved.savedAt + dayMs).toLocaleString();
+    const time = new Date(saved.savedAt).toLocaleString(locale());
+    return t('Saved day · Revision ') + saved.snapshot.trip.revision + ' · ' + time
+      + ' · ' + saved.ageMinutes + t(' min ago · Expires ') + new Date(saved.savedAt + dayMs).toLocaleString(locale());
   }
 
   function render() {
@@ -102,7 +102,7 @@ export async function createOfflineDay() {
     const saved = store.read();
     if (saved) {
       age = element('small', describe(saved));
-      const remove = element('button', 'Remove offline copy');
+      const remove = element('button', t('Remove offline copy'));
       remove.onclick = () => {
         clear();
         if (state.trip.offlineDay) client.close();
@@ -116,12 +116,12 @@ export async function createOfflineDay() {
     if (!days.length) return;
     const details = element('details', '');
     const picker = element('select', '');
-    const label = element('label', 'Day to keep offline');
-    for (const day of days) picker.add(new Option('Day ' + (day.offset + 1) + ' · ' + day.date, day.dayId));
+    const label = element('label', t('Day to keep offline'));
+    for (const day of days) picker.add(new Option(t('Day ') + (day.offset + 1) + ' · ' + calendarDate(day.date), day.dayId));
     if (saved) picker.value = saved.dayId;
     label.append(picker);
-    const save = element('button', 'Save day offline');
-    const note = element('small', 'Personal devices only. Anyone using this browser can see the saved day, including locations. One completion can wait for reconnection. Local access can outlast a permission change until you reconnect or the copy expires after 24 hours.');
+    const save = element('button', t('Save day offline'));
+    const note = element('small', t('Personal devices only. Anyone using this browser can see the saved day, including locations. One completion can wait for reconnection. Local access can outlast a permission change until you reconnect or the copy expires after 24 hours.'));
     save.onclick = async () => {
       const snapshot = state;
       const selected = picker.value;
@@ -133,12 +133,12 @@ export async function createOfflineDay() {
         store.save(snapshot, selected);
         render();
       } catch {
-        note.textContent = 'Could not save the day. Check browser storage and try again while connected.';
+        note.textContent = t('Could not save the day. Check browser storage and try again while connected.');
       } finally {
         saving = save.disabled = false;
       }
     };
-    details.append(element('summary', 'Offline access'), note, label, save);
+    details.append(element('summary', t('Offline access')), note, label, save);
     panel.append(details);
   }
 
@@ -159,7 +159,7 @@ export async function createOfflineDay() {
       action();
     } catch {
       clearInterval(timer);
-      panel.replaceChildren(element('small', 'Offline storage unavailable. Keep this page open until changes are confirmed.'));
+      panel.replaceChildren(element('small', t('Offline storage unavailable. Keep this page open until changes are confirmed.')));
     }
   }
   return {

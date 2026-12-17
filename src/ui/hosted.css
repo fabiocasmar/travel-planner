@@ -93,3 +93,6 @@
   .brand img, .cloud-badge::before { display: none; }
   .brand { font-size: 15px; }
 }
+@media (max-width: 480px) {
+  .sharing { grid-template-columns: minmax(0, 1fr); }
+}

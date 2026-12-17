@@ -6,6 +6,7 @@ import { privateCategories } from './privacy-rules.mjs';
 import { validateTemplate } from '../src/domain/template.mjs';
 
 const modules = [
+  'i18n/language.mjs', 'i18n/planner.mjs', 'i18n/domain.mjs',
   'app.mjs', 'integrations/browser-uuid.mjs', 'domain/validation.mjs', 'domain/template.mjs', 'domain/library.mjs', 'ui/views.mjs',
   'storage/trips.mjs', 'integrations/templates.mjs', 'domain/trips.mjs',
   'domain/visits.mjs', 'ui/visits.mjs',
@@ -45,7 +46,7 @@ const hostedAliases = new Map([
   ['storage/wishlist.mjs', 'storage/cloud-wishlist.mjs'],
 ]);
 const hostedModules = new Set([
-  'storage/cloud-usage.mjs', 'ui/cloud-usage.mjs',
+  'i18n/shared.mjs', 'storage/cloud-usage.mjs', 'ui/cloud-usage.mjs',
   ...hostedAliases.values(), 'storage/cloud.mjs', 'storage/cloud-private.mjs', '../cloud/sync/invitations.mjs',
 ]);
 const assets = ['index.html', 'icon.svg', 'landscape.svg', 'styles.css'];

@@ -1,0 +1,143 @@
+// English messages double as keys and readable fallbacks. Only translate
+// application messages. Pass user text as a parameter or render it directly.
+const preference = 'travel-planner:language';
+let current = 'en';
+let catalog = {};
+export const locale = () => current === 'es' ? 'es-ES' : 'en-US';
+
+export function chooseLanguage(language, messages) {
+  current = language === 'es' ? 'es' : 'en';
+  catalog = messages;
+}
+
+export function t(key, ...values) {
+  const message = current === 'es' && Object.hasOwn(catalog, key) ? catalog[key] : key;
+  return values.length ? message.replace(/\{(\d+)\}/g, (_, index) => values[index]) : message;
+}
+
+export function installLanguage(messages, redraw) {
+  // Native browser prompts can use a different language than the page.
+  // Clear our prompts on input so browser constraints are always rechecked.
+  function clearPrompt(input) {
+    if (input.validity?.customError) input.setCustomValidity('');
+  }
+  document.addEventListener('input', event => clearPrompt(event.target), true);
+  document.addEventListener('invalid', event => {
+    const input = event.target;
+    const { validity, type, min, max } = input;
+    if (!validity) return;
+    const prompt = validity.valueMissing
+      ? type === 'checkbox' ? t('Select this option to continue.') : t('Please complete this field.')
+      : validity.rangeUnderflow ? t('Enter a value of at least {0}.', calendarDate(min))
+      : validity.rangeOverflow ? t('Enter a value of at most {0}.', calendarDate(max))
+      : type === 'email' ? t('Enter a valid email address.')
+      : type === 'url' ? t('Enter a valid web address.') : t('Check this value.');
+    input.setCustomValidity(prompt);
+  }, true);
+  const menu = document.createElement('select');
+  menu.id = 'language';
+  for (const [id, name] of [['en', 'English'], ['es', 'Español']]) {
+    const option = new Option(name, id);
+    option.lang = id;
+    menu.add(option);
+  }
+  // Bind only the marked shell text before rendering any trip content.
+  const bindings = [];
+  for (const node of document.querySelectorAll('[data-i18n]')) {
+    for (const child of node.childNodes) {
+      if (child.nodeType !== Node.TEXT_NODE || !child.data.trim()) continue;
+      const key = child.data.trim();
+      bindings.push(() => { child.data = current === 'es' ? t(node.dataset.i18n || key) : key; });
+    }
+    for (const attr of ['aria-label', 'placeholder']) {
+      const key = node.getAttribute(attr);
+      if (key) bindings.push(() => node.setAttribute(attr, t(key)));
+    }
+  }
+  function apply(value) {
+    chooseLanguage(value, messages);
+    document.querySelectorAll('input, select, textarea').forEach(clearPrompt);
+    menu.value = document.documentElement.lang = current;
+    menu.setAttribute('aria-label', t('Language'));
+    for (const translate of bindings) translate();
+  }
+  let stored;
+  try { stored = localStorage.getItem(preference); } catch { /* Storage can be disabled. */ }
+  apply(stored);
+  menu.onchange = () => {
+    apply(menu.value);
+    try { localStorage.setItem(preference, current); } catch { /* Keep the in-page choice. */ }
+    redraw();
+  };
+  (document.querySelector('header .wrap') ?? document.querySelector('header')).append(menu);
+  return menu;
+}
+
+// Calendar dates are not instants. Preserve the original day in every zone.
+export function calendarDate(value) {
+  return current === 'es' && value ? value.replace(/^(\d{4})-(\d{2})-(\d{2})/, '$3/$2/$1') : value;
+}
+
+export function dateRange(start, end) {
+  const zone = 'UTC';
+  return new Intl.DateTimeFormat(locale(), { month: 'short', day: 'numeric', year: 'numeric', timeZone: zone })
+    .formatRange(new Date(start), new Date(end));
+}
+
+// Normalize form input only. Stored money is always integer minor units,
+// exchange rates and imported machine records always use canonical decimals.
+export function decimalInput(text) {
+  return current === 'es' ? text.replace(',', '.') : text;
+}
+
+export function decimalText(canonical) {
+  return current === 'es' ? canonical?.replace('.', ',') : canonical;
+}
+
+function canonicalAmount(minor, currency) {
+  if (minor == null) return '';
+  if (minor < 0) return '-' + canonicalAmount(-minor, currency);
+  const digits = new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions().maximumFractionDigits;
+  const amount = String(minor).padStart(digits + 1, '0');
+  return digits ? amount.slice(0, -digits) + '.' + amount.slice(-digits) : amount;
+}
+
+export function decimal(minor, currency) {
+  return decimalText(canonicalAmount(minor, currency));
+}
+
+export function money(minor, currency) {
+  return new Intl.NumberFormat(locale(), { style: 'currency', currency, currencyDisplay: 'code' })
+    .format(canonicalAmount(minor, currency));
+}
+
+// Domain validation stays independent of browser language. Translate known
+// messages at the display boundary, keeping embedded names literal.
+export function feedback(message) {
+  if (!message || current === 'en' || Object.hasOwn(catalog, message)) return t(message);
+  const reminder = /^(Access|Pace|Rest|Packing|Weather comfort) · (.*)$/s.exec(message);
+  if (reminder) return t(reminder[1]) + ' · ' + reminder[2];
+  const theme = /^Include an? (art|history|food|nature) outing$/.exec(message);
+  if (theme) return t('Include a {0} outing', t(theme[1]));
+  const insight = /^(Typical estimated walking between confirmed visits was |The most frequent recognized theme among confirmed activities was |Net daily spending on days with recorded costs fell in the range )(.*)\.$/.exec(message);
+  if (insight) return t(insight[1]) + t(insight[2]).replaceAll(' to under ', t(' to under ')).replaceAll(' and ', t(' and ')) + '.';
+  const amount = /^Enter a nonnegative amount with up to (\d+) decimal places\.$/.exec(message);
+  if (amount) return t('Enter a nonnegative amount with up to {0} decimal places.', amount[1]);
+  const shorter = /^Shortening would remove activities or expenses on day\(s\) ([\d, ]+)\.(?: Fixed stops include (.*)\.)? Keep these days or move the affected items first\.$/s.exec(message);
+  if (shorter) return t('Shortening would remove activities or expenses on day(s) ') + shorter[1] + '.'
+    + (shorter[2] ? t(' Fixed stops include ') + shorter[2] + '.' : '') + t(' Keep these days or move the affected items first.');
+  const late = /^Late for (.*) by (\d+) min\.$/s.exec(message);
+  if (late) return t('Late for ') + late[1] + t(' by ') + late[2] + t(' min.');
+  for (const prefix of ['Enter the travel mode and minutes to ', 'Enter a duration for ', 'Check opening hours for ',
+    'Confirm accessibility for ', 'This activity overlaps ', 'Late return by ', 'What would you allow for one meal in ',
+    'Each lunch uses your estimate in ', 'Add dated rates to compare in ']) {
+    if (message.startsWith(prefix)) return t(prefix) + message.slice(prefix.length);
+  }
+  const different = ' differs from the reference.';
+  if (message.endsWith(different)) return t(message.slice(0, -different.length)) + t(different);
+  for (const suffix of [' is inaccessible.', ' is fixed.', ' is already complete.', ' closes too early.',
+    ' crosses the day boundary.']) {
+    if (message.endsWith(suffix)) return message.slice(0, -suffix.length) + t(suffix);
+  }
+  return message;
+}

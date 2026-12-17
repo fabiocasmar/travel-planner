@@ -1,3 +1,5 @@
+import { login } from '../src/i18n/login.mjs';
+import { installLanguage, t } from '../src/i18n/language.mjs';
 import { initializeApp } from 'firebase/app';
 import { browserPopupRedirectResolver, GoogleAuthProvider, initializeAuth, inMemoryPersistence,
   signInWithPopup, signOut } from 'firebase/auth';
@@ -11,25 +13,31 @@ provider.setCustomParameters({ prompt: 'select_account' });
 const button = document.querySelector('button');
 const label = button.querySelector('span');
 const alert = document.querySelector('[role=alert]');
-const denied = 'Use the Google account that was invited, or ask the trip owner for access.';
+const language = installLanguage(login, () => {
+  auth.languageCode = language.value;
+  label.textContent = t('Continue with Google');
+  alert.textContent = '';
+});
+auth.languageCode = language.value;
+const denied = () => t('Use the Google account that was invited, or ask the trip owner for access.');
 
 function issue(code) {
   switch (code) {
-    case 'auth/popup-blocked': return 'Allow pop-ups for this site and try again.';
+    case 'auth/popup-blocked': return t('Allow pop-ups for this site and try again.');
     case 'auth/cancelled-popup-request':
-    case 'auth/popup-closed-by-user': return 'Sign-in was cancelled. You can try again.';
-    case 'auth/web-storage-unsupported': return 'Allow browser storage for sign-in and try again.';
+    case 'auth/popup-closed-by-user': return t('Sign-in was cancelled. You can try again.');
+    case 'auth/web-storage-unsupported': return t('Allow browser storage for sign-in and try again.');
     case 'auth/user-disabled':
     case 'auth/admin-restricted-operation':
-    case 'auth/account-exists-with-different-credential': return denied;
-    default: return 'Could not sign in. Check your connection and try again.';
+    case 'auth/account-exists-with-different-credential': return denied();
+    default: return t('Could not sign in. Check your connection and try again.');
   }
 }
 
 button.addEventListener('click', async () => {
   if (button.disabled) return;
-  button.disabled = true;
-  label.textContent = 'Signing in…';
+  language.disabled = button.disabled = true;
+  label.textContent = t('Signing in…');
   alert.textContent = '';
   try {
     const { user } = await signInWithPopup(auth, provider);
@@ -46,13 +54,13 @@ button.addEventListener('click', async () => {
       location.replace(planner === 'true' ? '/planner/' + route : '/shared/');
       return;
     }
-    alert.textContent = response.status === 403 ? denied : issue();
+    alert.textContent = response.status === 403 ? denied() : issue();
   } catch (error) {
     alert.textContent = issue(error.code);
   }
   await signOut(auth).catch(() => {});
-  label.textContent = 'Continue with Google';
-  button.disabled = false;
+  label.textContent = t('Continue with Google');
+  language.disabled = button.disabled = false;
   button.focus();
 });
 button.disabled = false;

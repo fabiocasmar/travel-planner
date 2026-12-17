@@ -1,3 +1,4 @@
+import { locale, t } from '../i18n/language.mjs';
 // Optional shared-session panel. The standalone planner never imports this
 // module. The session adapter owns identity and trip selection on the server.
 import { button, el, field } from '../ui/controls.mjs';
@@ -22,11 +23,11 @@ async function verifiedBytes(info, download) {
   if (!names.has(info.mediaType) || info.fileId !== download.fileId || info.mediaType !== download.mediaType
       || info.size !== download.size || info.sha256 !== download.sha256 || info.expiresAt <= Date.now()
       || typeof download.base64 !== 'string' || download.base64.length > 4 * Math.ceil(maxBytes / 3)) {
-    throw new Error('Invalid download.');
+    throw new Error(t('Invalid download.'));
   }
   const bytes = Uint8Array.from(atob(download.base64), c => c.charCodeAt(0));
   if (!bytes.length || bytes.length > maxBytes || bytes.length !== info.size || await hash(bytes) !== info.sha256) {
-    throw new Error('Invalid download.');
+    throw new Error(t('Invalid download.'));
   }
   return bytes;
 }
@@ -43,14 +44,14 @@ export function mountPrivateFiles(container, { enabled = false, client, role } =
   error.hidden = true;
   const list = el('div');
   const actions = el('div', null, 'actions tools');
-  const upload = field('Private attachment', 'privateFile', '', { type: 'file', accept: '.txt,.png' });
+  const upload = field(t('Private attachment'), 'privateFile', '', { type: 'file', accept: '.txt,.png' });
   const input = upload.querySelector('input');
-  const lifetime = field('Keep for days', 'retention', '7', { type: 'number', min: 1, max: 30, required: true });
+  const lifetime = field(t('Keep for days'), 'retention', '7', { type: 'number', min: 1, max: 30, required: true });
   const days = lifetime.querySelector('input');
   let active = true;
   let busy = false;
   const request = body => {
-    if (!active) throw new Error('Session ended.');
+    if (!active) throw new Error(t('Session ended.'));
     return client.extension('privateFiles', body);
   };
   function action(label, operation) {
@@ -65,7 +66,7 @@ export function mountPrivateFiles(container, { enabled = false, client, role } =
       } catch {
         input.value = '';
         list.replaceChildren();
-        error.textContent = 'Private file operation unavailable. Check access, file format, integrity and expiry.';
+        error.textContent = t('Private file operation unavailable. Check access, file format, integrity and expiry.');
         error.hidden = false;
       } finally {
         busy = false;
@@ -87,17 +88,17 @@ export function mountPrivateFiles(container, { enabled = false, client, role } =
     const files = await request({ op: 'list' });
     if (!active) return;
     list.replaceChildren();
-    if (!files.length) list.append(el('p', 'No active files.'));
+    if (!files.length) list.append(el('p', t('No active files.')));
     for (const info of files) {
-      if (!names.has(info.mediaType)) throw new Error('Unknown file.');
+      if (!names.has(info.mediaType)) throw new Error(t('Unknown file.'));
       const item = el('article', null, 'comparison');
-      item.append(el('strong', names.get(info.mediaType) + ' · ' + info.size + ' bytes'),
-        el('small', 'Saved · ' + new Date(info.createdAt).toLocaleString()),
-        el('small', 'Expires · ' + new Date(info.expiresAt).toLocaleString()));
+      item.append(el('strong', names.get(info.mediaType) + ' · ' + info.size + t(' bytes')),
+        el('small', t('Saved · ') + new Date(info.createdAt).toLocaleString(locale())),
+        el('small', t('Expires · ') + new Date(info.expiresAt).toLocaleString(locale())));
       const controls = el('div', null, 'actions tools');
-      controls.append(action('Download file', () => download(info)));
-      if (role !== 'viewer') controls.append(action('Delete file', async () => {
-        if (!confirm('Permanently delete this file from shared storage?')) return;
+      controls.append(action(t('Download file'), () => download(info)));
+      if (role !== 'viewer') controls.append(action(t('Delete file'), async () => {
+        if (!confirm(t('Permanently delete this file from shared storage?'))) return;
         await request({ op: 'remove', fileId: info.fileId });
         await refresh();
       }));
@@ -106,33 +107,33 @@ export function mountPrivateFiles(container, { enabled = false, client, role } =
     }
   }
   const ttl = () => days.valueAsNumber * 86400000;
-  panel.append(el('h2', 'My private files'),
-    el('p', 'Only your verified account can retrieve these files while you have trip access. Removing access deletes your uploads. Keep downloaded copies private.'));
-  actions.append(action('List my files', refresh));
+  panel.append(el('h2', t('My private files')),
+    el('p', t('Only your verified account can retrieve these files while you have trip access. Removing access deletes your uploads. Keep downloaded copies private.')));
+  actions.append(action(t('List my files'), refresh));
   if (role !== 'viewer') {
-    panel.append(el('p', 'Upload UTF-8 text or a small, metadata-free RGB or RGBA PNG. Maximum 256 KiB. File names stay on this device.'),
+    panel.append(el('p', t('Upload UTF-8 text or a small, metadata-free RGB or RGBA PNG. Maximum 256 KiB. File names stay on this device.')),
       upload, lifetime);
-    actions.append(action('Save private file', async () => {
+    actions.append(action(t('Save private file'), async () => {
       const file = input.files[0];
       if (!file || !['text/plain', 'image/png'].includes(file.type) || !file.size || file.size > maxBytes || !days.checkValidity()) {
-        throw new Error('Invalid input.');
+        throw new Error(t('Invalid input.'));
       }
       const bytes = new Uint8Array(await file.arrayBuffer());
       const sha256 = await hash(bytes);
       await request({ op: 'upload', file: { mediaType: file.type, sha256, base64: encode(bytes), ttlMs: ttl() } });
       input.value = '';
       await refresh();
-      status.textContent = 'Private file saved.';
+      status.textContent = t('Private file saved.');
     }));
   }
   if (role === 'owner') {
-    panel.append(el('p', 'A recovery copy includes the committed shared plan. It excludes attachments, provider codes, personal settings and unsynced edits. Download it before deleting the trip.'));
-    actions.append(action('Save recovery copy', async () => {
+    panel.append(el('p', t('A recovery copy includes the committed shared plan. It excludes attachments, provider codes, personal settings and unsynced edits. Download it before deleting the trip.')));
+    actions.append(action(t('Save recovery copy'), async () => {
       if (!days.checkValidity()) return days.reportValidity();
       await request({ op: 'saveRecovery', ttlMs: ttl() });
       await refresh();
-      status.textContent = 'Recovery copy saved. Use Restore backup in the local planner to open the downloaded file.';
-    }), action('Purge expired files', async () => {
+      status.textContent = t('Recovery copy saved. Use Restore backup in the local planner to open the downloaded file.');
+    }), action(t('Purge expired files'), async () => {
       await request({ op: 'purgeExpired' });
       await refresh();
     }));

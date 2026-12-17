@@ -1,5 +1,7 @@
+import { shared } from './i18n/shared.mjs';
+import { calendarDate, installLanguage, locale, t } from './i18n/language.mjs';
 import { createOfflineDay } from './offline-ui.mjs';
-import { mountSharedTrip } from './app.mjs';
+import { mountSharedTrip, refreshLanguage } from './app.mjs';
 
 const accessPanel = document.createElement('div');
 let accessScope, unmountAccess;
@@ -23,10 +25,10 @@ function mountAccess(container, context) {
   container.append(accessPanel);
   import('./invitations.mjs').then(({ mountInvitations }) => {
     if (accessScope === state.scope && accessPanel.isConnected && !unmountAccess) {
-      unmountAccess = mountInvitations(accessPanel, context);
+      unmountAccess = mountInvitations(accessPanel, { ...context, t });
     }
   }).catch(() => {
-    if (accessScope === state.scope) accessPanel.textContent = 'Access settings unavailable. Reload to try again.';
+    if (accessScope === state.scope) accessPanel.textContent = t('Access settings unavailable. Reload to try again.');
   });
 }
 
@@ -48,14 +50,14 @@ function mountFiles(container, { state, client }) {
   closeFiles();
   key = next;
   const open = document.createElement('button');
-  open.textContent = 'My private files';
+  open.textContent = t('My private files');
   files.append(open);
   container.append(files);
   open.onclick = async () => {
     if (dispose) {
       dispose();
       dispose = undefined;
-      open.textContent = 'My private files';
+      open.textContent = t('My private files');
       return;
     }
     open.disabled = true;
@@ -63,9 +65,9 @@ function mountFiles(container, { state, client }) {
       const { mountPrivateFiles } = await import('./integrations/private-files.mjs');
       if (!open.isConnected || key !== next) return;
       dispose = mountPrivateFiles(files, { enabled: true, client, role: state.role });
-      open.textContent = 'Close private files';
+      open.textContent = t('Close private files');
     } catch {
-      open.textContent = 'Files unavailable · retry';
+      open.textContent = t('Files unavailable · retry');
     } finally {
       open.disabled = false;
     }
@@ -87,12 +89,12 @@ function refreshNotice() {
   if (chatToggle) chatToggle.disabled = review?.approval === 'sending';
   let text = '';
   if (review?.approval === 'unconfirmed') {
-    text = 'Approval unconfirmed. Check the latest itinerary first. '
-      + 'If the change is missing, check Remote chat for a pending proposal before trying again.';
+    text = t('Approval unconfirmed. Check the latest itinerary first. ')
+      + t('If the change is missing, check Remote chat for a pending proposal before trying again.');
   } else if (review && review.approval !== 'sending' && review.key !== chatKey) {
-    text = 'The shared plan changed. Check the latest itinerary before trying again. '
-      + 'In Remote chat, select the same client, allow proposals and preview the context. '
-      + 'Choose Grant chat access, reconnect your client and ask for a new proposal.';
+    text = t('The shared plan changed. Check the latest itinerary before trying again. ')
+      + t('In Remote chat, select the same client, allow proposals and preview the context. ')
+      + t('Choose Grant chat access, reconnect your client and ask for a new proposal.');
   }
   notice.hidden = !text;
   notice.textContent = text;
@@ -131,7 +133,7 @@ function mountChat(container, { state, client }) {
   chatKey = next;
   const open = document.createElement('button');
   chatToggle = open;
-  open.textContent = 'Remote chat';
+  open.textContent = t('Remote chat');
   const content = document.createElement('div');
   chat.append(open, notice, content);
   container.append(chat);
@@ -149,7 +151,7 @@ function mountChat(container, { state, client }) {
   open.onclick = async () => {
     if (content.hasChildNodes()) {
       content.replaceChildren();
-      open.textContent = 'Remote chat';
+      open.textContent = t('Remote chat');
       refreshNotice();
       return;
     }
@@ -158,20 +160,28 @@ function mountChat(container, { state, client }) {
       const { mountRemoteChat } = await import('./remote-chat.mjs');
       if (!open.isConnected || chatKey !== next) return;
       mountRemoteChat(content, { state, client, onStatus, beginApproval });
-      open.textContent = 'Close chat settings';
+      open.textContent = t('Close chat settings');
     } catch {
-      open.textContent = 'Chat unavailable. Continue planning manually or retry.';
+      open.textContent = t('Chat unavailable. Continue planning manually or retry.');
     } finally {
       open.disabled = false;
     }
   };
 }
 
-const offline = await createOfflineDay();
+let library;
+installLanguage(shared, () => {
+  if (library) library.textContent = t('My trips');
+  closeInvitations();
+  closeFiles();
+  closeChat();
+  refreshLanguage();
+});
+const offline = await createOfflineDay({ t, locale, calendarDate });
 if (offline.planner) {
-  const library = document.createElement('button');
+  library = document.createElement('button');
   library.type = 'button';
-  library.textContent = 'My trips';
+  library.textContent = t('My trips');
   library.onclick = () => location.assign('/planner/');
   document.querySelector('header span').replaceWith(library);
   window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });

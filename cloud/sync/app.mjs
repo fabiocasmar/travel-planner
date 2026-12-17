@@ -1,9 +1,19 @@
+import { calendarDate, decimalInput, decimalText, feedback, money, t } from './i18n/language.mjs';
 import { baseOf, createSyncClient } from './client.mjs';
 
 const byId = name => document.getElementById(name);
 const panel = byId('draft');
 const signOut = byId('sign-out');
-let state, draft, client;
+let state, draft, client, mountExtensions;
+
+export function refreshLanguage() {
+  if (!state) return;
+  if (draft?.type === 'expense' && /^\d+[.,]\d*$/.test(draft.amount)) {
+    draft.amount = decimalText(draft.amount.replace(',', '.'));
+  }
+  render();
+  if (state.trip) mountExtensions?.(byId('extensions'), { client, state });
+}
 
 function el(tag, text, className) {
   const node = document.createElement(tag);
@@ -34,12 +44,12 @@ function input(label, key, type = 'text', options) {
 
 function amount(minor) {
   const { currency } = state.trip;
-  if (!currency || minor == null) return 'Unknown';
-  const format = new Intl.NumberFormat('en', { style: 'currency', currency, currencyDisplay: 'code' });
-  return format.format(minor / 10 ** format.resolvedOptions().maximumFractionDigits);
+  if (!currency || minor == null) return t('Unknown');
+  return money(minor, currency);
 }
 
-function expenseAmount(value) {
+function expenseAmount(input) {
+  const value = decimalInput(input);
   const digits = new Intl.NumberFormat('en', { style: 'currency', currency: state.trip.currency })
     .resolvedOptions().maximumFractionDigits;
   const [whole, part = ''] = value.trim().split('.');
@@ -96,12 +106,12 @@ async function preview(proposal = boundMove()) {
 
 function comparison(preview) {
   for (const { offset, before, after } of preview.days) {
-    const order = route => route.visits.map(v => v.name).join(' → ') || 'Open day';
-    panel.append(el('h2', 'Day ' + (offset + 1)), el('p', order(before) + ' → ' + order(after)));
+    const order = route => route.visits.map(v => v.name).join(' → ') || t('Open day');
+    panel.append(el('h2', t('Day ') + (offset + 1)), el('p', order(before) + ' → ' + order(after)));
   }
   const { incomplete, knownDeltaMinor } = preview.forecast;
-  panel.append(el('p', (incomplete ? 'Incomplete prices · known change ' : 'Forecast change · ') + amount(knownDeltaMinor)));
-  for (const text of [...preview.blockers, ...preview.warnings]) panel.append(el('small', text));
+  panel.append(el('p', (incomplete ? t('Incomplete prices · known change ') : t('Forecast change · ')) + amount(knownDeltaMinor)));
+  for (const text of [...preview.blockers, ...preview.warnings]) panel.append(el('small', feedback(text)));
 }
 
 function focusDraft() {
@@ -138,63 +148,63 @@ async function compareDelay() {
 
 function renderDelay(stale, waiting) {
   const { report, selected, query, base } = draft;
-  const minutes = value => value == null ? 'Unknown' : value + ' min';
+  const minutes = value => value == null ? t('Unknown') : value + t(' min');
   function route(title, option) {
     const { slackMinutes } = option;
-    const margin = slackMinutes == null ? 'Unknown margin' : slackMinutes < 0 ? minutes(-slackMinutes) + ' late'
-      : slackMinutes === 0 ? 'Tight fit' : minutes(slackMinutes) + ' left';
+    const margin = slackMinutes == null ? t('Unknown margin') : slackMinutes < 0 ? minutes(-slackMinutes) + t(' late')
+      : slackMinutes === 0 ? t('Tight fit') : minutes(slackMinutes) + t(' left');
     const row = el('article');
     row.append(el('h3', title), el('p', option.stops.join(' → ')),
       el('strong', minutes(option.durationMinutes) + ' · ' + margin),
-      el('small', [minutes(option.walkingMinutes) + ' walking', minutes(option.travelMinutes) + ' total travel',
-        minutes(option.visitMinutes) + ' visiting', minutes(option.waitMinutes) + ' wait',
-        minutes(option.restMinutes) + ' rest'].join(' · ')));
-    if (option.latestStart) row.append(el('small', 'Latest start · ' + option.latestStart));
-    for (const warning of option.warnings) row.append(el('small', warning));
+      el('small', [minutes(option.walkingMinutes) + t(' walking'), minutes(option.travelMinutes) + t(' total travel'),
+        minutes(option.visitMinutes) + t(' visiting'), minutes(option.waitMinutes) + t(' wait'),
+        minutes(option.restMinutes) + t(' rest')].join(' · ')));
+    if (option.latestStart) row.append(el('small', t('Latest start · ') + option.latestStart));
+    for (const warning of option.warnings) row.append(el('small', feedback(warning)));
     panel.append(row);
     return row;
   }
-  const cancel = action(report ? 'Decline' : 'Cancel draft', () => { clearDraft(); render(); });
+  const cancel = action(report ? t('Decline') : t('Cancel draft'), () => { clearDraft(); render(); });
   const controls = el('div', null, 'line');
   if (waiting) {
-    const status = el('p', draft.loading ? 'Comparing routes…' : 'Waiting for confirmation…');
+    const status = el('p', draft.loading ? t('Comparing routes…') : t('Waiting for confirmation…'));
     status.role = 'status';
     panel.append(status);
   }
   if (!report) {
-    panel.append(el('p', 'Use the saved starting location. Enter the local departure time or add a delay to it.'));
-    input('Local time · ' + draft.zone, 'baseTime', 'time');
-    Object.assign(input('Delay (min)', 'delayMinutes', 'number'), { min: 0, max: 1439 });
-    if (!stale) controls.append(action('Compare options', compareDelay));
+    panel.append(el('p', t('Use the saved starting location. Enter the local departure time or add a delay to it.')));
+    input(t('Local time · ') + draft.zone, 'baseTime', 'time');
+    Object.assign(input(t('Delay (min)'), 'delayMinutes', 'number'), { min: 0, max: 1439 });
+    if (!stale) controls.append(action(t('Compare options'), compareDelay));
   } else {
     const { startTime, zone, target, targetTime, targetZone, dueBy, availableMinutes, bufferMinutes } = report;
-    if (selected) panel.append(el('h3', 'Review shared changes'));
-    panel.append(el('p', 'Start at ' + startTime + ' ' + zone + ' · ' + minutes(availableMinutes) + ' available'),
-      el('p', target + ' starts at ' + targetTime + ' ' + targetZone + '. Arrive by ' + dueBy + ' ' + zone
-        + ' · ' + minutes(bufferMinutes) + ' entry buffer.'));
-    route('Original route', report.original);
+    if (selected) panel.append(el('h3', t('Review shared changes')));
+    panel.append(el('p', t('Start at ') + startTime + ' ' + zone + ' · ' + minutes(availableMinutes) + t(' available')),
+      el('p', target + t(' starts at ') + targetTime + ' ' + targetZone + t('. Arrive by ') + dueBy + ' ' + zone
+        + ' · ' + minutes(bufferMinutes) + t(' entry buffer.')));
+    route(t('Original route'), report.original);
     for (const option of selected ? [selected] : report.options) {
-      const title = option.kind === 'walk' ? 'Walk less' : 'Keep one more stop';
+      const title = option.kind === 'walk' ? t('Walk less') : t('Keep one more stop');
       const row = route(title, option);
-      const prefix = option.incomplete ? 'Incomplete prices · known change ' : 'Forecast change · ';
+      const prefix = option.incomplete ? t('Incomplete prices · known change ') : t('Forecast change · ');
       row.append(el('p', prefix + amount(option.knownDeltaMinor)));
-      if (option.pending.length) row.append(el('p', 'Pending · ' + option.pending.join(', ')));
-      if (!option.candidateId) row.append(el('small', 'This route cannot be verified.'));
-      else if (!selected) row.append(action('Review ' + title, () => {
+      if (option.pending.length) row.append(el('p', t('Pending · ') + option.pending.join(', ')));
+      if (!option.candidateId) row.append(el('small', t('This route cannot be verified.')));
+      else if (!selected) row.append(action(t('Review ') + title, () => {
         draft.selected = option;
         renderDraft();
         focusDraft();
       }));
     }
     if (selected) {
-      panel.append(el('p', 'Approval updates the shared itinerary. Skipped stops stay pending. Reservations stay unchanged.'));
-      const submit = action('Approve changes', () => {
+      panel.append(el('p', t('Approval updates the shared itinerary. Skipped stops stay pending. Reservations stay unchanged.')));
+      const submit = action(t('Approve changes'), () => {
         void client.apply({ type: 'approveDelay', candidateId: selected.candidateId, query }, base);
       });
       submit.className = 'primary';
       controls.append(submit);
     }
-    controls.append(action(selected ? 'Back to options' : 'Change timing', () => {
+    controls.append(action(selected ? t('Back to options') : t('Change timing'), () => {
       if (selected) draft.selected = null;
       else draft.report = null;
       renderDraft();
@@ -202,14 +212,14 @@ function renderDelay(stale, waiting) {
     }));
   }
   panel.append(controls);
-  if (draft.error) panel.append(el('p', draft.error, 'notice'));
+  if (draft.error) panel.append(el('p', feedback(draft.error), 'notice'));
   const offline = state.phase === 'offline';
   if (stale || waiting || offline) {
     for (const control of panel.querySelectorAll('button,input')) control.disabled = true;
   }
   if (stale) {
-    panel.append(el('p', 'Review the latest plan and departure time before approving.', 'notice'));
-    if (!waiting && !offline) controls.append(action('Recompute options', compareDelay));
+    panel.append(el('p', t('Review the latest plan and departure time before approving.'), 'notice'));
+    if (!waiting && !offline) controls.append(action(t('Recompute options'), compareDelay));
   }
   if (!waiting) controls.append(cancel);
 }
@@ -221,7 +231,7 @@ function renderDraft() {
   const waiting = Boolean(state.pending || draft.loading);
   const latest = state.trip.days.flatMap(d => d.visits).find(v => v.visitId === visitId);
   panel.hidden = false;
-  panel.replaceChildren(el('h2', draft.title));
+  panel.replaceChildren(el('h2', draft.title()));
   if (type === 'delay') return renderDelay(stale, waiting);
   const destination = type === 'move' ? state.trip.days.find(day => day.dayId === dayId) : undefined;
   const position = destination?.visits.findIndex(visit => visit.visitId === visitId) ?? -1;
@@ -233,8 +243,8 @@ function renderDraft() {
   switch (type) {
     case 'edit':
     case 'add':
-      input('Activity name', 'name');
-      label = 'Save activity';
+      input(t('Activity name'), 'name');
+      label = t('Save activity');
       save = () => {
         const name = draft.name?.trim();
         if (!name) throw new Error('Enter an activity name.');
@@ -243,56 +253,56 @@ function renderDraft() {
       break;
     case 'move':
       if (index !== undefined && destination) {
-        panel.append(el('p', 'Day ' + (destination.offset + 1) + ' · Position ' + (index + 1)));
+        panel.append(el('p', t('Day ') + (destination.offset + 1) + t(' · Position ') + (index + 1)));
       }
       if (draft.preview) {
         comparison(draft.preview);
-        label = 'Approve move';
+        label = t('Approve move');
         save = () => ({ type: 'approve', preview: draft.preview });
       } else {
         if (index === undefined) {
-          input('Move to day', 'dayId', 'select', state.trip.days.map(d => [d.dayId, 'Day ' + (d.offset + 1)]));
+          input(t('Move to day'), 'dayId', 'select', state.trip.days.map(d => [d.dayId, t('Day ') + (d.offset + 1)]));
         }
-        label = 'Review move';
+        label = t('Review move');
       }
       break;
     case 'complete':
-      input('Actual date', 'actualDate', 'date');
-      label = 'Confirm visit';
+      input(t('Actual date'), 'actualDate', 'date');
+      label = t('Confirm visit');
       save = () => ({ type, visitId, actualDate: draft.actualDate });
       break;
     case 'expense':
-      input('Description', 'description');
-      input('Amount', 'amount');
-      panel.append(el('small', state.trip.currency + ' · Record a payment made by the first traveler.'));
-      label = 'Save expense';
+      input(t('Description'), 'description');
+      input(t('Amount'), 'amount').inputMode = 'decimal';
+      panel.append(el('small', state.trip.currency + t(' · Record a payment made by the first traveler.')));
+      label = t('Save expense');
       save = () => ({ type, dayId, expense: { expenseId: crypto.randomUUID(),
         description: draft.description.trim(), amountMinor: expenseAmount(draft.amount) } });
       break;
     case 'undo':
-      panel.append(el('p', 'Restore the earlier route and keep later visit records and payments.'));
-      panel.append(el('small', 'Visits to keep · ' + state.trip.visitFacts.length
-        + ' · Payments to keep · ' + state.trip.expenses.length));
-      label = 'Confirm undo';
+      panel.append(el('p', t('Restore the earlier route and keep later visit records and payments.')));
+      panel.append(el('small', t('Visits to keep · ') + state.trip.visitFacts.length
+        + t(' · Payments to keep · ') + state.trip.expenses.length));
+      label = t('Confirm undo');
       save = () => ({ type });
       break;
   }
-  if (draft.error && !unavailable && !(stale && delivered)) panel.append(el('p', draft.error, 'notice'));
+  if (draft.error && !unavailable && !(stale && delivered)) panel.append(el('p', feedback(draft.error), 'notice'));
   if (unavailable) {
-    panel.append(el('p', 'Position ' + (index + 1) + ' is no longer available. Cancel this draft and review a revised proposal.', 'notice'));
+    panel.append(el('p', t('Position ') + (index + 1) + t(' is no longer available. Cancel this draft and review a revised proposal.'), 'notice'));
   }
   if (stale) {
-    const message = latest ? ' Latest name · ' + latest.name : '';
-    panel.append(el('p', 'The shared plan changed. Your draft has been kept.' + message, 'notice'));
+    const message = latest ? t(' Latest name · ') + latest.name : '';
+    panel.append(el('p', t('The shared plan changed. Your draft has been kept.') + message, 'notice'));
     const done = state.trip.visitFacts.some(fact => fact.visitId === visitId);
     if (type === 'undo') {
       const { trip } = state;
       // A later route can have its own undo, even one of the same kind.
       if (base.currentVersionId !== trip.currentVersionId || base.routeRevision !== trip.routeRevision
           || draft.undoKind !== trip.undo) {
-        panel.append(el('small', 'A newer route replaced this change. Cancel the draft to review the latest route.'));
+        panel.append(el('small', t('A newer route replaced this change. Cancel the draft to review the latest route.')));
       } else if (state.phase === 'confirmed' && trip.revision > base.revision) {
-        panel.append(action('Review latest records', () => {
+        panel.append(action(t('Review latest records'), () => {
           draft.base = baseOf(trip);
           draft.conflict = false;
           draft.error = '';
@@ -301,12 +311,12 @@ function renderDraft() {
         }));
       }
     } else if (done) {
-      panel.append(el('small', 'Visit already completed.'));
+      panel.append(el('small', t('Visit already completed.')));
     } else if (delivered) {
-      panel.append(el('small', index === undefined ? 'This visit is already on the chosen day.'
-        : 'This visit is already in the requested position.'));
+      panel.append(el('small', index === undefined ? t('This visit is already on the chosen day.')
+        : t('This visit is already in the requested position.')));
     } else if (!unavailable) {
-      panel.append(action(type === 'move' ? 'Recompute proposal' : 'Compare with latest', () => {
+      panel.append(action(type === 'move' ? t('Recompute proposal') : t('Compare with latest'), () => {
         draft.base = baseOf(state.trip);
         draft.conflict = false;
         draft.error = '';
@@ -329,13 +339,13 @@ function renderDraft() {
   submit.className = 'primary';
   submit.disabled = Boolean(stale || unavailable || draft.preview?.blockers.length);
   const row = el('div', null, 'line');
-  row.append(submit, action('Cancel draft', () => { clearDraft(); render(); }));
+  row.append(submit, action(t('Cancel draft'), () => { clearDraft(); render(); }));
   panel.append(row);
   if (waiting) for (const control of panel.querySelectorAll('button,input,select')) control.disabled = true;
 }
 
 function reviewFile() {
-  const wrapper = el('label', 'Review proposal file');
+  const wrapper = el('label', t('Review proposal file'));
   const file = el('input');
   file.type = 'file';
   file.accept = '.json,application/json';
@@ -349,10 +359,10 @@ function reviewFile() {
         || proposal.operations[0]?.type !== 'moveVisit') throw new Error();
       const { visitId, dayId, index } = proposal.operations[0];
       if (index !== undefined && (!Number.isSafeInteger(index) || index < 0)) throw new Error();
-      begin({ type: 'move', title: 'Review move', visitId, dayId, index });
+      begin({ type: 'move', title: () => t('Review move'), visitId, dayId, index });
       await preview(proposal);
     } catch {
-      wrapper.append(el('small', 'Choose a single move proposal for this trip.'));
+      wrapper.append(el('small', t('Choose a single move proposal for this trip.')));
     }
   };
   wrapper.append(file);
@@ -364,30 +374,30 @@ function itinerary(day, editable) {
   const { dayId, date, visits } = day;
   const number = day.offset + 1;
   const section = el('section');
-  section.append(el('h2', ['Day ' + number, date].filter(Boolean).join(' · ')));
+  section.append(el('h2', [t('Day ') + number, calendarDate(date)].filter(Boolean).join(' · ')));
   for (const { visitId, name, time, location, fixed } of visits) {
     const row = el('article');
     const fact = trip.visitFacts.find(v => v.visitId === visitId);
-    if (fact) row.append(el('p', name + ' · visited ' + fact.actualDate));
+    if (fact) row.append(el('p', name + t(' · visited ') + calendarDate(fact.actualDate)));
     else {
-      row.append(el('strong', name), el('small', [time, location, fixed && 'Fixed'].filter(Boolean).join(' · ')));
+      row.append(el('strong', name), el('small', [time, location, fixed && t('Fixed')].filter(Boolean).join(' · ')));
       if (editable) {
         const tools = el('div', null, 'line');
-        if (!trip.offlineDay) tools.append(action('Rename', () => begin({ type: 'edit', title: 'Rename ' + name, visitId, name }), 'Rename ' + name));
+        if (!trip.offlineDay) tools.append(action(t('Rename'), () => begin({ type: 'edit', title: () => t('Rename ') + name, visitId, name }), t('Rename ') + name));
         const target = trip.days.find(d => d.dayId !== dayId);
-        if (target && !fixed) tools.append(action('Move', () => begin({
-          type: 'move', title: 'Move ' + name, visitId, dayId: target.dayId,
-        }), 'Move ' + name));
-        if (date) tools.append(action('Complete', () => begin({
-          type: 'complete', title: 'Complete ' + name, visitId, actualDate: date,
-        }), 'Complete ' + name));
+        if (target && !fixed) tools.append(action(t('Move'), () => begin({
+          type: 'move', title: () => t('Move ') + name, visitId, dayId: target.dayId,
+        }), t('Move ') + name));
+        if (date) tools.append(action(t('Complete'), () => begin({
+          type: 'complete', title: () => t('Complete ') + name, visitId, actualDate: date,
+        }), t('Complete ') + name));
         row.append(tools);
       }
     }
     section.append(row);
   }
   const payments = trip.expenses.filter(e => e.dayId === dayId);
-  if (payments.length) section.append(el('h2', 'Paid'));
+  if (payments.length) section.append(el('h2', t('Paid')));
   for (const item of payments) {
     const line = el('p', null, 'line');
     line.append(el('span', item.description), el('strong', amount(item.amountMinor)));
@@ -395,19 +405,19 @@ function itinerary(day, editable) {
   }
   if (editable && !trip.offlineDay) {
     const tools = el('div', null, 'line');
-    tools.append(action('Add activity', () => begin({
-      type: 'add', title: 'Day ' + number, dayId, name: '',
-    }), 'Add activity for day ' + number));
+    tools.append(action(t('Add activity'), () => begin({
+      type: 'add', title: () => t('Day ') + number, dayId, name: '',
+    }), t('Add activity for day ') + number));
     if (day.delay && state.phase === 'confirmed') {
-      tools.append(action('Compare after a delay', () => {
-        begin({ type: 'delay', title: 'Compare after a delay · Day ' + number, dayId,
+      tools.append(action(t('Compare after a delay'), () => {
+        begin({ type: 'delay', title: () => t('Compare after a delay · Day ') + number, dayId,
           zone: day.delay.zone, baseTime: day.delay.startTime, delayMinutes: '0' });
         focusDraft();
-      }, 'Compare after a delay on day ' + number));
+      }, t('Compare after a delay on day ') + number));
     }
-    if (date && trip.currency) tools.append(action('Add expense', () => begin({
-      type: 'expense', title: 'Day ' + number, dayId, amount: '', description: '',
-    }), 'Add expense for day ' + number));
+    if (date && trip.currency) tools.append(action(t('Add expense'), () => begin({
+      type: 'expense', title: () => t('Day ') + number, dayId, amount: '', description: '',
+    }), t('Add expense for day ') + number));
     section.append(tools);
   }
   return section;
@@ -416,14 +426,14 @@ function itinerary(day, editable) {
 function render() {
   const { phase, trip, role, change } = state;
   const status = byId('status'), summary = byId('summary'), plan = byId('plan');
-  const labels = { loading: 'Connecting…', confirmed: 'Confirmed', offline: 'Offline · last confirmed plan',
-    pending: 'Pending · waiting for confirmation', signingOut: 'Signing out…', signedOut: 'Signed out', denied: 'Access ended',
-    conflict: 'Conflict · compare your draft', rejected: 'Change rejected', closed: 'Closed' };
+  const labels = { loading: t('Connecting…'), confirmed: t('Confirmed'), offline: t('Offline · last confirmed plan'),
+    pending: t('Pending · waiting for confirmation'), signingOut: t('Signing out…'), signedOut: t('Signed out'), denied: t('Access ended'),
+    conflict: t('Conflict · compare your draft'), rejected: t('Change rejected'), closed: t('Closed') };
   const conflict = draft && trip && (draft.conflict || draft.base.revision !== trip.revision);
-  const label = phase === 'confirmed' && conflict ? 'Conflict · draft not saved' : labels[phase];
+  const label = phase === 'confirmed' && conflict ? t('Conflict · draft not saved') : labels[phase];
   status.className = phase === 'confirmed' && !conflict ? 'line' : 'line waiting';
   status.replaceChildren(el('strong', label));
-  if (phase === 'pending' || phase === 'offline') status.append(action('Retry', client.retry));
+  if (phase === 'pending' || phase === 'offline') status.append(action(t('Retry'), client.retry));
   summary.replaceChildren();
   plan.replaceChildren();
   if (!trip) {
@@ -432,25 +442,25 @@ function render() {
     return;
   }
   if (role === 'viewer') clearDraft();
-  if (change) status.append(el('span', change));
+  if (change) status.append(el('span', t(change)));
   const meta = el('div', null, 'line');
-  meta.append(el('span', 'Revision ' + trip.revision), el('span', 'Route ' + trip.routeRevision),
-    el('span', 'Visits ' + trip.factsRevision), el('span', role));
-  summary.append(el('h1', trip.title), meta, el('small', 'Active version ' + trip.currentVersionId));
+  meta.append(el('span', t('Revision ') + trip.revision), el('span', t('Route ') + trip.routeRevision),
+    el('span', t('Visits ') + trip.factsRevision), el('span', t(role)));
+  summary.append(el('h1', trip.title), meta, el('small', t('Active version ') + trip.currentVersionId));
   const scenario = trip.selectedScenario;
-  if (scenario) summary.append(el('small', 'Scenario ' + scenario.scenarioId + ' · ' + scenario.revisionId));
+  if (scenario) summary.append(el('small', t('Scenario ') + scenario.scenarioId + ' · ' + scenario.revisionId));
   const editable = role !== 'viewer' && !state.pending && !draft;
   if (editable && !trip.offlineDay) {
     summary.append(reviewFile());
     if (trip.undo) {
-      const title = trip.undo === 'approval' ? 'Undo approved change' : 'Undo last edit';
-      summary.append(action(title, () => begin({ type: 'undo', title, undoKind: trip.undo })));
+      const title = () => trip.undo === 'approval' ? t('Undo approved change') : t('Undo last edit');
+      summary.append(action(title(), () => begin({ type: 'undo', title, undoKind: trip.undo })));
     }
   }
   for (const day of trip.days) plan.append(itinerary(day, editable));
   if (trip.pendingVisits?.length) {
     const pending = el('section');
-    pending.append(el('h2', 'Pending visits'));
+    pending.append(el('h2', t('Pending visits')));
     for (const name of trip.pendingVisits) pending.append(el('p', name));
     plan.append(pending);
   }
@@ -461,6 +471,7 @@ function render() {
 // planner never imports this page or creates a connection.
 export function mountSharedTrip({ snapshot, pending, wait, canReplay, onChange, onConfirmed, onPending, onExit, mount } = {}) {
   if (client) throw new Error('A shared trip is already mounted.');
+  mountExtensions = mount;
   const extensions = byId('extensions');
   let rejectedCompletion;
   client = createSyncClient({
@@ -473,7 +484,7 @@ export function mountSharedTrip({ snapshot, pending, wait, canReplay, onChange, 
       if (rejectedCompletion && next.trip && next.phase === 'confirmed') {
         const { operation, base } = rejectedCompletion;
         const visit = next.trip.days.flatMap(d => d.visits).find(v => v.visitId === operation.visitId);
-        draft = { ...operation, base, title: 'Complete ' + (visit?.name || 'visit'), conflict: true };
+        draft = { ...operation, base, title: () => t('Complete ') + (visit?.name || t('visit')), conflict: true };
         rejectedCompletion = undefined;
       }
       if (draft && next.phase === 'conflict') draft.conflict = true;
@@ -489,7 +500,7 @@ export function mountSharedTrip({ snapshot, pending, wait, canReplay, onChange, 
     },
   });
   signOut.onclick = () => client.signOut().catch(() => {
-    byId('status').textContent = 'Sign-out incomplete. Sign out of the host and clear site data on this device.';
+    byId('status').textContent = t('Sign-out incomplete. Sign out of the host and clear site data on this device.');
   });
   window.addEventListener('online', client.retry);
   window.addEventListener('offline', client.disconnected);

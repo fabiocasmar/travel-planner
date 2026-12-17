@@ -283,3 +283,19 @@ button.trip-link {
   #trip-controls label:not(.trip-search) svg { display: none; }
   #page-heading .primary button { font-size: 14px; }
 }
+
+header .wrap { min-height: 80px; height: auto; gap: 8px; flex-wrap: wrap; padding-block: 10px; }
+header .mode { margin-left: auto; flex-wrap: wrap; }
+#language {
+  appearance: none; cursor: pointer; width: auto; min-height: 44px; padding: 8px 30px 8px 10px;
+  color: #12594e; background-color: white;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: right 15px center, right 10px center;
+  background-size: 5px 5px; background-repeat: no-repeat;
+}
+@media (max-width: 540px) {
+  header .wrap { min-height: 68px; }
+  header .mode { order: 1; margin-left: 0; }
+  header #language { margin-left: auto; }
+}

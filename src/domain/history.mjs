@@ -131,7 +131,7 @@ function suggestions(summary, target) {
 
 // Current instructions win. History never edits a trip profile, sets a budget,
 // supplies a price, or creates a completion record.
-function applySuggestions(request, choices) {
+function applySuggestions(request, choices, suggestionName) {
   const text = request.brief + ' ' + request.refinement;
   const preferences = { ...request.preferences };
   const accepted = [];
@@ -152,7 +152,7 @@ function applySuggestions(request, choices) {
     }
     accepted.push(option);
   }
-  const reply = offlineBrief({ ...request, preferences });
+  const reply = offlineBrief({ ...request, preferences }, suggestionName);
   for (const choice of accepted) {
     reply.assumptions.push(choice.label + '. ' + choice.reason);
     if (choice.type === 'skipped') reply.days[0].visits.push({ ...choice.place, estimateMinor: null });
@@ -190,11 +190,11 @@ export function historyPreview(target, sources, fields) {
         choices: choices.map(({ label, reason }) => ({ label, reason })),
         allowed,
         revoke() { revoked = true; },
-        async suggest(request, selected) {
+        async suggest(request, selected, suggestionName) {
           check(request.tripId === tripId && active() && await allowed(await storage.loadTrip(tripId)),
             'History access ended or a trip changed. Preview your selection again.');
           check(new Set(selected).size === selected.length && selected.every(i => Number.isInteger(i) && choices[i]));
-          return applySuggestions(request, selected.map(i => choices[i]));
+          return applySuggestions(request, selected.map(i => choices[i]), suggestionName);
         },
       };
     },

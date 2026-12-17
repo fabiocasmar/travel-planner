@@ -519,7 +519,10 @@ test('opt in to one day, restart without a network, replay one completion and cl
     const cache = await caches.open('travel-planner-shared-shell-v1');
     return (await cache.keys()).map(r => new URL(r.url).pathname);
   });
-  assert.equal(shell.length, 7);
+  assert.deepEqual(shell.sort(), [
+    '/shared/', '/shared/app.mjs', '/shared/client.mjs', '/shared/i18n/domain.mjs', '/shared/i18n/language.mjs',
+    '/shared/i18n/shared.mjs', '/shared/offline-ui.mjs', '/shared/offline.mjs', '/shared/start.mjs', '/shared/style.css',
+  ]);
   assert.ok(!shell.some(file => /api|private|files/.test(file)));
   await a.context.setOffline(true);
   await a.page.close();

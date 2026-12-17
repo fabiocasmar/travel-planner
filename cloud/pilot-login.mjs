@@ -1,3 +1,4 @@
+import { pilot } from '../src/i18n/pilot.mjs';
 import { createHash } from 'node:crypto';
 
 const style = `
@@ -16,6 +17,15 @@ h1 { font: 400 clamp(36px, 7vw, 44px)/1.1 Georgia, serif; letter-spacing: -.04em
 p { margin: 8px 0 0; color: #49665f; text-wrap: balance; }
 fieldset { border: 0; padding: 0; margin: 22px 0 0; }
 label { display: block; font-size: 15px; font-weight: 600; }
+#language {
+  appearance: none; cursor: pointer; width: auto; min-height: 44px; padding: 8px 30px 8px 10px;
+  color: #12594e; background-color: white;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: right 15px center, right 10px center;
+  background-size: 5px 5px; background-repeat: no-repeat;
+}
+select { color: inherit; background: white; border: 1px solid #82968e; border-radius: 10px; padding: 8px; min-height: 44px; font: inherit; }
 input + label { margin-top: 16px; }
 input, button { display: block; width: 100%; min-height: 48px; border-radius: 10px; font: inherit; }
 input { margin-top: 6px; padding: 10px 12px; color: inherit; background: white; border: 1px solid #82968e; }
@@ -42,6 +52,29 @@ const email = document.getElementById('email');
 const password = document.getElementById('password');
 const error = document.querySelector('[role=alert]');
 
+const messages = ${JSON.stringify(pilot).replaceAll('<', '\\u003c')};
+const menu = document.getElementById('language');
+const preference = 'travel-planner:language';
+const t = key => menu.value === 'es' ? messages[key] : key;
+const bindings = [...document.querySelectorAll('title,h1,.mode,#hint,label,.reminder')].map(node => {
+  const child = node.lastChild;
+  const key = child.data.trim();
+  return () => { child.data = t(key); };
+});
+function draw() {
+  document.documentElement.lang = menu.value;
+  menu.setAttribute('aria-label', t('Language'));
+  for (const render of bindings) render();
+  submit.textContent = t('Sign in');
+  error.textContent = '';
+}
+try { if (localStorage.getItem(preference) === 'es') menu.value = 'es'; } catch {}
+menu.onchange = () => {
+  try { localStorage.setItem(preference, menu.value); } catch {}
+  draw();
+};
+draw();
+
 function post(url, data, credentials) {
   return fetch(url, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
@@ -53,9 +86,9 @@ function post(url, data, credentials) {
 form.addEventListener('submit', async event => {
   event.preventDefault();
   if (fields.disabled) return;
-  fields.disabled = true;
+  menu.disabled = fields.disabled = true;
   error.textContent = '';
-  submit.textContent = 'Signing in…';
+  submit.textContent = t('Signing in…');
   try {
     const request = post('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${apiKey}',
       { email: email.value.trim(), password: password.value, returnSecureToken: true }, 'omit');
@@ -68,10 +101,10 @@ form.addEventListener('submit', async event => {
     if (session.status !== 204) throw new Error();
     location.replace('/shared/');
   } catch {
-    fields.disabled = false;
+    menu.disabled = fields.disabled = false;
     password.value = '';
-    error.textContent = 'Could not sign in. Check your test account details and try again.';
-    submit.textContent = 'Sign in';
+    error.textContent = t('Could not sign in. Check your test account details and try again.');
+    submit.textContent = t('Sign in');
     password.focus();
   }
 });
@@ -107,6 +140,7 @@ fields.disabled = false;
         </svg>
         Private pilot
       </span>
+      <select id="language" aria-label="Language"><option lang="en" value="en">English</option><option lang="es" value="es">${pilot.English}</option></select>
     </header>
     <section aria-labelledby="title">
       <svg class="scene" viewBox="0 0 440 112" aria-hidden="true">

@@ -1,3 +1,5 @@
+import { shared as messages } from '../i18n/shared.mjs';
+import { feedback, t } from '../i18n/language.mjs';
 import { mountInvitations } from '../../cloud/sync/invitations.mjs';
 import { usageButton } from './cloud-usage.mjs';
 import { createTripStorage, plannerUsage, request, requestedTrip } from '../storage/cloud.mjs';
@@ -16,31 +18,36 @@ async function signOut(event) {
     location.replace('/');
   } catch {
     control.disabled = false;
-    reportError('Sign-out was not confirmed. Check your connection and try again.');
+    reportError(t('Sign-out was not confirmed. Check your connection and try again.'));
   }
+}
+
+function renderMode() {
+  const mode = document.querySelector('.mode');
+  mode.replaceChildren(usageButton(plannerUsage), button(t('Sign out'), signOut, 'quiet'));
 }
 
 function setup() {
   usePrivateWeather({ readPrivate, savePrivate });
-  const mode = document.querySelector('.mode');
-  mode.replaceChildren(usageButton(plannerUsage), button('Sign out', signOut, 'quiet'));
+  renderMode();
   // Do not restore a signed-out account's data from back/forward cache.
   window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
 }
 
 function sharing(container, tripId) {
   const controls = el('div', null, 'sharing');
-  const shared = button('Open shared view', async () => {
+  const shared = button(t('Open shared view'), async () => {
     shared.disabled = true;
     try {
       await request({ action: 'select', tripId });
       if (shared.isConnected) location.assign('/shared/');
     } catch (error) {
       shared.disabled = false;
-      if (shared.isConnected) reportError(error.message);
+      if (shared.isConnected) reportError(feedback(error.message));
     }
   }, 'quiet');
   mountInvitations(controls, {
+    t,
     state: { phase: 'confirmed', role: 'owner', features: ['invitations'], trip: { tripId } },
     client: { extension: (_, input) => request({ action: 'invitations', tripId, input }) },
   });
@@ -49,13 +56,13 @@ function sharing(container, tripId) {
 }
 
 export const site = {
-  mode: 'cloud', readPrivate, savePrivate,
+  mode: 'cloud', messages, renderMode, readPrivate, savePrivate,
   createTripStorage, loadPrivate, setup, sharing, requestedTrip,
-  loading: 'Loading your planner…',
+  get loading() { return t('Loading your planner…'); },
   setTrip: tripId => history.replaceState(null, '', location.pathname + (tripId ? '#trip=' + tripId : '')),
-  saved: 'Saved to cloud',
-  readError: 'Could not load your trips. Check your connection and reload the planner.',
-  deletion: 'This deletes the cloud trip, shortlist, scenarios, activities and expenses for everyone. Guests lose access.',
-  privateLocation: 'in your private cloud account',
-  cancellation: 'Cancellation planned privately.',
+  get saved() { return t('Saved to cloud'); },
+  get readError() { return t('Could not load your trips. Check your connection and reload the planner.'); },
+  get deletion() { return t('This deletes the cloud trip, shortlist, scenarios, activities and expenses for everyone. Guests lose access.'); },
+  get privateLocation() { return t('in your private cloud account'); },
+  get cancellation() { return t('Cancellation planned privately.'); },
 };

@@ -118,3 +118,25 @@ test('sign-in exchanges only a valid ID token, hides denials and opens the trip 
     assert.ok(!denial.includes(secret));
   }
 });
+
+test('password pilot language stays on the device and retains the typed email', async t => {
+  const { html, csp } = createPilotLogin(key);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 680 } });
+  await page.route('**/*', route => route.request().url() === origin + '/' ? route.fulfill({
+    contentType: 'text/html', body: html, headers: { 'Content-Security-Policy': csp },
+  }) : route.abort());
+  await page.goto(origin);
+  const language = page.locator('#language');
+  assert.equal(await language.count(), 1);
+  const email = [randomUUID(), 'example.invalid'].join('@');
+  await page.locator('#email').fill(email);
+  await language.selectOption('es');
+  assert.equal(await page.locator('#email').inputValue(), email);
+  assert.notEqual(await page.locator('button').innerText(), 'Sign in');
+  await page.reload();
+  assert.equal(await language.inputValue(), 'es');
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  assert.deepEqual(await page.evaluate(() => Object.values(localStorage)), ['es']);
+});

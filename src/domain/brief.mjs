@@ -54,7 +54,7 @@ function themes(text) {
 }
 
 // This is a local rules-based starting point, never a claim about a real venue.
-export function offlineBrief(request) {
+export function offlineBrief(request, suggestionName = name => name) {
   // Reserve one operation for extending an undated plan and two for each day.
   check(request.days * 2 + 1 <= maxReviewOperations, 'Choose a shorter brief for one review.');
   const { requestId, brief, refinement, destination, currency, mealEstimateMinor, preferences } = request;
@@ -68,8 +68,8 @@ export function offlineBrief(request) {
   const days = Array.from({ length: request.days }, (_, offset) => {
     const name = suggestions[offset % suggestions.length];
     return { offset, visits: [
-      { name, city: destination, durationMinutes: relaxed ? 45 : 60, breakMinutes: rest, estimateMinor: null },
-      { name: meal, meal: true, city: destination, durationMinutes: 45, mode: transit ? 'transit' : 'walking',
+      { name: suggestionName(name), city: destination, durationMinutes: relaxed ? 45 : 60, breakMinutes: rest, estimateMinor: null },
+      { name: suggestionName(meal), meal: true, city: destination, durationMinutes: 45, mode: transit ? 'transit' : 'walking',
         travelMinutes: transit ? 20 : 12, walkingMinutes: transit ? 4 : 12,
         fareMinor: !transit && currency ? 0 : null, estimateMinor: mealEstimateMinor },
     ] };

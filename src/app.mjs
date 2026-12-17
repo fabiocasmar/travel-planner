@@ -1,3 +1,5 @@
+import { planner } from './i18n/planner.mjs';
+import { installLanguage, t } from './i18n/language.mjs';
 import { site } from './ui/site.mjs';
 import { forecastExport } from './domain/forecast.mjs';
 import { tripLegs } from './domain/routes.mjs';
@@ -18,10 +20,25 @@ const wishlist = createWishlist({ storage, save });
 const workspace = byId('workspace');
 const library = byId('library');
 
+let activeTrip;
+
 function start(config) {
+  installLanguage({ ...planner, ...site.messages }, () => {
+    storageStatus();
+    reportError('');
+    site.renderMode?.();
+    if (activeTrip) {
+      const index = Number(workspace.querySelector('select[name=day]')?.value ?? 0);
+      display(activeTrip, index);
+    } else {
+      document.querySelector('h1').textContent = t('My trips');
+      byId('trip-search').oninput?.();
+    }
+    byId('language').focus({ preventScroll: true });
+  });
   requireFields(config, ['version', 'storage', 'example']);
   if (config.version !== '1' || config.storage !== site.mode || !['true', 'false'].includes(config.example)) {
-    throw new TypeError('Unsupported configuration.');
+    throw new TypeError(t('Unsupported configuration.'));
   }
   for (const [id, type] of [['currencies', 'currency'], ['zones', 'timeZone']]) {
     byId(id).append(...Intl.supportedValuesOf(type).map(value => new Option(value, value)));
@@ -41,7 +58,7 @@ function start(config) {
       const trip = fromBackup(JSON.parse(await file.text()));
       await save(trip);
     } catch {
-      reportError('Restore failed. Check the backup version and contents. An existing trip cannot be overwritten.');
+      reportError(t('Restore failed. Check the backup version and contents. An existing trip cannot be overwritten.'));
     }
   };
   site.setup?.();
@@ -53,7 +70,7 @@ function storageStatus(message = '') {
   clearTimeout(statusTimer);
   const status = byId('storage-status');
   status.textContent = message;
-  if (message && message !== 'Saving…') statusTimer = setTimeout(() => storageStatus(), 4000);
+  if (message && message !== t('Saving…')) statusTimer = setTimeout(() => storageStatus(), 4000);
 }
 
 function navigate(title, inTrip) {
@@ -80,8 +97,9 @@ async function home(requested) {
       onExample: document.documentElement.dataset.example === 'true' ? () => preview(loadExample) : null,
       onOpen: openTrip,
     });
+    activeTrip = null;
     workspace.replaceChildren();
-    navigate('My trips', false);
+    navigate(t('My trips'), false);
     delete workspace.dataset.active;
     window.scrollTo(0, 0);
     if (typeof requested === 'string' && trips.some(t => t.tripId === requested)) return openTrip(requested);
@@ -103,17 +121,17 @@ async function openTrip(id) {
   } catch {
     if (current !== navigation) return;
     storageStatus();
-    reportError('Could not open this trip. Reload to try again.');
+    reportError(t('Could not open this trip. Reload to try again.'));
   }
 }
 
 async function save(next, index = 0, selected = {}, reuseExisting = false) {
   let trip;
-  storageStatus('Saving…');
+  storageStatus(t('Saving…'));
   try {
     trip = await storage.saveTrip(next, next.revision || null);
   } catch (error) {
-    storageStatus('Save failed');
+    storageStatus(t('Save failed'));
     if (!reuseExisting || next.revision !== 0) throw error;
     const saved = await storage.loadTrip(next.tripId);
     if (!saved) throw error;
@@ -125,7 +143,7 @@ async function save(next, index = 0, selected = {}, reuseExisting = false) {
     try {
       await preferences.setTrip(trip.tripId, selected);
     } catch {
-      reportError('Trip saved. Could not copy the selected preferences. Review your trip settings.');
+      reportError(t('Trip saved. Could not copy the selected preferences. Review your trip settings.'));
     }
   }
 }
@@ -133,7 +151,7 @@ async function save(next, index = 0, selected = {}, reuseExisting = false) {
 async function downloadTrip(id, kind) {
   try {
     const latest = await storage.loadTrip(id);
-    if (!latest) return reportError('This trip was deleted. Return to My trips.');
+    if (!latest) return reportError(t('This trip was deleted. Return to My trips.'));
     const report = kind === 'forecast';
     const data = report ? forecastExport(latest, { legs: tripLegs(latest) }) : toBackup(latest);
     const file = new Blob([JSON.stringify(data)], { type: 'application/json' });
@@ -143,11 +161,12 @@ async function downloadTrip(id, kind) {
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   } catch {
-    reportError('Could not export the latest saved trip. Reopen it and try again.');
+    reportError(t('Could not export the latest saved trip. Reopen it and try again.'));
   }
 }
 
 function display(trip, index = 0) {
+  activeTrip = trip;
   showTrip(workspace, trip, index, {
     home: () => home(), save, preferences, wishlist, storage, openTrip,
     remove: async () => {
@@ -158,7 +177,7 @@ function display(trip, index = 0) {
         clearOperators(trip.tripId);
         clearWeather(trip.tripId);
       } catch {
-        reportError('Trip deleted. Some local settings could not be removed.');
+        reportError(t('Trip deleted. Some local settings could not be removed.'));
       }
     },
     download: kind => downloadTrip(trip.tripId, kind),
@@ -174,12 +193,12 @@ async function preview(load) {
   try {
     showPreview(await load(), save);
   } catch {
-    reportError('Could not open this template. Choose a priced example or a saved places template.');
+    reportError(t('Could not open this template. Choose a priced example or a saved places template.'));
   }
 }
 
 try {
   start(document.documentElement.dataset);
 } catch {
-  reportError('Unsupported configuration. Open a supported build of Travel Planner.');
+  reportError(t('Unsupported configuration. Open a supported build of Travel Planner.'));
 }

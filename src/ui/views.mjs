@@ -1,3 +1,4 @@
+import { dateRange, t } from '../i18n/language.mjs';
 import { copyTemplateForm } from './copy-template.mjs';
 import { planningOf } from '../domain/trips.mjs';
 import { visibleTrips } from '../domain/library.mjs';
@@ -12,11 +13,7 @@ export function reportError(message) {
 
 // Dates in a plan are calendar labels. Keep them anchored to the same day
 // during formatting, but use the device's local day for upcoming departures.
-const calendarZone = 'UTC';
 const covers = ['coast', 'alpine', 'valley', 'skyline'];
-const dates = new Intl.DateTimeFormat('en', {
-  month: 'short', day: 'numeric', year: 'numeric', timeZone: calendarZone,
-});
 
 function today() {
   const now = new Date();
@@ -35,15 +32,15 @@ function tripCard(trip, index, duplicate, onOpen) {
   info.id = 'trip-info-' + index;
   link.setAttribute('aria-describedby', info.id);
   item.querySelector('.trip-art use').setAttribute('href', '#' + covers[index % covers.length]);
-  item.querySelector('.trip-stage').textContent = archived ? 'Archived · ' + stage : stage;
+  item.querySelector('.trip-stage').textContent = archived ? t('Archived · ') + t(stage) : t(stage);
   item.querySelector('.trip-place span').textContent = trip.destinations
-    ? trip.destinations.join(' · ') || 'Destination undecided' : 'Open for destinations';
+    ? trip.destinations.join(' · ') || t('Destination undecided') : t('Open for destinations');
   item.querySelector('.trip-period span').textContent = trip.startDate
-    ? dates.formatRange(new Date(trip.startDate), new Date(trip.endDate))
-    : 'Idea · ' + (timeWindow || 'Dates open');
+    ? dateRange(trip.startDate, trip.endDate)
+    : t('Idea · ') + (timeWindow || t('Dates open'));
   if (duplicate) item.querySelector('.trip-next small').textContent = duplicate;
   item.querySelector('.trip-next strong').textContent = archived || stage === 'Completed'
-    ? 'Review trip' : trip.startDate ? 'Open trip' : 'Open idea';
+    ? t('Review trip') : trip.startDate ? t('Open trip') : t('Open idea');
   return item;
 }
 
@@ -70,9 +67,9 @@ export function showTrips(trips, { onFile, onExample, onOpen }) {
     byId('trips').replaceChildren(...matches.map(trip => {
       const { index, number } = identities.get(trip.tripId);
       const count = counts.get(trip.title);
-      return tripCard(trip, index, count > 1 ? number + ' of ' + count : '', onOpen);
+      return tripCard(trip, index, count > 1 ? number + t(' of ') + count : '', onOpen);
     }));
-    byId('trip-count').textContent = matches.length === 1 ? '1 trip' : matches.length + ' trips';
+    byId('trip-count').textContent = matches.length === 1 ? t('1 trip') : matches.length + t(' trips');
     byId('no-matches').hidden = !trips.length || matches.length > 0;
   }
   function clear() {
@@ -111,14 +108,14 @@ export function showPreview(template, save) {
   byId('title').textContent = title;
   const itinerary = byId('itinerary');
   const actions = el('div', null, 'actions');
-  actions.append(button('Use this template', () => copyTemplateForm(template, save, preview), ''));
-  itinerary.replaceChildren(el('p', 'Check current opening hours and prices before visiting.'), actions);
+  actions.append(button(t('Use this template'), () => copyTemplateForm(template, save, preview), ''));
+  itinerary.replaceChildren(el('p', t('Check current opening hours and prices before visiting.')), actions);
   for (const { offset, area, stops } of days) {
-    itinerary.append(el('h3', `Day ${offset + 1}` + (area ? ' · ' + area : '')));
+    itinerary.append(el('h3', t('Day {0}', offset + 1) + (area ? ' · ' + area : '')));
     const list = document.createElement('ol');
     for (const stop of stops) {
       const row = document.createElement('li');
-      const label = stop.kind === 'meal' ? 'Meal · ' + stop.name : stop.name;
+      const label = stop.kind === 'meal' ? t('Meal · ') + stop.name : stop.name;
       row.append(el('span', label), el('span', currency ? money(stop.estimateMinor, currency) : stop.city));
       list.append(row);
     }

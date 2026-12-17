@@ -1,3 +1,4 @@
+import { decimalInput, feedback, t } from '../i18n/language.mjs';
 // DOM helpers keep labels, file contents and user data out of HTML strings.
 export function el(tag, text, className) {
   const node = document.createElement(tag);
@@ -48,7 +49,7 @@ export function editor(title, submitLabel, fields, save) {
   const actions = el('div', null, 'actions');
   const submit = el('button', submitLabel);
   submit.type = 'submit';
-  actions.append(button('Cancel', () => dialog.close()), submit);
+  actions.append(button(t('Cancel'), () => dialog.close()), submit);
   form.append(heading, grid, error, actions);
   dialog.append(form);
   const cancel = actions.querySelector('button[type=button]');
@@ -69,10 +70,10 @@ export function editor(title, submitLabel, fields, save) {
     error.hidden = true;
     form.setAttribute('aria-busy', 'true');
     try {
-      await save(Object.fromEntries(new FormData(form)));
+      await save(readFields(form));
       dialog.close();
     } catch (cause) {
-      error.textContent = cause.message || 'Could not save. Please try again.';
+      error.textContent = feedback(cause.message) || t('Could not save. Please try again.');
       form.removeAttribute('aria-busy');
       error.hidden = false;
       error.focus({ preventScroll: true });
@@ -87,15 +88,12 @@ export function editor(title, submitLabel, fields, save) {
   return form;
 }
 
-export function decimal(minor, currency) {
-  if (minor == null) return '';
-  if (minor < 0) return '-' + decimal(-minor, currency);
-  const digits = new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions().maximumFractionDigits;
-  const amount = String(minor).padStart(digits + 1, '0');
-  return digits ? amount.slice(0, -digits) + '.' + amount.slice(-digits) : amount;
+export function readFields(form) {
+  const values = Object.fromEntries(new FormData(form));
+  for (const input of form.querySelectorAll('input[inputmode=decimal]')) {
+    if (Object.hasOwn(values, input.name)) values[input.name] = decimalInput(values[input.name]);
+  }
+  return values;
 }
 
-export function money(minor, currency) {
-  return new Intl.NumberFormat('en', { style: 'currency', currency, currencyDisplay: 'code' })
-    .format(decimal(minor, currency));
-}
+export { money, decimal } from '../i18n/language.mjs';
