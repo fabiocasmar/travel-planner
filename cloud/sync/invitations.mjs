@@ -1,7 +1,10 @@
+import { bindText, t } from './i18n/language.mjs';
+
 // The server independently checks the current owner on every operation.
 // Keep addresses in the open panel only. The link carries no invitation data.
 function el(tag, text = '') {
   const node = document.createElement(tag);
+  if (typeof text === 'function') return bindText(node, text);
   node.textContent = text;
   return node;
 }
@@ -13,13 +16,13 @@ function button(text, click) {
   return node;
 }
 
-export function mountInvitations(container, { client, state, t = key => key }) {
+export function mountInvitations(container, { client, state }) {
   if (state.phase !== 'confirmed' || state.role !== 'owner' || !state.features?.includes('invitations')) {
     return () => {};
   }
   const section = el('section');
   section.className = 'invitations';
-  const toggle = button(t('Manage access'), () => {
+  const toggle = button(() => t('Manage access'), () => {
     if (panel.hidden) {
       panel.hidden = false;
       toggle.setAttribute('aria-expanded', 'true');
@@ -44,20 +47,22 @@ export function mountInvitations(container, { client, state, t = key => key }) {
     const row = el('article');
     const controls = el('div');
     controls.className = 'line';
-    const label = status === 'active' ? t('Active') : t('Pending');
-    const permission = role === 'editor' ? t('Can edit') : t('Can view');
-    const remove = button(t('Remove'), () => {
-      const cancel = button(t('Cancel'), () => {
+    const label = () => status === 'active' ? t('Active') : t('Pending');
+    const permission = () => role === 'editor' ? t('Can edit') : t('Can view');
+    const remove = button('', () => {
+      remove.hidden = true;
+      const cancel = button(() => t('Cancel'), () => {
         controls.replaceChildren(remove);
+        remove.hidden = false;
         remove.focus();
       });
-      const confirm = button(t('Confirm removal'), () => run({ action: 'revoke', email }));
-      controls.replaceChildren(el('p', t('Remove access for ') + email + '?'), cancel, confirm);
+      const confirm = button(() => t('Confirm removal'), () => run({ action: 'revoke', email }));
+      controls.append(el('p', () => t('Remove access for {0}?', email)), cancel, confirm);
       cancel.focus();
     });
-    remove.setAttribute('aria-label', t('Remove ') + email);
+    bindText(remove, () => t('Remove'), () => t('Remove {0}', email));
     controls.append(remove);
-    row.append(el('strong', email), el('small', label + ' · ' + permission), controls);
+    row.append(el('strong', email), el('small', () => label() + ' · ' + permission()), controls);
     return row;
   }
 
@@ -71,14 +76,14 @@ export function mountInvitations(container, { client, state, t = key => key }) {
     address.autocapitalize = 'none';
     address.required = true;
     address.maxLength = 254;
-    const who = el('label', t('Google account email'));
+    const who = el('label', () => t('Google account email'));
     who.append(address);
     const role = el('select');
-    role.add(new Option(t('Can view'), 'viewer'));
-    role.add(new Option(t('Can edit'), 'editor'));
-    const permission = el('label', t('Permission'));
+    role.add(bindText(new Option('', 'viewer'), () => t('Can view')));
+    role.add(bindText(new Option('', 'editor'), () => t('Can edit')));
+    const permission = el('label', () => t('Permission'));
     permission.append(role);
-    const submit = el('button', t('Invite'));
+    const submit = el('button', () => t('Invite'));
     submit.className = 'primary';
     form.append(who, permission, submit);
     form.onsubmit = event => {
@@ -90,23 +95,23 @@ export function mountInvitations(container, { client, state, t = key => key }) {
     link.href = link.textContent;
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
-    const help = el('small', t('No email is sent. Share this link with guests and ask them to sign in with the invited Google account. '));
+    const help = el('small', () => t('No email is sent. Share this link with guests and ask them to sign in with the invited Google account. '));
     help.append(link);
     if (navigator.clipboard?.writeText) {
-      const copy = button(t('Copy link'), async () => {
+      const copy = button(() => t('Copy link'), async () => {
         try {
           await navigator.clipboard.writeText(link.href);
-          copy.textContent = t('Link copied');
+          bindText(copy, () => t('Link copied'));
         } catch {
-          copy.textContent = t('Select the link above to copy');
+          bindText(copy, () => t('Select the link above to copy'));
         }
       });
       copy.className = 'secondary';
       help.append(copy);
     }
     const guests = members.filter(member => member.role === 'viewer' || member.role === 'editor');
-    const note = el('p', t('Guests see this itinerary and expenses. Editors can also change activities and add expenses. Invitations exclude private notes and other trips.'));
-    return [note, form, help, el('h2', t('Guests · ') + guests.length), ...guests.map(guestRow)];
+    const note = el('p', () => t('Guests see this itinerary and expenses. Editors can also change activities and add expenses. Invitations exclude private notes and other trips.'));
+    return [note, form, help, el('h2', () => t('Guests · ') + guests.length), ...guests.map(guestRow)];
   }
 
   async function run(input) {
@@ -115,21 +120,21 @@ export function mountInvitations(container, { client, state, t = key => key }) {
     if (!message) {
       message = el('p');
       message.role = 'status';
-      panel.replaceChildren(el('h2', t('Who can open this trip')), message);
+      panel.replaceChildren(el('h2', () => t('Who can open this trip')), message);
     }
-    message.textContent = input.action === 'list' ? t('Checking access…') : t('Updating access…');
+    bindText(message, () => input.action === 'list' ? t('Checking access…') : t('Updating access…'));
     for (const control of panel.querySelectorAll('input, button, select')) control.disabled = true;
     try {
       const { members } = await client.extension('invitations', input);
       if (!section.isConnected || sequence !== current) return;
-      panel.replaceChildren(el('h2', t('Who can open this trip')), message, ...render(members));
-      message.textContent = input.action === 'list' ? '' :
-        input.action === 'invite' ? t('Invitation saved. Share the sign-in link below.') : t('Access removed.');
+      panel.replaceChildren(el('h2', () => t('Who can open this trip')), message, ...render(members));
+      bindText(message, () => input.action === 'list' ? '' :
+        input.action === 'invite' ? t('Invitation saved. Share the sign-in link below.') : t('Access removed.'));
     } catch {
       if (!section.isConnected || sequence !== current) return;
-      message.textContent = input.action === 'list' ? t('Could not load guests.') :
-        t('Could not confirm the change. Check access before trying again.');
-      panel.replaceChildren(message, button(t('Refresh access'), () => run({ action: 'list' })));
+      bindText(message, () => input.action === 'list' ? t('Could not load guests.') :
+        t('Could not confirm the change. Check access before trying again.'));
+      panel.replaceChildren(message, button(() => t('Refresh access'), () => run({ action: 'list' })));
     }
   }
 

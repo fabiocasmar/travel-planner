@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { chromium } from 'playwright-core';
+import { pilot } from '../../src/i18n/pilot.mjs';
 import { createPilotLogin } from '../pilot-login.mjs';
 
 const key = randomUUID();
@@ -139,4 +140,32 @@ test('password pilot language stays on the device and retains the typed email', 
   assert.equal(await language.inputValue(), 'es');
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   assert.deepEqual(await page.evaluate(() => Object.values(localStorage)), ['es']);
+  await page.locator('#email').fill(email);
+  await page.locator('#password').fill(randomUUID());
+  await page.locator('button').click();
+  const alert = page.getByRole('alert');
+  await alert.waitFor();
+  const denial = 'Could not sign in. Check your test account details and try again.';
+  assert.equal(await alert.innerText(), pilot[denial]);
+  await language.selectOption('en');
+  assert.equal(await alert.innerText(), denial);
+});
+
+test('password login covers bound elements and script messages, and missing shell keys fall back to English', async t => {
+  const { html } = createPilotLogin(key);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.route('**/*', route => route.abort());
+  await page.setContent(html);
+  const keys = await page.locator('title,h1,.mode,#hint,label,.reminder')
+    .evaluateAll(nodes => nodes.map(node => node.lastChild.data.trim()));
+  for (const [, message] of html.matchAll(/\bt\('([^']+)'/g)) keys.push(message);
+  for (const message of keys) assert.ok(Object.hasOwn(pilot, message) && pilot[message].trim(), message);
+  const missing = await browser.newPage();
+  await missing.route('**/*', route => route.abort());
+  await missing.setContent(html.replace(/<h1[^>]*>[^<]*<\/h1>/, '<h1>New sign-in heading</h1>'));
+  await missing.locator('#language').selectOption('es');
+  assert.equal(await missing.locator('h1').innerText(), 'New sign-in heading');
+  assert.equal(await missing.locator('button').innerText(), pilot['Sign in']);
 });

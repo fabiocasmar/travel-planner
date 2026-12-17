@@ -373,3 +373,73 @@ test('guest and owner reopen the same localized expense with unchanged dates, mi
   assert.deepEqual((await owner.json({ action: 'load', tripId })).trip, saved);
   assert.deepEqual(errors, []);
 });
+
+for (const routeName of ['planner', 'shared']) {
+  test('language switches preserve invite inputs and pending results in the ' + routeName, { timeout: 20000 }, async t => {
+    const { shared } = await import('../../src/i18n/shared.mjs');
+    const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+    const { client, ownerUid, guest, tripId } = await setup(t, assets);
+    const owner = client();
+    await owner.login(ownerUid);
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 360, height: 760 } });
+    page.setDefaultTimeout(4500);
+    const email = address(guest);
+    const pending = Promise.withResolvers();
+    const invitation = Promise.withResolvers();
+    let inviteCount = 0;
+    await page.route('**/*', async route => {
+      const req = route.request(), url = new URL(req.url());
+      if (url.origin !== origin) return route.abort();
+      const body = req.method() === 'POST' ? req.postDataJSON() : undefined;
+      const input = body?.action === 'invitations' ? body.input : body?.input?.input;
+      try {
+        const response = await owner.send(url.pathname, body);
+        if (input?.action === 'invite') {
+          inviteCount++;
+          invitation.resolve();
+          await pending.promise;
+        }
+        await route.fulfill({ status: response.status, contentType: response.headers.get('content-type'),
+          body: Buffer.from(await response.arrayBuffer()) });
+      } catch { await route.abort().catch(() => {}); }
+    });
+    await page.goto(origin + '/' + routeName + '/' + (routeName === 'planner' ? '#trip=' + tripId : ''));
+    const menu = page.locator('#language');
+    const click = name => page.getByRole('button', { name, exact: true }).click();
+    await click('Manage access');
+    await page.getByLabel('Google account email').fill(email);
+    await page.getByLabel('Permission').selectOption('editor');
+    await menu.selectOption('es');
+    assert.equal(await page.getByLabel(shared['Google account email']).inputValue(), email);
+    assert.equal(await page.getByLabel(shared.Permission).inputValue(), 'editor');
+    try {
+      await click(shared.Invite);
+      await invitation.promise;
+      await menu.selectOption('en');
+      assert.equal(await page.getByLabel('Google account email').inputValue(), email);
+      assert.ok(await page.getByLabel('Permission').isDisabled());
+    } finally { pending.resolve(); }
+    const success = 'Invitation saved. Share the sign-in link below.';
+    await page.getByText(success, { exact: true }).waitFor();
+    await menu.selectOption('es');
+    await page.getByText(shared[success], { exact: true }).waitFor();
+    const row = page.locator('#trip-invitations article');
+    const remove = row.getByRole('button');
+    assert.equal(await remove.getAttribute('aria-label'), shared['Remove {0}'].replace('{0}', email));
+    await remove.click();
+    assert.equal(await row.locator('p').innerText(), shared['Remove access for {0}?'].replace('{0}', email));
+    await menu.selectOption('en');
+    await row.getByText('Remove access for ' + email + '?').waitFor();
+    await click('Cancel');
+    assert.equal(await remove.getAttribute('aria-label'), 'Remove ' + email);
+    await remove.click();
+    await click('Confirm removal');
+    await page.getByText('Access removed.').waitFor();
+    await menu.selectOption('es');
+    await page.getByText(shared['Access removed.']).waitFor();
+    assert.equal(inviteCount, 1);
+    assert.deepEqual((await owner.json({ action: 'invitations', tripId, input: { action: 'list' } })).members, []);
+  });
+}

@@ -55,18 +55,19 @@ const error = document.querySelector('[role=alert]');
 const messages = ${JSON.stringify(pilot).replaceAll('<', '\\u003c')};
 const menu = document.getElementById('language');
 const preference = 'travel-planner:language';
-const t = key => menu.value === 'es' ? messages[key] : key;
+const t = key => menu.value === 'es' && Object.hasOwn(messages, key) ? messages[key] ?? key : key;
 const bindings = [...document.querySelectorAll('title,h1,.mode,#hint,label,.reminder')].map(node => {
   const child = node.lastChild;
   const key = child.data.trim();
   return () => { child.data = t(key); };
 });
+const failure = () => t('Could not sign in. Check your test account details and try again.');
 function draw() {
   document.documentElement.lang = menu.value;
   menu.setAttribute('aria-label', t('Language'));
   for (const render of bindings) render();
   submit.textContent = t('Sign in');
-  error.textContent = '';
+  if (error.textContent) error.textContent = failure();
 }
 try { if (localStorage.getItem(preference) === 'es') menu.value = 'es'; } catch {}
 menu.onchange = () => {
@@ -103,7 +104,7 @@ form.addEventListener('submit', async event => {
   } catch {
     menu.disabled = fields.disabled = false;
     password.value = '';
-    error.textContent = t('Could not sign in. Check your test account details and try again.');
+    error.textContent = failure();
     submit.textContent = t('Sign in');
     password.focus();
   }

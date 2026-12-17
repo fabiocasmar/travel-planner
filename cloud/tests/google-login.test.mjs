@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { chromium, webkit } from 'playwright-core';
+import { login } from '../../src/i18n/login.mjs';
 import { createGoogleLogin } from '../google-login.mjs';
 import { buildGoogleLogin } from '../../scripts/build-google-login.mjs';
 
@@ -118,10 +119,12 @@ test('Google popup works on a narrow screen and exchanges only the Firebase ID t
     return text;
   }
   await page.evaluate(() => { window.blockPopup = true; });
-  assert.match(await deny(), /pop-up/i);
+  const blocked = await deny();
+  assert.match(blocked, /pop-up/i);
   await page.evaluate(() => { window.blockPopup = false; });
   await page.locator('#language').selectOption('es');
   assert.notEqual(await page.locator('h1').innerText(), 'Open your trip');
+  assert.equal(await alert.innerText(), login[blocked]);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.locator('button').click();
   await alert.waitFor();

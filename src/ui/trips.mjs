@@ -65,7 +65,7 @@ function section(heading, action) {
   return panel;
 }
 
-export function showTrip(container, trip, index, { home, save, remove, download, preferences, wishlist, storage, openTrip }) {
+export function showTrip(container, trip, index, { home, save, remove, download, preferences, wishlist, storage, openTrip, sharing }) {
   index = Math.max(0, Math.min(index, trip.days.length - 1));
   const day = trip.days[index];
   const settings = ideaPanel(trip, index, save, preferences);
@@ -98,7 +98,8 @@ export function showTrip(container, trip, index, { home, save, remove, download,
     settings.append(el('small', t('Backups preserve reservation status and payments. Provider confirmation codes stay ') + site.privateLocation + '.'));
   }
   container.replaceChildren(toolbar, el('p', summary.filter(Boolean).join('  ·  '), 'summary'));
-  site.sharing?.(container, trip.tripId);
+  if (sharing) container.append(sharing);
+  else site.sharing?.(container, trip.tripId);
   if (!day) {
     container.append(settings);
     return;

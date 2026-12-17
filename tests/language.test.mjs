@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync, readdirSync } from 'node:fs';
-import { parseAmount } from '../src/domain/trips.mjs';
+import { modes } from '../src/domain/transport.mjs';
+import { periods, garments } from '../src/domain/weather.mjs';
+import { shared } from '../src/i18n/shared.mjs';
+import { parseAmount, stages, expenseCategories } from '../src/domain/trips.mjs';
 import { planner } from '../src/i18n/planner.mjs';
 import { t, chooseLanguage, calendarDate, decimal, money, decimalInput } from '../src/i18n/language.mjs';
 
@@ -25,7 +28,11 @@ test('date labels never shift and decimal input preserves exact currency precisi
     assert.equal(money(minor, currency).replace(/[^\d,]/g, ''), value);
   }
   for (const value of ['12,3.4', '12,345', '1,2,3', '1 234,56']) assert.throws(() => parseAmount(decimalInput(value), 'EUR'));
-  assert.equal(parseAmount(decimalInput('12.34'), 'EUR'), 1234);
+  assert.throws(() => parseAmount(decimalInput('12.34'), 'EUR'));
+  for (const value of ['1.234', '1.234,5', '1.234,500', '1,234,500', '1.234.500']) {
+    assert.throws(() => parseAmount(decimalInput(value), 'KWD'), value);
+  }
+  assert.equal(parseAmount(decimalInput('1234,500'), 'KWD'), 1234500);
   assert.throws(() => parseAmount('12,34', 'EUR'));
   chooseLanguage('en', planner);
   assert.equal(decimal(123, 'EUR'), '1.23');
@@ -44,5 +51,14 @@ test('all explicit planner message keys and placeholders have a translation', ()
   }
   for (const [key, translation] of Object.entries(planner)) {
     assert.deepEqual(translation.match(/\{\d+\}/g)?.sort(), key.match(/\{\d+\}/g)?.sort(), key);
+  }
+});
+
+test('closed dynamic vocabularies have translations in both planner and shared catalogs', () => {
+  const keys = ['Paid', 'Part paid', 'Unpaid', 'Refunded', 'No charge',
+    ...modes.flatMap(mode => [mode.id, mode.label]), ...stages, ...expenseCategories,
+    ...garments, ...periods.flatMap(period => [period, period[0].toUpperCase() + period.slice(1)])];
+  for (const messages of [planner, shared]) {
+    assert.deepEqual(keys.filter(key => !Object.hasOwn(messages, key) || !messages[key].trim()), []);
   }
 });

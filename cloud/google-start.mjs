@@ -1,5 +1,5 @@
 import { login } from '../src/i18n/login.mjs';
-import { installLanguage, t } from '../src/i18n/language.mjs';
+import { bindText, installLanguage, t } from '../src/i18n/language.mjs';
 import { initializeApp } from 'firebase/app';
 import { browserPopupRedirectResolver, GoogleAuthProvider, initializeAuth, inMemoryPersistence,
   signInWithPopup, signOut } from 'firebase/auth';
@@ -16,7 +16,6 @@ const alert = document.querySelector('[role=alert]');
 const language = installLanguage(login, () => {
   auth.languageCode = language.value;
   label.textContent = t('Continue with Google');
-  alert.textContent = '';
 });
 auth.languageCode = language.value;
 const denied = () => t('Use the Google account that was invited, or ask the trip owner for access.');
@@ -38,7 +37,7 @@ button.addEventListener('click', async () => {
   if (button.disabled) return;
   language.disabled = button.disabled = true;
   label.textContent = t('Signing in…');
-  alert.textContent = '';
+  bindText(alert, () => '');
   try {
     const { user } = await signInWithPopup(auth, provider);
     const token = await user.getIdToken();
@@ -54,9 +53,10 @@ button.addEventListener('click', async () => {
       location.replace(planner === 'true' ? '/planner/' + route : '/shared/');
       return;
     }
-    alert.textContent = response.status === 403 ? denied() : issue();
+    bindText(alert, response.status === 403 ? denied : () => issue());
   } catch (error) {
-    alert.textContent = issue(error.code);
+    const code = error.code;
+    bindText(alert, () => issue(code));
   }
   await signOut(auth).catch(() => {});
   label.textContent = t('Continue with Google');

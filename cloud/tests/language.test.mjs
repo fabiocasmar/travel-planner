@@ -10,6 +10,9 @@ test('hosted controls, sign-in and shared modules have translated message keys',
     [shared, ['guest', 'sync/app', 'sync/start', 'sync/offline-ui', 'sync/invitations', 'sync/remote-chat',
       '../src/ui/cloud-usage', '../src/ui/hosted', '../src/integrations/private-files']],
   ]) {
+    for (const [key, translation] of Object.entries(catalog)) {
+      assert.deepEqual(translation.match(/\{\d+\}/g)?.sort(), key.match(/\{\d+\}/g)?.sort(), key);
+    }
     for (const file of files) {
       const source = readFileSync(new URL('../' + file + '.mjs', import.meta.url), 'utf8');
       for (const [, key] of source.matchAll(/\b(?:t|show)\('([^']+)'/g)) {
@@ -17,4 +20,9 @@ test('hosted controls, sign-in and shared modules have translated message keys',
       }
     }
   }
+});
+
+test('invitation actions and confirmation questions use distinct punctuation', () => {
+  assert.doesNotMatch(shared['Remove {0}'], /[¿?]/);
+  assert.match(shared['Remove access for {0}?'], /^¿[^¿?]+\?$/);
 });

@@ -1,5 +1,5 @@
 import { shared as messages } from '../i18n/shared.mjs';
-import { feedback, t } from '../i18n/language.mjs';
+import { bindText, feedback, t } from '../i18n/language.mjs';
 import { mountInvitations } from '../../cloud/sync/invitations.mjs';
 import { usageButton } from './cloud-usage.mjs';
 import { createTripStorage, plannerUsage, request, requestedTrip } from '../storage/cloud.mjs';
@@ -18,7 +18,7 @@ async function signOut(event) {
     location.replace('/');
   } catch {
     control.disabled = false;
-    reportError(t('Sign-out was not confirmed. Check your connection and try again.'));
+    reportError(() => t('Sign-out was not confirmed. Check your connection and try again.'));
   }
 }
 
@@ -43,11 +43,12 @@ function sharing(container, tripId) {
       if (shared.isConnected) location.assign('/shared/');
     } catch (error) {
       shared.disabled = false;
-      if (shared.isConnected) reportError(feedback(error.message));
+      if (shared.isConnected) reportError(() => feedback(error.message));
     }
   }, 'quiet');
+  const label = () => t('Open shared view');
+  bindText(shared, label, label);
   mountInvitations(controls, {
-    t,
     state: { phase: 'confirmed', role: 'owner', features: ['invitations'], trip: { tripId } },
     client: { extension: (_, input) => request({ action: 'invitations', tripId, input }) },
   });

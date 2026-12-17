@@ -1,4 +1,4 @@
-import { dateRange, t } from '../i18n/language.mjs';
+import { bindText, dateRange, t } from '../i18n/language.mjs';
 import { copyTemplateForm } from './copy-template.mjs';
 import { planningOf } from '../domain/trips.mjs';
 import { visibleTrips } from '../domain/library.mjs';
@@ -7,7 +7,7 @@ import { button, el, money } from './controls.mjs';
 const byId = id => document.getElementById(id);
 
 export function reportError(message) {
-  byId('error').textContent = message;
+  bindText(byId('error'), typeof message === 'function' ? message : () => message);
   byId('error').hidden = !message;
 }
 

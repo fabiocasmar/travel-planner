@@ -643,3 +643,23 @@ test('missed-visit recovery reuses the planner candidate check across hosts', as
   await native('approve', { pendingId, impactDigest, key: 'accepted' });
   assert.deepEqual((await plans.load('owner', tripId)).trip.pendingVisits, []);
 });
+
+test('language changes preserve chat client, consent input and the current preview', async t => {
+  const { shared } = await import('../../src/i18n/shared.mjs');
+  const { first, tap } = await mobilePair(t);
+  const menu = first.locator('#language');
+  await tap('Remote chat');
+  await first.getByLabel('Allow proposals').waitFor();
+  await first.getByLabel('Chat client').selectOption('tablet');
+  await first.getByLabel('Allow proposals').check();
+  await menu.selectOption('es');
+  assert.equal(await first.getByLabel(shared['Chat client']).inputValue(), 'tablet');
+  assert.ok(await first.getByLabel(shared['Allow proposals']).isChecked());
+  await tap(shared['Preview chat access']);
+  const preview = first.locator('#extensions pre');
+  const original = await preview.innerText();
+  await menu.selectOption('en');
+  assert.equal(await preview.innerText(), original);
+  assert.equal(await first.getByLabel('Chat client').inputValue(), 'tablet');
+  await first.getByRole('button', { name: 'Grant chat access' }).waitFor();
+});

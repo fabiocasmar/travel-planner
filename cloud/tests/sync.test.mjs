@@ -779,3 +779,72 @@ test('two shared delay reviews reject stale choices, commit once, reload and und
   assert.deepEqual(restored.visitFacts, trip.visitFacts);
   assert.deepEqual(restored.expenses.map(e => e.amountMinor), [1200]);
 });
+
+test('Spanish shared amounts reject ambiguous KWD and mixed separators without sending a payment', async t => {
+  const source = museumWeekend();
+  source.currency = 'KWD';
+  const { phone, trip } = await fixture(t, { local: source });
+  const { page, tap } = await phone('partner');
+  const writes = [];
+  page.on('request', request => {
+    if (request.method() === 'POST' && request.postDataJSON().action === 'apply') writes.push(request.postDataJSON());
+  });
+  await tap('Add expense for day 1');
+  await page.getByLabel('Description').fill('Keep this text');
+  const menu = page.locator('#language');
+  await menu.selectOption('es');
+  const input = page.locator('#draft input').last();
+  for (const value of ['1.234,5', '1.234,500', '1,234,500', '1.234.500', '1.234']) {
+    await input.fill(value);
+    await page.locator('#draft button.primary').click();
+    assert.equal(writes.length, 0);
+    assert.ok(await page.locator('#draft .notice').isVisible());
+    assert.equal(await input.inputValue(), value);
+  }
+  await menu.selectOption('en');
+  assert.equal(await input.inputValue(), '1.234');
+  await page.locator('#draft button.primary').click();
+  assert.ok(await page.locator('#draft .notice').isVisible());
+  assert.equal(writes.length, 0);
+  await menu.selectOption('es');
+  assert.equal(await input.inputValue(), '1.234');
+  await input.fill('1234,500');
+  await page.locator('#draft button.primary').click();
+  await page.getByText('Keep this text', { exact: true }).waitFor();
+  assert.equal(writes.length, 1);
+  const stored = (await plans.load('partner', trip.tripId)).trip;
+  assert.deepEqual(stored.expenses.map(row => row.amountMinor), [1234500]);
+});
+
+test('language changes preserve private file selection, retention and a pending upload', { timeout: 20000 }, async t => {
+  const { shared } = await import('../../src/i18n/shared.mjs');
+  const { phone } = await fixture(t, { files: true });
+  const { page, tap } = await phone('host');
+  const menu = page.locator('#language');
+  const held = Promise.withResolvers(), waiting = Promise.withResolvers();
+  await page.route('**/shared/api', async route => {
+    if (route.request().postDataJSON().input?.input?.op === 'upload') {
+      waiting.resolve();
+      await held.promise;
+    }
+    return route.continue();
+  });
+  await tap('My private files');
+  await page.getByLabel('Private attachment').setInputFiles({
+    name: 'sample.txt', mimeType: 'text/plain', buffer: Buffer.from('Demo ticket'),
+  });
+  await page.getByLabel('Keep for days').fill('12');
+  await menu.selectOption('es');
+  assert.equal(await page.getByLabel(shared['Keep for days']).inputValue(), '12');
+  assert.equal(await page.getByLabel(shared['Private attachment']).evaluate(node => node.files[0].name), 'sample.txt');
+  try {
+    await tap(shared['Save private file']);
+    await waiting.promise;
+    await menu.selectOption('en');
+  } finally { held.resolve(); }
+  await page.getByRole('button', { name: 'Download file' }).waitFor();
+  await page.getByText('Private file saved.').waitFor();
+  await menu.selectOption('es');
+  await page.getByText(shared['Private file saved.']).waitFor();
+  await page.getByRole('button', { name: shared['Download file'] }).waitFor();
+});

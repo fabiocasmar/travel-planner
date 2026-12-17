@@ -143,3 +143,23 @@ test('approved suggestions use the displayed language and remain unchanged on la
   await page.locator('dialog[open]').waitFor({ state: 'detached' });
   assert.equal(await tasks.locator('li').count(), 7);
 });
+
+test('switching languages keeps a restore failure visible until another action', async t => {
+  const { planner } = await import('../../src/i18n/planner.mjs');
+  const { root, dist } = workspace(t);
+  await buildClient(root);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ offline: true });
+  page.setDefaultTimeout(3500);
+  await page.goto(pathToFileURL(join(dist, 'index.html')).href);
+  await page.locator('#restore-file').setInputFiles({ name: 'bad.json', mimeType: 'application/json', buffer: Buffer.from('{}') });
+  await page.locator('#error').waitFor();
+  const message = await page.locator('#error').innerText();
+  assert.match(message, /Restore failed/);
+  await page.locator('#language').selectOption('es');
+  assert.ok(await page.locator('#error').isVisible());
+  assert.equal(await page.locator('#error').innerText(), planner[message]);
+  await page.locator('#language').selectOption('en');
+  assert.equal(await page.locator('#error').innerText(), message);
+});

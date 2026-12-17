@@ -15,6 +15,28 @@ export function t(key, ...values) {
   return values.length ? message.replace(/\{(\d+)\}/g, (_, index) => values[index]) : message;
 }
 
+// Recompute only explicitly bound application labels. A language switch
+// must keep the live control, its input and any pending request attached.
+// Detached panels are not retained, even if a request finishes after exit.
+const labels = new WeakMap();
+export function bindText(node, read, accessible) {
+  const update = () => {
+    // Keep ordinary text replacements observable in live regions. Only
+    // edit a text node in place when a label also wraps a control or link.
+    if (!node.childElementCount) node.textContent = read();
+    else {
+      const text = [...node.childNodes].find(child => child.nodeType === Node.TEXT_NODE);
+      if (text) text.data = read();
+      else node.prepend(read());
+    }
+    if (accessible) node.setAttribute('aria-label', accessible());
+  };
+  labels.set(node, update);
+  node.dataset.liveLabel = '';
+  update();
+  return node;
+}
+
 export function installLanguage(messages, redraw) {
   // Native browser prompts can use a different language than the page.
   // Clear our prompts on input so browser constraints are always rechecked.
@@ -60,6 +82,7 @@ export function installLanguage(messages, redraw) {
     menu.value = document.documentElement.lang = current;
     menu.setAttribute('aria-label', t('Language'));
     for (const translate of bindings) translate();
+    for (const node of document.querySelectorAll('[data-live-label]')) labels.get(node)?.();
   }
   let stored;
   try { stored = localStorage.getItem(preference); } catch { /* Storage can be disabled. */ }
@@ -87,7 +110,9 @@ export function dateRange(start, end) {
 // Normalize form input only. Stored money is always integer minor units,
 // exchange rates and imported machine records always use canonical decimals.
 export function decimalInput(text) {
-  return current === 'es' ? text.replace(',', '.') : text;
+  if (current !== 'es') return text;
+  if (text.includes('.')) throw new TypeError('Use a comma for decimals and omit grouping separators.');
+  return text.replace(',', '.');
 }
 
 export function decimalText(canonical) {

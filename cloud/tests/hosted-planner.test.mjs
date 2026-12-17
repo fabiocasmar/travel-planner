@@ -228,3 +228,46 @@ test('usage follows an interrupted startup live and clears only after a confirme
   assert.deepEqual(await dialog.locator('dd').allInnerTexts(), Array(6).fill('0'));
   assert.deepEqual(requests, ['/planner/api', '/planner/api', '/logout', '/planner/api', '/planner/api', '/logout']);
 });
+
+test('changing languages during a save keeps the pending status and translates its result', async t => {
+  const { planner } = await import('../../src/i18n/planner.mjs');
+  const { shared } = await import('../../src/i18n/shared.mjs');
+  const files = await buildClient(root, { hosted: true });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(4000);
+  const storage = createMemoryTripStorage();
+  const trip = await storage.saveTrip(createTrip({ title: 'Language' }));
+  const held = Promise.withResolvers();
+  await page.route('**/*', async route => {
+    const req = route.request(), url = new URL(req.url());
+    if (url.origin !== origin) return route.abort();
+    if (req.method() === 'GET') {
+      const name = url.pathname.slice('/planner/'.length) || 'index.html';
+      const types = { js: 'text/javascript', html: 'text/html', css: 'text/css', svg: 'image/svg+xml' };
+      return route.fulfill({ contentType: types[name.split('.').at(-1)], body: files.get(name) });
+    }
+    const data = req.postDataJSON();
+    if (data.action === 'private') return route.fulfill({ json: { entries: [] } });
+    if (data.action === 'list') return route.fulfill({ json: { pilotTripId: trip.tripId, trips: [tripSummary(trip)] } });
+    if (data.action === 'load') return route.fulfill({ json: { trip } });
+    if (data.action === 'save') {
+      await held.promise;
+      return route.fulfill({ json: { trip: await storage.saveTrip(data.trip, data.expectedRevision) } });
+    }
+    return route.abort();
+  });
+  await page.goto(base + '#trip=' + trip.tripId);
+  const menu = page.locator('#language'), status = page.locator('#storage-status');
+  try {
+    await page.getByRole('button', { name: 'Archive', exact: true }).click();
+    await status.filter({ hasText: 'Saving…' }).waitFor();
+    await menu.selectOption('es');
+    assert.equal(await status.innerText(), planner['Saving…']);
+  } finally { held.resolve(); }
+  await status.filter({ hasText: shared['Saved to cloud'] }).waitFor();
+  await menu.selectOption('en');
+  assert.equal(await status.innerText(), 'Saved to cloud');
+  assert.equal(await page.locator('h1').innerText(), 'Language');
+});

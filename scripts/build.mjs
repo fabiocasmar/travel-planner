@@ -90,6 +90,11 @@ export async function buildClient(directory, { withExample = false, hosted = fal
       name: 'client-inputs',
       setup(builder) {
         if (hosted) builder.onResolve({ filter: /\.mjs$/ }, ({ importer, path, resolveDir }) => {
+          // The invitation module also runs under the shared host, which
+          // mounts the same language module at /shared/i18n/language.mjs.
+          if (importer === join(root, 'cloud/sync/invitations.mjs') && path === './i18n/language.mjs') {
+            return { path: join(src, 'i18n/language.mjs') };
+          }
           if (!importer || (!relative(src, importer).split(sep).join('/').startsWith('ui/') && importer !== join(src, 'app.mjs'))) return;
           const replacement = hostedAliases.get(relative(src, join(resolveDir, path)).split(sep).join('/'));
           if (replacement) return { path: join(src, replacement) };

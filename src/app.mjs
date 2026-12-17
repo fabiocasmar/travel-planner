@@ -1,5 +1,5 @@
 import { planner } from './i18n/planner.mjs';
-import { installLanguage, t } from './i18n/language.mjs';
+import { bindText, installLanguage, t } from './i18n/language.mjs';
 import { site } from './ui/site.mjs';
 import { forecastExport } from './domain/forecast.mjs';
 import { tripLegs } from './domain/routes.mjs';
@@ -24,12 +24,10 @@ let activeTrip;
 
 function start(config) {
   installLanguage({ ...planner, ...site.messages }, () => {
-    storageStatus();
-    reportError('');
     site.renderMode?.();
     if (activeTrip) {
       const index = Number(workspace.querySelector('select[name=day]')?.value ?? 0);
-      display(activeTrip, index);
+      display(activeTrip, index, true);
     } else {
       document.querySelector('h1').textContent = t('My trips');
       byId('trip-search').oninput?.();
@@ -58,7 +56,7 @@ function start(config) {
       const trip = fromBackup(JSON.parse(await file.text()));
       await save(trip);
     } catch {
-      reportError(t('Restore failed. Check the backup version and contents. An existing trip cannot be overwritten.'));
+      reportError(() => t('Restore failed. Check the backup version and contents. An existing trip cannot be overwritten.'));
     }
   };
   site.setup?.();
@@ -66,11 +64,10 @@ function start(config) {
 }
 
 let statusTimer;
-function storageStatus(message = '') {
+function storageStatus(read, pending = false) {
   clearTimeout(statusTimer);
-  const status = byId('storage-status');
-  status.textContent = message;
-  if (message && message !== t('Saving…')) statusTimer = setTimeout(() => storageStatus(), 4000);
+  bindText(byId('storage-status'), read ?? (() => ''));
+  if (read && !pending) statusTimer = setTimeout(() => storageStatus(), 4000);
 }
 
 function navigate(title, inTrip) {
@@ -88,7 +85,7 @@ let navigation = 0;
 async function home(requested) {
   const current = ++navigation;
   site.disconnectChat?.();
-  storageStatus(site.loading);
+  storageStatus(() => site.loading ?? '');
   try {
     const [trips] = await Promise.all([storage.listTrips(), site.loadPrivate?.()]);
     if (current !== navigation) return;
@@ -106,13 +103,13 @@ async function home(requested) {
     site.setTrip?.(null);
   } catch {
     storageStatus();
-    reportError(site.readError);
+    reportError(() => site.readError);
   }
 }
 
 async function openTrip(id) {
   const current = ++navigation;
-  storageStatus(site.loading);
+  storageStatus(() => site.loading ?? '');
   try {
     const trip = await storage.loadTrip(id);
     if (current !== navigation) return;
@@ -121,29 +118,29 @@ async function openTrip(id) {
   } catch {
     if (current !== navigation) return;
     storageStatus();
-    reportError(t('Could not open this trip. Reload to try again.'));
+    reportError(() => t('Could not open this trip. Reload to try again.'));
   }
 }
 
 async function save(next, index = 0, selected = {}, reuseExisting = false) {
   let trip;
-  storageStatus(t('Saving…'));
+  storageStatus(() => t('Saving…'), true);
   try {
     trip = await storage.saveTrip(next, next.revision || null);
   } catch (error) {
-    storageStatus(t('Save failed'));
+    storageStatus(() => t('Save failed'));
     if (!reuseExisting || next.revision !== 0) throw error;
     const saved = await storage.loadTrip(next.tripId);
     if (!saved) throw error;
     return display(saved);
   }
   display(trip, index);
-  storageStatus(site.saved);
+  storageStatus(() => site.saved);
   if (Object.keys(selected).length) {
     try {
       await preferences.setTrip(trip.tripId, selected);
     } catch {
-      reportError(t('Trip saved. Could not copy the selected preferences. Review your trip settings.'));
+      reportError(() => t('Trip saved. Could not copy the selected preferences. Review your trip settings.'));
     }
   }
 }
@@ -151,7 +148,7 @@ async function save(next, index = 0, selected = {}, reuseExisting = false) {
 async function downloadTrip(id, kind) {
   try {
     const latest = await storage.loadTrip(id);
-    if (!latest) return reportError(t('This trip was deleted. Return to My trips.'));
+    if (!latest) return reportError(() => t('This trip was deleted. Return to My trips.'));
     const report = kind === 'forecast';
     const data = report ? forecastExport(latest, { legs: tripLegs(latest) }) : toBackup(latest);
     const file = new Blob([JSON.stringify(data)], { type: 'application/json' });
@@ -161,13 +158,14 @@ async function downloadTrip(id, kind) {
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   } catch {
-    reportError(t('Could not export the latest saved trip. Reopen it and try again.'));
+    reportError(() => t('Could not export the latest saved trip. Reopen it and try again.'));
   }
 }
 
-function display(trip, index = 0) {
+function display(trip, index = 0, redraw = false) {
   activeTrip = trip;
   showTrip(workspace, trip, index, {
+    sharing: redraw && workspace.querySelector('.sharing'),
     home: () => home(), save, preferences, wishlist, storage, openTrip,
     remove: async () => {
       await storage.deleteTrip(trip.tripId, trip.revision);
@@ -177,11 +175,12 @@ function display(trip, index = 0) {
         clearOperators(trip.tripId);
         clearWeather(trip.tripId);
       } catch {
-        reportError(t('Trip deleted. Some local settings could not be removed.'));
+        reportError(() => t('Trip deleted. Some local settings could not be removed.'));
       }
     },
     download: kind => downloadTrip(trip.tripId, kind),
   });
+  if (redraw) return;
   navigate(trip.title, true);
   site.setTrip?.(trip.tripId);
   if (workspace.dataset.active !== trip.tripId) window.scrollTo(0, 0);
@@ -193,12 +192,12 @@ async function preview(load) {
   try {
     showPreview(await load(), save);
   } catch {
-    reportError(t('Could not open this template. Choose a priced example or a saved places template.'));
+    reportError(() => t('Could not open this template. Choose a priced example or a saved places template.'));
   }
 }
 
 try {
   start(document.documentElement.dataset);
 } catch {
-  reportError(t('Unsupported configuration. Open a supported build of Travel Planner.'));
+  reportError(() => t('Unsupported configuration. Open a supported build of Travel Planner.'));
 }

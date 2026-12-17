@@ -8,7 +8,7 @@ let state, draft, client, mountExtensions;
 
 export function refreshLanguage() {
   if (!state) return;
-  if (draft?.type === 'expense' && /^\d+[.,]\d*$/.test(draft.amount)) {
+  if (draft?.type === 'expense' && !draft.invalidSeparator && /^\d+[.,]\d*$/.test(draft.amount)) {
     draft.amount = decimalText(draft.amount.replace(',', '.'));
   }
   render();
@@ -52,11 +52,11 @@ function expenseAmount(input) {
   const value = decimalInput(input);
   const digits = new Intl.NumberFormat('en', { style: 'currency', currency: state.trip.currency })
     .resolvedOptions().maximumFractionDigits;
-  const [whole, part = ''] = value.trim().split('.');
-  const minor = Number(whole + part.padEnd(digits, '0'));
-  if (!/^\d+(\.\d+)?$/.test(value.trim()) || part.length > digits || !Number.isSafeInteger(minor) || minor <= 0) {
-    throw new Error('Check the amount and currency.');
-  }
+  // Match the entire amount before converting any digits to minor units.
+  const match = /^(\d+)(?:\.(\d+))?$/.exec(value.trim());
+  if (draft.invalidSeparator || !match || match[2]?.length > digits) throw new Error('Check the amount and currency.');
+  const minor = Number(match[1] + (match[2] ?? '').padEnd(digits, '0'));
+  if (!Number.isSafeInteger(minor) || minor <= 0) throw new Error('Check the amount and currency.');
   return minor;
 }
 
@@ -271,14 +271,20 @@ function renderDraft() {
       label = t('Confirm visit');
       save = () => ({ type, visitId, actualDate: draft.actualDate });
       break;
-    case 'expense':
+    case 'expense': {
       input(t('Description'), 'description');
-      input(t('Amount'), 'amount').inputMode = 'decimal';
+      const value = input(t('Amount'), 'amount');
+      value.inputMode = 'decimal';
+      // Switching languages must never turn invalid grouping into a valid payment.
+      value.addEventListener('input', () => {
+        draft.invalidSeparator = value.value.includes(decimalText('.') === ',' ? '.' : ',');
+      });
       panel.append(el('small', state.trip.currency + t(' · Record a payment made by the first traveler.')));
       label = t('Save expense');
       save = () => ({ type, dayId, expense: { expenseId: crypto.randomUUID(),
         description: draft.description.trim(), amountMinor: expenseAmount(draft.amount) } });
       break;
+    }
     case 'undo':
       panel.append(el('p', t('Restore the earlier route and keep later visit records and payments.')));
       panel.append(el('small', t('Visits to keep · ') + state.trip.visitFacts.length
