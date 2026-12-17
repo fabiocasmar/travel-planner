@@ -199,8 +199,12 @@ export function mountInvitations(container, { client, state }) {
       const payments = trip.expenses?.filter(item => item.dayId === day.dayId) ?? [];
       if (payments.length) view.append(el('h3', 'Paid'));
       for (const item of payments) {
-        const format = new Intl.NumberFormat('en', { style: 'currency', currency: trip.currency, currencyDisplay: 'code' });
-        view.append(el('p', item.description + ' · ' + format.format(item.amountMinor / 10 ** format.resolvedOptions().maximumFractionDigits)));
+        let amount = 'Unknown';
+        if (trip.currency && item.amountMinor != null) {
+          const format = new Intl.NumberFormat('en', { style: 'currency', currency: trip.currency, currencyDisplay: 'code' });
+          amount = format.format(item.amountMinor / 10 ** format.resolvedOptions().maximumFractionDigits);
+        }
+        view.append(el('p', item.description + ' · ' + amount));
       }
     }
     if (trip.pendingVisits.length) view.append(el('h3', 'Pending visits'));

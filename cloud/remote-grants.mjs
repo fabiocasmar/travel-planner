@@ -5,7 +5,7 @@ import { createGrant } from '../src/domain/mcp-grant.mjs';
 import { previewProposal } from '../src/domain/proposals.mjs';
 import { canonical, requireFields, validateId } from '../src/domain/validation.mjs';
 import { applySharedRequest, baseOf, canUseReservationTiming, readSharedPlan } from './plans.mjs';
-import { digest } from './records.mjs';
+import { digest, guestPlanningView } from './records.mjs';
 
 const minute = 60000;
 const read = 'get_trip_context';
@@ -72,8 +72,7 @@ function session(ctx, grant, offerId) {
     .update(JSON.stringify(kind ? [kind, id] : ['preview', offerId, ++index])).digest('base64url');
   // Consent and every tool call share one projection, even when rebuilding
   // the offer in another worker. Callers cannot supply a different trip.
-  const visible = ctx.permissions.reservations || !ctx.value.reservations?.length
-    ? ctx.value : { ...ctx.value, reservations: [] };
+  const visible = guestPlanningView(ctx.value, ctx.permissions);
   const local = createGrant(visible, grant.fields, ctx.now, issue);
   return { context: local.context, pending: local.pending, visible, invoke: call => local.invoke(visible, call) };
 }

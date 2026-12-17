@@ -14,6 +14,7 @@ import { createEmulatorAccess } from '../access.mjs';
 import { createCloudTrips, baseOf } from '../plans.mjs';
 import { createRemoteMcp } from '../remote-mcp.mjs';
 import { createLibrary } from '../library.mjs';
+import { saveTask } from '../../src/domain/checklist.mjs';
 import { saveReservation } from '../../src/domain/reservations.mjs';
 import { addVisit, createTrip } from '../../src/domain/trips.mjs';
 
@@ -660,7 +661,7 @@ test('costs cannot be delegated or reviewed beyond the current guest permissions
   assert.doesNotMatch(JSON.stringify(result), /estimateMinor|fare|deltaMinor|incomplete/);
 });
 
-async function booked(status, { reservations = false, spending = false, day = 0 } = {}) {
+async function booked(status, { reservations = false, spending = false, day = 0, reminder = false } = {}) {
   // Save the owner's original record. Migration strips the private fields.
   const { trip: pilot } = await plans.migrate('owner', createTrip({ title: 'Pilot' }));
   const library = createLibrary({ db, access, ownerUid: 'owner', pilotTripId: pilot.tripId });
@@ -669,11 +670,15 @@ async function booked(status, { reservations = false, spending = false, day = 0 
   const { dayId, date } = source.days[day];
   const plan = addVisit(source, dayId, { name: 'Harbor', note: 'Private note', time: '10:15', timeZone: 'UTC',
     durationMinutes: 45, estimateMinor: 3100 });
-  const bookedTrip = saveReservation(plan, {
+  let bookedTrip = saveReservation(plan, {
     dayId, date, visitId: plan.days[day].visits[0].visitId, status, time: '17:45', timeZone: 'UTC',
-    attendeeIds: [plan.participants[0].id], deadline: '', providerReference: 'Private reference',
+    attendeeIds: [plan.participants[0].id], deadline: reminder ? date + 'T12:01' : '', providerReference: 'Private reference',
     amountMinor: 4200, depositMinor: 0, feeMinor: 0, penaltyMinor: 0, paymentIds: [],
   });
+  if (reminder) {
+    const { reservationId } = bookedTrip.reservations[0];
+    bookedTrip = saveTask(bookedTrip, { reservationId });
+  }
   const { trip } = await library({ uid: 'owner', token: 'owner' },
     { action: 'save', expectedRevision: null, trip: bookedTrip });
   return invited(trip, 'editor', { spending, reservations });
@@ -826,4 +831,18 @@ test('a hidden booking on the second day still restricts whole-trip delegation',
   assert.equal(context.days[1].visits[0].fixed, false);
   assert.doesNotMatch(JSON.stringify(context), /17:45|reservation|attendee|estimateMinor/i);
   await assert.rejects(tool(token, preview, { baseRevision: context.baseRevision, operations: [] }));
+});
+
+test('a protected reminder permits delegated cost reads and blocks whole-trip proposals', async () => {
+  const { native, grant, trip } = await booked('confirmed', { day: 1, spending: true, reminder: true });
+  assert.equal(trip.checklist[0].reservationId, trip.reservations[0].reservationId);
+  await assert.rejects(native('preview', { fields: { ...fields, costs: true } }), /unavailable/);
+  const { token } = await grant({ ...fields, proposals: false, times: true, costs: true });
+  const context = await tool(token, read);
+  const [visit] = context.days[1].visits;
+  assert.equal(visit.fixed, false);
+  assert.equal(visit.estimateMinor, 3100);
+  assert.doesNotMatch(JSON.stringify(context), /17:45|12:01|4200|reservation|checklist|remind|attendee/i);
+  await assert.rejects(tool(token, preview, { baseRevision: context.baseRevision, operations: [] }));
+  await assert.rejects(booked('canceled', { spending: true, reminder: true }), /confirmed reservation/);
 });

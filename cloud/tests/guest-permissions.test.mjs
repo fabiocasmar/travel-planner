@@ -4,6 +4,8 @@ import { gallery, clock } from '../../tests/delay-fixture.mjs';
 import { saveReservation } from '../../src/domain/reservations.mjs';
 import { saveTask } from '../../src/domain/checklist.mjs';
 import { delayReport } from '../shared-delay.mjs';
+import { validateTrip } from '../../src/domain/trips.mjs';
+import { guestPlanningView } from '../records.mjs';
 import { guestPermissions } from '../access.mjs';
 import { canUseReservationTiming, sharedView } from '../plans.mjs';
 
@@ -88,5 +90,19 @@ test('a hidden booking and its reminder cannot change a spending-only delay esti
   const scheduled = saveTask(canceled, { reservationId });
   assert.deepEqual(delayReport(scheduled, query, scope), baseline);
   assert.equal(scheduled.reservations.length, 2);
+  assert.equal(scheduled.checklist.length, 1);
+});
+
+test('the planning copy removes a hidden reminder with its booking and remains valid', () => {
+  const { trip } = gallery();
+  const [record] = trip.reservations;
+  record.deadline = record.date + 'T12:00';
+  const { reservationId } = record;
+  const scheduled = saveTask(trip, { reservationId });
+  assert.throws(() => validateTrip({ ...scheduled, reservations: [] }), /confirmed reservation/);
+  const visible = guestPlanningView(scheduled, { reservations: false });
+  assert.deepEqual(validateTrip(visible).reservations, []);
+  assert.deepEqual(visible.checklist, []);
+  assert.equal(guestPlanningView(scheduled, { reservations: true }), scheduled);
   assert.equal(scheduled.checklist.length, 1);
 });
