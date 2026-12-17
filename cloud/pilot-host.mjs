@@ -186,7 +186,13 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
       // A rejected deletion must leave the existing shared selection intact.
       if (input.action === 'delete' && identity.uid === workspace.ownerUid
           && input.tripId === identity.tripId && identity.tripId !== tripId) {
-        await bind(req, res, identity, tripId);
+        try {
+          await bind(req, res, identity, tripId);
+        } catch {
+          // Deletion is already committed. Do not turn it into a failed
+          // write or let a stale selection survive until the next login.
+          res.setHeader('Set-Cookie', cookie + attributes + '0');
+        }
       }
       return res.end(JSON.stringify(result));
     } catch (error) {

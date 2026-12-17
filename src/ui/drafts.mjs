@@ -203,7 +203,7 @@ function offer({ trip, trips, openTrip, save, preferences }) {
   }
   actions.append(button('Discard draft', clear, 'quiet danger'));
   panel.append(actions);
-  document.querySelector('main h1').after(panel);
+  document.getElementById('page-heading').after(panel);
 }
 
 export const drafts = {

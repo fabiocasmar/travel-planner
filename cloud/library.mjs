@@ -136,7 +136,7 @@ export function createLibrary({ db, access, ownerUid, pilotTripId, now = Date.no
             return trips;
           }, state);
           const expiry = state.get('trashExpiresAt');
-          if (expiry != null && expiry <= now()) await listTrash(scope, now());
+          if (expiry != null && expiry <= now()) await listTrash(scope, now(), state);
           // The expiry sweep reads the bin before queuing its deletes.
           // All library writes must wait until those reads have finished.
           for (const { tripId, destinations } of repairs) {
