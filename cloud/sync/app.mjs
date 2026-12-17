@@ -496,11 +496,21 @@ export function mountSharedTrip({
   const offline = el('div');
   extensions.before(offline);
   const events = new AbortController();
+  let sessionEvents;
+  try {
+    sessionEvents = new BroadcastChannel('travel-planner:shared-session');
+    sessionEvents.onmessage = ({ data }) => {
+      if (data === 'signedOut' || (data?.denied && data.denied === state?.scope)) client.close();
+    };
+  } catch { /* Storage partitioning may prevent cross-tab notifications. */ }
   let rejectedCompletion;
   client = createSyncClient({
     readSavedDay, canReplay, onConfirmed, onPending,
     onExit(reason, scope) {
       events.abort();
+      if (reason === 'signedOut') sessionEvents?.postMessage('signedOut');
+      if (reason === 'denied' && scope) sessionEvents?.postMessage({ denied: scope });
+      sessionEvents?.close();
       return onExit?.(reason, scope);
     },
     onChange(next) {
