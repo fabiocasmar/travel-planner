@@ -266,3 +266,36 @@ test('the web library reuses unchanged rows and merges a second browser update',
   await button('Renamed elsewhere').waitFor();
   assert.equal(replies.at(-1), 3);
 });
+
+test('large legacy libraries repair a bounded share per visit and then become cacheable', async () => {
+  const { uid, send, count } = await setup();
+  const writes = db.batch();
+  for (let i = 0; i < 105; i++) {
+    const tripId = 'legacy-' + crypto.randomUUID();
+    const summary = { tripId, revision: 1, title: 'Legacy ' + i, destinations: ['Coast'] };
+    writes.set(db.doc('tripAccess/' + tripId), { ownerUid: uid, summary });
+    const parts = db.collection('trips/' + tripId + '/parts');
+    writes.set(parts.doc('core'), { trip: summary, counts: { reserved: 1 } });
+    const id = crypto.randomUUID();
+    writes.set(parts.doc('reserved-' + id), { kind: 'reserved', value: {
+      reservationId: id, status: 'confirmed', deadline: '2031-08-03T09:00',
+    } });
+  }
+  await writes.commit();
+  let previous = 0, manifest;
+  for (let pass = 0; pass < 7; pass++) {
+    const before = count();
+    const page = await send({ action: 'list', ...(manifest && { manifest }) });
+    const repaired = page.trips.filter(t => t.openTasks === 1).length;
+    assert.ok(repaired > previous && repaired <= previous + 20, 'Bound each repair attempt');
+    assert.ok(count() - before <= 155, 'Avoid fetching every reservations collection');
+    previous = repaired;
+    manifest = known(page);
+    if (page.stamp) break;
+  }
+  assert.equal(previous, 105);
+  assert.ok(manifest.stamp);
+  const before = count();
+  assert.deepEqual((await send({ action: 'list', manifest })).trips, []);
+  assert.equal(count() - before, 1);
+});

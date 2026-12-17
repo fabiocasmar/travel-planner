@@ -87,19 +87,24 @@ async function remove(scope, { expectedRevision, confirmedPermanent }, now) {
 
 // Repair only owner summaries selected by the verified registry query. Read
 // core fields in batches and finish all reads before updating any documents.
-async function prepareSummaryRepairs({ db, tx }, trips) {
+async function prepareSummaryRepairs({ db, tx }, trips, cursor) {
   const incomplete = row => !Array.isArray(row.destinations) || row.openTasks == null;
-  const missing = trips.filter(incomplete);
+  const missing = trips.filter(incomplete).sort((a, b) => a.tripId.localeCompare(b.tripId));
+  // A damaged record should not starve later trips. Rotate the next bounded
+  // batch without changing any trip revision or the collection generation.
+  const first = cursor ? missing.findIndex(row => row.tripId.localeCompare(cursor) > 0) : 0;
+  const ordered = first > 0 ? [...missing.slice(first), ...missing.slice(0, first)] : missing;
+  const page = ordered.slice(0, 20);
   const repairs = [];
   let bytes = 0;
-  for (let start = 0; start < missing.length; start += 100) {
-    const batch = missing.slice(start, start + 100);
+  for (let start = 0; start < page.length; start += 5) {
+    const batch = page.slice(start, start + 5);
     const refs = batch.map(row => db.collection('trips').doc(row.tripId).collection('parts').doc('core'));
     const cores = await tx.getAll(...refs, { fieldMask: ['trip.tripId', 'trip.revision', 'trip.destinations', 'trip.checklist', 'counts.reserved'] });
-    for (const [index, row] of batch.entries()) {
+    const verified = await Promise.all(batch.map(async (row, index) => {
       const value = cores[index].get('trip');
       if (value?.tripId !== row.tripId || value.revision !== row.revision || !Array.isArray(value.destinations)
-          || !value.destinations.every(place => typeof place === 'string' && place.trim() && place.length <= 150)) continue;
+          || !value.destinations.every(place => typeof place === 'string' && place.trim() && place.length <= 150)) return;
       const changes = {};
       if (!Array.isArray(row.destinations)) {
         row.destinations = value.destinations;
@@ -123,12 +128,17 @@ async function prepareSummaryRepairs({ db, tx }, trips) {
       }
       // Persist independently verified fields, even if another field is
       // temporarily unavailable. Bound writes and retry deferred updates.
-      if (!Object.keys(changes).length) continue;
-      bytes += Buffer.byteLength(JSON.stringify(changes));
-      if (repairs.length < 100 && bytes <= 4000000) repairs.push({ tripId: row.tripId, changes });
+      if (Object.keys(changes).length) return { tripId: row.tripId, changes };
+    }));
+    for (const repair of verified.filter(Boolean)) {
+      const size = Buffer.byteLength(JSON.stringify(repair.changes));
+      if (bytes + size > 4000000) continue;
+      bytes += size;
+      repairs.push(repair);
     }
   }
-  return { repairs, retry: missing.some(incomplete) || repairs.length < missing.length };
+  return { repairs, retry: missing.some(incomplete) || repairs.length < missing.length,
+    next: missing.length > page.length ? page.at(-1).tripId : null };
 }
 
 export function createLibrary({ db, access, ownerUid, pilotTripId, now = Date.now }) {
@@ -155,7 +165,7 @@ export function createLibrary({ db, access, ownerUid, pilotTripId, now = Date.no
               // The pilot predates summaries. Read it without requiring a migration.
               else if (doc.id === pilotTripId) trips.push(tripSummary((await readSharedPlan(scope)).value));
             }
-            pending = await prepareSummaryRepairs(scope, trips);
+            pending = await prepareSummaryRepairs(scope, trips, state.get('summaryCursor'));
             return trips;
           }, state);
           const expiry = state.get('trashExpiresAt');
@@ -167,6 +177,9 @@ export function createLibrary({ db, access, ownerUid, pilotTripId, now = Date.no
           }
           // Repairs do not advance trip revisions. A partial snapshot must
           // force a cold read next time, even if no other trip was edited.
+          if (pending && pending.next !== (state.get('summaryCursor') ?? null)) {
+            scope.tx.set(marker(db, ownerUid), { summaryCursor: pending.next }, { merge: true });
+          }
           if (pending?.retry) result.stamp = null;
           return { pilotTripId, ...result };
         });
