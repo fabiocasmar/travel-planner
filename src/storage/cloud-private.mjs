@@ -7,6 +7,7 @@ let entries = new Map();
 export async function loadPrivate() {
   const result = await request({ action: 'private' });
   entries = new Map(result.entries.map(row => [row.key, row]));
+  return result.draftKey;
 }
 
 export function readPrivate(key, fallback) {

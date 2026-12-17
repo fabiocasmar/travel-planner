@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import { requireFields, validateId } from '../src/domain/validation.mjs';
 import { normalizePreferences } from '../src/domain/preferences.mjs';
 import { validateWishlist } from '../src/domain/wishlist.mjs';
@@ -14,7 +14,7 @@ function allow(valid) {
 // Neither this index nor a trip ID in a URL grants any privileges. Discover
 // only the signed-in user's candidates, including pre-library invitations
 // for the original installation. Check every candidate against its own ACL.
-export function createWorkspace({ db, auth, access, ownerUid, tripId, now = Date.now, assets }) {
+export function createWorkspace({ db, auth, access, ownerUid, tripId, now = Date.now, assets, draftSecret }) {
   const roster = id => createGoogleRoster({ db, auth, access, ownerUid, now, tripId: validateId(id) });
   const library = createLibrary({ db, access, ownerUid, pilotTripId: tripId });
   const options = createOptions({ db, access, ownerUid });
@@ -57,9 +57,13 @@ export function createWorkspace({ db, auth, access, ownerUid, tripId, now = Date
   async function personal({ token }, input) {
     if (input.action === 'private') {
       requireFields(input, ['action']);
-      return access.withTrip(token, tripId, 'read', async ({ uid, tx }) => {
-        allow(uid === ownerUid);
-        return { entries: (await tx.get(entries)).docs.map(row => row.data()) };
+      return access.withTrip(token, tripId, 'read', async ({ uid, tx, role, membershipVersion }) => {
+        allow(uid === ownerUid && role === 'owner');
+        // A renewed session can open this owner's tab. Changing the owner,
+        // installation or pilot membership invalidates the previous key.
+        const draftKey = draftSecret && createHmac('sha256', draftSecret)
+          .update(JSON.stringify([uid, tripId, membershipVersion])).digest('base64');
+        return { entries: (await tx.get(entries)).docs.map(row => row.data()), draftKey };
       });
     }
     requireFields(input, ['action', 'key', 'value', 'revision']);

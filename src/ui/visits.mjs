@@ -1,3 +1,4 @@
+import { site } from './site.mjs';
 import { activeReservation } from '../domain/reserved-stops.mjs';
 import { recoveryButton } from './recovery.mjs';
 import { modes, normalizeMode } from '../domain/transport.mjs';
@@ -18,7 +19,7 @@ function checkbox(title, name, checked = false) {
 
 // Recheck warnings when the proposed destination or timing changes. A previous
 // acknowledgment does not cover the newly selected slot.
-function guardedEditor(title, submit, fields, warnings, save) {
+function guardedEditor(title, submit, fields, warnings, save, watch) {
   const alert = el('p');
   const acknowledgement = checkbox('Confirm change', 'confirmed');
   const notice = el('div', null, 'wide');
@@ -26,7 +27,7 @@ function guardedEditor(title, submit, fields, warnings, save) {
   const form = editor(title, submit, [...fields, notice], data => {
     if (warnings(data) && !data.confirmed) throw new Error('Review and confirm the change first.');
     return save(data);
-  });
+  }, watch);
   function refresh(event) {
     if (event?.target === form.elements.confirmed) return;
     const warning = warnings(Object.fromEntries(new FormData(form)));
@@ -39,7 +40,7 @@ function guardedEditor(title, submit, fields, warnings, save) {
   refresh();
 }
 
-export function visitForm(trip, day, save, visit) {
+export function visitForm(trip, day, save, visit, recovered) {
   const zone = field('Time zone', 'timeZone', visit?.timeZone);
   zone.querySelector('input').setAttribute('list', 'zones');
   const options = [['', 'Choose travel mode'], ...modes.map(({ id, label }) => [id, label])];
@@ -74,7 +75,8 @@ export function visitForm(trip, day, save, visit) {
     const next = visit ? editVisit(trip, visit.visitId, input, { confirmed: Boolean(data.confirmed) })
       : addVisit(trip, day.dayId, input);
     return save(next, day.offset);
-  });
+  }, site.drafts?.watch({ kind: 'activity', tripId: trip.tripId, revision: trip.revision,
+    dayId: day.dayId, itemId: visit?.visitId }, recovered));
 }
 
 function moveForm(trip, day, visit, save) {

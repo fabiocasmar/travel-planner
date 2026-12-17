@@ -169,6 +169,21 @@ function mountChat(container, { state, client }) {
 
 const offline = await createOfflineDay();
 if (offline.planner) {
+  let owner = false;
+  offline.onChange = state => {
+    if (state.role) owner = state.role === 'owner';
+    if (!owner || state.phase !== 'signedOut') return;
+    try {
+      // Remove only the originating owner's opaque slot, never read the draft.
+      const slot = sessionStorage.getItem('planner-owner-sign-out');
+      if (!slot?.startsWith('planner-draft:v1:')) return;
+      sessionStorage.removeItem(slot);
+      sessionStorage.removeItem('planner-owner-sign-out');
+      const channel = new BroadcastChannel(slot);
+      channel.postMessage('signedOut');
+      channel.close();
+    } catch { /* Tab storage or cross-tab messaging may be blocked. */ }
+  };
   const library = document.createElement('button');
   library.type = 'button';
   library.textContent = 'My trips';

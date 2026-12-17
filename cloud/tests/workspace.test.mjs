@@ -7,6 +7,8 @@ import { chromium } from 'playwright-core';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { buildClient } from '../../scripts/build.mjs';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { createTrip } from '../../src/domain/trips.mjs';
@@ -39,7 +41,7 @@ async function setup(t, assets = new Map([['index.html', 'Owner planner'], ['app
   const sessions = createPilotSessions({ db, key: randomBytes(32), now });
   assets.set('guest.html', readFileSync(new URL('../guest.html', import.meta.url)));
   assets.set('guest.js', readFileSync(new URL('../guest.mjs', import.meta.url)));
-  const google = createWorkspace({ db, auth, access, ownerUid, tripId, now, assets });
+  const google = createWorkspace({ db, auth, access, ownerUid, tripId, now, assets, draftSecret: randomBytes(32) });
   const { publicKey } = await generateKeyPair('ES256');
   const remote = { db, issuer: 'https://issuer.invalid', jwks: { keys: [await exportJWK(publicKey)] },
     bindingKey: randomBytes(32), exchangeKey: randomBytes(32).toString('base64url'), createConsent: createPilotConsent };
@@ -72,8 +74,105 @@ async function setup(t, assets = new Map([['index.html', 'Owner planner'], ['app
     };
     return { send, api, json, login: token => send('/session', { token }) };
   }
-  return { client, ownerUid, guest, outsider, tripId, advance: () => { clock += 2000; } };
+  return { client, ownerUid, guest, outsider, tripId, advance: (duration = 2000) => { clock += duration; } };
 }
+
+test('only the verified owner receives the same draft key after the session expires', async t => {
+  const { client, ownerUid, tripId, advance, guest } = await setup(t);
+  const owner = client(), editor = client();
+  const read = { action: 'private' };
+  assert.equal((await owner.api(read)).status, 401);
+  await owner.login(ownerUid);
+  const first = await owner.json(read);
+  assert.ok(typeof first.draftKey === 'string' && Buffer.from(first.draftKey, 'base64').length === 32);
+  assert.deepEqual(first.entries, []);
+  assert.equal(Object.hasOwn(await owner.json({ action: 'list' }), 'draftKey'), false);
+  await owner.json({ action: 'invitations', tripId, input: { action: 'invite', email: address(guest), role: 'editor' } });
+  advance();
+  await editor.login(guest);
+  assert.equal((await editor.api(read)).status, 403);
+  for (const session of [owner, editor]) {
+    const projection = await session.send('/shared/api', { action: 'load' });
+    assert.equal(projection.status, 200);
+    assert.ok(!(await projection.text()).includes(first.draftKey));
+  }
+  advance(31 * 60000);
+  assert.equal((await owner.api(read)).status, 401);
+  await owner.login(ownerUid);
+  assert.ok((await owner.json(read)).draftKey === first.draftKey);
+});
+
+async function routeSession(page, session, drop) {
+  // Route the synthetic HTTPS origin to our loopback edge with a real session.
+  await page.route('**/*', async route => {
+    const request = route.request(), url = new URL(request.url());
+    if (url.origin !== origin) return route.abort();
+    const data = request.method() === 'POST' ? request.postDataJSON() : undefined;
+    try {
+      const response = await session.send(url.pathname, data);
+      if (drop?.(data, response)) {
+        await response.text();
+        return route.abort();
+      }
+      const headers = {};
+      for (const key of ['content-type', 'content-security-policy']) {
+        if (response.headers.has(key)) headers[key] = response.headers.get(key);
+      }
+      await route.fulfill({ status: response.status, headers, body: await response.text() });
+    } catch { await route.abort().catch(() => {}); }
+  });
+}
+
+test('a signed-in owner recovers after expiry and can review a lost expense response without charging twice', async t => {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const { client, ownerUid, advance } = await setup(t, assets);
+  const owner = client();
+  await owner.login(ownerUid);
+  const { trip } = await owner.json({ action: 'save', expectedRevision: null,
+    trip: createTrip({ title: 'Holiday', currency: 'EUR', startDate: '2032-05-02', endDate: '2032-05-03' }) });
+  const url = origin + '/planner/#trip=' + trip.tripId;
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 375, height: 760 } });
+  page.setDefaultTimeout(8000);
+  const button = name => page.getByRole('button', { name, exact: true });
+  let lost = false;
+  await routeSession(page, owner, (data, response) => {
+    if (!lost && data?.action === 'save' && response.status === 200) return lost = true;
+  });
+  await page.goto(url);
+  await button('Add expense').click();
+  await page.getByLabel('Description').fill('Boat ride');
+  await page.getByLabel('Amount', { exact: true }).fill('15');
+  advance(31 * 60000);
+  await button('Save expense').click();
+  await page.waitForURL(origin + '/#trip=' + trip.tripId);
+  await owner.login(ownerUid);
+  await page.goto(url);
+  await button('Recover draft').click();
+  assert.equal(await page.getByLabel('Description').inputValue(), 'Boat ride');
+  await button('Save expense').click();
+  await page.getByRole('alert').filter({ hasText: /No response/ }).waitFor();
+  assert.ok(lost);
+  await page.reload();
+  await page.getByText(/trip changed/i).waitFor();
+  assert.equal(await button('Recover draft').count(), 0);
+  const saved = await owner.json({ action: 'load', tripId: trip.tripId });
+  assert.deepEqual(saved.trip.expenses.map(item => item.amountMinor), [1500]);
+  await button('Discard draft').click();
+  await button('Edit trip').click();
+  await page.getByLabel('Trip name').fill('Private unfinished title');
+  await page.getByText(/Draft saved in this tab/).waitFor();
+  await page.reload();
+  await button('Recover draft').waitFor();
+  await button('Open shared view').click();
+  await page.waitForURL(origin + '/shared/');
+  await page.getByRole('heading', { name: 'Holiday', level: 1 }).waitFor();
+  assert.equal(await page.getByText(/Private unfinished title/).count(), 0);
+  await button('Sign out').click();
+  await page.getByText('Signed out', { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => sessionStorage.length), 0);
+});
 
 test('a Google guest can open only the individually authorized trips and loses each grant independently', async t => {
   const { client, ownerUid, guest, outsider, tripId, advance } = await setup(t);
@@ -174,20 +273,7 @@ test('a guest follows a private link, edits one itinerary and sees no other trip
   page.setDefaultTimeout(10000);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  // Route the synthetic HTTPS origin to our loopback edge with a real session.
-  await page.route('**/*', async route => {
-    const request = route.request(), url = new URL(request.url());
-    if (url.origin !== origin) return route.abort();
-    const data = request.method() === 'POST' ? request.postDataJSON() : undefined;
-    try {
-      const response = await editor.send(url.pathname, data);
-      const headers = {};
-      for (const key of ['content-type', 'content-security-policy']) {
-        if (response.headers.has(key)) headers[key] = response.headers.get(key);
-      }
-      await route.fulfill({ status: response.status, headers, body: await response.text() });
-    } catch { await route.abort().catch(() => {}); }
-  });
+  await routeSession(page, editor);
   const button = name => page.getByRole('button', { name, exact: true });
   await page.goto(origin + '/planner/#trip=' + tripId);
   await page.waitForURL(origin + '/shared/');
