@@ -85,6 +85,9 @@ export function editor(title, submitLabel, fields, save, watch) {
       await save(data);
       close();
     } catch (cause) {
+      // A foreground conflict can close a nested confirmation and replace
+      // this form with its review. Keep focus on that review.
+      if (submit.hidden || !dialog.open) return;
       error.textContent = cause.message || 'Could not save. Please try again.';
       form.removeAttribute('aria-busy');
       error.hidden = false;

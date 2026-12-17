@@ -69,7 +69,13 @@ and its shares can change together.
 Choose **Discard draft and reload** to take the saved version. To continue
 editing, choose **Reapply reviewed changes**. The planner checks the revision
 again and reopens your form. Review the result, confirm any new warnings
-and save. If another edit arrived during review, compare again.
+and save. If another edit arrived during review, compare again. Reloading
+or reapplying trip details keeps your current day when it still exists.
+
+When a traveler is renamed, a planned stop moves or a deposit is
+corrected, the reopened expense shows the current label for the selected
+record. Check the payer, planned item and deposit before saving. A
+replacement with the same name still requires a new selection.
 
 A moved, removed or completed activity cannot be recreated from a stale
 edit. Changed dates, currency or payment options may require a new form.
@@ -77,8 +83,10 @@ If a response goes missing, wait for the check or choose **Check again**.
 An existing payment ID prevents a second insertion. Check the saved
 expense before entering a new payment.
 
-If the planner cannot verify access or receives the wrong trip or an older
-version, it hides the saved details and blocks saving. Select and copy
+If the server denies access or returns the wrong trip or an older version,
+the planner hides the saved details and blocks saving. Other dialogs
+close, including a pending date confirmation. Only trip, activity and
+expense forms offer a copy of your unsaved changes. Select and copy
 **Your unsaved input** before leaving. Linked selections omit names and IDs.
 An ellipsis can stand for saved text or an unchanged list item. Choose
 **Check again** to verify access before continuing.

@@ -91,7 +91,10 @@ async function connect({ key, scope }) {
 
 function open(trip, draft, { day, item }) {
   const { save, preferences } = context;
-  if (draft.kind === 'trip') tripForm(trip, draft.idea, save, preferences, draft);
+  if (draft.kind === 'trip') {
+    const persist = trip ? next => save(next, context.currentDay()) : save;
+    tripForm(trip, draft.idea, persist, preferences, draft);
+  }
   if (draft.kind === 'activity') visitForm(trip, day, save, item, draft);
   if (draft.kind === 'expense') expenseForm(trip, day, save, item, draft);
 }
@@ -109,7 +112,7 @@ function compare(read, discard, form, section = el('section'), dismiss) {
     },
     reopen(trip, draft, target) {
       this.discard();
-      context.display(trip, target.day?.offset);
+      context.display(trip, target.day?.offset ?? context.currentDay());
       open(trip, draft, target);
     },
   });

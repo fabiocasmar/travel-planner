@@ -92,3 +92,19 @@ test('a partial list edit or appended note never copies an intact saved value', 
   assert.match(input, /Check ferry/);
   assert.doesNotMatch(input, /Saved|Old|First city|Existing details/);
 });
+
+test('linked choices retain their IDs across label changes and reject missing or replaced IDs', () => {
+  for (const name of ['payerId', 'plannedItemId', 'depositId']) {
+    const pick = (value, choice) => [{ name, value, choice }];
+    const base = pick('old', 'Original');
+    const draft = pick('chosen', 'Selected');
+    const review = compareFields(base, draft, base);
+    const selected = new Set();
+    assert.equal(review.rows[0].mine.choice, 'Selected');
+    assert.deepEqual(review.patch(selected), draft);
+    assert.ok(review.matches(pick('chosen', 'New label'), selected));
+    assert.equal(review.matches(pick('other', 'Selected'), selected), false);
+    assert.equal(review.matches(pick('', 'Selected'), selected), false);
+    assert.equal(review.matches([], selected), false);
+  }
+});

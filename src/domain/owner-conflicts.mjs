@@ -8,7 +8,9 @@ function group(name) {
 }
 
 const index = fields => new Map(fields.map(field => [field.name, field]));
-const same = (a, b) => a?.value === b?.value && a?.choice === b?.choice;
+// A select's label may change with a name, day or amount. Its submitted
+// value identifies the record. Keep the label on each row for display.
+const same = (a, b) => a && b ? a.value === b.value : a === b;
 
 export function compareFields(original, edited, latest) {
   const [base, local, cloud] = [original, edited, latest].map(index);
