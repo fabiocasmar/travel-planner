@@ -13,7 +13,7 @@ function fixture(t) {
   for (const file of readdirSync(new URL('../', import.meta.url))) {
     if (file.endsWith('.mjs')) cpSync(new URL('../' + file, import.meta.url), join(cloud, file));
   }
-  for (const path of ['cloud/sync', 'src/domain', 'scripts/mcp-tools.mjs']) {
+  for (const path of ['cloud/sync', 'cloud/guest.html', 'src/domain', 'scripts/mcp-tools.mjs']) {
     cpSync(new URL('../../' + path, import.meta.url), join(root, path), { recursive: true });
   }
   // Exercise npm ci in an isolated dependency-free fixture. No project login,
@@ -121,4 +121,25 @@ test('Google build includes the sign-in script and invitation panel only behind 
   }
   assert.ok(!existsSync(join(output, 'static')));
   assert.throws(() => buildPrivatePilot(root, { google: 'true' }));
+});
+
+test('the multi-trip build protects its planner, includes only reviewed assets and requires Google', t => {
+  const root = fixture(t);
+  writeFileSync(join(root, 'cloud/google-start.mjs'), 'document.title="Travel Planner";');
+  const planner = new Map(['index.html', 'styles.css', 'app.js', 'icon.svg', 'landscape.svg', 'example.js']
+    .map(name => [name, 'planner asset']));
+  assert.throws(() => buildPrivatePilot(root, { planner }), /Google/);
+  const stage = buildPrivatePilot(root, { google: true, planner });
+  const output = join(stage, '.vercel/output');
+  const { routes } = JSON.parse(readFileSync(join(output, 'config.json'), 'utf8'));
+  const match = (method, path) => routes.find(r => (!r.methods || r.methods.includes(method))
+    && new RegExp(r.src).test('/planner/' + path));
+  for (const file of ['', 'styles.css', 'app.js', 'guest.js', 'icon.svg', 'landscape.svg']) {
+    assert.equal(match('GET', file).dest, '/pilot');
+    assert.equal(match('POST', file).status, 404);
+  }
+  assert.equal(match('POST', 'api').dest, '/pilot');
+  for (const name of ['api', 'example.js', 'guest.html', 'workspace.mjs']) assert.equal(match('GET', name).status, 404);
+  assert.ok(!existsSync(join(output, 'static')));
+  assert.ok(!existsSync(join(output, 'functions/pilot.func/cloud/planner/example.js')));
 });

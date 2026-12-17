@@ -28,7 +28,7 @@ button:focus-visible { outline: 3px solid #b85b2e; outline-offset: 3px; }
 
 // Embed only the public Firebase web configuration. The server checks who
 // was invited and which role is still active before creating any session.
-export function createGoogleLogin({ apiKey, authDomain, projectId }) {
+export function createGoogleLogin({ apiKey, authDomain, projectId, planner = false }) {
   if (typeof apiKey !== 'string' || !/^[A-Za-z0-9_-]{30,64}$/.test(apiKey)
       || typeof projectId !== 'string' || !/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(projectId)
       || authDomain !== projectId + '.firebaseapp.com') {
@@ -84,8 +84,8 @@ export function createGoogleLogin({ apiKey, authDomain, projectId }) {
         <path fill="none" stroke="#215b52" stroke-width="2" stroke-linecap="round" d="M204 26q8 0 10 6 2-8 10-8m3 15q5 0 7 4 1-5 6-6"/>
       </svg>
       <div class="content">
-        <h1 id="title">Open your trip</h1>
-        <p id="hint">Sign in with the Google account the trip owner invited.</p>
+        <h1 id="title">${planner ? 'Open your trips' : 'Open your trip'}</h1>
+        <p id="hint">${planner ? 'Use your Google account to plan your own trips or open an invitation.' : 'Sign in with the Google account the trip owner invited.'}</p>
         <button type="button" disabled aria-describedby="hint">
           <svg width="20" height="20" viewBox="0 0 18 18" aria-hidden="true">
             <path fill="#4285f4" d="M17.64 9.205c0-.638-.057-1.252-.164-1.841H9v3.481h4.844a4.14 4.14 0 0 1-1.796 2.717v2.258h2.908c1.702-1.567 2.684-3.874 2.684-6.615Z"/>
@@ -99,9 +99,9 @@ export function createGoogleLogin({ apiKey, authDomain, projectId }) {
         <p role="alert"></p>
       </div>
     </section>
-    <p class="note">Private pilot · Use fictional trip details only.</p>
+    <p class="note">${planner ? 'Private workspace · Only the owner and invited guests can sign in.' : 'Private pilot · Use fictional trip details only.'}</p>
   </main>
-  <script type="module" src="/google-start.mjs" data-web-key="${apiKey}" data-auth-domain="${authDomain}" data-project-id="${projectId}"></script>
+  <script type="module" src="/google-start.mjs" data-planner="${planner === true}" data-web-key="${apiKey}" data-auth-domain="${authDomain}" data-project-id="${projectId}"></script>
 </body>
 </html>`;
   return { html, csp };

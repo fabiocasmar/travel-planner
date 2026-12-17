@@ -1,3 +1,4 @@
+import { site } from './site.mjs';
 import { preferenceLabels } from '../domain/preferences.mjs';
 import { parseAmount } from '../domain/trips.mjs';
 import {
@@ -197,7 +198,7 @@ function openComparison(trip, preferences) {
   error.role = 'alert';
   error.hidden = true;
   const content = el('div');
-  dialog.append(heading, el('p', 'Compare options before choosing a plan. This private list stays in this browser and is excluded from trip backups. No live checks are performed.'), error, content);
+  dialog.append(heading, el('p', 'Compare options before choosing a plan. This private list stays ' + site.privateLocation + ' and is excluded from trip backups. No live checks are performed.'), error, content);
   dialog.onclose = () => dialog.remove();
   document.body.append(dialog);
   dialog.showModal();

@@ -1,3 +1,4 @@
+import { site } from './site.mjs';
 import { openPriceTracker } from './quotes.mjs';
 import {
   archiveScenario, categoryLabels, compareScenarios, duplicateScenario, upsertScenario,
@@ -169,7 +170,7 @@ async function openComparison(trip, openTrip) {
   error.role = 'alert';
   error.hidden = true;
   const content = el('div');
-  dialog.append(heading, el('p', 'Compare group estimates here. Scenarios stay in this browser, outside trip backups. Promotion creates a separate trip.'), error, content);
+  dialog.append(heading, el('p', 'Compare group estimates here. Scenarios stay ' + site.privateLocation + ', outside trip backups. Promotion creates a separate trip.'), error, content);
   dialog.onclose = () => dialog.remove();
   document.body.append(dialog);
   dialog.showModal();

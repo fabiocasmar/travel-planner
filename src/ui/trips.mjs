@@ -1,6 +1,6 @@
 import { delayButton } from './delay.mjs';
 import { scenariosButton } from './scenarios.mjs';
-import { chatControls } from './mcp.mjs';
+import { site } from './site.mjs';
 import { summaryButton } from './wrap-up.mjs';
 import { shortlistButton } from './shortlist.mjs';
 import { checklist } from './checklist.mjs';
@@ -82,19 +82,22 @@ export function showTrip(container, trip, index, { home, save, remove, download,
   toolbar.append(button('My trips', home, 'quiet back'), button('Edit trip', () => tripForm(trip, false, save)));
   actions.append(
     button('Trip preferences', () => preferences.editTrip(trip.tripId), 'quiet'),
-    button('Download backup', () => download('backup'), 'quiet'),
-    button('Delete trip', () => editor('Delete trip?', 'Confirm deletion', [
-      el('p', 'This removes the trip and its shortlist, scenarios, activities and expenses from this browser.', 'wide'),
+    button('Download backup', () => download('backup'), 'quiet'));
+  if (storage.canDelete?.(trip.tripId) !== false) {
+    actions.append(button('Delete trip', () => editor('Delete trip?', 'Confirm deletion', [
+      el('p', site.deletion, 'wide'),
     ], remove), 'quiet danger'));
+  }
   if (trip.planning?.stage === 'Completed') actions.prepend(summaryButton(trip, next => save(next, index), wishlist));
   const planning = el('div', null, 'actions tools');
   planning.append(shortlistButton(trip, preferences), scenariosButton(trip, openTrip), briefButton(trip, preferences, review, storage));
-  settings.append(planning, actions, review.controls(), ...chatControls(trip, storage, review));
+  settings.append(planning, actions, review.controls(), ...(site.chatControls?.(trip, storage, review) ?? []));
   settings.append(checklist(trip, next => save(next, index), container));
   if (trip.reservations?.length) {
-    settings.append(el('small', 'Backups preserve reservation status and payments. Provider confirmation codes stay in this browser.'));
+    settings.append(el('small', 'Backups preserve reservation status and payments. Provider confirmation codes stay ' + site.privateLocation + '.'));
   }
   container.replaceChildren(toolbar, el('p', summary.filter(Boolean).join('  ·  '), 'summary'));
+  site.sharing?.(container, trip.tripId);
   if (!day) {
     container.append(settings);
     return;

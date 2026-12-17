@@ -1,0 +1,30 @@
+import { request } from './cloud.mjs';
+
+async function compare(operation, tripId, tripRevision, fields) {
+  const { value } = await request({ action: 'options', operation, tripId, tripRevision, ...fields });
+  return value;
+}
+
+export function loadShortlist(tripId, tripRevision) {
+  return compare('loadShortlist', tripId, tripRevision);
+}
+
+export function saveShortlist(list, tripRevision) {
+  return compare('saveShortlist', list.tripId, tripRevision, { list });
+}
+
+export function loadScenarios(tripId, tripRevision) {
+  return compare('loadScenarios', tripId, tripRevision);
+}
+
+export function saveScenarios(list, tripRevision, sourceRevision) {
+  return compare('saveScenarios', list.tripId, tripRevision, { list, sourceRevision });
+}
+
+export function promoteScenario({ tripId, revision }, tripRevision, scenarioId) {
+  return compare('promote', tripId, tripRevision, { revision, scenarioId });
+}
+
+export function saveApprovedEstimate({ tripId, revision }, tripRevision, approval) {
+  return compare('approve', tripId, tripRevision, { revision, approval });
+}

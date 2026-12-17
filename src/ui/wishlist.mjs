@@ -51,7 +51,7 @@ function editPlace(store, initial = {}, editing = false, refresh) {
     const match = duplicateOf(editing ? items.filter(item => item.placeId !== initial.placeId) : items, candidate);
     const decision = match ? await askDuplicate(match) : null;
     if (match && !decision) throw new Error('No changes saved.');
-    store.replace(items, savePlace(items, candidate, { editing, decision }));
+    await store.replace(items, savePlace(items, candidate, { editing, decision }));
     refresh?.();
   });
 }
@@ -119,9 +119,10 @@ export function createWishlist({ storage, save }) {
     };
     const add = button('Add place', () => editPlace(store, {}, false, refresh), '');
     const clear = button('Clear wishlist', () => editor('Clear wishlist?', 'Confirm clearing', [
-      el('p', 'This removes all saved places and private notes on this device. Trips stay unchanged.', 'wide'),
-    ], () => {
-      store.clear();
+      el('p', store.hosted ? 'This removes all saved places and private notes from your cloud wishlist. Trips stay unchanged.'
+        : 'This removes all saved places and private notes on this device. Trips stay unchanged.', 'wide'),
+    ], async () => {
+      await store.clear();
       refresh();
     }), 'quiet danger');
 
@@ -158,8 +159,8 @@ export function createWishlist({ storage, save }) {
             button('Share preview', () => sharePreview(place), 'quiet'),
             button('Remove', () => editor('Remove place?', 'Remove place', [
               el('p', 'Remove ' + place.name + ' and its private note from the wishlist? Trips stay unchanged.', 'wide'),
-            ], () => {
-              store.replace(items, items.filter(item => item.placeId !== place.placeId));
+            ], async () => {
+              await store.replace(items, items.filter(item => item.placeId !== place.placeId));
               refresh();
             }), 'quiet danger'),
           );
@@ -171,7 +172,8 @@ export function createWishlist({ storage, save }) {
 
     const tools = el('div', null, 'actions tools');
     tools.append(add, clear);
-    dialog.append(el('p', 'Private to this browser. Saved separately from trip backups.'), tools, alert, content);
+    dialog.append(el('p', store.hosted ? 'Private to your cloud account. Guests cannot see these places.'
+      : 'Private to this browser. Saved separately from trip backups.'), tools, alert, content);
     refresh();
     dialog.showModal();
   }

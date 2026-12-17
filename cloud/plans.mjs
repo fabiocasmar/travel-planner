@@ -1,7 +1,7 @@
 // This adapter runs behind the trusted application boundary. Never pass a
 // client-supplied role, transaction callback, snapshot replacement or clock.
 import { requireFields, validateId } from '../src/domain/validation.mjs';
-import { addExpense, addVisit } from '../src/domain/trips.mjs';
+import { addExpense, addVisit, planningOf } from '../src/domain/trips.mjs';
 import { confirmVisit, editVisit, moveVisit, undoRoute, visitWarnings } from '../src/domain/visits.mjs';
 import { approveProposal, previewProposal, undoProposal } from '../src/domain/proposals.mjs';
 import { approveDelay, delayReport } from './shared-delay.mjs';
@@ -33,7 +33,16 @@ export async function readSharedPlan({ tx, trip }) {
   return { parts, value };
 }
 
-function write(scope, next, old, operation, sourceHash = null) {
+// Keep the owner's picker in sync with writes from both the planner and
+// shared view. The public revision marker must never contain this data.
+export function tripSummary(value) {
+  const { tripId, title, startDate, endDate, revision, days } = value;
+  const { stage, timeWindow, archived } = planningOf(value);
+  return { tripId, title, startDate, endDate, revision, planning: { stage, timeWindow, archived },
+    days: days.map(({ dayId, date, offset }) => ({ dayId, date, offset })) };
+}
+
+export function writeSharedPlan(scope, next, old, operation, sourceHash = null) {
   const { tx, trip } = scope;
   const parts = splitTrip(next);
   const previous = old?.parts ?? new Map();
@@ -49,7 +58,10 @@ function write(scope, next, old, operation, sourceHash = null) {
   for (const [key, row] of changed) tx.set(collection.doc(key), row);
   for (const key of removed) tx.delete(collection.doc(key));
   if (!old) tx.create(trip, marker(next));
-  else tx.set(trip, marker(next));
+  else {
+    tx.set(trip, marker(next));
+    tx.update(scope.db.collection('tripAccess').doc(trip.id), { summary: tripSummary(next) });
+  }
   if (!old || old.value.currentVersionId !== next.currentVersionId) {
     tx.create(trip.collection('versions').doc(next.currentVersionId), {
       ...baseOf(next), parentVersionId: old?.value.currentVersionId ?? null, operation, sourceHash,
@@ -74,6 +86,36 @@ function validateVisitInput(input) {
   check(Object.keys(input).every(key => keys.includes(key)));
   for (const key of labels) if (key in input) check(typeof input[key] === 'string');
   if ('fixed' in input) check(typeof input.fixed === 'boolean');
+}
+
+// A guest may undo operations made through the shared editor. Never let
+// them roll back a private planner edit, which could restore an earlier
+// itinerary or discard the owner's private notes.
+async function canUndo({ tx, trip, role }, value) {
+  if (role === 'owner' || (!value.routeUndo && !value.proposalUndo)) return true;
+  const version = await tx.get(trip.collection('versions').doc(value.currentVersionId));
+  return ['move', 'edit', 'add', 'approveDelay', 'approve'].includes(version.get('operation'));
+}
+
+function hideUndo(value) {
+  const copy = { ...value };
+  delete copy.routeUndo;
+  delete copy.proposalUndo;
+  return copy;
+}
+
+// Only the reviewed day order, warnings and price delta cross the boundary.
+// Cash, cutoff dates and the owner's budget stay out of a guest's browser.
+function movePreview(impact, revision) {
+  const { proposal, replayed, blockers, warnings } = impact;
+  if (replayed) return { proposal, replayed };
+  const { knownDeltaMinor, deltaMinor, incomplete } = impact.forecast;
+  const route = ({ order, visits }) => ({ order, visits: visits.map(({ name }) => ({ name })) });
+  return {
+    kind: 'shared-move', revision, proposal, replayed, blockers, warnings,
+    forecast: { knownDeltaMinor, deltaMinor, incomplete },
+    days: impact.days.map(({ offset, before, after }) => ({ offset, before: route(before), after: route(after) })),
+  };
 }
 
 async function applyOperation(trip, op, scope) {
@@ -114,11 +156,20 @@ async function applyOperation(trip, op, scope) {
     case 'approveDelay':
       fields(op, ['query', 'candidateId']);
       return approveDelay(trip, op, scope);
-    case 'approve':
+    case 'approve': {
       fields(op, ['preview'], ['confirmExpense', 'confirmAdjustment']);
-      return approveProposal(trip, op.preview, {
-        now: Date.now(), canEdit: true, confirmExpense: op.confirmExpense, confirmAdjustment: op.confirmAdjustment,
-      });
+      const options = { now: Date.now(), canEdit: true,
+        confirmExpense: op.confirmExpense, confirmAdjustment: op.confirmAdjustment };
+      let { preview } = op;
+      // Trusted MCP callers already hold the full preview. Browser approvals
+      // must reproduce the same visible impact in this transaction.
+      if (preview?.kind === 'shared-move') {
+        const impact = await previewProposal(trip, preview.proposal, options);
+        check(digest(movePreview(impact, trip.revision)) === digest(preview), 'Trip changed. Review a fresh preview.');
+        preview = impact;
+      }
+      return approveProposal(trip, preview, options);
+    }
     case 'undo':
       fields(op, []);
       return trip.proposalUndo ? undoProposal(trip, { canEdit: true }) : undoRoute(trip);
@@ -137,7 +188,7 @@ export function createCloudTrips(access) {
         for (const name of ['parts', 'versions', 'requests']) {
           check((await scope.tx.get(scope.trip.collection(name).limit(1))).empty, 'Trip storage already in use.');
         }
-        return write(scope, copy, null, 'migration', fingerprint);
+        return writeSharedPlan(scope, copy, null, 'migration', fingerprint);
       }, async scope => {
         const initial = await scope.tx.get(scope.trip.collection('versions').doc(copy.currentVersionId));
         check(initial.get('sourceHash') === fingerprint, 'This trip already exists.');
@@ -146,14 +197,19 @@ export function createCloudTrips(access) {
     },
 
     async load(token, id) {
-      return access.withTrip(token, id, 'read', async scope =>
-        ({ trip: (await readSharedPlan(scope)).value, role: scope.role }));
+      return access.withTrip(token, id, 'read', async scope => {
+        const { value } = await readSharedPlan(scope);
+        return { trip: await canUndo(scope, value) ? value : hideUndo(value), role: scope.role };
+      });
     },
 
     async preview(token, id, proposal) {
       return access.withTrip(token, id, 'read', async scope => {
         check(scope.role !== 'viewer', 'Trip access denied.');
-        return previewProposal((await readSharedPlan(scope)).value, proposal, { canEdit: true, now: Date.now() });
+        const { value } = await readSharedPlan(scope);
+        const impact = await previewProposal(value, proposal, { canEdit: true, now: Date.now() });
+        return proposal.operations.length === 1 && proposal.operations[0].type === 'moveVisit'
+          ? movePreview(impact, value.revision) : impact;
       });
     },
 
@@ -191,11 +247,14 @@ export async function applySharedRequest(scope, input) {
   const receipt = trip.collection('requests').doc(digest([uid, request.key]));
   const previous = await tx.get(receipt);
   const current = await readSharedPlan(scope);
+  const undoable = await canUndo(scope, current.value);
+  const visible = undoable ? current.value : hideUndo(current.value);
   if (previous.exists) {
     check(previous.get('hash') === hash, 'Request key already used.');
-    return { trip: current.value, role, replayed: true };
+    return { trip: visible, role, replayed: true };
   }
   check(digest(request.base) === digest(baseOf(current.value)), 'Shared trip changed. Review the latest plan.');
+  check(undoable || request.operation?.type !== 'undo', 'Undo is unavailable.');
   const next = await applyOperation(current.value, request.operation, scope);
   if (next === current.value) {
     tx.create(receipt, { hash, revision: next.revision, versionId: next.currentVersionId });
@@ -203,7 +262,8 @@ export async function applySharedRequest(scope, input) {
   }
   next.revision = current.value.revision + 1;
   checkTrip(next);
-  const result = write(scope, next, current, request.operation.type);
+  const result = writeSharedPlan(scope, next, current, request.operation.type);
+  if (!undoable && current.value.currentVersionId === next.currentVersionId) result.trip = hideUndo(next);
   tx.create(receipt, { hash, revision: next.revision, versionId: next.currentVersionId });
   return result;
 }

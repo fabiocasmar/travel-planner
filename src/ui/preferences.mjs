@@ -111,7 +111,8 @@ function editor(store, tripId) {
   }
 
   form.append(element('h2', title), element('p', editingProfile
-    ? 'Optional and local to this device. Changes leave existing trips untouched.'
+    ? (store.hosted ? 'Private to your cloud account. Changes leave existing trips untouched.'
+      : 'Optional and local to this device. Changes leave existing trips untouched.')
     : 'These settings apply only to this trip. They stay out of backups.'));
   if (!editingProfile) {
     const chooser = element('div');
@@ -135,28 +136,29 @@ function editor(store, tripId) {
   }
   if (hasData) {
     const label = editingProfile ? 'Delete profile' : 'Delete trip preferences';
-    actions.append(button(label, () => {
+    actions.append(button(label, async () => {
       if (!confirm(label + '? Copies on other trips will stay unchanged.')) return;
       try {
-        if (editingProfile) store.deleteProfile();
-        else store.deleteTrip(tripId);
+        if (editingProfile) await store.deleteProfile();
+        else await store.deleteTrip(tripId);
         dialog.close();
-      } catch {
+      } catch (error) {
+        if (store.hosted) return report(error.message);
         report('Could not delete local preferences. Check browser storage access.');
       }
     }));
   }
 
-  form.onsubmit = event => {
+  form.onsubmit = async event => {
     event.preventDefault();
     const values = Object.fromEntries(new FormData(form));
     values.familySuggestions = controls.familySuggestions.checked;
     try {
-      if (editingProfile) store.setProfile(values);
-      else store.setTrip(tripId, values);
+      if (editingProfile) await store.setProfile(values);
+      else await store.setTrip(tripId, values);
       dialog.close();
     } catch (cause) {
-      report(cause instanceof TypeError ? cause.message : 'Could not save preferences. Check browser storage access.');
+      report(store.hosted || cause instanceof TypeError ? cause.message : 'Could not save preferences. Check browser storage access.');
     }
   };
   form.append(fields, error, actions);

@@ -52,6 +52,9 @@ export function createGoogleRoster({ auth, db, access, ownerUid, tripId, now = D
   const roster = registry.collection('googleGuests');
   const members = registry.collection('members');
   const invitations = registry.collection('invitations');
+  // This private lookup is a hint for discovery. Authorization still reads
+  // the trip, the owner's registry and this user's membership on each use.
+  const discovery = uid => db.collection('plannerGuests').doc(uid).collection('trips').doc(tripId);
 
   async function authorize(uid, claims) {
     if (!uidOK(uid)) return false;
@@ -117,6 +120,7 @@ export function createGoogleRoster({ auth, db, access, ownerUid, tripId, now = D
           check(!entries.some(doc => doc.id === uid) && !(await tx.get(members.doc(uid))).exists);
           const invitation = { email, role, status: 'pending' };
           tx.create(roster.doc(uid), { ...invitation, issuedAt: now() });
+          tx.set(discovery(uid), { tripId });
           tx.delete(invitations.doc(uid));
           rows.push(invitation);
         }
@@ -127,6 +131,7 @@ export function createGoogleRoster({ auth, db, access, ownerUid, tripId, now = D
         for (const grant of grants.docs) tx.delete(grant.ref);
         tx.delete(invitations.doc(guest.id));
         tx.delete(members.doc(guest.id));
+        tx.delete(discovery(guest.id));
         tx.delete(guest.ref);
         rows.splice(index, 1);
       }

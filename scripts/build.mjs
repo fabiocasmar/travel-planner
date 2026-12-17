@@ -33,8 +33,20 @@ const modules = [
   'ui/proposals.mjs',
   'domain/transport.mjs', 'ui/transport.mjs',
   'domain/preferences.mjs', 'ui/preferences.mjs', 'storage/preferences.mjs',
-  'ui/controls.mjs', 'ui/trips.mjs',
+  'ui/controls.mjs', 'ui/trips.mjs', 'ui/site.mjs',
 ];
+// Only a private host can request these inputs. The standalone entry point
+// has no switch that can turn on the network adapter.
+const hostedAliases = new Map([
+  ['ui/site.mjs', 'ui/hosted.mjs'],
+  ['storage/scenarios.mjs', 'storage/cloud-options.mjs'],
+  ['storage/shortlist.mjs', 'storage/cloud-options.mjs'],
+  ['storage/preferences.mjs', 'storage/cloud-preferences.mjs'],
+  ['storage/wishlist.mjs', 'storage/cloud-wishlist.mjs'],
+]);
+const hostedModules = new Set([
+  ...hostedAliases.values(), 'storage/cloud.mjs', 'storage/cloud-private.mjs', '../cloud/sync/invitations.mjs',
+]);
 const assets = ['index.html', 'icon.svg', 'landscape.svg', 'styles.css'];
 const example = {
   path: 'examples/new-york/template.json',
@@ -60,7 +72,8 @@ function checkCore(text) {
   return text;
 }
 
-export async function buildClient(directory, { withExample = false } = {}) {
+export async function buildClient(directory, { withExample = false, hosted = false } = {}) {
+  if (hosted && withExample) throw new Error('Hosted builds exclude examples.');
   const root = realpathSync(directory);
   const src = join(root, 'src');
   const files = new Map();
@@ -74,9 +87,14 @@ export async function buildClient(directory, { withExample = false } = {}) {
     plugins: [{
       name: 'client-inputs',
       setup(builder) {
+        if (hosted) builder.onResolve({ filter: /\.mjs$/ }, ({ importer, path, resolveDir }) => {
+          if (!importer || (!relative(src, importer).split(sep).join('/').startsWith('ui/') && importer !== join(src, 'app.mjs'))) return;
+          const replacement = hostedAliases.get(relative(src, join(resolveDir, path)).split(sep).join('/'));
+          if (replacement) return { path: join(src, replacement) };
+        });
         builder.onLoad({ filter: /.*/ }, ({ path }) => {
           const name = relative(src, path).split(sep).join('/');
-          if (!modules.includes(name)) throw new Error('Unlisted client module.');
+          if (!modules.includes(name) && !(hosted && hostedModules.has(name))) throw new Error('Unlisted client module.');
           return { contents: checkCore(read(root, 'src/' + name)), loader: 'js' };
         });
       },
@@ -96,6 +114,14 @@ export async function buildClient(directory, { withExample = false } = {}) {
     .replace('{{example}}', String(included))
     .replace('{{exampleLabel}}', included ? example.label : ''));
 
+  if (hosted) {
+    files.set('index.html', files.get('index.html')
+      .replace('data-storage="local"', 'data-storage="cloud"')
+      .replace("default-src 'none';", "default-src 'none'; connect-src 'self';")
+      .replace('Local mode', 'Cloud'));
+    files.set('styles.css', files.get('styles.css') + '\n' + checkCore(read(root, 'src/ui/hosted.css')));
+    return files;
+  }
   const output = join(root, 'dist');
   rmSync(output, { force: true, recursive: true });
   mkdirSync(output);

@@ -2,7 +2,7 @@ import { initializeApp } from 'firebase/app';
 import { browserPopupRedirectResolver, GoogleAuthProvider, initializeAuth, inMemoryPersistence,
   signInWithPopup, signOut } from 'firebase/auth';
 
-const { webKey, authDomain, projectId } = document.querySelector('script[data-web-key]').dataset;
+const { webKey, authDomain, projectId, planner } = document.querySelector('script[data-web-key]').dataset;
 const app = initializeApp({ apiKey: webKey, authDomain, projectId });
 const auth = initializeAuth(app, { persistence: inMemoryPersistence, popupRedirectResolver: browserPopupRedirectResolver });
 const provider = new GoogleAuthProvider();
@@ -42,7 +42,8 @@ button.addEventListener('click', async () => {
     });
     if (response.status === 204) {
       await signOut(auth);
-      location.replace('/shared/');
+      const route = /^#trip=[\w-]{1,100}$/.test(location.hash) ? location.hash : '';
+      location.replace(planner === 'true' ? '/planner/' + route : '/shared/');
       return;
     }
     alert.textContent = response.status === 403 ? denied : issue();

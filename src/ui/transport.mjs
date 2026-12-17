@@ -1,20 +1,28 @@
-import { directions, modes, normalizeMode } from '../domain/transport.mjs';
+import { site } from './site.mjs';
+import { directions, modes, normalizeMode, publicOperator } from '../domain/transport.mjs';
 
 const scope = location.protocol === 'file:' ? location.pathname : location.origin;
 const prefix = tripId => 'travel-planner:operators:v1:' + scope + ':' + tripId + ':';
 
 export const operatorKey = (tripId, city, mode) => prefix(tripId) + JSON.stringify([city, mode]);
 
+function operatorAddress(tripId, city, mode) {
+  if (!site.readPrivate) return localStorage.getItem(operatorKey(tripId, city, mode));
+  const rows = site.readPrivate('operators-' + tripId, []);
+  return rows.find(row => row.city === city && row.mode === mode)?.address;
+}
+
 export function servicesFor(tripId, city, mode) {
   if (!city || !['train', 'ferry', 'cable-car'].includes(mode)) return {};
   try {
-    return { [city]: { [mode]: localStorage.getItem(operatorKey(tripId, city, mode)) } };
+    return { [city]: { [mode]: operatorAddress(tripId, city, mode) } };
   } catch {
     return {};
   }
 }
 
 export function clearOperators(tripId) {
+  if (site.readPrivate) return;
   for (const key of Object.keys(localStorage)) {
     if (key.startsWith(prefix(tripId))) localStorage.removeItem(key);
   }
@@ -47,12 +55,16 @@ function operatorSettings({ city, label, address, save }) {
   for (const button of [saveButton, remove]) {
     button.type = 'button';
     button.className = 'secondary';
-    button.onclick = () => {
-      error.textContent = save(button === remove ? null : input.value.trim());
+    button.onclick = async () => {
+      saveButton.disabled = remove.disabled = true;
+      try { error.textContent = await save(button === remove ? null : input.value.trim()); }
+      finally { saveButton.disabled = remove.disabled = false; }
     };
   }
   details.append(element('summary', label + ' operator · ' + city),
-    element('small', 'Use a trusted public HTTPS page. Saved only for this trip on this device.'),
+    element('small', site.savePrivate
+      ? 'Use a public HTTPS page without query or fragment. Saved privately for this trip.'
+      : 'Use a trusted public HTTPS page. Saved only for this trip on this device.'),
     input, saveButton, remove, error);
   return details;
 }
@@ -95,7 +107,7 @@ export function renderDirections(visit, previous, trip, changeMode) {
     let address = '';
     if (key) {
       try {
-        address = localStorage.getItem(key) ?? '';
+        address = operatorAddress(trip.tripId, city, mode) ?? '';
       } catch {
         output.append(element('p', 'Local operator settings are unavailable on this device.'));
         return;
@@ -116,13 +128,22 @@ export function renderDirections(visit, previous, trip, changeMode) {
 
     output.append(operatorSettings({
       city, label, address,
-      save(value) {
+      async save(value) {
         if (value !== null && !route(value).url) return 'Enter a public HTTPS link without credentials.';
         try {
-          if (value === null) localStorage.removeItem(key);
+          if (site.savePrivate) {
+            const name = 'operators-' + trip.tripId;
+            const rows = site.readPrivate(name, []).filter(row => row.city !== city || row.mode !== mode);
+            if (value !== null) {
+              const address = publicOperator(value);
+              if (!address) return 'Enter a public HTTPS page without a query or fragment.';
+              rows.push({ city, mode, address });
+            }
+            await site.savePrivate(name, rows);
+          } else if (value === null) localStorage.removeItem(key);
           else localStorage.setItem(key, value);
-        } catch {
-          return 'Could not update this operator on this device.';
+        } catch (error) {
+          return site.savePrivate ? error.message : 'Could not update this operator on this device.';
         }
         // Keep repeat legs in the same view in sync without changing the itinerary.
         for (const row of document.querySelectorAll('.leg')) {

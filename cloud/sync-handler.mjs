@@ -74,7 +74,10 @@ function validateOperation(op) {
     case 'complete':
     case 'undo': break;
     case 'expense': requireFields(op.expense, ['expenseId', 'description', 'amountMinor']); break;
-    case 'approve': validateMove(op.preview?.proposal); break;
+    case 'approve':
+      check(op.preview?.kind === 'shared-move', 409);
+      validateMove(op.preview.proposal);
+      break;
     default: check(false);
   }
 }
@@ -114,7 +117,7 @@ function responseStatus(error) {
   return 503;
 }
 
-export function createSyncHandler({ origin, access, plans = createCloudTrips(access), session, signOut, extensions = {} }) {
+export function createSyncHandler({ origin, access, plans = createCloudTrips(access), session, signOut, extensions = {}, ownerChatOnly = false }) {
   const host = new URL(origin);
   check(origin === host.origin && (host.protocol === 'https:' ||
     (host.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(host.hostname))));
@@ -153,7 +156,8 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
       return { ended: true };
     }
     const { token, tripId, scope, role } = context;
-    const visible = canInvite && role === 'owner' ? [...features, 'invitations'] : features;
+    const visible = canInvite && role === 'owner' ? [...features, 'invitations']
+      : ownerChatOnly && role !== 'owner' ? features.filter(name => name !== 'remoteMcp') : features;
     switch (action) {
       case 'load':
         return { ...project(await plans.load(token, tripId), scope), features: visible };
@@ -176,6 +180,7 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
         return { ...project(await plans.apply(token, tripId, input, scope), scope), features: visible };
       case 'extension':
         requireFields(input, ['name', 'input']);
+        if (input.name === 'remoteMcp' && ownerChatOnly) check(role === 'owner', 403);
         if (input.name === 'invitations') check(canInvite && role === 'owner', 403);
         check(typeof input.name === 'string' && Object.hasOwn(extensions, input.name)
           && typeof extensions[input.name] === 'function', 404);

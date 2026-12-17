@@ -85,14 +85,28 @@ export function mountInvitations(container, { client, state }) {
       event.preventDefault();
       if (!submit.disabled) void run({ action: 'invite', email: address.value.trim(), role: role.value });
     };
-    const link = el('a', location.origin + '/');
+    const tripId = state.trip?.tripId;
+    const link = el('a', location.origin + '/' + (tripId ? '#trip=' + encodeURIComponent(tripId) : ''));
     link.href = link.textContent;
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
     const help = el('small', 'No email is sent. Share this link with guests and ask them to sign in with the invited Google account. ');
     help.append(link);
+    if (navigator.clipboard?.writeText) {
+      const copy = button('Copy link', async () => {
+        try {
+          await navigator.clipboard.writeText(link.href);
+          copy.textContent = 'Link copied';
+        } catch {
+          copy.textContent = 'Select the link above to copy';
+        }
+      });
+      copy.className = 'secondary';
+      help.append(copy);
+    }
     const guests = members.filter(member => member.role === 'viewer' || member.role === 'editor');
-    return [form, help, el('h2', 'Guests · ' + guests.length), ...guests.map(guestRow)];
+    const note = el('p', 'Guests see this itinerary and expenses. Editors can also change activities and add expenses. Invitations exclude private notes and other trips.');
+    return [note, form, help, el('h2', 'Guests · ' + guests.length), ...guests.map(guestRow)];
   }
 
   async function run(input) {

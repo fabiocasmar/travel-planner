@@ -1,23 +1,43 @@
 # Private Google sign-in
 
-The web address belongs to a private installation serving one shared
-itinerary. Local files stay on their original device. The local planner
-continues to work without an account.
+The full web planner uses one personal Google account as owner. The owner
+can keep multiple private trips and manage a separate guest list for each.
+The standalone planner works offline without an account. Local files and
+browser data stay on the original device unless you import them.
 
 ## Open a trip
 
-Choose **Continue with Google** using the invited account. A successful
-sign-in opens `/shared/`, the synchronized view of the itinerary. Opening
-that path in a new browser goes to sign-in. Neither the URL nor a Google
-account alone lets someone see the trip. A different account cannot claim
-an invitation. Use the primary Google address, without a forwarding alias.
+Choose **Continue with Google**. The owner opens **My trips** at `/planner/`.
+Create a trip or idea, or use **Restore backup** to import an existing trip.
+Restore cannot overwrite an existing ID. Download a backup before deleting
+a trip. The original pilot is required for owner authorization and cannot be
+deleted. Archive it to move it out of the active list.
+
+The hosted planner needs a connection. Wait for **Saved to cloud** and
+reopen a trip for the latest edits. The full editor checks the saved revision
+before writing. If someone else saved first, reopen and reapply your changes.
+The shared day view at `/shared/` receives live changes. Use **Open shared view**
+on the intended trip to switch it, including before connecting remote chat.
+Switching changes the selected collaboration for this browser. Reopen any
+older shared tab before using it again. A session lasts at most 30 minutes.
+
+Guests get **Shared with me** or open an authorized trip from its individual
+link. A trip ID in the link only selects from authorized trips. Use the
+primary Google address, without a forwarding alias. If an invitation was
+added after signing in, sign out and sign back in with the invited account.
 
 ## Invite or remove someone
 
 The owner opens **Manage access**, enters the exact Google account email,
 chooses **Can view** or **Can edit**, and selects **Invite**. Share the
 sign-in link shown there separately. Saving an invitation sends no email.
-The first successful Google login activates the invitation.
+The first successful Google login activates the invitation. A guest can
+view the itinerary and shared expense descriptions and amounts. An editor
+can change activities, move visits, confirm visits and add expenses.
+Private notes, provider references, checklists, cash settings, comparisons,
+profile, wishlist and guest lists stay with the owner. Only the owner can
+connect remote chat on this installation. Review the proposed scope first.
+Keep sensitive information out of shared text fields.
 
 Use **Remove** and **Confirm removal** to revoke a pending or active
 invitation. To change permissions, remove the guest and invite them again.
@@ -31,7 +51,10 @@ Start from the [private pilot](private-pilot.md) with the free personal
 projects, Firestore rules, validated production origin and limited runtime
 identity from that guide. Keep user creation and deletion by end users
 disabled and use one Firebase user per email. Leave billing unlinked.
-Free quotas can interrupt use. Continue to use only fictional trip contents.
+Free quotas can interrupt use. Keep separate backups and use fictional
+trips for testing. This personal installation has no automated recovery
+service. The operator can read stored data. Avoid storing identity documents,
+passwords, payment credentials and sensitive booking information.
 
 1. Enable [Google in Firebase Authentication](https://firebase.google.com/docs/auth/web/google-signin).
    Set the public app name and an approved support address. Add the exact
@@ -63,11 +86,21 @@ Free quotas can interrupt use. Continue to use only fictional trip contents.
    dependencies into the login script. Deploy only the printed directory.
 
 ```sh
-node scripts/build-private-pilot.mjs --with-google
-node scripts/check-private-pilot.mjs "$pilot_origin" --with-google
+node scripts/build-private-pilot.mjs --with-google --with-planner
+node scripts/check-private-pilot.mjs "$pilot_origin" --with-google --with-planner
 ```
 
-Run the second command after deployment. Add `--with-remote` to both
+Run the second command after deployment. The single-trip build omits
+`--with-planner` on both commands. It opens the original `/shared/` view
+directly and cannot load other trips. The multi-trip build uses the existing
+Firestore trip parts, membership and revision markers. Keep the default
+deny rules on the owner-only `plannerPrivate`, `plannerGuests`,
+`plannerRevisions` and `ownerOptions` records. Delete removes the trip,
+settings, active grants and invitations. A revision counter prevents stale
+tabs from overwriting a restored backup. Backup files exclude owner settings,
+guest lists, comparisons and provider references.
+
+Add `--with-remote` to both
 commands only for an installation with the [separate issuer](claude-pilot.md).
 The Google mode and runtime settings must agree. After an upgrade check
 the live alias, sign-in, owner controls, an uninvited session, a revoked

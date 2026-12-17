@@ -1,0 +1,108 @@
+import { randomUUID } from 'node:crypto';
+import { requireFields, validateId } from '../src/domain/validation.mjs';
+import { normalizePreferences } from '../src/domain/preferences.mjs';
+import { validateWishlist } from '../src/domain/wishlist.mjs';
+import { createGoogleRoster } from './google-roster.mjs';
+import { createLibrary } from './library.mjs';
+import { validateOuting } from './outings.mjs';
+import { createOptions } from './options.mjs';
+
+function allow(valid) {
+  if (!valid) throw new Error('Trip access denied.');
+}
+
+// Neither this index nor a trip ID in a URL grants any privileges. Discover
+// only the signed-in user's candidates, including pre-library invitations
+// for the original installation. Check every candidate against its own ACL.
+export function createWorkspace({ db, auth, access, ownerUid, tripId, now = Date.now, assets }) {
+  const roster = id => createGoogleRoster({ db, auth, access, ownerUid, now, tripId: validateId(id) });
+  const library = createLibrary({ db, access, ownerUid, pilotTripId: tripId });
+  const options = createOptions({ db, access, ownerUid });
+  const entries = db.collection('plannerPrivate').doc(ownerUid).collection('entries');
+
+  async function candidates(uid) {
+    if (uid === ownerUid) return [tripId];
+    if (typeof uid !== 'string' || !/^[\w-]{1,128}$/.test(uid) || /^__.*__$/.test(uid)) return [];
+    const refs = await db.collection('plannerGuests').doc(uid).collection('trips').select().get();
+    return [...new Set([...refs.docs.map(row => row.id), tripId])];
+  }
+
+  async function initial(claims) {
+    for (const id of await candidates(claims.uid)) {
+      if (await roster(id).admit(claims)) return id;
+    }
+    return null;
+  }
+
+  async function authorizeSelection({ uid, token }, id) {
+    const claims = await auth.verifyIdToken(token, true);
+    return claims.uid === uid && roster(id).admit(claims);
+  }
+
+  async function invited({ uid, token }) {
+    const claims = await auth.verifyIdToken(token, true);
+    allow(claims.uid === uid);
+    const trips = [];
+    for (const id of await candidates(uid)) {
+      if (!await roster(id).admit(claims)) continue;
+      trips.push(await access.withTrip(token, id, 'read', async scope => {
+        allow(scope.uid === uid && ['viewer', 'editor'].includes(scope.role));
+        const core = await scope.tx.get(scope.trip.collection('parts').doc('core'));
+        return { tripId: id, role: scope.role, title: core.get('trip.title') };
+      }));
+    }
+    return { trips };
+  }
+
+  async function personal({ token }, input) {
+    if (input.action === 'private') {
+      requireFields(input, ['action']);
+      return access.withTrip(token, tripId, 'read', async ({ uid, tx }) => {
+        allow(uid === ownerUid);
+        return { entries: (await tx.get(entries)).docs.map(row => row.data()) };
+      });
+    }
+    requireFields(input, ['action', 'key', 'value', 'revision']);
+    const { key, revision } = input;
+    const match = typeof key === 'string' && /^(trip|weather|operators)-(.+)$/.exec(key);
+    const parent = match ? validateId(match[2]) : null;
+    if (!parent && !['profile', 'wishlist'].includes(key)) throw new TypeError('Unknown setting.');
+    const value = key === 'wishlist' ? validateWishlist(input.value)
+      : parent && match[1] !== 'trip' ? validateOuting(key, input.value) : normalizePreferences(input.value);
+    if (Buffer.byteLength(JSON.stringify(value)) > 700000) throw new TypeError('Private record too large.');
+    return access.withTrip(token, parent ?? tripId, 'owner', async ({ uid, tx }) => {
+      allow(uid === ownerUid);
+      const ref = entries.doc(key);
+      const saved = await tx.get(ref);
+      if ((saved.get('revision') ?? null) !== revision) throw new Error('Preferences changed.');
+      const update = { key, value, revision: randomUUID() };
+      tx.set(ref, update);
+      return update;
+    });
+  }
+
+  const extension = context => roster(context.tripId).extension(context);
+  async function dispatch(identity, input) {
+    if (identity.uid !== ownerUid) {
+      allow(input?.action === 'list');
+      requireFields(input, ['action']);
+      return invited(identity);
+    }
+    switch (input?.action) {
+      case 'invitations':
+        requireFields(input, ['action', 'tripId', 'input']);
+        return extension({ token: identity.token, tripId: input.tripId, input: input.input });
+      case 'private':
+      case 'putPrivate':
+        return personal(identity, input);
+      case 'options':
+        return options(identity, input);
+      default:
+        return library(identity, input);
+    }
+  }
+
+  return { ...roster(tripId), initial, authorizeSelection, extension, dispatch,
+    isMember: (uid, id = tripId) => roster(id).isMember(uid),
+    ownerUid, assets };
+}
