@@ -1314,3 +1314,39 @@ test('a missed Firestore notification still reports the latest revision at watch
   assert.deepEqual(await (await wait()).json(), { changed: true });
   assert.equal(subscribed, 2);
 });
+
+test('a delayed replay of our own committed rename never presents a false conflict', async t => {
+  const { phone, trip } = await fixture(t);
+  const { page, tap, fill, text } = await phone('partner');
+  const committed = Promise.withResolvers(), replay = Promise.withResolvers();
+  const release = Promise.withResolvers(), attempts = [];
+  await page.route('**/shared/api', async route => {
+    if (sharedAction(route.request()) === 'apply') {
+      attempts.push(route.request().postDataJSON().input);
+      if (attempts.length === 1) {
+        committed.resolve((await route.fetch()).status());
+        return;
+      }
+      replay.resolve();
+      await release.promise;
+    }
+    await route.continue();
+  });
+  await tap('Rename Lookout');
+  await fill('Activity name', 'Late ferry');
+  await tap('Save activity');
+  assert.equal(await committed.promise, 200);
+  await visibility(page, true);
+  await visibility(page, false);
+  await replay.promise;
+  try {
+    await text('Revision 2');
+    await text('Pending · waiting for confirmation');
+    assert.doesNotMatch(await page.locator('#draft').innerText(), /shared plan changed|compare with latest/i);
+    assert.equal(await page.getByLabel('Activity name').inputValue(), 'Late ferry');
+    assert.deepEqual(attempts, [attempts[0], attempts[0]]);
+  } finally { release.resolve(); }
+  await text('Confirmed');
+  await text('Late ferry');
+  assert.equal((await plans.load('host', trip.tripId)).trip.revision, 2);
+});

@@ -609,3 +609,35 @@ test('resuming after a hidden rate-limit deadline displays loading while the new
   await resume;
   assert.equal(state.phase, 'confirmed');
 });
+
+test('a newer authorized read keeps a throttled replay pending until its own receipt arrives', async t => {
+  const tick = clock(t);
+  const confirmations = [], attempts = [];
+  let state;
+  const client = createSyncClient({
+    onChange: next => { state = next; },
+    onConfirmed: snapshot => confirmations.push(snapshot.trip.revision),
+    request: async (action, value) => {
+      if (action === 'watch') return listening();
+      if (action === 'load') return plan(attempts.length ? 2 : 1);
+      attempts.push(structuredClone(value.input));
+      if (attempts.length === 1) return listening();
+      if (attempts.length === 2) throw failure(429);
+      return plan(2);
+    },
+  });
+  t.after(client.close);
+  await client.start();
+  void client.apply(payment);
+  client.setHidden(true);
+  await client.setHidden(false);
+  assert.equal(state.phase, 'pending');
+  assert.equal(state.trip.revision, 2);
+  assert.deepEqual(state.pending, attempts[0]);
+  assert.deepEqual(confirmations, [1]);
+  await tick(1000);
+  assert.deepEqual(attempts, [attempts[0], attempts[0], attempts[0]]);
+  assert.equal(state.phase, 'confirmed');
+  assert.equal(state.pending, null);
+  assert.deepEqual(confirmations, [1, 2]);
+});
