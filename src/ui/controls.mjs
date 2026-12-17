@@ -96,7 +96,10 @@ export function editor(title, submitLabel, fields, save, watch) {
       await draft?.failed?.(cause);
     } finally {
       form.removeAttribute('aria-busy');
-      if (draft) grid.inert = false;
+      if (draft) {
+        draft.settled();
+        grid.inert = false;
+      }
       submit.disabled = cancel.disabled = false;
     }
   };

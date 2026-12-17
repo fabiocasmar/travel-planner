@@ -21,14 +21,16 @@ export function snapshot(form) {
 }
 
 export function restore(form, fields) {
-  // Restore in DOM order so changing Split builds the right share controls
-  // and changing the payer or payment type re-runs the existing constraints.
-  for (const { name, value } of fields) {
-    const input = form.elements.namedItem(name);
-    if (!input || input.readOnly || input.disabled || name === 'confirmed') continue;
-    if (input.type === 'checkbox') input.checked = value;
-    else input.value = value;
-    if (input.type === 'select-one') input.dispatchEvent(new Event('change', { bubbles: true }));
+  // Rebuild dependent controls (e.g. Split) first. Reapply the saved values
+  // after defaults such as the deposit's planned item have been calculated.
+  for (const notify of [true, false]) {
+    for (const { name, value } of fields) {
+      const input = form.elements.namedItem(name);
+      if (!input || input.readOnly || input.disabled || name === 'confirmed') continue;
+      if (input.type === 'checkbox') input.checked = value;
+      else input.value = value;
+      if (notify && input.type === 'select-one') input.dispatchEvent(new Event('change', { bubbles: true }));
+    }
   }
 }
 
@@ -142,7 +144,7 @@ function reset(context) {
 
 function render(subject, message) {
   const section = subject?.section ?? (banner ??= el('section', null, 'panel'));
-  if (!subject) document.querySelector('main h1').after(section);
+  if (!subject) document.getElementById('page-heading').after(section);
   else if (subject.form) {
     const grid = subject.form.querySelector('.fields');
     grid.before(section);

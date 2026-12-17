@@ -1,17 +1,17 @@
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { buildClient } from '../../scripts/build.mjs';
 import { exportJWK, generateKeyPair } from 'jose';
 import { createPilotConsent } from '../pilot-consent.mjs';
 import { chromium } from 'playwright-core';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
-import { buildClient } from '../../scripts/build.mjs';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
-import { getFirestore } from 'firebase-admin/firestore';
-import { createTrip } from '../../src/domain/trips.mjs';
+import { getFirestore, Transaction, DocumentReference } from 'firebase-admin/firestore';
+import { createTrip, updateTrip } from '../../src/domain/trips.mjs';
 import { createEmulatorAccess } from '../access.mjs';
 import { createPilotHost } from '../pilot-host.mjs';
 import { createPilotSessions } from '../pilot-sessions.mjs';
@@ -56,14 +56,17 @@ async function setup(t, assets = new Map([['index.html', 'Owner planner'], ['app
   await once(server, 'listening');
   t.after(async () => { server.closeAllConnections(); server.close(); await deleteApp(app); });
   function client() {
-    let cookie = '';
+    let cookie = '', reset = '';
     const send = async (path, data, from = origin) => {
       const result = await fetch('http://127.0.0.1:' + server.address().port + path, {
-        headers: { host: 'trips.invalid', origin: from, 'Content-Type': 'application/json', cookie },
+        headers: { host: 'trips.invalid', origin: from, 'Content-Type': 'application/json', cookie: [cookie, reset].filter(Boolean).join('; ') },
         method: data ? 'POST' : 'GET', body: JSON.stringify(data), redirect: 'manual',
       });
-      const changed = result.headers.get('set-cookie');
-      if (changed) cookie = changed.split(';')[0];
+      for (const value of result.headers.getSetCookie()) {
+        const pair = value.split(';')[0];
+        if (pair.startsWith('__Host-draft-reset=')) reset = pair;
+        else cookie = pair;
+      }
       return result;
     };
     const api = value => send('/planner/api', value);
@@ -72,7 +75,7 @@ async function setup(t, assets = new Map([['index.html', 'Owner planner'], ['app
       assert.equal(response.status, 200, value.action);
       return response.json();
     };
-    return { send, api, json, login: token => send('/session', { token }) };
+    return { send, api, json, expireCookie: () => { cookie = ''; }, login: token => send('/session', { token }) };
   }
   return { client, ownerUid, guest, outsider, tripId, advance: (duration = 2000) => { clock += duration; } };
 }
@@ -96,10 +99,23 @@ test('only the verified owner receives the same draft key after the session expi
     assert.equal(projection.status, 200);
     assert.ok(!(await projection.text()).includes(first.draftKey));
   }
+  assert.equal((await owner.send('/logout', {}, 'https://elsewhere.invalid')).status, 403);
+  assert.equal((await editor.send('/logout', {})).status, 204);
+  assert.ok((await owner.json(read)).draftKey === first.draftKey);
   advance(31 * 60000);
   assert.equal((await owner.api(read)).status, 401);
   await owner.login(ownerUid);
   assert.ok((await owner.json(read)).draftKey === first.draftKey);
+  const other = client();
+  await other.login(ownerUid);
+  assert.equal((await owner.send('/logout', {})).status, 204);
+  const afterLogout = await other.json(read);
+  assert.ok(afterLogout.draftKey !== first.draftKey);
+  await owner.login(ownerUid);
+  assert.ok((await owner.json(read)).draftKey === afterLogout.draftKey);
+  const { scope } = await (await owner.send('/shared/api', { action: 'load' })).json();
+  assert.equal((await owner.send('/shared/api', { action: 'signOut', scope, input: {} })).status, 200);
+  assert.ok((await other.json(read)).draftKey !== afterLogout.draftKey);
 });
 
 async function routeSession(page, session, drop) {
@@ -107,7 +123,7 @@ async function routeSession(page, session, drop) {
   await page.route('**/*', async route => {
     const request = route.request(), url = new URL(request.url());
     if (url.origin !== origin) return route.abort();
-    const data = request.method() === 'POST' ? request.postDataJSON() : undefined;
+    const data = request.method() === 'POST' ? request.postDataJSON() ?? {} : undefined;
     try {
       const response = await session.send(url.pathname, data);
       if (drop?.(data, response)) {
@@ -174,7 +190,45 @@ test('a signed-in owner recovers after expiry and can review a lost expense resp
   assert.equal(await page.evaluate(() => sessionStorage.length), 0);
 });
 
-test('sign-out from a directly opened shared view clears an open owner planner draft in another tab', async t => {
+for (const mode of ['fresh', 'expired', 'cookie removed']) test('a parked tab cannot recover after explicit logout with ' + mode + ' session', async t => {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const { client, ownerUid, tripId, advance } = await setup(t, assets);
+  const owner = client();
+  await owner.login(ownerUid);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const context = await browser.newContext();
+  await context.addInitScript(() => { window.BroadcastChannel = undefined; });
+  context.setDefaultTimeout(7000);
+  const planner = await context.newPage(), second = await context.newPage();
+  await routeSession(planner, owner);
+  await routeSession(second, owner);
+  const url = origin + '/planner/#trip=' + tripId;
+  await planner.goto(url);
+  await planner.getByRole('button', { name: 'Add activity' }).click();
+  await planner.getByLabel('Activity name').fill('Unfinished visit');
+  await planner.getByText(/Draft saved in this tab/).waitFor();
+  await second.goto(origin + '/planner/');
+  await second.getByRole('button', { name: 'Sign out' }).waitFor();
+  advance(31 * 60000);
+  await planner.getByRole('button', { name: 'Save activity' }).click();
+  await planner.waitForURL(origin + '/#trip=' + tripId);
+  await planner.getByText('Sign in', { exact: true }).waitFor();
+  assert.ok(await planner.evaluate(() => sessionStorage.length > 0));
+  if (mode === 'fresh') await owner.login(ownerUid);
+  if (mode === 'cookie removed') owner.expireCookie();
+  await second.getByRole('button', { name: 'Sign out' }).click();
+  await second.waitForURL(origin + '/');
+  await owner.login(ownerUid);
+  await planner.goto(url);
+  await planner.getByRole('button', { name: 'Add activity' }).waitFor();
+  assert.equal(await planner.getByRole('button', { name: 'Recover draft' }).count(), 0);
+  assert.equal(await planner.getByRole('button', { name: 'Discard draft' }).count(), 0);
+  assert.equal(await planner.evaluate(() => sessionStorage.length), 0);
+  assert.equal((await owner.json({ action: 'load', tripId })).trip.days[0].visits.length, 0);
+});
+
+async function checkSharedSignOut(t, fallback) {
   const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
   const { client, ownerUid, tripId } = await setup(t, assets);
   const owner = client();
@@ -183,6 +237,7 @@ test('sign-out from a directly opened shared view clears an open owner planner d
   t.after(() => browser.close());
   const context = await browser.newContext();
   context.setDefaultTimeout(6000);
+  if (fallback) await context.addInitScript(() => { window.BroadcastChannel = undefined; });
   const planner = await context.newPage(), shared = await context.newPage();
   await routeSession(planner, owner);
   await routeSession(shared, owner);
@@ -201,6 +256,32 @@ test('sign-out from a directly opened shared view clears an open owner planner d
   await planner.goto(origin + '/planner/#trip=' + tripId);
   await planner.getByRole('button', { name: 'Edit trip' }).waitFor();
   assert.equal(await planner.getByRole('button', { name: 'Recover draft' }).count(), 0);
+  assert.equal(await planner.evaluate(() => localStorage.length), 0);
+}
+
+test('sign-out from a directly opened shared view clears an open owner planner draft in another tab',
+  t => checkSharedSignOut(t, false));
+test('shared sign-out also clears active editors without BroadcastChannel', t => checkSharedSignOut(t, true));
+
+test('failed deletion keeps the selected shared view and repeating a successful delete points to Trash', async t => {
+  const { client, ownerUid, tripId } = await setup(t);
+  const owner = client();
+  await owner.login(ownerUid);
+  const create = async title => (await owner.json({ action: 'save',
+    trip: createTrip({ title, relativeDays: 1 }), expectedRevision: null })).trip;
+  const remove = trip => ({ action: 'delete', tripId: trip.tripId, expectedRevision: trip.revision });
+  const selected = async () => (await (await owner.send('/shared/api', { action: 'load' })).json()).trip.tripId;
+  const active = await create('Keep selected');
+  await owner.json({ action: 'select', tripId: active.tripId });
+  for (let i = 0; i < 10; i++) await owner.json(remove(await create('Previous ' + i)));
+  assert.equal((await owner.api(remove(active))).status, 507);
+  assert.equal(await selected(), active.tripId);
+  const [{ trashId }] = (await owner.json({ action: 'trash' })).entries;
+  await owner.json({ action: 'purgeTrash', trashId, confirmed: true });
+  await owner.json(remove(active));
+  assert.equal(await selected(), tripId);
+  assert.equal((await owner.api(remove(active))).status, 410);
+  assert.equal((await owner.api(remove({ ...active, tripId: randomUUID() }))).status, 403);
 });
 
 test('a Google guest can open only the individually authorized trips and loses each grant independently', async t => {
@@ -225,6 +306,7 @@ test('a Google guest can open only the individually authorized trips and loses e
   advance();
   assert.equal((await other.login(guest)).status, 204);
   assert.doesNotMatch(await (await other.send('/planner/')).text(), /Owner planner/);
+  assert.equal((await other.send('/planner/app.js')).status, 404);
   const rows = (await other.json({ action: 'list' })).trips;
   assert.deepEqual(rows.map(r => r.title).sort(), ['First', 'Second']);
   assert.ok(rows.every(r => Object.keys(r).sort().join() === 'role,title,tripId'));
@@ -319,6 +401,8 @@ test('a guest follows a private link, edits one itinerary and sees no other trip
   await button('Open to edit').waitFor();
   assert.equal(await page.getByText('Original trip').count(), 0);
   assert.equal(await button('Create my trip').count(), 0);
+  assert.equal(await button('Cloud usage').count(), 0);
+  assert.equal(await button('Trash').count(), 0);
   assert.deepEqual(errors, []);
 });
 
@@ -434,3 +518,319 @@ test('a second session removes the edit target and sees one payment after a drop
   assert.deepEqual(current.expenses.map(item => item.amountMinor), [725]);
   assert.equal(current.revision, trip.revision + 3);
 });
+
+test('owner sees only this page’s API traffic across a saved trip, conflicting edit and counter reset', async t => {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const { client, ownerUid } = await setup(t, assets);
+  const owner = client();
+  assert.equal((await owner.login(ownerUid)).status, 204);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 720 } });
+  page.setDefaultTimeout(6000);
+  const errors = [], actions = [];
+  let sent = 0, received = 0;
+  page.on('pageerror', error => errors.push(error.name));
+  await page.route('**/*', async route => {
+    const req = route.request(), url = new URL(req.url());
+    const post = req.method() === 'POST';
+    if (url.origin !== origin || (post ? url.pathname !== '/planner/api' : !url.pathname.startsWith('/planner/'))) {
+      errors.push('Unexpected request');
+      return route.abort();
+    }
+    const data = post ? req.postDataJSON() : undefined;
+    const response = await owner.send(url.pathname, data);
+    const body = Buffer.from(await response.arrayBuffer());
+    if (post) {
+      actions.push(data.action);
+      sent += req.postDataBuffer().byteLength;
+      received += body.byteLength;
+    }
+    return route.fulfill({ status: response.status, contentType: response.headers.get('content-type'), body });
+  });
+  const button = name => page.getByRole('button', { name, exact: true });
+  const dialog = page.getByRole('dialog', { name: 'Cloud usage' });
+  const totals = () => dialog.locator('dl > div').evaluateAll(rows => Object.fromEntries(
+    rows.map(row => [row.querySelector('dt').innerText, Number(row.querySelector('dd').innerText.replaceAll(',', ''))])));
+  await page.goto(origin + '/planner/');
+  await button('Create my trip').waitFor();
+  assert.ok(await button('Cloud usage').isVisible());
+  await button('Cloud usage').click();
+  await dialog.waitFor();
+  assert.deepEqual(await totals(), {
+    Requests: 2, 'In progress': 0, 'Bytes sent': sent, 'Bytes received': received, Failures: 0, Timeouts: 0,
+  });
+  assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth && document.documentElement.scrollWidth <= innerWidth));
+  await page.keyboard.press('Escape');
+  assert.ok(await button('Cloud usage').evaluate(node => node === document.activeElement));
+  await button('Create my trip').click();
+  await page.getByLabel('Trip name').fill('Café outing');
+  await page.getByLabel('Currency', { exact: true }).fill('USD');
+  await button('Create trip').click();
+  await page.getByText('Saved to cloud', { exact: true }).waitFor();
+  const tripId = page.url().split('#trip=')[1];
+  // A second writer changes the same revision outside this page.
+  const { trip } = await owner.json({ action: 'load', tripId });
+  await owner.json({ action: 'save', trip: { ...trip, title: 'Another edit' }, expectedRevision: trip.revision });
+  await button('Edit trip').click();
+  await page.getByLabel('Trip name').fill('Unsaved trip');
+  await button('Save changes').click();
+  await page.getByRole('dialog').getByText(/saved version changed/).waitFor();
+  await page.getByRole('table', { name: 'Review changes' }).waitFor();
+  await button('Cancel').click();
+  await button('Cloud usage').click();
+  assert.deepEqual(await totals(), {
+    Requests: 5, 'In progress': 0, 'Bytes sent': sent, 'Bytes received': received, Failures: 1, Timeouts: 0,
+  });
+  const text = await dialog.innerText();
+  for (const value of [tripId, ownerUid, 'Café outing', 'Unsaved trip', 'Another edit']) assert.ok(!text.includes(value));
+  await button('Reset counters').click();
+  assert.deepEqual(await totals(), {
+    Requests: 0, 'In progress': 0, 'Bytes sent': 0, 'Bytes received': 0, Failures: 0, Timeouts: 0,
+  });
+  await button('Close').click();
+  assert.deepEqual(actions.sort(), ['list', 'load', 'private', 'save', 'save']);
+  assert.equal((await owner.json({ action: 'load', tripId })).trip.title, 'Another edit');
+  assert.deepEqual(errors, []);
+});
+
+test('owner restores a private trip on a phone, old guest sessions stay revoked and permanent removal needs confirmation', async t => {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const { client, ownerUid, guest, advance } = await setup(t, assets);
+  const owner = client(), editor = client();
+  await owner.login(ownerUid);
+  const { trip } = await owner.json({ action: 'save', trip: createTrip({ title: 'Island walk', relativeDays: 1 }),
+    expectedRevision: null });
+  const { tripId } = trip;
+  await owner.json({ action: 'putPrivate', key: 'trip-' + tripId, value: { interests: 'Harbor walks' }, revision: null });
+  await owner.json({ action: 'invitations', tripId, input: { action: 'invite', email: address(guest), role: 'editor' } });
+  advance();
+  await editor.login(guest);
+  const shared = () => editor.send('/shared/api', { action: 'load' });
+  const stale = await (await shared()).json();
+  assert.equal(stale.role, 'editor');
+  for (const action of ['trash', 'restoreTrash', 'purgeTrash']) assert.equal((await editor.api({ action })).status, 403);
+  await owner.json({ action: 'select', tripId });
+
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 730 } });
+  page.setDefaultTimeout(6000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.name));
+  let interrupted = false;
+  await page.route('**/*', async route => {
+    const req = route.request(), url = new URL(req.url());
+    if (url.origin !== origin) return route.abort();
+    const data = req.method() === 'POST' ? req.postDataJSON() : undefined;
+    if (interrupted && data?.action === 'restoreTrash') return route.abort();
+    const response = await owner.send(url.pathname, data);
+    return route.fulfill({ status: response.status, contentType: response.headers.get('content-type'),
+      body: Buffer.from(await response.arrayBuffer()) });
+  });
+  const button = name => page.getByRole('button', { name, exact: true });
+  const click = name => button(name).click();
+  const bin = page.getByRole('dialog', { name: 'Trash', exact: true });
+  const moveToTrash = async () => {
+    await click('Delete trip');
+    await page.getByRole('dialog').getByText(/30 days/).waitFor();
+    await click('Confirm deletion');
+    await button('Original trip').waitFor();
+    assert.equal(await button(trip.title).count(), 0);
+    await click('Trash');
+    await bin.getByText(trip.title, { exact: true }).waitFor();
+  };
+  await page.goto(origin + '/planner/#trip=' + tripId);
+  const watch = editor.send('/shared/api', { action: 'watch', scope: stale.scope,
+    input: { revision: stale.trip.revision, role: stale.role } });
+  await moveToTrash();
+  assert.equal((await watch).status, 401);
+  assert.equal((await shared()).status, 401);
+  assert.match(await bin.innerText(), /30 days/);
+  assert.match(await bin.innerText(), /Restore until/);
+  assert.doesNotMatch(await bin.innerText(), /Harbor walks/);
+  assert.ok(await bin.evaluate(node => node.scrollWidth <= node.clientWidth));
+  interrupted = true;
+  await click('Restore trip');
+  await bin.getByRole('alert').filter({ hasText: /connection/ }).waitFor();
+  interrupted = false;
+  await click('Restore trip');
+  await click(trip.title);
+  await click('Trip preferences');
+  assert.equal(await page.getByLabel('Interests', { exact: true }).inputValue(), 'Harbor walks');
+  await click('Cancel');
+  assert.deepEqual((await owner.json({ action: 'invitations', tripId, input: { action: 'list' } })).members, []);
+  assert.equal((await shared()).status, 401);
+  assert.equal((await editor.send('/shared/api', { action: 'apply', scope: stale.scope, input: {} })).status, 401);
+  assert.equal((await editor.login(guest)).status, 403);
+  await moveToTrash();
+  await click('Delete forever');
+  await click('Cancel');
+  const { entries } = await owner.json({ action: 'trash' });
+  assert.equal(entries.length, 1);
+  await click('Delete forever');
+  await click('Confirm permanent deletion');
+  await bin.getByText(/Trash is empty/).waitFor();
+  assert.equal((await owner.api({ action: 'restoreTrash', trashId: entries[0].trashId })).status, 410);
+  await page.keyboard.press('Escape');
+  assert.ok(await button('Trash').evaluate(node => node === document.activeElement));
+  await page.reload();
+  await click('Trash');
+  await bin.getByText(/Trash is empty/).waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test('measured library reads include sessions, membership and collection access on all refresh paths', async t => {
+  const { client, ownerUid } = await setup(t);
+  const owner = client(), other = client();
+  await owner.login(ownerUid);
+  await other.login(ownerUid);
+  const make = title => owner.json({ action: 'save', trip: createTrip({ title }), expectedRevision: null });
+  const { trip } = await make('North');
+  await make('South');
+  // Delegate to the real emulator SDK. Count reads at one layer only.
+  // Empty queries still require a read. Each session is a DocumentReference
+  // get outside a transaction. Transactional getAll covers membership.
+  const counts = {};
+  for (const [prototype, key, group] of [[DocumentReference.prototype, 'get', 'session'],
+    [Transaction.prototype, 'getAll', 'membership'], [Transaction.prototype, 'get', 'data']]) {
+    const read = prototype[key];
+    t.mock.method(prototype, key, async function (...args) {
+      const result = await read.apply(this, args);
+      counts[group] += Array.isArray(result) ? result.length : Math.max(1, result.size ?? 1);
+      return result;
+    });
+  }
+  async function measure(name, input) {
+    Object.assign(counts, { session: 0, membership: 0, data: 0 });
+    const value = await owner.json(input);
+    const total = counts.data + counts.membership + counts.session;
+    console.log('Measured', name, JSON.stringify(counts), 'total', total,
+      'request', Buffer.byteLength(JSON.stringify(input)), 'response', Buffer.byteLength(JSON.stringify(value)));
+    assert.equal(counts.session, 1);
+    assert.equal(counts.membership, 10);
+    return { value, total, data: counts.data };
+  }
+  const cold = await measure('cold', { action: 'list' });
+  const poll = { action: 'list', manifest: { stamp: cold.value.stamp,
+    revisions: cold.value.trips.map(row => [row.tripId, row.revision]) } };
+  const warm = await measure('warm', poll);
+  assert.equal(warm.data, 1);
+  assert.ok(warm.total < cold.total);
+  await other.json({ action: 'save', trip: updateTrip(trip, { title: 'Updated' }), expectedRevision: 1 });
+  const changed = await measure('changed', poll);
+  assert.equal(changed.total, cold.total);
+  assert.deepEqual(changed.value.trips.map(row => row.title), ['Updated']);
+  const empty = await measure('empty private', { action: 'private' });
+  // Manifest, empty collection and private draft generation.
+  assert.equal(empty.data, 3);
+  const after = await measure('unchanged private', { action: 'private',
+    manifest: { revisions: [], stamp: empty.value.stamp } });
+  assert.equal(after.data, 2);
+  assert.equal(after.value.replace, false);
+  assert.ok(empty.value.draftKey && after.value.draftKey === empty.value.draftKey);
+  assert.ok(empty.value.draftScope && after.value.draftScope === empty.value.draftScope);
+});
+
+async function trashPage(t) {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const site = await setup(t, assets);
+  const owner = site.client(), second = site.client();
+  await owner.login(site.ownerUid);
+  await second.login(site.ownerUid);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 730 } });
+  page.setDefaultTimeout(6000);
+  const deletions = [], errors = [];
+  page.on('pageerror', error => errors.push(error.name));
+  await page.route('**/*', async route => {
+    const req = route.request(), url = new URL(req.url());
+    if (url.origin !== origin) return route.abort();
+    const data = req.method() === 'POST' ? req.postDataJSON() : undefined;
+    if (data?.action === 'delete') deletions.push(data);
+    const response = await owner.send(url.pathname, data);
+    return route.fulfill({ status: response.status, contentType: response.headers.get('content-type'),
+      body: Buffer.from(await response.arrayBuffer()) });
+  });
+  const save = async trip => (await owner.json({ action: 'save', trip, expectedRevision: trip.revision || null })).trip;
+  const button = name => page.getByRole('button', { name, exact: true });
+  const click = name => button(name).click();
+  const bin = page.getByRole('dialog', { name: 'Trash', exact: true });
+  const open = trip => page.goto(origin + '/planner/' + (trip ? '#trip=' + trip.tripId : ''));
+  return { ...site, owner, second, page, save, button, click, bin, open, errors, deletions };
+}
+
+test('an oversized hosted trip needs separate confirmation and cancel keeps the selected trip active', async t => {
+  const { owner, save, tripId, page, button, click, bin, open, errors, deletions } = await trashPage(t);
+  const fits = await save(createTrip({ title: 'Long itinerary', relativeDays: 479 }));
+  const large = await save(updateTrip(fits, { relativeDays: 480 }));
+  const selected = async () => (await (await owner.send('/shared/api', { action: 'load' })).json()).trip.tripId;
+  await owner.json({ action: 'select', tripId: large.tripId });
+  await open(large);
+  await click('Delete trip');
+  assert.equal(await button('Delete permanently (no recovery)').count(), 0);
+  await click('Confirm deletion');
+  const permanent = button('Delete permanently (no recovery)');
+  await permanent.waitFor();
+  assert.equal(deletions.length, 1);
+  assert.equal(await selected(), large.tripId);
+  assert.equal(await permanent.evaluate(el => el.closest('dialog').scrollWidth <= el.closest('dialog').clientWidth), true);
+  await click('Cancel');
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  assert.equal((await owner.json({ action: 'load', tripId: large.tripId })).trip.title, large.title);
+  await click('Delete trip');
+  await click('Confirm deletion');
+  await permanent.click();
+  assert.equal(deletions.length, 2);
+  await page.getByRole('checkbox', { name: /cannot be restored/ }).check();
+  await permanent.click();
+  await button('Original trip').waitFor();
+  assert.equal(await selected(), tripId);
+  assert.deepEqual(deletions.map(d => d.confirmedPermanent), [undefined, undefined, true]);
+  assert.equal(await button(large.title).count(), 0);
+  await click('Trash');
+  await bin.getByText('Trash is empty.').waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test('the deletion dialog and Trash distinguish the restoration deadline from stored copy cleanup', async t => {
+  const { save, click, page, bin, open } = await trashPage(t);
+  const trip = await save(createTrip({ title: 'Weekend' }));
+  await open(trip);
+  await click('Delete trip');
+  const notice = await page.getByRole('dialog').innerText();
+  assert.match(notice, /restore.*30 days/i);
+  assert.match(notice, /stored.*until/i);
+  await click('Confirm deletion');
+  await click('Trash');
+  await bin.getByText(trip.title, { exact: true }).waitFor();
+  assert.match(await bin.innerText(), /stored.*until/i);
+  assert.match(await bin.innerText(), /Restore until/);
+});
+
+for (const action of ['Restore trip', 'Delete forever']) {
+  test('Trash refreshes after a second session removes an entry before ' + action, async t => {
+    const { owner, second, save, click, page, bin, open, errors } = await trashPage(t);
+    const move = async title => {
+      const trip = await save(createTrip({ title }));
+      await owner.json({ action: 'delete', tripId: trip.tripId, expectedRevision: trip.revision });
+    };
+    await move('First entry');
+    const [{ trashId }] = (await owner.json({ action: 'trash' })).entries;
+    await open();
+    await click('Trash');
+    await bin.getByText('First entry').waitFor();
+    if (action === 'Restore trip') await second.json({ action: 'purgeTrash', trashId, confirmed: true });
+    else await second.json({ action: 'restoreTrash', trashId });
+    await move('Another entry');
+    await click(action);
+    if (action === 'Delete forever') await click('Confirm permanent deletion');
+    await bin.getByText('Another entry').waitFor();
+    await bin.getByRole('alert').filter({ hasText: /expired or was already removed/ }).waitFor();
+    assert.equal(await bin.getByText('First entry').count(), 0);
+    assert.equal(await page.getByRole('dialog').count(), 1);
+    assert.ok(await bin.getByRole('button', { name: 'Restore trip' }).isEnabled());
+    assert.deepEqual(errors, []);
+  });
+}

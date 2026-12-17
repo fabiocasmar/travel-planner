@@ -5,11 +5,12 @@ const limit = 32 * 1024;
 const decode = value => Uint8Array.from(atob(value), c => c.charCodeAt(0));
 const encode = bytes => btoa(String.fromCharCode(...bytes));
 
-export async function openDrafts(encodedKey, storage = sessionStorage, now = Date.now) {
+export async function openDrafts(encodedKey, storage = sessionStorage, now = Date.now, scope) {
   const raw = decode(encodedKey);
   if (raw.length !== 32) throw new TypeError('Invalid draft key.');
   const key = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
-  const id = new Uint8Array(await crypto.subtle.digest('SHA-256', raw));
+  const id = scope ? decode(scope) : new Uint8Array(await crypto.subtle.digest('SHA-256', raw));
+  if (id.length !== 32) throw new TypeError('Invalid draft scope.');
   const slot = 'planner-draft:v1:' + encode(id);
   const additionalData = new TextEncoder().encode(slot);
   let version = 0, expires = 0;

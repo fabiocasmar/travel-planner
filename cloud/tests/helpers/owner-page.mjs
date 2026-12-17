@@ -39,7 +39,10 @@ export async function setup(t) {
     const body = req.postDataJSON();
     requests.push(body);
     switch (body.action) {
-      case 'private': return route.fulfill({ json: { entries: [], draftKey: control.draftKey } });
+      case 'private': return route.fulfill({ json: { entries: control.entries ?? [], draftKey: control.draftKey } });
+      case 'putPrivate':
+        await control.holdPreferences;
+        return route.fulfill({ json: { key: body.key, value: body.value, revision: 'saved' } });
       case 'list': return route.fulfill({ json: { trips: await db.listTrips(), pilotTripId: trip.tripId } });
       case 'load':
         if (control.denied) return route.fulfill({ status: 403 });

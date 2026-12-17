@@ -1,42 +1,89 @@
+import { clearCollections, library, saved } from './cloud-cache.mjs';
 import { validateId } from '../domain/validation.mjs';
+import { createUsage } from './cloud-usage.mjs';
+
+export const plannerUsage = createUsage();
+
+export async function signOut() {
+  const result = await fetch('/logout', { method: 'POST', credentials: 'same-origin', redirect: 'error' });
+  if (!result.ok) throw new Error('Could not sign out.');
+  clearCollections();
+  plannerUsage.clearSession();
+}
 
 export function requestedTrip() {
   const match = /^#trip=([\w-]+)$/.exec(location.hash);
   try { return match && validateId(match[1]); } catch { return null; }
 }
 
-// Only the hosted build imports this adapter. Do not cache trip data or
-// silently fall back to local writes when the network or session disappears.
+// Hosted metadata lives in this page only. Never fall back to local
+// writes when the network or session disappears.
 export async function request(body) {
-  let response;
+  const payload = JSON.stringify(body);
+  const signal = AbortSignal.timeout(35000);
+  const finish = plannerUsage.begin(new TextEncoder().encode(payload).byteLength);
+  let response, bytes, success = false, timedOut = false;
   try {
     response = await fetch('/planner/api', {
       method: 'POST', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
-      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-      signal: AbortSignal.timeout(35000),
+      headers: { 'Content-Type': 'application/json' }, body: payload, signal,
     });
-  } catch {
-    throw Object.assign(new Error('No response from the planner. Check your connection and reload before trying again.'), { status: 0 });
+    bytes = await response.arrayBuffer();
+    if (response.ok) {
+      const result = JSON.parse(new TextDecoder().decode(bytes));
+      saved(body);
+      success = true;
+      return result;
+    }
+  } catch (error) {
+    timedOut = signal.aborted || error?.name === 'TimeoutError';
+    if (bytes) throw Object.assign(new Error('The planner returned an invalid response. Reload before trying again.'), { status: 0 });
+    if (!response || response.ok) {
+      throw Object.assign(new Error('No response from the planner. Check your connection and reload before trying again.'), { status: 0 });
+    }
+    // Keep the HTTP error and session handling even if the error body failed.
+  } finally {
+    finish({ received: bytes?.byteLength ?? 0, failed: !success, timedOut });
   }
   if (response.status === 401) {
+    clearCollections();
     location.replace('/' + (requestedTrip() ? location.hash : ''));
     throw new Error('Your session expired. Sign in again.');
   }
   const failure = message => Object.assign(new Error(message), { status: response.status });
   if (response.status === 403) throw failure('Access denied. Check your Google account and reopen the planner.');
+  if (response.status === 507) throw new Error('Trash is full. Go to My trips and open Trash to restore a trip or delete one forever.');
+  if (response.status === 410 && body.action === 'delete') {
+    throw new Error('This trip was already removed. Go to My trips and open Trash to check for a recovery copy.');
+  }
+  if (response.status === 410) {
+    throw Object.assign(new Error('This Trash entry has expired or was already removed.'), { code: 'TRASH_GONE' });
+  }
+  if (response.status === 409 && body.action === 'restoreTrash') {
+    throw new Error('A trip with this ID already exists. The deleted copy stays in Trash. Check My trips before trying again.');
+  }
+  if (response.status === 413 && body.action === 'delete') {
+    const error = new Error('This trip is too large for Trash. It stays active. Download a backup before reducing its size.');
+    // A proxy or a rejected request can also return 413. Only the owner
+    // service's recovery check can offer a second deletion decision.
+    if (!body.confirmedPermanent && bytes) {
+      try {
+        if (JSON.parse(new TextDecoder().decode(bytes))?.code === 'TRASH_SIZE') error.code = 'TRASH_SIZE';
+      } catch { /* Ignore unrecognized response details. */ }
+    }
+    throw error;
+  }
   if (response.status === 409) throw failure('The saved version changed or already exists. Reload before trying again.');
   if (response.status === 413) throw new Error('This change is too large. Try a smaller trip or update.');
   if (response.status === 422) throw new Error('The planner could not accept this change. Check the details and try again.');
-  if (!response.ok) throw failure('The planner could not confirm this request. Reload before trying again.');
-  try { return await response.json(); }
-  catch { throw failure('No response from the planner. Check the latest saved trip.'); }
+  throw failure('The planner could not confirm this request. Reload before trying again.');
 }
 
 export function createTripStorage() {
   let pilotTripId;
   return {
     async listTrips() {
-      const list = await request({ action: 'list' });
+      const list = await library.read(request);
       pilotTripId = list.pilotTripId;
       return list.trips;
     },
@@ -44,6 +91,8 @@ export function createTripStorage() {
     loadTrip: async tripId => (await request({ action: 'load', tripId })).trip,
     saveTrip: async (trip, expectedRevision) =>
       (await request({ action: 'save', trip, expectedRevision })).trip,
-    deleteTrip: (tripId, expectedRevision) => request({ action: 'delete', tripId, expectedRevision }),
+    deleteTrip: (tripId, expectedRevision, confirmedPermanent) => request({
+      action: 'delete', tripId, expectedRevision, ...(confirmedPermanent === true && { confirmedPermanent }),
+    }),
   };
 }

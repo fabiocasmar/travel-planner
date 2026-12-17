@@ -23,20 +23,61 @@
   </header>
   <div id="storage-status" role="status" aria-live="polite" aria-atomic="true"></div>
   <main class="wrap">
-    <h1 tabindex="-1">My trips</h1>
+    <div id="page-heading"><h1 tabindex="-1">My trips</h1></div>
     <p id="error" role="alert" hidden></p>
     <noscript>Enable JavaScript to open Travel Planner.</noscript>
     <div id="library" hidden>
-      <ul id="trips"></ul>
       <section id="empty" aria-labelledby="empty-title">
         <img class="scene" src="./landscape.svg" width="460" height="260" alt="">
         <h2 id="empty-title">No trips yet</h2>
         <p>Start with a destination or just a name.</p>
+        <div class="actions primary" id="trip-actions">
+          <button type="button" id="create">
+            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M12 4v16"/></svg>
+            Create my trip
+          </button>
+          <button type="button" class="secondary" id="idea">Save an idea</button>
+        </div>
       </section>
-      <div class="actions primary">
-        <button type="button" id="create">Create my trip</button>
-        <button type="button" class="secondary" id="idea">Save an idea</button>
+      <div id="trip-controls" hidden>
+        <label class="trip-search">
+          <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>
+          </svg>
+          <input type="search" id="trip-search" aria-label="Search trips" placeholder="Search trips or destinations" autocomplete="off">
+        </label>
+        <label>
+          <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3 5h18M6 12h12M9 19h6"/>
+          </svg>
+          <select id="trip-filter" aria-label="Filter trips">
+            <option value="all">All trips</option>
+            <option value="upcoming">Upcoming</option>
+            <option value="past">Past</option>
+            <option value="completed">Completed</option>
+            <option value="archived">Archived</option>
+            <option value="undated">Undated</option>
+          </select>
+        </label>
+        <label>
+          <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M7 21V3m-4 4 4-4 4 4M17 3v18m-4-4 4 4 4-4"/>
+          </svg>
+          <select id="trip-sort" aria-label="Sort trips">
+            <option value="stage">By stage</option>
+            <option value="departure">By departure</option>
+            <option value="title">By name</option>
+          </select>
+        </label>
+        <span id="trip-count" role="status" aria-atomic="true"></span>
       </div>
+      <p id="trip-search-warning" hidden>Some destinations are unavailable. Search those trips by name.</p>
+      <ul id="trips" aria-label="Saved trips"></ul>
+      <section id="no-matches" hidden aria-labelledby="matches-title">
+        <h2 id="matches-title">No matching trips</h2>
+        <p>Try a different name or destination, or change the filter.</p>
+        <button type="button" class="secondary" id="clear-filters">Clear filters</button>
+      </section>
       <div class="actions tools">
           <button type="button" id="open" class="quiet">
             <svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true">
@@ -54,6 +95,129 @@
     </div>
     <section id="workspace" hidden></section>
   </main>
+  <!-- Decorative landscapes shared by all trip cards, including offline. -->
+  <svg width="0" height="0" aria-hidden="true" class="artwork">
+    <defs>
+      <g id="gulls" fill="none" stroke="#315956" stroke-width="1.6">
+        <path d="M0 0q5-1 8 4 2-6 8-7M21 9q4-1 6 3 2-5 6-5M38-6q4 0 5 3 1-4 5-5"/>
+      </g>
+      <path id="fir" d="M0 0-5 19-2 17-8 31-4 29-12 45-6 43-14 59-2 56-2 64H2V56L13 59 6 42 11 45 4 28 8 30 3 16 5 19Z"/>
+      <g id="coast">
+        <path fill="#f9e3bf" d="M0 0h360v136H0z"/>
+        <circle fill="#f6ab63" cx="247" cy="43" r="27"/>
+        <path fill="#fff5da" d="M110 39q11-10 24-7 16-20 33 0 11-2 20 7Zm135 14 46-5 37 5Z"/>
+        <use href="#gulls" x="172" y="24"/>
+        <path fill="#a3c6ba" d="m0 49 72 2 59 19 47-5 34 5 34-6 64-19 50 2v50H0Z"/>
+        <path fill="#548e86" d="M360 47 301 58 280 71 213 81H0v16h360Z"/>
+        <path fill="#5cb0af" d="M0 79h360v57H0z"/>
+        <path fill="#a1d3bf" d="m0 100 176-6 87 10-81 5 120 13-48 14H0z"/>
+        <path fill="#fbe5b4" d="m218 80 49 1-36 3 29 3-30 2 9-4-25-2Zm-5 12h49l-43 4Zm15 8h27l-4 2h-32Z"/>
+        <path fill="none" stroke="#fff5d9" d="M106 91h32m-48 21h76m21-21h22m-30 14h29m49-8h43m-91 18h22m-70 12h47"/>
+        <path fill="#e79156" d="M0 43 72 64 87 83 135 105 0 102z"/>
+        <path fill="#376e62" d="M0 41q26 5 45 16 30-7 44 17l22 5-20 4-33-9-58-1Z"/>
+        <g transform="translate(260 -10)">
+          <path fill="#fff8e4" d="m58 67 6-31h8l5 31Z"/>
+          <path fill="#c95535" d="m60 55 2-8h12l1 8ZM62 36v-6l6-5 6 5v6Z"/>
+          <path fill="#184f4b" d="M58 36h20v3H58zm8 25h4v7h-4z"/>
+        </g>
+        <path fill="#fff8e2" d="M180 63v37h-23Z"/>
+        <path fill="#e76e41" d="M183 73v27h13Z"/>
+        <path fill="#255c55" d="M153 102h49l-7 5h-35Z"/>
+        <path fill="#255c55" d="M0 78 69 92l12 19 35 11 18 14H0Zm360 9-34 16-22 16-62 17h118Z"/>
+        <path fill="#144940" d="M0 101 38 108l18 16 41 12H0Zm360-5-38 31-27 9h65Z"/>
+      </g>
+      <g id="alpine">
+        <path fill="#c2dedd" d="M0 0h360v136H0z"/>
+        <circle fill="#fff2c7" cx="164" cy="45" r="31"/>
+        <path fill="#e5f2e7" d="M206 25q14-6 24-5 16-15 29 0l30 5ZM34 52l109-10 45 10Z"/>
+        <path fill="#8cb1a9" d="m0 48 53 8 65-18 54 29 87-26 72-14 29 23v86H0Z"/>
+        <path fill="#588985" d="m0 103 85-51 35 19 33-17 28 11 53-47 34 30 15-7 77 50v45H0Z"/>
+        <path fill="#fff9e5" d="m193 54 41-36 34 30 15-7 28 18-31-8-14 8-27-23-6 9-9-4Zm-70 20 30-20 28 11-21 1-5 5-8-6Z"/>
+        <path fill="#356b65" d="m109 111 57-30 24 7 40-50-6 23 23 16 46-15 67 17v57H0V58l76 13Z"/>
+        <path fill="#83bcb2" d="M0 94h360v42H0z"/>
+        <path fill="#c1ddd1" d="m77 96 159 1-49 7 81 5-108 4 15-9Z"/>
+        <path fill="#ffefc8" d="M119 99h50l-17 2h-20Zm72 7h26l-7 2h-32Zm-49 13h50l-30 3Z"/>
+        <g fill="#2a6053">
+          <use href="#fir" transform="translate(59 54) scale(.85)"/><use href="#fir" transform="translate(78 72) scale(.6)"/>
+          <use href="#fir" transform="translate(324 39) scale(1.2)"/><use href="#fir" transform="translate(297 60) scale(.8)"/>
+          <use href="#fir" transform="translate(274 70) scale(.6)"/>
+          <path d="m0 89 44 7 74 19-41 3 31 18H0Zm360 2-61 9-71 19 75 17h57Z"/>
+        </g>
+        <g fill="#16483f">
+          <use href="#fir" transform="translate(24 30) scale(1.6)"/><use href="#fir" transform="translate(55 74) scale(.9)"/>
+          <use href="#fir" transform="translate(344 12) scale(1.78)"/><use href="#fir" transform="translate(308 67) scale(1)"/>
+          <path d="m0 97 33 15 55 8 65 16H0Zm360 4-51 17-55 3-54 15h160Z"/>
+        </g>
+      </g>
+      <g id="valley">
+        <path fill="#fbd7b8" d="M0 0h360v136H0z"/>
+        <circle fill="#fff3cc" cx="269" cy="44" r="29"/>
+        <path fill="#efab83" d="M0 43q64 23 99 14t71 1q23-21 59 0 64 10 131-26v104H0Z"/>
+        <path fill="#ce7655" d="M0 61q58 16 112 10 57 3 90 11 91-36 158-28v82H0Z"/>
+        <path fill="#995447" d="M0 80q75-20 167 8t193-14v62H0Z"/>
+        <use href="#gulls" x="199" y="23"/>
+        <path fill="#9cac77" d="M0 123Q105 49 193 85t167 8v43H0Z"/>
+        <path fill="#ffe6b3" d="M123 76V58h14V42h10v34h8V56h19v23Zm-19-13h14v15h-14Z"/>
+        <path fill="#994b34" d="m120 58 12-9 10 9Zm15-16 7-15 7 15Zm16 14 13-9 14 9Zm-50 7 9-7 11 7Z"/>
+        <path fill="#385c4c" d="M140 46h4v7h-4zm-12 21h4v10h-4zm34-3h5v6h-5Z"/>
+        <path fill="#f6c074" d="M0 109q83-17 137-5 101 13 223-17v49H0Z"/>
+        <path fill="#6d885b" d="M0 78q73 1 153 42t207-20v36H0Z"/>
+        <path fill="#fff0ba" d="M144 76q116 20 61 31-34 8 8 29h-42q-20-24 27-33 51-9-54-27Z"/>
+        <g fill="#244e47">
+          <ellipse cx="82" cy="67" rx="5" ry="24"/><ellipse cx="94" cy="73" rx="4" ry="16"/>
+          <ellipse cx="321" cy="79" rx="8" ry="40"/><ellipse cx="302" cy="92" rx="6" ry="26"/>
+          <ellipse cx="34" cy="79" rx="7" ry="33"/><ellipse cx="57" cy="98" rx="5" ry="22"/>
+          <path d="M0 90q98 16 123 46H0Zm360 6q-69 4-122 40h122Z"/>
+        </g>
+      </g>
+      <g id="skyline">
+        <path fill="#e7c2b8" d="M0 0h360v136H0z"/>
+        <circle fill="#fff2cf" cx="161" cy="49" r="28"/>
+        <path fill="#f6ddbd" d="m228 29 42-4 46 4ZM71 51l114-3 22 3Z"/>
+        <path fill="#ae8994" d="M0 54h38v16h26V49h21v23h35V60h16v13h47V57h31v11h43V47h26v15h36V41h28v32h13v63H0Z"/>
+        <path fill="#696886" d="M0 49h17v18h23v13h55V56h16v26h51V65h19V50h15v27h40V46h26v26h24V32h7V19h4V8h2v11h4v13h6v52h32V58h19v78H0Z"/>
+        <path fill="#39576d" d="M0 80h70v7h55v-8h16v8h60V68h16V40h15v47h23V57h19v22h35V65h19v8h32v63H0Z"/>
+        <path fill="#f9c580" d="M290 39h4v5h-4zm10 0h4v5h-4zm0 13h4v5h-4zm-38 12h5v4h-5zm-39-15h3v7h-3Zm0 15h3v7h-3Z"/>
+        <path fill="#819ea7" d="M0 94h360v42H0Z"/>
+        <path fill="#f2b48b" d="m126 97 65-1-21 4 14 2-40 2 12-4Zm4 15 70-3-18 4-46 1Zm18 6h34l-19 3Z"/>
+        <path fill="#41667a" d="m0 99 125 11-57 4 66 6-68 1 119 15H0Zm360-1-99 7 46 4-113 9 72 5-101 13h195Z"/>
+        <path fill="none" stroke="#223f51" stroke-width="2" d="M0 72Q40 67 58 39q82 68 163 0 57 41 139 37M0 84h360M82 56v28m23-19v19m25-12v12m25-13v13m25-21v21m24-33v33"/>
+        <path fill="#223f51" d="M53 36h9v69h-9Zm164 0h8v69h-8ZM0 80h360v6H0Zm0 21 36 8 28 15 43 12H0Zm360-9-30 27-54 17h84Z"/>
+      </g>
+    </defs>
+  </svg>
+  <template id="trip-card">
+    <li>
+      <svg class="trip-art" viewBox="0 0 360 136" width="360" height="136" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+        <use/>
+      </svg>
+      <div class="trip-body">
+        <h2><button type="button" class="trip-link"><span></span></button></h2>
+        <div class="trip-info">
+          <div class="trip-stage"></div>
+          <div class="trip-place">
+            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.6"/>
+            </svg>
+            <span></span>
+          </div>
+          <div class="trip-period">
+            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v5m8-5v5"/>
+            </svg>
+            <span></span>
+          </div>
+          <div class="trip-next">
+            <small></small>
+            <strong></strong>
+            <svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3 12h17m-6-6 6 6-6 6"/>
+            </svg>
+          </div>
+        </div>
+      </div>
+    </li>
+  </template>
   <datalist id="currencies"></datalist>
   <datalist id="zones"></datalist>
   <dialog id="preview" aria-labelledby="title">

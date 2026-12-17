@@ -30,6 +30,20 @@ test('one bounded, encrypted tab record survives a new session only for this own
   assert.deepEqual(await store.read(), draft);
 });
 
+test('a rotated owner key discards its old slot without touching another owner', async () => {
+  const storage = tab();
+  const scope = randomBytes(32).toString('base64');
+  const other = await openDrafts(randomBytes(32).toString('base64'), storage);
+  const first = await openDrafts(owner, storage, Date.now, scope);
+  await other.put(draft);
+  await first.put(draft);
+  const afterSignOut = await openDrafts(randomBytes(32).toString('base64'), storage, Date.now, scope);
+  assert.equal(await afterSignOut.read(), null);
+  assert.equal(await first.read(), null);
+  assert.deepEqual(await other.read(), draft);
+  assert.equal(storage.data.size, 1);
+});
+
 test('latest input wins over slower encryption and cancellation invalidates in-flight writes', async () => {
   const storage = tab();
   const store = await openDrafts(owner, storage);

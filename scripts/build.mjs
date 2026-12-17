@@ -6,9 +6,10 @@ import { privateCategories } from './privacy-rules.mjs';
 import { validateTemplate } from '../src/domain/template.mjs';
 
 const modules = [
-  'app.mjs', 'integrations/browser-uuid.mjs', 'domain/validation.mjs', 'domain/template.mjs', 'ui/views.mjs',
+  'app.mjs', 'integrations/browser-uuid.mjs', 'domain/validation.mjs', 'domain/template.mjs', 'domain/library.mjs', 'ui/views.mjs',
   'storage/trips.mjs', 'integrations/templates.mjs', 'domain/trips.mjs',
   'domain/visits.mjs', 'ui/visits.mjs',
+  'domain/calendar.mjs', 'ui/calendar.mjs',
   'domain/weather.mjs', 'ui/weather.mjs', 'storage/weather.mjs',
   'domain/copy-template.mjs', 'ui/copy-template.mjs',
   'domain/route-data.mjs', 'domain/routes.mjs', 'ui/routes.mjs',
@@ -46,6 +47,7 @@ const hostedAliases = new Map([
 ]);
 const hostedModules = new Set([
   'storage/cloud-drafts.mjs', 'ui/drafts.mjs', 'ui/owner-conflicts.mjs', 'domain/owner-conflicts.mjs',
+  'storage/cloud-usage.mjs', 'ui/cloud-usage.mjs', 'ui/cloud-trash.mjs', 'storage/cloud-cache.mjs',
   ...hostedAliases.values(), 'storage/cloud.mjs', 'storage/cloud-private.mjs', '../cloud/sync/invitations.mjs',
 ]);
 const assets = ['index.html', 'icon.svg', 'landscape.svg', 'styles.css'];
