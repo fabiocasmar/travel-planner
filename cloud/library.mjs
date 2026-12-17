@@ -66,6 +66,32 @@ async function remove({ db, uid, tx, trip }, expectedRevision) {
   return {};
 }
 
+// Repair only owner summaries selected by the verified registry query. Read
+// core fields in batches and finish all reads before updating any documents.
+async function repairDestinations({ db, tx }, trips) {
+  const missing = trips.filter(row => !Array.isArray(row.destinations));
+  const repairs = [];
+  let bytes = 0;
+  for (let start = 0; start < missing.length; start += 100) {
+    const batch = missing.slice(start, start + 100);
+    const refs = batch.map(row => db.collection('trips').doc(row.tripId).collection('parts').doc('core'));
+    const cores = await tx.getAll(...refs, { fieldMask: ['trip.tripId', 'trip.revision', 'trip.destinations'] });
+    for (const [index, row] of batch.entries()) {
+      const value = cores[index].get('trip');
+      if (value?.tripId !== row.tripId || value.revision !== row.revision || !Array.isArray(value.destinations)
+          || !value.destinations.every(place => typeof place === 'string' && place.trim() && place.length <= 150)) continue;
+      row.destinations = value.destinations;
+      // Return every valid destination even if a large collection needs
+      // another cold visit to persist the rest within Firestore write limits.
+      bytes += Buffer.byteLength(JSON.stringify(row.destinations));
+      if (repairs.length < 100 && bytes <= 4000000) repairs.push(row);
+    }
+  }
+  for (const { tripId, destinations } of repairs) {
+    tx.update(db.collection('tripAccess').doc(tripId), { 'summary.destinations': destinations });
+  }
+}
+
 export function createLibrary({ db, access, ownerUid, pilotTripId }) {
   validateId(pilotTripId);
   return async function library({ uid, token }, input) {
@@ -87,6 +113,7 @@ export function createLibrary({ db, access, ownerUid, pilotTripId }) {
             // The pilot predates summaries. Read it without requiring a migration.
             else if (doc.id === pilotTripId) trips.push(tripSummary((await readSharedPlan(scope)).value));
           }
+          await repairDestinations(scope, trips);
           return trips;
         }) }));
       case 'load':
