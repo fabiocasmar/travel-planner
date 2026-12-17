@@ -109,8 +109,9 @@ function duplicateForm(trip, duplicate) {
     ...(trip.checklist?.some(task => !task.reservationId) ? [choice('tasks', 'Include preparation tasks as open and unassigned')] : []),
     preview,
     el('p', 'Only you can access the new plan. Payments, bookings, booking reminders, notes, travelers, invitations, assistant access and history stay behind. Check times and prices again.', 'wide'),
-    el('small', 'If saving is interrupted, check My trips before trying again. ' + (attemptId
-      ? 'Opening this dialog again starts a new copy.' : 'Use a different name for another copy.'), 'wide'),
+    el('small', attemptId
+      ? 'If saving is interrupted, retry here with the same choices. Check My trips and Trash before reopening this dialog to start a new copy.'
+      : 'If saving is interrupted, check My trips before trying again. Use a different name for another copy.', 'wide'),
   ], async data => {
     const grid = form.querySelector('.fields');
     // The shared editor locks submit, Cancel and Escape synchronously.

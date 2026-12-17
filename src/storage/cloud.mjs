@@ -37,6 +37,9 @@ export async function request(body) {
     }
   } catch (error) {
     timedOut = signal.aborted || error?.name === 'TimeoutError';
+    if (body.action === 'duplicate' && (!response || response.ok)) {
+      throw Object.assign(new Error('No response confirming your copy. Retry here with the same choices, or check My trips and Trash.'), { status: 0 });
+    }
     if (bytes) throw Object.assign(new Error('The planner returned an invalid response. Reload before trying again.'), { status: 0 });
     if (!response || response.ok) {
       throw Object.assign(new Error('No response from the planner. Check your connection and reload before trying again.'), { status: 0 });
@@ -74,11 +77,16 @@ export async function request(body) {
     throw error;
   }
   if (response.status === 409 && body.action === 'duplicate') {
-    throw new Error('The original changed or this copy already exists. Check My trips and Trash before opening a new copy dialog.');
+    let stale = false;
+    try { stale = JSON.parse(new TextDecoder().decode(bytes))?.code === 'COPY_STALE'; }
+    catch { /* Keep the safe recovery path for an unrecognized conflict. */ }
+    if (stale) throw failure('The original changed. Cancel, check My trips for a previous copy and reopen the original trip to review the latest version.');
+    throw failure('This copy may already exist. Check My trips and Trash before starting another copy. If necessary, reopen the original trip.');
   }
   if (response.status === 409) throw failure('The saved version changed or already exists. Reload before trying again.');
   if (response.status === 413) throw new Error('This change is too large. Try a smaller trip or update.');
   if (response.status === 422) throw new Error('The planner could not accept this change. Check the details and try again.');
+  if (body.action === 'duplicate') throw failure('Copy not confirmed. Retry here with the same choices, or check My trips and Trash.');
   throw failure('The planner could not confirm this request. Reload before trying again.');
 }
 

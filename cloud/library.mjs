@@ -12,9 +12,9 @@ function authorize(valid) {
   if (!valid) throw new Error('Trip access denied.');
 }
 
-function sameRevision(actual, expected) {
+function sameRevision(actual, expected, code) {
   if (!Number.isSafeInteger(expected) || expected < 1 || actual !== expected) {
-    throw new Error('Trip changed. Reopen the latest version.');
+    throw Object.assign(new Error('Trip changed. Reopen the latest version.'), { code });
   }
 }
 
@@ -195,7 +195,7 @@ export function createLibrary({ db, access, ownerUid, pilotTripId, now = Date.no
         requireFields(input, ['action', 'tripId', 'expectedRevision', 'options']);
         return owner(input.tripId, async scope => {
           const { value } = await readSharedPlan(scope);
-          sameRevision(value.revision, input.expectedRevision);
+          sameRevision(value.revision, input.expectedRevision, 'COPY_STALE');
           const copy = await duplicateTrip(value, input.options);
           return { trip: await insertTrip(scope, copy, { requireUnused: true }) };
         });

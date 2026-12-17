@@ -461,9 +461,12 @@ test('the hosted owner can duplicate a shared trip once even after a lost reply'
   await page.getByLabel('New start date').fill('2032-02-29');
   await button('Create private copy').click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByRole('alert').filter({ hasText: /No response/ }).waitFor();
+  const alert = dialog.getByRole('alert');
+  await alert.filter({ hasText: /No response/ }).waitFor();
+  assert.match(await alert.innerText(), /retry here with the same choices/i);
+  assert.doesNotMatch(await alert.innerText(), /reload/i);
   await button('Create private copy').click();
-  await dialog.getByRole('alert').filter({ hasText: /already exists.*My trips/ }).waitFor();
+  await dialog.getByRole('alert').filter({ hasText: /may already exist.*My trips/ }).waitFor();
   assert.equal(attempts.length, 2);
   assert.ok(attempts[0]);
   assert.equal(attempts[1], attempts[0]);
@@ -495,6 +498,27 @@ test('the hosted owner can duplicate a shared trip once even after a lost reply'
   assert.match(await page.locator('.summary').innerText(), /No dates yet/);
   assert.notEqual(page.url(), url);
   assert.equal((await owner.json({ action: 'list' })).trips.length, 3);
+
+  // Another session changes the source while the owner reviews a copy.
+  await button('My trips').click();
+  await button('Original trip').click();
+  await button('Duplicate trip').click();
+  await page.getByLabel('Copy name', { exact: true }).fill('Updated copy');
+  await owner.json({ action: 'save', expectedRevision: before.trip.revision,
+    trip: updateTrip(before.trip, { title: 'Latest original', relativeDays: 3 }) });
+  await button('Create private copy').click();
+  await alert.filter({ hasText: /original changed/i }).waitFor();
+  assert.match(await alert.innerText(), /reopen the original trip/i);
+  assert.equal((await owner.json({ action: 'list' })).trips.length, 3);
+  await button('Cancel').click();
+  await button('My trips').click();
+  await button('Latest original').click();
+  await button('Duplicate trip').click();
+  await page.getByLabel('Copy name', { exact: true }).fill('Updated copy');
+  await dialog.getByText(/3 days/).waitFor();
+  await button('Create private copy').click();
+  await page.getByRole('heading', { name: 'Updated copy', level: 1 }).waitFor();
+  assert.equal((await owner.json({ action: 'list' })).trips.length, 4);
 });
 
 test('the owner and a shared editor resolve a competing rename on one fresh revision', async t => {
