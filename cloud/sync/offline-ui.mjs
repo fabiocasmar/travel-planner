@@ -204,8 +204,10 @@ export async function createOfflineDay() {
       render();
     }),
     onPending: (value, scope, key) => safely(() => {
-      if (value && state?.trip?.offlineDay) savedRequest = value.key;
+      // A quota failure leaves the edit in this tab only. Do not require
+      // the missing persisted key when replaying it after reauthorization.
       store.queue(value, scope, key);
+      if (value && state?.trip?.offlineDay) savedRequest = value.key;
       // The read-only snapshot is valid for offline viewing even though
       // the queued edit was rejected and no confirmation hook will run.
       if (!value && state?.role === 'viewer') {
