@@ -14,9 +14,9 @@ export function invalidate({ tx, db, ownerUid, uid }, ...collections) {
 
 function stamp(uid, collection, generation, pairs) {
   const sorted = [...pairs].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
-  // A pre-destination summary can have the same revision as the upgraded
+  // A summary without preparation counts can have the same revision as the upgraded
   // card. Invalidate old library snapshots without evicting private entries.
-  const version = collection === 'trips' ? 2 : 1;
+  const version = collection === 'trips' ? 3 : 1;
   return generation + '.' + digest([version, uid, collection, generation, sorted]);
 }
 

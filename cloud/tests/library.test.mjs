@@ -192,3 +192,26 @@ test('shared editors cannot undo a private change or see an owner forecast in a 
   assert.deepEqual(restored.days, trip.days);
   assert.deepEqual(restored.forecastSettings, trip.forecastSettings);
 });
+
+test('only the owner gets preparation counts and old summaries are upgraded without sharing task details', async () => {
+  const { save, call } = await fixture();
+  const { saveTask } = await import('../../src/domain/checklist.mjs');
+  const start = createTrip({ title: 'City', startDate: '2031-11-02', endDate: '2031-11-03' });
+  const trip = await save(saveTask(start, { title: 'Private packing list', daysBefore: 1, time: '09:00', zone: 'UTC' }));
+  const ref = db.doc('tripAccess/' + trip.tripId);
+  const { summary } = (await ref.get()).data();
+  assert.equal(summary.openTasks, 1);
+  delete summary.openTasks;
+  await ref.update({ summary });
+  await assert.rejects(call({ action: 'list' }, 'outsider'), /denied/);
+  const fresh = await call({ action: 'list' });
+  assert.equal(fresh.trips.find(row => row.tripId === trip.tripId).openTasks, 1);
+  assert.equal((await ref.get()).get('summary.openTasks'), 1);
+  assert.doesNotMatch(JSON.stringify(fresh), /Private packing list|checklist/);
+  await save(saveTask(trip, { ...trip.checklist[0], status: 'done' }));
+  const manifest = { stamp: fresh.stamp, revisions: fresh.trips.map(row => [row.tripId, row.revision]) };
+  const delta = await call({ action: 'list', manifest });
+  assert.equal(delta.replace, false);
+  assert.equal(delta.trips.length, 1);
+  assert.equal(delta.trips.find(row => row.tripId === trip.tripId).openTasks, 0);
+});

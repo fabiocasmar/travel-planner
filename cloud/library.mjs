@@ -1,5 +1,6 @@
 // The full planner is available only to the configured owner. Collaborators
 // continue to use the projected day view and its typed edit operations.
+import { openTaskCount } from '../src/domain/checklist.mjs';
 import { invalidate, refresh } from './manifest.mjs';
 import { requireFields, validateId } from '../src/domain/validation.mjs';
 import { readSharedPlan, tripSummary, writeSharedPlan } from './plans.mjs';
@@ -68,27 +69,39 @@ async function remove({ db, uid, tx, trip }, expectedRevision) {
 
 // Repair only owner summaries selected by the verified registry query. Read
 // core fields in batches and finish all reads before updating any documents.
-async function repairDestinations({ db, tx }, trips) {
-  const missing = trips.filter(row => !Array.isArray(row.destinations));
+async function repairSummaries({ db, tx }, trips) {
+  const missing = trips.filter(row => !Array.isArray(row.destinations) || row.openTasks == null);
   const repairs = [];
   let bytes = 0;
   for (let start = 0; start < missing.length; start += 100) {
     const batch = missing.slice(start, start + 100);
     const refs = batch.map(row => db.collection('trips').doc(row.tripId).collection('parts').doc('core'));
-    const cores = await tx.getAll(...refs, { fieldMask: ['trip.tripId', 'trip.revision', 'trip.destinations'] });
+    const cores = await tx.getAll(...refs, { fieldMask: ['trip.tripId', 'trip.revision', 'trip.destinations', 'trip.checklist', 'counts.reserved'] });
     for (const [index, row] of batch.entries()) {
       const value = cores[index].get('trip');
       if (value?.tripId !== row.tripId || value.revision !== row.revision || !Array.isArray(value.destinations)
           || !value.destinations.every(place => typeof place === 'string' && place.trim() && place.length <= 150)) continue;
       row.destinations = value.destinations;
+      if (row.openTasks == null) {
+        let reservations = [];
+        const count = cores[index].get('counts.reserved') ?? 0;
+        if (count) {
+          const query = refs[index].parent.where('kind', '==', 'reserved')
+            .select('value.reservationId', 'value.status', 'value.deadline');
+          const result = await tx.get(query);
+          if (result.size !== count) continue;
+          reservations = result.docs.map(doc => doc.get('value'));
+        }
+        row.openTasks = openTaskCount({ checklist: value.checklist, reservations });
+      }
       // Return every valid destination even if a large collection needs
       // another cold visit to persist the rest within Firestore write limits.
       bytes += Buffer.byteLength(JSON.stringify(row.destinations));
       if (repairs.length < 100 && bytes <= 4000000) repairs.push(row);
     }
   }
-  for (const { tripId, destinations } of repairs) {
-    tx.update(db.collection('tripAccess').doc(tripId), { 'summary.destinations': destinations });
+  for (const { tripId, destinations, openTasks } of repairs) {
+    tx.update(db.collection('tripAccess').doc(tripId), { 'summary.destinations': destinations, 'summary.openTasks': openTasks });
   }
 }
 
@@ -113,7 +126,7 @@ export function createLibrary({ db, access, ownerUid, pilotTripId }) {
             // The pilot predates summaries. Read it without requiring a migration.
             else if (doc.id === pilotTripId) trips.push(tripSummary((await readSharedPlan(scope)).value));
           }
-          await repairDestinations(scope, trips);
+          await repairSummaries(scope, trips);
           return trips;
         }) }));
       case 'load':

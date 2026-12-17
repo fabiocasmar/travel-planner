@@ -144,6 +144,15 @@ test('keyboard creation, search, filtering, archive and recovery keep the correc
   assert.match(await cards.first().innerText(), /Late spring/);
   assert.match(await cards.last().innerText(), /Bay.*Île Verte/);
   assert.match(await cards.last().innerText(), /Feb 28.*Mar 1.*2032/);
+  const departures = page.getByRole('region', { name: 'Upcoming departures' });
+  assert.match(await departures.innerText(), /Next departure.*|NEXT DEPARTURE/);
+  assert.match(await departures.innerText(), /Today · Feb 28/);
+  await page.clock.setFixedTime('2032-02-29T18:00:00Z');
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  assert.equal(await departures.count(), 0);
+  await page.clock.setFixedTime('2032-02-29T01:00:00Z');
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  assert.equal(await departures.count(), 1);
   const search = page.getByRole('searchbox', { name: 'Search trips' });
   await tabTo(search);
   await page.keyboard.type('ile VERTE');

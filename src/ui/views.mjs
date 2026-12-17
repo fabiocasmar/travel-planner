@@ -1,6 +1,7 @@
 import { copyTemplateForm } from './copy-template.mjs';
 import { planningOf } from '../domain/trips.mjs';
-import { visibleTrips } from '../domain/library.mjs';
+import { openTaskCount } from '../domain/checklist.mjs';
+import { departures, visibleTrips } from '../domain/library.mjs';
 import { button, el, money } from './controls.mjs';
 
 const byId = id => document.getElementById(id);
@@ -47,6 +48,31 @@ function tripCard(trip, index, duplicate, onOpen) {
   return item;
 }
 
+function showDepartures(trips, date, onOpen) {
+  const panel = byId('departures');
+  panel.replaceChildren();
+  const next = departures(trips, date).slice(0, 3);
+  panel.hidden = !next.length;
+  for (const [i, { trip, days }] of next.entries()) {
+    const card = el('div');
+    const timing = days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : 'In ' + days + ' days';
+    const count = trip.openTasks ?? (trip.participants ? openTaskCount(trip) : null);
+    const name = i === 0 ? 'Next departure' : 'Also coming up';
+    const task = count === null ? 'Check tasks' : count === 0 ? 'No open tasks'
+      : count === 1 ? '1 open task' : count + ' open tasks';
+    const shortcut = button(task, () => onOpen(trip.tripId, true), 'quiet');
+    shortcut.setAttribute('aria-label', task + ' · Prepare for departure ' + (i + 1));
+    const info = el('strong', timing + ' · ' + dates.format(new Date(trip.startDate)));
+    info.id = 'departure-' + i;
+    const title = el('span', trip.title);
+    title.id = 'destination-' + i;
+    shortcut.setAttribute('aria-describedby', title.id + ' ' + info.id);
+    card.append(el('small', name), info, title, shortcut);
+    panel.append(card);
+  }
+}
+
+let stopCalendar;
 export function showTrips(trips, { onFile, onExample, onOpen }) {
   const search = byId('trip-search');
   const filter = byId('trip-filter');
@@ -64,9 +90,13 @@ export function showTrips(trips, { onFile, onExample, onOpen }) {
     counts.set(trip.title, number);
     identities.set(trip.tripId, { index, number });
   }
+  let renderedDate;
   function render() {
+    const date = today();
+    renderedDate = date;
+    showDepartures(search.value.trim() || filter.value !== 'all' ? [] : trips, date, onOpen);
     const matches = visibleTrips(trips, {
-      query: search.value, filter: filter.value, sort: sort.value, today: today(),
+      query: search.value, filter: filter.value, sort: sort.value, today: date,
     });
     byId('trips').replaceChildren(...matches.map(trip => {
       const { index, number } = identities.get(trip.tripId);
@@ -80,6 +110,20 @@ export function showTrips(trips, { onFile, onExample, onOpen }) {
     search.value = '';
     filter.value = 'all';
   }
+  stopCalendar?.();
+  let wake;
+  const refreshDate = () => {
+    clearTimeout(wake);
+    if (document.hidden || byId('library').hidden) return;
+    if (renderedDate !== today()) render();
+    const now = new Date();
+    const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    wake = setTimeout(refreshDate, Math.max(1000, midnight - now));
+  };
+  stopCalendar = () => {
+    clearTimeout(wake);
+    document.removeEventListener('visibilitychange', refreshDate);
+  };
   if (!trips.length) clear();
   search.oninput = filter.onchange = sort.onchange = render;
   byId('clear-filters').onclick = () => {
@@ -104,6 +148,8 @@ export function showTrips(trips, { onFile, onExample, onOpen }) {
     };
   }
   byId('library').hidden = false;
+  document.addEventListener('visibilitychange', refreshDate);
+  refreshDate();
 }
 
 export function showPreview(template, save) {
