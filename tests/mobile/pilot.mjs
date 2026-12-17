@@ -110,6 +110,56 @@ for (const engine of [chromium, webkit]) describe(engine.name(), () => {
   before(async () => { browser = await engine.launch(); });
   after(async () => browser?.close());
 
+  test('find and reopen a dated trip and an idea by touch at 320px', async t => {
+    const { page, tap, fill, select, heading, fits, field } = await session(t, browser, 320, {
+      clock: new Date('2031-04-01T08:00:00Z'),
+    });
+    await tap('Save an idea');
+    await fill('Trip name', 'Village markets');
+    await tap('Save idea');
+    await tap('My trips');
+    await tap('Create my trip');
+    await fill('Trip name', 'Spring break');
+    await fill('Destinations', 'Quiet cove');
+    await fill('Start date', '2031-04-02');
+    await fill('End date', '2031-04-03');
+    await tap('Create trip');
+    await tap('My trips');
+    await page.locator('#library').waitFor();
+    await fits();
+    const controls = page.locator('#trip-controls select');
+    const heights = await controls.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().height));
+    assert.equal(heights.length, 2);
+    assert.ok(heights.every(height => height >= 44), 'Filter and sort need full touch targets');
+    await select('Sort trips', 'title');
+    const titles = () => page.locator('#trips button').allInnerTexts();
+    assert.deepEqual(await titles(), ['Spring break', 'Village markets']);
+    await field('Search trips').tap();
+    await fill('Search trips', 'cove');
+    await select('Filter trips', 'upcoming');
+    assert.deepEqual(await titles(), ['Spring break']);
+    const footer = await page.locator('#trips .trip-next strong').boundingBox();
+    await page.touchscreen.tap(footer.x + footer.width / 2, footer.y + footer.height / 2);
+    await heading('Spring break');
+    await tap('Archive');
+    await page.getByRole('button', { name: 'Unarchive' }).waitFor();
+    await tap('My trips');
+    await page.getByRole('heading', { name: 'No matching trips' }).waitFor();
+    await fits();
+    await tap('Clear filters');
+    await select('Filter trips', 'undated');
+    await fill('Search trips', 'market');
+    assert.deepEqual(await titles(), ['Village markets']);
+    const stage = await page.locator('#trips .trip-stage').boundingBox();
+    await page.touchscreen.tap(stage.x + stage.width / 2, stage.y + stage.height / 2);
+    await heading('Village markets');
+    await tap('My trips');
+    await fill('Search trips', '');
+    await select('Filter trips', 'archived');
+    assert.deepEqual(await titles(), ['Spring break']);
+    await fits();
+  });
+
   for (const bundled of [false, true]) {
     const source = bundled ? 'a bundled example' : 'a file without bundled examples';
     test('deleting a trip copied from ' + source + ' preserves a saved idea', async t => {

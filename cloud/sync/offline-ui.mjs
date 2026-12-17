@@ -25,6 +25,18 @@ async function install() {
   if (!await cache.match(new URL('./', location.href))) throw new Error('Offline support unavailable.');
 }
 
+const localTrip = trip => ({ ...trip, expenses: [], offlineDay: true });
+
+// A tab switch must not turn the full in-memory trip into an offline copy.
+// Re-read the opt-in projection so removal and expiry also apply on return.
+export function savedDay(store, { scope, role, trip, pending }) {
+  const saved = store.read();
+  if (!saved || saved.snapshot.scope !== scope || saved.snapshot.role !== role
+      || saved.snapshot.trip.tripId !== trip?.tripId
+      || (saved.pending && saved.pending.key !== pending?.key)) return;
+  return localTrip(saved.snapshot.trip);
+}
+
 // Never use a snapshot captured before an asynchronous session check. A
 // different tab may have signed out, changed trips, or queued a completion.
 export async function resumeDay(store, request = syncRequest) {
@@ -49,7 +61,7 @@ export async function resumeDay(store, request = syncRequest) {
   const current = store.read();
   if (!current || current.snapshot.scope !== scope || current.dayId !== initial.dayId) return {};
   const snapshot = unreachable ? {
-    ...current.snapshot, trip: { ...current.snapshot.trip, expenses: [], offlineDay: true },
+    ...current.snapshot, trip: localTrip(current.snapshot.trip),
   } : current.pending ? { scope } : undefined;
   return { snapshot, pending: current.pending, wait };
 }
@@ -69,6 +81,7 @@ export async function createOfflineDay() {
     return {};
   }
   let state, client, timer, age, saving = false, closed = false;
+  let savedRequest = resume.pending?.key;
   const panel = element('div', '');
   panel.id = 'offline-day';
 
@@ -164,8 +177,15 @@ export async function createOfflineDay() {
   }
   return {
     ...resume,
+    readSavedDay(current) {
+      try {
+        return savedDay(store, current);
+      } catch {
+        return undefined;
+      }
+    },
     canReplay(request, scope) {
-      if (request.key !== resume.pending?.key) return true;
+      if (request.key !== savedRequest) return true;
       try {
         const latest = store.read();
         return latest?.snapshot.scope === scope && latest.pending?.key === request.key;
@@ -173,7 +193,7 @@ export async function createOfflineDay() {
         return false;
       }
     },
-    mount(container, context) {
+    mountOffline(container, context) {
       client = context.client;
       state = context.state;
       if (!panel.isConnected) container.append(panel);
@@ -183,7 +203,16 @@ export async function createOfflineDay() {
       store.refresh(snapshot);
       render();
     }),
-    onPending: (value, scope, key) => safely(() => store.queue(value, scope, key)),
+    onPending: (value, scope, key) => safely(() => {
+      if (value && state?.trip?.offlineDay) savedRequest = value.key;
+      store.queue(value, scope, key);
+      // The read-only snapshot is valid for offline viewing even though
+      // the queued edit was rejected and no confirmation hook will run.
+      if (!value && state?.role === 'viewer') {
+        store.refresh(state);
+        render();
+      }
+    }),
     onExit: forgetOnExit,
   };
 }

@@ -14,7 +14,7 @@ const files = [
   'cloud/package.json', 'cloud/package-lock.json', 'scripts/mcp-tools.mjs',
   ...modules('cloud', [
     'access', 'files', 'pilot-host', 'pilot-login', 'pilot-runtime', 'pilot-sessions', 'plans',
-    'private-host', 'records', 'remote-grants', 'remote-mcp', 'shared-delay', 'sync-handler',
+    'private-host', 'manifest', 'records', 'remote-grants', 'remote-mcp', 'shared-delay', 'sync-handler',
   ]),
   ...modules('src/domain', [
     'brief', 'checklist', 'delay', 'exchange', 'forecast', 'ledger', 'mcp-grant', 'preferences',
@@ -73,7 +73,7 @@ export function buildPrivatePilot(directory, { remote = false, google = false, p
     const inputs = [...files];
     if (remote) inputs.push('cloud/pilot-consent.mjs', 'cloud/sync/remote-chat.mjs');
     if (google) inputs.push('cloud/google-login.mjs', 'cloud/google-roster.mjs', 'cloud/sync/invitations.mjs');
-    if (planner) inputs.push('cloud/guest.html', ...modules('cloud', ['guest', 'workspace', 'library', 'options', 'outings']),
+    if (planner) inputs.push('cloud/guest.html', ...modules('cloud', ['guest', 'workspace', 'library', 'trash', 'options', 'outings']),
       ...modules('src/domain', ['wishlist', 'shortlist', 'scenarios', 'quotes', 'weather']));
     for (const name of inputs) {
       const source = join(root, name);

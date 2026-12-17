@@ -5,6 +5,7 @@ import { chromium } from 'playwright-core';
 import { buildClient } from '../../scripts/build.mjs';
 import { createMemoryTripStorage } from '../../src/storage/trips.mjs';
 import { createTrip } from '../../src/domain/trips.mjs';
+import { tripSummary } from '../plans.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const origin = 'https://planner.example.test';
@@ -22,7 +23,8 @@ test('the hosted bundle exposes the full planner and trip-specific invitations w
   page.on('pageerror', error => errors.push(error.message));
   page.setDefaultTimeout(5000);
   const trips = createMemoryTripStorage();
-  const demo = await trips.saveTrip(createTrip({ title: 'Example trip' }));
+  const demo = await trips.saveTrip(createTrip({ title: 'Example trip', destinations: ['Old port'] }));
+  let loads = 0;
   const changes = [];
   let conflict = false, expired = false, signedOut = false;
   await page.addInitScript(() => {
@@ -48,8 +50,15 @@ test('the hosted bundle exposes the full planner and trip-specific invitations w
     if (expired) return route.fulfill({ status: 401 });
     switch (action) {
       case 'private': return route.fulfill({ json: { entries: [] } });
-      case 'list': return route.fulfill({ json: { pilotTripId: demo.tripId, trips: await trips.listTrips() } });
-      case 'load': return route.fulfill({ json: { trip: await trips.loadTrip(tripId) } });
+      case 'list': {
+        const summaries = (await trips.listTrips()).map(tripSummary);
+        // Older owner summaries predate the destination field.
+        delete summaries.find(item => item.tripId === demo.tripId).destinations;
+        return route.fulfill({ json: { pilotTripId: demo.tripId, trips: summaries } });
+      }
+      case 'load':
+        loads++;
+        return route.fulfill({ json: { trip: await trips.loadTrip(tripId) } });
       case 'save':
         if (conflict) return route.fulfill({ status: 409 });
         return route.fulfill({ json: { trip: await trips.saveTrip(trip, expectedRevision) } });
@@ -69,11 +78,20 @@ test('the hosted bundle exposes the full planner and trip-specific invitations w
   const fill = (name, value) => page.getByLabel(name, { exact: true }).fill(value);
   const fits = async () => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.goto(base);
+  await page.getByRole('button', { name: 'Example trip' }).waitFor();
+  assert.match(await page.locator('#trips').innerText(), /Destinations not shown/);
+  const search = page.getByRole('searchbox');
+  await search.fill('Old port');
+  await page.getByText(/Some destinations are unavailable/).waitFor();
+  await search.fill('Example trip');
+  assert.equal(loads, 0);
   await click('Example trip');
+  await page.locator('.summary').filter({ hasText: 'Old port' }).waitFor();
   assert.equal(await page.getByRole('button', { name: 'Delete trip' }).count(), 0);
   await click('My trips');
   await click('Create my trip');
   await fill('Trip name', 'Weekend');
+  await fill('Destinations', 'Bay, Harbor');
   await fill('Start date', '2030-08-01');
   await fill('End date', '2030-08-03');
   await fill('Currency', 'EUR');
@@ -115,6 +133,11 @@ test('the hosted bundle exposes the full planner and trip-specific invitations w
   await page.goto(base);
   await page.getByRole('button', { name: 'Weekend' }).waitFor();
   await fits();
+  const beforeSearch = loads;
+  await page.getByRole('searchbox').fill('harbor');
+  assert.match(await page.locator('#trips').innerText(), /Bay.*Harbor/);
+  assert.equal(await page.locator('#trips li').count(), 1);
+  assert.equal(loads, beforeSearch);
   await click('Weekend');
   await page.waitForURL(base + '#trip=' + tripId);
   expired = true;
@@ -132,4 +155,80 @@ test('the hosted bundle exposes the full planner and trip-specific invitations w
   await page.waitForURL(origin + '/');
   assert.ok(signedOut);
   assert.deepEqual(errors, []);
+});
+
+test('usage follows an interrupted startup live and clears only after a confirmed sign-out', async t => {
+  const files = await buildClient(root, { hosted: true });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  let release = Promise.withResolvers();
+  let logout = false;
+  const requests = [];
+  await page.route('**/*', async route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    assert.equal(url.origin, origin);
+    // A 204 landing response lets us inspect counters before a document change.
+    if (url.pathname === '/') return route.fulfill({ status: 204 });
+    if (req.method() === 'GET') {
+      const name = url.pathname.slice('/planner/'.length) || 'index.html';
+      const types = { js: 'text/javascript', html: 'text/html', css: 'text/css', svg: 'image/svg+xml' };
+      return route.fulfill({ contentType: types[name.split('.').at(-1)], body: files.get(name) });
+    }
+    requests.push(url.pathname);
+    if (url.pathname === '/logout') return route.fulfill({ status: logout ? 204 : 503 });
+    if (req.postDataJSON().action === 'list') return route.fulfill({ json: { trips: [] } });
+    await release.promise;
+    return route.abort('failed');
+  });
+  const button = name => page.getByRole('button', { name, exact: true });
+  const dialog = page.getByRole('dialog', { name: 'Cloud usage' });
+  const metric = label => dialog.locator('dl > div').filter({ hasText: label }).locator('dd');
+  await page.goto(base);
+  assert.ok(await button('Cloud usage').isVisible());
+  await button('Cloud usage').click();
+  await metric('Bytes received').filter({ hasText: /^12$/ }).waitFor();
+  const explanation = dialog.getByText(/UTF-8/);
+  await dialog.locator('summary').click();
+  assert.ok(await explanation.isVisible());
+  assert.ok(await dialog.getByText(/free quotas/i).isVisible());
+  const guidance = await dialog.innerText();
+  assert.match(guidance, /Firestore.*reads, writes and deletes.*daily/i);
+  assert.match(guidance, /storage.*separate/i);
+  assert.match(guidance, /Vercel Hobby.*transfer.*function invocations.*rolling/i);
+  assert.match(guidance, /own schedules/i);
+  assert.match(guidance, /cannot show remaining quota/i);
+  assert.match(guidance, /In progress.*before reset/i);
+  assert.equal(await metric('In progress').innerText(), '1');
+  release.resolve();
+  await page.getByText(/Could not load your trips/).waitFor();
+  assert.equal(await metric('In progress').innerText(), '0');
+  assert.equal(await metric('Failures').innerText(), '1');
+  assert.equal(await metric('Timeouts').innerText(), '0');
+  assert.equal(await metric('Bytes sent').innerText(), '37');
+  assert.equal(await metric('Bytes received').innerText(), '12');
+  await button('Close').click();
+  await button('Sign out').click();
+  await page.getByText(/Sign-out was not confirmed/).waitFor();
+  await button('Cloud usage').click();
+  assert.equal(await metric('Requests').innerText(), '2');
+  await button('Close').click();
+  release = Promise.withResolvers();
+  await page.reload();
+  await button('Cloud usage').click();
+  await metric('Bytes received').filter({ hasText: /^12$/ }).waitFor();
+  await button('Reset counters').click();
+  assert.equal(await metric('Requests').innerText(), '0');
+  assert.equal(await metric('In progress').innerText(), '1');
+  await button('Close').click();
+  logout = true;
+  await Promise.all([page.waitForResponse(origin + '/'), button('Sign out').click()]);
+  await button('Cloud usage').click();
+  assert.deepEqual(await dialog.locator('dd').allInnerTexts(), Array(6).fill('0'));
+  release.resolve();
+  await page.getByText(/Could not load your trips/).waitFor();
+  assert.deepEqual(await dialog.locator('dd').allInnerTexts(), Array(6).fill('0'));
+  assert.deepEqual(requests, ['/planner/api', '/planner/api', '/logout', '/planner/api', '/planner/api', '/logout']);
 });

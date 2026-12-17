@@ -1,5 +1,6 @@
 // This adapter runs behind the trusted application boundary. Never pass a
 // client-supplied role, transaction callback, snapshot replacement or clock.
+import { invalidate } from './manifest.mjs';
 import { requireFields, validateId } from '../src/domain/validation.mjs';
 import { addExpense, addVisit, planningOf } from '../src/domain/trips.mjs';
 import { confirmVisit, editVisit, moveVisit, undoRoute, visitWarnings } from '../src/domain/visits.mjs';
@@ -36,9 +37,9 @@ export async function readSharedPlan({ tx, trip }) {
 // Keep the owner's picker in sync with writes from both the planner and
 // shared view. The public revision marker must never contain this data.
 export function tripSummary(value) {
-  const { tripId, title, startDate, endDate, revision, days } = value;
+  const { tripId, title, destinations, startDate, endDate, revision, days } = value;
   const { stage, timeWindow, archived } = planningOf(value);
-  return { tripId, title, startDate, endDate, revision, planning: { stage, timeWindow, archived },
+  return { tripId, title, destinations, startDate, endDate, revision, planning: { stage, timeWindow, archived },
     days: days.map(({ dayId, date, offset }) => ({ dayId, date, offset })) };
 }
 
@@ -54,6 +55,7 @@ export function writeSharedPlan(scope, next, old, operation, sourceHash = null) 
   const removed = [...previous.keys()].filter(key => !parts.has(key));
   check(changed.length + removed.length <= 480 && Buffer.byteLength(JSON.stringify(changed)) <= 8000000,
     'This change exceeds the shared transaction limit.');
+  invalidate(scope, 'trips');
   const collection = trip.collection('parts');
   for (const [key, row] of changed) tx.set(collection.doc(key), row);
   for (const key of removed) tx.delete(collection.doc(key));

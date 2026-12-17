@@ -20,6 +20,31 @@ the address yourself. The guest opens the shared day view. The owner can
 also choose **Open shared view** for live collaboration, then **My trips** to
 return to the library. Reopen a trip in the full planner to see fresh edits.
 
+### Recover a deleted cloud trip
+
+Choose **Delete trip → Confirm deletion** to move a personal trip into your
+private **Trash**. Guests and connected assistants immediately lose access.
+The protected example stays in **My trips**.
+
+You have **30 days to restore** the trip. The server blocks restoration at
+the deadline. An expired copy can remain stored until you next open **My
+trips** or use Trash. Without another successful cleanup it can remain
+stored indefinitely. Choose **Delete forever** in Trash for earlier removal.
+
+Choose **My trips → Trash → Restore trip** to recover the itinerary, expenses,
+trip preferences, weather, operator settings, shortlist and scenarios. The trip
+returns unshared. If a backup already uses that trip ID, the active trip and
+the deleted copy both stay intact. Check the deletion times before choosing
+between copies.
+
+Trash holds up to 10 trips. When full, restore an entry or choose **Delete
+forever → Confirm permanent deletion** to make room. If a trip exceeds the
+[recovery size limits](docs/validation/r05.md), it stays active and a separate
+dialog offers **Delete permanently (no recovery)**. Cancel to download a
+backup first, or check the acknowledgement and confirm to remove this
+trip and its private settings without a recovery copy. The offline client
+deletes trips directly.
+
 ## Open the local client
 
 If you already have a trusted build, keep its files together and open
@@ -114,6 +139,11 @@ of swaps on longer routes. Review missing inputs and confirm any proposed reorde
 Enter a local weather estimate manually and choose what you packed. Older entries
 are marked as saved data. These readings stay outside backups. There is no automatic
 weather feed or change to the itinerary.
+
+Choose **Trip** → **Export calendar** to review dated activities and download
+the selected events as an iCalendar file. Check the names, locations and
+local times before importing. See [calendar export](docs/validation/r25.md)
+for time zone rules, privacy and repeat imports.
 
 The forecast separates actual payments, unpaid commitments and remaining estimates.
 A missing price keeps the forecast incomplete. Choose a cutoff and cash buffer,

@@ -1,4 +1,5 @@
 import { createHmac, randomUUID } from 'node:crypto';
+import { invalidate, refresh } from './manifest.mjs';
 import { requireFields, validateId } from '../src/domain/validation.mjs';
 import { normalizePreferences } from '../src/domain/preferences.mjs';
 import { validateWishlist } from '../src/domain/wishlist.mjs';
@@ -16,7 +17,7 @@ function allow(valid) {
 // for the original installation. Check every candidate against its own ACL.
 export function createWorkspace({ db, auth, access, ownerUid, tripId, now = Date.now, assets, draftSecret }) {
   const roster = id => createGoogleRoster({ db, auth, access, ownerUid, now, tripId: validateId(id) });
-  const library = createLibrary({ db, access, ownerUid, pilotTripId: tripId });
+  const library = createLibrary({ db, access, ownerUid, pilotTripId: tripId, now });
   const options = createOptions({ db, access, ownerUid });
   const privateOwner = db.collection('plannerPrivate').doc(ownerUid);
   const entries = privateOwner.collection('entries');
@@ -63,10 +64,12 @@ export function createWorkspace({ db, auth, access, ownerUid, tripId, now = Date
 
   async function personal({ token, draftReset }, input) {
     if (input.action === 'private') {
-      requireFields(input, ['action']);
-      return access.withTrip(token, tripId, 'read', async ({ uid, tx, role, membershipVersion }) => {
+      requireFields(input, Object.hasOwn(input, 'manifest') ? ['action', 'manifest'] : ['action']);
+      return access.withTrip(token, tripId, 'read', async scope => {
+        const { uid, tx, role, membershipVersion } = scope;
         allow(uid === ownerUid && role === 'owner');
-        const result = { entries: (await tx.get(entries)).docs.map(row => row.data()) };
+        const result = await refresh(scope, 'entries', input.manifest, async () =>
+          (await scope.tx.get(entries)).docs.map(row => row.data()));
         if (draftSecret) {
           // Renewal preserves drafts. Explicit logout rotates the encryption
           // key but keeps the opaque owner slot so unreadable data is purged.
@@ -93,6 +96,7 @@ export function createWorkspace({ db, auth, access, ownerUid, tripId, now = Date
       const saved = await tx.get(ref);
       if ((saved.get('revision') ?? null) !== revision) throw new Error('Preferences changed.');
       const update = { key, value, revision: randomUUID() };
+      invalidate({ db, tx, uid }, 'entries');
       tx.set(ref, update);
       return update;
     });

@@ -182,18 +182,21 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
         if (identity.tripId !== selected) await bind(req, res, identity, selected);
         return res.end('{}');
       }
-      // Keep the owner signed in when removing the selected collaboration.
+      const result = await workspace.dispatch({ ...identity, draftReset: sid(req, resetCookie) }, input);
+      // A rejected deletion must leave the existing shared selection intact.
       if (input.action === 'delete' && identity.uid === workspace.ownerUid
           && input.tripId === identity.tripId && identity.tripId !== tripId) {
         await bind(req, res, identity, tripId);
       }
-      const result = await workspace.dispatch({ ...identity, draftReset: sid(req, resetCookie) }, input);
       return res.end(JSON.stringify(result));
     } catch (error) {
       const status = error instanceof Rejected ? error.status
+        : error.code === 'TRASH_FULL' ? 507 : error.code === 'TRASH_SIZE' ? 413 : error.code === 'TRASH_GONE' ? 410
         : /access denied/i.test(error.message) ? 403 : /changed|already exists/i.test(error.message) ? 409
           : error instanceof TypeError || error instanceof RangeError ? 422 : 503;
-      if (!res.destroyed) res.writeHead(status).end('{}');
+      // Distinguish a checked recovery limit from a request rejected at
+      // the HTTP size limit. Never return raw storage or trip details.
+      if (!res.destroyed) res.writeHead(status).end(error.code === 'TRASH_SIZE' ? '{"code":"TRASH_SIZE"}' : '{}');
     }
   }
 
