@@ -488,7 +488,7 @@ function render() {
 // Optional features are mounted by the host's shared entry module. The file
 // planner never imports this page or creates a connection.
 export function mountSharedTrip({
-  snapshot, pending, wait, readSavedDay, canReplay, onChange, onConfirmed, onPending, onExit, mount, mountOffline,
+  snapshot, pending, wait, request, readSavedDay, canReplay, onChange, onConfirmed, onPending, onExit, mount, mountOffline,
 } = {}) {
   if (client) throw new Error('A shared trip is already mounted.');
   const extensions = byId('extensions');
@@ -497,7 +497,7 @@ export function mountSharedTrip({
   const events = new AbortController();
   let rejectedCompletion;
   client = createSyncClient({
-    readSavedDay, canReplay, onConfirmed, onPending,
+    request, readSavedDay, canReplay, onConfirmed, onPending,
     onExit(reason, scope) {
       events.abort();
       return onExit?.(reason, scope);
@@ -520,14 +520,15 @@ export function mountSharedTrip({
       }
       state = next;
       render();
-      extensions.hidden = Boolean(state.refreshing);
+      const checking = state.refreshing || ['loading', 'offline', 'pending'].includes(state.phase);
+      extensions.hidden = Boolean(checking);
       offline.hidden = state.refreshing && !state.showSavedDay;
       if (state.trip) {
         const context = { client, state };
         mountOffline?.(offline, context);
         // Preserve the mounted fields behind the access check. On success
         // the host revalidates each panel's role, features and revision.
-        if (!state.refreshing) mount?.(extensions, context);
+        if (!checking) mount?.(extensions, context);
       } else {
         offline.replaceChildren();
         extensions.replaceChildren();

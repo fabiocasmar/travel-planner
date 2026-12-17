@@ -75,7 +75,7 @@ function showTrash(request, home) {
       if (!dialog.open) return;
       status.textContent = entries.length + ' of ' + limit + ' trips. You have ' + retentionDays
         + ' days to restore a trip with its private settings. Restored trips are unshared. '
-        + 'Expired copies can stay stored until you next open My trips or use Trash.';
+        + 'Expired copies stay stored until cleanup. The hosted service checks daily and when you open My trips or use Trash.';
       list.append(...entries.map(row));
       if (!entries.length) list.append(el('p', 'Trash is empty.'));
       if (gone) report(gone);

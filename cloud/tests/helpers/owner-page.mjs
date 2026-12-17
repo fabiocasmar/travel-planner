@@ -23,7 +23,7 @@ export async function setup(t) {
   const db = createMemoryTripStorage();
   const trip = await db.saveTrip(createTrip({ title: 'Harbor', currency: 'EUR', participants: ['One', 'Two'],
     startDate: '2030-09-09', endDate: '2030-09-10' }));
-  const control = { draftKey: randomBytes(32).toString('base64') };
+  const control = { draftKey: randomBytes(32).toString('base64'), draftScope: randomBytes(32).toString('base64') };
   const url = home + '#trip=' + trip.tripId;
   await page.context().route('**/*', async route => {
     const req = route.request(), target = new URL(req.url());
@@ -39,7 +39,8 @@ export async function setup(t) {
     const body = req.postDataJSON();
     requests.push(body);
     switch (body.action) {
-      case 'private': return route.fulfill({ json: { entries: control.entries ?? [], draftKey: control.draftKey } });
+      case 'private': return route.fulfill({ json: { entries: control.entries ?? [], draftKey: control.draftKey,
+        draftScope: control.draftScope } });
       case 'putPrivate':
         await control.holdPreferences;
         return route.fulfill({ json: { key: body.key, value: body.value, revision: 'saved' } });

@@ -835,7 +835,7 @@ test('hidden tabs cancel live waits and restore a conflicting draft only after o
   assert.equal((await plans.load('host', trip.tripId)).trip.days[0].visits[0].name, 'My draft');
 });
 
-for (const reason of ['expired session', 'revoked membership']) {
+for (const reason of ['expired session', 'revoked membership', 'changed membership']) {
   test(reason + ' while hidden clears an offline completion before any replay', async t => {
     const { phone, sessions, trip } = await fixture(t);
     const { page, tap, text, context } = await phone('partner');
@@ -851,7 +851,11 @@ for (const reason of ['expired session', 'revoked membership']) {
     page.on('request', request => calls.push(sharedAction(request)));
     await visibility(page, true);
     if (reason === 'expired session') sessions.delete('partner');
-    else await access.revoke('host', trip.tripId, 'partner');
+    else if (reason === 'changed membership') {
+      const next = await access.issueInvitation('host', trip.tripId, { recipientUid: 'partner', role: 'viewer' });
+      const role = await access.redeemInvitation('partner', trip.tripId, next.code);
+      assert.equal(role, 'viewer');
+    } else await access.revoke('host', trip.tripId, 'partner');
     await context.setOffline(false);
     await page.waitForFunction(() => navigator.onLine);
     assert.deepEqual(calls, []);
@@ -1185,4 +1189,32 @@ test('a blank completion date on an offline return cannot queue an invalid chang
   await text('Pending · waiting for confirmation');
   await context.setOffline(false);
   await text('Revision 2');
+});
+
+test('discarding a queued offline completion keeps owner tools and private draft inputs on reauthorization', async t => {
+  const { phone, trip } = await fixture(t, {
+    files: true, invitations: () => ({ members: [] }),
+    remoteMcp: ({ input }) => input.action === 'clients' ? { clients: ['test'] } : { enabled: false },
+  });
+  const { page, context, tap, fill, text } = await phone('host');
+  const address = ['waiting', 'example.invalid'].join('@');
+  await tap('Manage access');
+  await fill('Google account email', address);
+  await page.getByText('Offline access', { exact: true }).click();
+  await tap('Save day offline');
+  await page.getByText(/Saved day · Revision 1/).waitFor();
+  await context.setOffline(true);
+  await visibility(page, true);
+  await visibility(page, false);
+  await tap('Complete Lookout');
+  await tap('Confirm visit');
+  await text('Pending · waiting for confirmation');
+  await tap('Remove offline copy');
+  await context.setOffline(false);
+  await text('Confirmed');
+  assert.equal(await page.getByRole('button', { name: 'Confirm visit' }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'My private files' }).count(), 1);
+  assert.equal(await page.getByRole('button', { name: 'Remote chat' }).count(), 1);
+  assert.equal(await page.getByLabel('Google account email').inputValue(), address);
+  assert.equal((await plans.load('host', trip.tripId)).trip.visitFacts?.length ?? 0, 0);
 });
