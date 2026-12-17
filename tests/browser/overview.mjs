@@ -142,3 +142,13 @@ test('a completed trip keeps actual overspending and hides future stop suggestio
   assert.doesNotMatch(await panel.innerText(), /Projected left|Skipped/);
   assert.equal(await panel.getByRole('button', { name: 'Open stop' }).count(), 0);
 });
+
+test('desktop departures stay outside the mobile overview media query', async t => {
+  const trip = createTrip({ title: 'Spring', startDate: '2030-03-01', endDate: '2030-03-02' });
+  const { page } = await open(t, trip);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.getByRole('button', { name: 'My trips', exact: true }).click();
+  const panel = page.getByRole('region', { name: 'Upcoming departures' });
+  await panel.waitFor();
+  assert.equal(await panel.evaluate(node => getComputedStyle(node).display), 'grid');
+});

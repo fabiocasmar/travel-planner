@@ -154,3 +154,20 @@ test('an earlier flexible day stays visible before a later timed stop without ch
   const unknown = stop(plan(), 'Tentative', '01:00', '');
   assert.equal(tripOverview(unknown).at(Date.parse('2030-02-28T12:00Z')).stop.problem, 'zone');
 });
+
+test('the next stop uses the confirmed time and date while retaining the original visit editor', () => {
+  const start = createTrip({ title: 'Moving slots', startDate: '2030-03-01', endDate: '2030-03-02', currency: 'EUR' });
+  const trip = stop(stop(start, 'Museum', '11:00', 'UTC'), 'Walk', '12:00', 'UTC');
+  for (const date of ['2030-03-01', '2030-03-02']) {
+    const overview = tripOverview(reserve(trip, 0, '', { date, time: '15:00', timeZone: 'Europe/Paris' }));
+    assert.equal(overview.at(Date.parse('2030-03-01T10:00Z')).stop.name, 'Walk');
+    const next = overview.at(Date.parse(date + 'T13:30Z')).stop;
+    assert.equal(next.name, 'Museum');
+    assert.equal(next.offset, 0);
+    assert.equal(next.date, date);
+    assert.equal(next.zone, 'Europe/Paris');
+    assert.equal(next.time, '15:00');
+    assert.equal(next.instant, Date.parse(date + 'T14:00Z'));
+    assert.equal(overview.at(next.instant + 60000).stop, null);
+  }
+});

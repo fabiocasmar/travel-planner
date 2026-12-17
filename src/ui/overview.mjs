@@ -97,7 +97,8 @@ export function renderOverview(trip, summary, { save, index, editBudget }) {
     if (!stop) updateStop(completed ? 'Trip complete' : 'No upcoming stops', '', false);
     else {
       const extra = uncertainStops && !stop.problem ? '\nUnconfirmed times · ' + uncertainStops : '';
-      updateStop('Day ' + (stop.offset + 1) + ' · ' + stop.name, stopTime(stop) + extra);
+      const prefix = stop.scheduledDay == null ? '' : 'Day ' + (stop.scheduledDay + 1) + ' · ';
+      updateStop(prefix + stop.name, stopTime(stop) + extra);
     }
     if (!nextDeadline) updateBooking('No active bookings', '', false);
     else {
