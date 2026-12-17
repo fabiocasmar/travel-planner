@@ -287,3 +287,38 @@ test('only the owner gets preparation counts and old summaries are upgraded with
   assert.equal(delta.trips.length, 1);
   assert.equal(delta.trips.find(row => row.tripId === trip.tripId).openTasks, 0);
 });
+
+test('a second identical copy leaves the first restorable and a stale retry cannot reclaim its ID', async () => {
+  const { save, load, call } = await fixture();
+  const source = await save(createTrip({ title: 'Bay', relativeDays: 2 }));
+  const request = () => ({ action: 'duplicate', tripId: source.tripId, expectedRevision: source.revision,
+    options: { title: 'Copy of Bay', startDate: '', estimates: false, locations: false,
+      tasks: false, attemptId: crypto.randomUUID() } });
+  const first = request(), second = request();
+  const { trip: older } = await call(first);
+  await call({ action: 'delete', tripId: older.tripId, expectedRevision: older.revision });
+  const { entries: [{ trashId }] } = await call({ action: 'trash' });
+  await assert.rejects(call(first), /already exists/);
+  const { trip: newer } = await call(second);
+  assert.notEqual(newer.tripId, older.tripId);
+  await assert.rejects(call(second), /already exists/);
+  const restored = await call({ action: 'restoreTrash', trashId });
+  assert.equal(restored.tripId, older.tripId);
+  assert.deepEqual(await load(older.tripId), { ...older, revision: older.revision + 1 });
+  assert.deepEqual(await load(newer.tripId), newer);
+  assert.deepEqual(await load(source.tripId), source);
+  assert.deepEqual((await call({ action: 'trash' })).entries, []);
+});
+
+test('an old duplicate request without an attempt ID cannot take over a deleted copy', async () => {
+  const { save, load, call } = await fixture();
+  const source = await save(createTrip({ title: 'Day out' }));
+  const input = { action: 'duplicate', tripId: source.tripId, expectedRevision: source.revision,
+    options: { title: 'Copy of Day out', startDate: '', estimates: false, locations: false, tasks: false } };
+  const { trip } = await call(input);
+  await call({ action: 'delete', tripId: trip.tripId, expectedRevision: trip.revision });
+  await assert.rejects(call(input), /already exists/);
+  const { entries: [{ trashId }] } = await call({ action: 'trash' });
+  await call({ action: 'restoreTrash', trashId });
+  assert.deepEqual(await load(trip.tripId), { ...trip, revision: trip.revision + 1 });
+});

@@ -14,7 +14,7 @@ import { tripOverview } from '../domain/overview.mjs';
 import { renderOverview } from './overview.mjs';
 import { renderForecast } from './forecast.mjs';
 import { ideaFields, ideaPanel, savePlan } from './ideas.mjs';
-import { copyName, previewDuplicate } from '../domain/ideas.mjs';
+import { copyName, inspectDuplicate } from '../domain/ideas.mjs';
 import { preparation } from '../domain/checklist.mjs';
 import { expenseForm, renderLedger } from './ledger.mjs';
 import { visitForm, renderPending, renderVisitTools } from './visits.mjs';
@@ -89,7 +89,11 @@ function duplicateForm(trip, duplicate) {
   const preview = el('div', null, 'wide');
   const status = el('strong');
   status.role = 'status';
+  // Only hosted plans have Trash. Reuse this attempt through every render
+  // and retry, including when the server committed but the reply was lost.
+  const attemptId = site.mode === 'cloud' ? crypto.randomUUID() : null;
   const options = data => ({
+    ...(attemptId && { attemptId }),
     title: data.title, startDate: data.startDate, estimates: !!data.estimates, tasks: !!data.tasks,
     locations: !!data.locations,
   });
@@ -104,8 +108,9 @@ function duplicateForm(trip, duplicate) {
     ...(trip.currency ? [choice('estimates', 'Include the trip budget and activity and travel estimates')] : []),
     ...(trip.checklist?.some(task => !task.reservationId) ? [choice('tasks', 'Include preparation tasks as open and unassigned')] : []),
     preview,
-    el('p', 'Only you can access the new plan. Payments, bookings, notes, travelers, invitations, assistant access and history stay behind. Check times and prices again.', 'wide'),
-    el('small', 'If saving is interrupted, check My trips before trying again. Use a different name for another copy.', 'wide'),
+    el('p', 'Only you can access the new plan. Payments, bookings, booking reminders, notes, travelers, invitations, assistant access and history stay behind. Check times and prices again.', 'wide'),
+    el('small', 'If saving is interrupted, check My trips before trying again. ' + (attemptId
+      ? 'Opening this dialog again starts a new copy.' : 'Use a different name for another copy.'), 'wide'),
   ], async data => {
     const grid = form.querySelector('.fields');
     // The shared editor locks submit, Cancel and Escape synchronously.
@@ -126,13 +131,18 @@ function duplicateForm(trip, duplicate) {
   function render() {
     preview.replaceChildren(el('h3', 'Copy preview'), status);
     try {
-      const copy = previewDuplicate(trip, options(Object.fromEntries(new FormData(form))));
+      const { trip: copy, excluded } = inspectDuplicate(trip, options(Object.fromEntries(new FormData(form))));
       const dates = copy.startDate ? copy.startDate + ' – ' + copy.endDate : 'Undated';
       const tasks = preparation(copy);
       const count = copy.days.reduce((n, day) => n + day.visits.length, copy.pendingVisits?.length ?? 0);
       const duration = copy.days.length === 1 ? '1 day' : copy.days.length + ' days';
       const activities = count === 1 ? '1 activity' : count + ' activities';
       status.textContent = dates + ' · ' + duration + ' · ' + activities;
+      const omissions = [];
+      if (excluded.labels) omissions.push(excluded.labels === 1 ? '1 label' : excluded.labels + ' labels');
+      if (excluded.tasks) omissions.push(excluded.tasks === 1 ? '1 task' : excluded.tasks + ' tasks');
+      if (omissions.length) preview.append(el('p', omissions.join(' and ')
+        + ' excluded to protect contact or booking details.', 'notice'));
       if (copy.destinations.length) preview.append(el('p', copy.destinations.join(' · ')));
       if (copy.budgetMinor != null) preview.append(el('p', 'Budget · ' + money(copy.budgetMinor, copy.currency)));
       const list = el('ul');

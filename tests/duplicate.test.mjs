@@ -190,3 +190,65 @@ test('tight references never enter a copy or preview through selected labels', a
   }
   await assert.rejects(plans.duplicateTrip(trip, { ...selected, title: trip.title }), /booking details/);
 });
+
+test('ordinary booking language survives in every selected part of a trip', async () => {
+  const source = original();
+  source.title = 'Reservation desk tour';
+  source.destinations = ['Reservation Island', 'Booking office'];
+  const [first, second] = source.days[0].visits;
+  first.name = 'Dinner (reservation required)';
+  first.location = 'Reservation desk tour';
+  first.city = 'Reservation Island';
+  second.name = 'Booking office';
+  const route = source.routeData.days[0];
+  route.origin = 'Booking office';
+  route.returnTo = 'Reservation desk';
+  source.checklist[1].title = 'Print booking confirmation';
+  const title = plans.copyName(source);
+  assert.equal(title, 'Copy of Reservation desk tour');
+  const selected = { ...options, title, tasks: true, locations: true };
+  for (const copy of [plans.previewDuplicate(source, selected), await plans.duplicateTrip(source, selected)]) {
+    assert.deepEqual(copy.destinations, source.destinations);
+    assert.deepEqual(copy.days[0].visits.map(v => v.name), [first.name, second.name]);
+    assert.equal(copy.days[0].visits[0].location, first.location);
+    assert.equal(copy.days[0].visits[0].city, first.city);
+    assert.equal(copy.routeData.days[0].origin, route.origin);
+    assert.equal(copy.routeData.days[0].returnTo, route.returnTo);
+    assert.equal(copy.routeData.legs.length, source.routeData.legs.length);
+    assert.deepEqual(copy.checklist.map(task => task.title), ['Print booking confirmation']);
+  }
+  for (const phrase of ['Check booking details', 'Confirm reservation with hotel', 'Reservation required',
+    'Booking confirmation', 'Reservation desk', ['Booking', 'office'].join(': '), 'Confirmation pending']) {
+    assert.equal(plans.hasBookingReference(phrase), false, phrase);
+    assert.equal(plans.previewDuplicate(source, { ...options, title: phrase }).title, phrase);
+  }
+});
+
+test('clear identifiers with no digits are excluded from a copy without echoing the private value', () => {
+  const letters = ['FIC', 'TIVE'].join('');
+  for (const prefix of ['PNR ', 'Booking ref ', 'Reservation ID ', 'Record locator ', 'Confirmation #', 'Booking: ', 'Booking confirmation ']) {
+    assert.ok(plans.hasBookingReference(prefix + letters));
+  }
+  const source = original();
+  source.title = 'PNR ' + letters;
+  source.destinations.push('Booking ref ' + letters);
+  source.days[0].visits[0].location = 'Confirmation #' + letters;
+  source.checklist[1].title = 'Reservation ID ' + letters;
+  const summary = plans.inspectDuplicate(source, { ...options, tasks: true, locations: true });
+  assert.deepEqual(summary.excluded, { labels: 3, tasks: 1 });
+  assert.ok(!JSON.stringify(summary).includes(letters));
+  assert.deepEqual(plans.inspectDuplicate(source, options).excluded, { labels: 2, tasks: 0 });
+});
+
+test('one hosted dialog keeps an insert identity while a later dialog can create the same plan', async () => {
+  const source = original();
+  const first = { ...options, attemptId: crypto.randomUUID() };
+  const second = { ...options, attemptId: crypto.randomUUID() };
+  const copy = await plans.duplicateTrip(source, first);
+  assert.equal((await plans.duplicateTrip(source, { ...first })).tripId, copy.tripId);
+  assert.notEqual((await plans.duplicateTrip(source, second)).tripId, copy.tripId);
+  assert.ok(!JSON.stringify(copy).includes(first.attemptId));
+  for (const attemptId of ['', null, 3, {}, 'bad/path', 'x'.repeat(101)]) {
+    await assert.rejects(plans.duplicateTrip(source, { ...options, attemptId }), TypeError);
+  }
+});

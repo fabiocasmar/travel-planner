@@ -36,12 +36,16 @@ function references(db, uid, id) {
 
 // Also used for atomic scenario promotion. The caller must already hold
 // the owner's verified transaction. Never adopt orphaned data or access.
-export async function insertTrip({ db, tx, uid }, value, minimumRevision = 0) {
+export async function insertTrip({ db, tx, uid }, value, { minimumRevision = 0, requireUnused = false } = {}) {
   const next = structuredClone(checkTrip(value));
   if (next.revision !== 0) throw new TypeError('Expected a new trip.');
   const { trip, registry, counter, settings, collections } = references(db, uid, next.tripId);
   const [marker, acl, last, ...existing] = await tx.getAll(trip, registry, counter, ...settings);
-  if (marker.exists || acl.exists || existing.some(doc => doc.exists)) throw new Error('Trip already exists.');
+  // Replaying a copy after deletion must never reclaim the ID reserved
+  // for its restoration. The counter is already part of this transaction.
+  if (marker.exists || acl.exists || existing.some(doc => doc.exists) || (requireUnused && last.exists)) {
+    throw new Error('Trip already exists.');
+  }
   for (const collection of collections) {
     if (!(await tx.get(collection.limit(1).select())).empty) throw new Error('Trip storage already exists.');
   }
@@ -193,7 +197,7 @@ export function createLibrary({ db, access, ownerUid, pilotTripId, now = Date.no
           const { value } = await readSharedPlan(scope);
           sameRevision(value.revision, input.expectedRevision);
           const copy = await duplicateTrip(value, input.options);
-          return { trip: await insertTrip(scope, copy) };
+          return { trip: await insertTrip(scope, copy, { requireUnused: true }) };
         });
       case 'save': {
         requireFields(input, ['action', 'trip', 'expectedRevision']);
@@ -239,7 +243,7 @@ export function createLibrary({ db, access, ownerUid, pilotTripId, now = Date.no
         const trashId = validateId(input.trashId);
         const result = await owner(pilotTripId, scope => takeFromTrash(scope, now(), trashId, purge ? null : trip => {
           authorize(trip.tripId !== pilotTripId);
-          return insertTrip(scope, { ...trip, revision: 0 }, trip.revision);
+          return insertTrip(scope, { ...trip, revision: 0 }, { minimumRevision: trip.revision });
         }));
         if (!result) throw Object.assign(new Error('Trash changed.'), { code: 'TRASH_GONE' });
         return result;

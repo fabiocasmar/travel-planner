@@ -74,7 +74,7 @@ export async function request(body) {
     throw error;
   }
   if (response.status === 409 && body.action === 'duplicate') {
-    throw new Error('The original changed or this copy already exists. Check My trips before trying again.');
+    throw new Error('The original changed or this copy already exists. Check My trips and Trash before opening a new copy dialog.');
   }
   if (response.status === 409) throw failure('The saved version changed or already exists. Reload before trying again.');
   if (response.status === 413) throw new Error('This change is too large. Try a smaller trip or update.');

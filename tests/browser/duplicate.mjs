@@ -47,3 +47,41 @@ test('optional tasks and prices change the preview but a concurrent edit blocks 
   await button('Edited elsewhere').waitFor();
   assert.equal(await page.locator('#trips > li').count(), 1);
 });
+
+test('the preview explains exclusions without revealing their contents or hiding ordinary tasks', async t => {
+  const { root, dist } = workspace(t);
+  await buildClient(root);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ offline: true });
+  page.setDefaultTimeout(6000);
+  await page.goto(pathToFileURL(join(dist, 'index.html')).href);
+  const sample = 'SAMPLE' + '8'.repeat(3);
+  const source = createTrip({ title: 'Reservation desk tour', relativeDays: 2 });
+  let plan = addVisit(source, source.days[0].dayId,
+    { name: 'Dinner (reservation required)', location: 'Booking ref ' + sample });
+  plan = addVisit(plan, source.days[1].dayId, { name: 'PNR ' + sample });
+  for (const title of ['Print booking confirmation', 'Record locator ' + sample, 'Confirmation #' + sample]) {
+    plan = saveTask(plan, { title, time: '08:00', zone: 'UTC', daysBefore: 1 });
+  }
+  const button = name => page.getByRole('button', { name, exact: true });
+  const [file] = await Promise.all([page.waitForEvent('filechooser'), button('Restore backup').click()]);
+  await file.setFiles({ name: 'planned.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(toBackup(plan))) });
+  await button('Duplicate trip').click();
+  const preview = page.getByRole('dialog');
+  assert.equal(await preview.getByLabel('Copy name').inputValue(), 'Copy of Reservation desk tour');
+  assert.match(await preview.innerText(), /1 label excluded/);
+  assert.doesNotMatch(await preview.innerText(), /tasks excluded/);
+  await preview.getByRole('checkbox', { name: /preparation/ }).check();
+  await preview.getByRole('checkbox', { name: /addresses/ }).check();
+  const text = await preview.innerText();
+  assert.match(text, /2 labels and 2 tasks excluded/);
+  assert.match(text, /contact or booking details/);
+  assert.match(text, /Dinner \(reservation required\)/);
+  assert.match(text, /Print booking confirmation/);
+  assert.match(text, /Unnamed activity/);
+  assert.ok(!text.includes(sample));
+  await preview.getByRole('checkbox', { name: /preparation/ }).uncheck();
+  assert.match(await preview.innerText(), /2 labels excluded/);
+  await button('Cancel').click();
+});

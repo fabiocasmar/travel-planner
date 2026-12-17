@@ -436,7 +436,7 @@ test('the hosted owner can duplicate a shared trip once even after a lost reply'
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 360, height: 800 } });
   page.setDefaultTimeout(6500);
-  let copies = 0;
+  const attempts = [];
   await page.route('**/*', async route => {
     const req = route.request(), url = new URL(req.url());
     assert.equal(url.origin, origin);
@@ -445,7 +445,8 @@ test('the hosted owner can duplicate a shared trip once even after a lost reply'
     const body = Buffer.from(await response.arrayBuffer());
     if (data?.action === 'duplicate') {
       assert.deepEqual(Object.keys(data).sort(), ['action', 'expectedRevision', 'options', 'tripId']);
-      if (++copies === 1) {
+      attempts.push(data.options.attemptId);
+      if (attempts.length === 1) {
         assert.equal(response.status, 200);
         return route.abort();
       }
@@ -463,7 +464,9 @@ test('the hosted owner can duplicate a shared trip once even after a lost reply'
   await dialog.getByRole('alert').filter({ hasText: /No response/ }).waitFor();
   await button('Create private copy').click();
   await dialog.getByRole('alert').filter({ hasText: /already exists.*My trips/ }).waitFor();
-  assert.equal(copies, 2);
+  assert.equal(attempts.length, 2);
+  assert.ok(attempts[0]);
+  assert.equal(attempts[1], attempts[0]);
   await button('Cancel').click();
   await button('My trips').click();
   await button('Quiet trip').click();
@@ -487,6 +490,8 @@ test('the hosted owner can duplicate a shared trip once even after a lost reply'
   await page.getByLabel('Copy name', { exact: true }).fill('Relative copy');
   await button('Create private copy').click();
   await page.getByRole('heading', { name: 'Relative copy', level: 1 }).waitFor();
+  assert.ok(attempts[2]);
+  assert.notEqual(attempts[2], attempts[0]);
   assert.match(await page.locator('.summary').innerText(), /No dates yet/);
   assert.notEqual(page.url(), url);
   assert.equal((await owner.json({ action: 'list' })).trips.length, 3);
@@ -920,3 +925,32 @@ for (const action of ['Restore trip', 'Delete forever']) {
     assert.deepEqual(errors, []);
   });
 }
+
+test('the owner can restore a deleted copy after repeating the same choices in another dialog', async t => {
+  const { owner, tripId, page, click, bin, open, errors } = await trashPage(t);
+  const title = 'Copy of Original trip';
+  const copy = async () => {
+    await click('Original trip');
+    await click('Duplicate trip');
+    assert.equal(await page.getByLabel('Copy name').inputValue(), title);
+    await click('Create private copy');
+    await page.getByRole('heading', { level: 1, name: title }).waitFor();
+    return (await owner.json({ action: 'list' })).trips.find(item => item.title === title).tripId;
+  };
+  await open();
+  const first = await copy();
+  await click('Delete trip');
+  await click('Confirm deletion');
+  const second = await copy();
+  assert.notEqual(first, second);
+  await click('My trips');
+  await click('Trash');
+  await bin.getByText(title, { exact: true }).waitFor();
+  await click('Restore trip');
+  await bin.waitFor({ state: 'hidden' });
+  const { trips } = await owner.json({ action: 'list' });
+  assert.deepEqual(trips.map(row => row.tripId).sort(), [tripId, first, second].sort());
+  assert.equal(trips.filter(row => row.title === title).length, 2);
+  assert.deepEqual((await owner.json({ action: 'trash' })).entries, []);
+  assert.deepEqual(errors, []);
+});
