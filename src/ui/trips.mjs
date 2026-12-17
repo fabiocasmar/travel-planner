@@ -83,6 +83,9 @@ function duplicateForm(trip, duplicate) {
     title: data.title, startDate: data.startDate, estimates: !!data.estimates, tasks: !!data.tasks,
     locations: !!data.locations,
   });
+  const progress = el('p');
+  progress.role = 'status';
+  progress.hidden = true;
   const form = editor('Duplicate trip', 'Create private copy', [
     name, start,
     el('small', trip.startDate ? 'Leave the date blank to keep the current dates.'
@@ -95,9 +98,21 @@ function duplicateForm(trip, duplicate) {
     el('small', 'If saving is interrupted, check My trips before trying again. Use a different name for another copy.', 'wide'),
   ], async data => {
     const grid = form.querySelector('.fields');
+    // The shared editor locks submit, Cancel and Escape synchronously.
+    // Keep the progress message outside the inert fields during the write.
     grid.inert = true;
-    try { await duplicate(options(data)); } finally { grid.inert = false; }
+    progress.hidden = false;
+    progress.textContent = 'Creating private copy…';
+    progress.scrollIntoView({ block: 'nearest' });
+    try {
+      await duplicate(options(data), () => form.isConnected && form.closest('dialog')?.open);
+    } finally {
+      progress.hidden = true;
+      progress.textContent = '';
+      grid.inert = false;
+    }
   });
+  form.querySelector('.actions').before(progress);
   function render() {
     preview.replaceChildren(el('h3', 'Copy preview'), status);
     try {

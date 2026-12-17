@@ -91,11 +91,17 @@ export async function datedCopy(idea, { startDate, endDate }) {
   return validateTrip(copy);
 }
 
+// Spaces around a separator are optional. A completely joined label and
+// code must contain a digit, avoiding ordinary place names with the same prefix.
+export function hasBookingReference(value) {
+  return /\b(?:booking|confirmation|reservation|pnr|record[\s_-]*locator)(?:[\s_-]*(?:code|ref(?:erence)?|id|number))?(?:\s*[:#=·-]\s*|\s+|(?=[a-z\d_-]*\d))[a-z\d][a-z\d_-]{3,}\b/i.test(value);
+}
+
 // Ignore private free text and reject obvious booking or contact details
 // even in names, modes or addresses. Never spread a source trip into a copy.
 function safeText(value, fallback = '') {
   try {
-    if (/\b(?:booking|confirmation|reservation|pnr)\s*(?:code|ref(?:erence)?|id|number)?\s*[:#=-]?\s+[a-z\d-]{4,}\b/i.test(value)) return fallback;
+    if (hasBookingReference(value)) return fallback;
     return publicLabel(value);
   } catch { return fallback; }
 }

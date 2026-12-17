@@ -232,3 +232,101 @@ test('usage follows an interrupted startup live and clears only after a confirme
   assert.deepEqual(await dialog.locator('dd').allInnerTexts(), Array(6).fill('0'));
   assert.deepEqual(requests, ['/planner/api', '/planner/api', '/logout', '/planner/api', '/planner/api', '/logout']);
 });
+
+async function holdCopy(t) {
+  const files = await buildClient(root, { hosted: true });
+  const browser = await chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 320, height: 740 }, hasTouch: true });
+  page.setDefaultTimeout(5000);
+  const trips = createMemoryTripStorage();
+  const source = await trips.saveTrip(createTrip({ title: 'Original route' }));
+  const neighbor = await trips.saveTrip(createTrip({ title: 'Neighbor' }));
+  const gate = Promise.withResolvers();
+  const sent = Promise.withResolvers();
+  const errors = [];
+  let attempts = 0;
+  t.after(async () => {
+    gate.resolve();
+    await browser.close();
+    assert.deepEqual(errors, []);
+  });
+  page.on('pageerror', error => errors.push(error.message));
+  await page.route('**/*', async route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    assert.equal(url.origin, origin);
+    if (req.method() === 'GET') {
+      const name = url.pathname.slice('/planner/'.length) || 'index.html';
+      const types = { js: 'text/javascript', html: 'text/html', css: 'text/css', svg: 'image/svg+xml' };
+      return route.fulfill({ contentType: types[name.split('.').at(-1)], body: files.get(name) });
+    }
+    const { action, tripId, options } = req.postDataJSON();
+    if (action === 'private') return route.fulfill({ json: { entries: [] } });
+    if (action === 'list') return route.fulfill({ json: { pilotTripId: source.tripId,
+      trips: (await trips.listTrips()).map(tripSummary) } });
+    if (action === 'load') return route.fulfill({ json: { trip: await trips.loadTrip(tripId) } });
+    assert.equal(action, 'duplicate');
+    attempts++;
+    sent.resolve();
+    await gate.promise;
+    if (attempts > 1) return route.fulfill({ status: 409 });
+    return route.fulfill({ json: { trip: await trips.duplicateTrip(source, options) } });
+  });
+  const button = name => page.getByRole('button', { name, exact: true });
+  const dialog = page.getByRole('dialog', { name: 'Duplicate trip' });
+  await page.goto(base + '#trip=' + source.tripId);
+  await button('Duplicate trip').tap();
+  await page.getByLabel('Copy name', { exact: true }).fill('New route');
+  await button('Create private copy').tap();
+  await sent.promise;
+  async function finish() {
+    const reply = page.waitForResponse(response => response.request().method() === 'POST'
+      && response.request().postDataJSON().action === 'duplicate');
+    gate.resolve();
+    await (await reply).finished();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(attempts, 1);
+    assert.equal((await trips.listTrips()).length, 3);
+  }
+  return { page, dialog, button, finish, neighbor };
+}
+
+test('a delayed copy blocks Cancel, Escape, repeat Enter and duplicate submit events', async t => {
+  const { page, dialog, button, finish } = await holdCopy(t);
+  assert.equal(await button('Cancel').isDisabled(), true);
+  assert.equal(await button('Create private copy').isDisabled(), true);
+  assert.equal(await dialog.locator('form').getAttribute('aria-busy'), 'true');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
+  await dialog.locator('form').evaluate(form => form.requestSubmit());
+  assert.ok(await dialog.isVisible());
+  await finish();
+  await page.getByRole('heading', { name: 'New route', level: 1 }).waitFor();
+  assert.equal(await dialog.count(), 0);
+});
+
+test('a pending copy shows a visible in-dialog saving status', async t => {
+  const { dialog, finish } = await holdCopy(t);
+  const busy = dialog.getByRole('status').filter({ hasText: 'Creating private copy' });
+  const visible = await busy.isVisible();
+  await finish();
+  assert.equal(visible, true);
+});
+
+for (const target of ['My trips', 'Neighbor']) test('a late hosted reply cannot replace ' + target, async t => {
+  const { page, dialog, button, finish, neighbor } = await holdCopy(t);
+  // Simulate a route teardown independently of the normal Escape/Cancel lock.
+  await dialog.evaluate(node => node.close());
+  await button('My trips').click();
+  await button('Neighbor').waitFor();
+  if (target === 'Neighbor') {
+    await button('Neighbor').click();
+    await page.getByRole('heading', { name: target, level: 1 }).waitFor();
+  }
+  await finish();
+  assert.equal(await page.getByRole('heading', { level: 1 }).innerText(), target);
+  assert.equal(page.url(), target === 'Neighbor' ? base + '#trip=' + neighbor.tripId : base);
+  if (target === 'Neighbor') await button('My trips').click();
+  await button('New route').waitFor();
+});

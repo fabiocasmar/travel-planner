@@ -156,3 +156,37 @@ test('a concurrent save, stale preview or repeated submission never overwrites a
   await assert.rejects(store.duplicateTrip(source, { ...options, title: 'Stale' }), /changed/);
   assert.equal((await store.listTrips()).length, 2);
 });
+
+test('reference detection handles tight separators independently of generic label checks', () => {
+  const sample = 'SAMPLE' + '5'.repeat(3);
+  for (const separator of [':', '#', '=', '-', ' · ', ' ', '']) {
+    for (const prefix of ['Booking', 'Booking ref', 'Confirmation', 'Reservation ID', 'PNR', 'Record locator']) {
+      const text = 'Gate · ' + prefix + separator + sample;
+      assert.ok(plans.hasBookingReference(text));
+    }
+  }
+  for (const label of ['Port', 'Bookingham village', 'Reservations', 'Confirm attendance']) {
+    assert.equal(plans.hasBookingReference(label), false);
+  }
+});
+
+test('tight references never enter a copy or preview through selected labels', async () => {
+  const trip = original();
+  const sample = 'SAMPLE' + '7'.repeat(4);
+  trip.title = 'Record locator:' + sample;
+  trip.destinations.push('Booking ID=' + sample);
+  trip.days[0].visits[0].name = 'Booking ref#' + sample;
+  trip.days[0].visits[0].location = 'Reservation-' + sample;
+  trip.days[0].visits[0].city = 'Confirmation=' + sample;
+  trip.checklist[1].title = 'Record locator#' + sample;
+  trip.routeData.days[0].origin = 'PNR:' + sample;
+  trip.routeData.days[0].returnTo = 'ReservationID-' + sample;
+  const selected = { ...options, tasks: true, locations: true };
+  assert.equal(plans.copyName(trip), 'New trip');
+  for (const plan of [plans.previewDuplicate(trip, selected), await plans.duplicateTrip(trip, selected)]) {
+    assert.ok(!JSON.stringify(plan).includes(sample));
+    assert.equal(plan.days[0].visits[0].name, 'Unnamed activity');
+    assert.equal(plan.checklist.length, 0);
+  }
+  await assert.rejects(plans.duplicateTrip(trip, { ...selected, title: trip.title }), /booking details/);
+});
