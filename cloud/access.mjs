@@ -12,6 +12,15 @@ function requireAccess(valid) {
   if (!valid) throw new Error('Trip access denied.');
 }
 
+// Old role-only invitations retain their itinerary role. Optional visibility
+// must be granted explicitly, with a complete pair of boolean choices.
+export function guestPermissions(value = { spending: false, reservations: false }) {
+  requireFields(value, ['spending', 'reservations']);
+  const { spending, reservations } = value;
+  if (typeof spending !== 'boolean' || typeof reservations !== 'boolean') throw new TypeError('Invalid guest permissions.');
+  return { spending, reservations };
+}
+
 function validUid(uid) {
   return typeof uid === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(uid) && !/^__.*__$/.test(uid);
 }
@@ -94,7 +103,9 @@ function adapter(app, verifyIdToken, now) {
       // A new invitation or a role change must invalidate older assistant grants.
       const version = membership.updateTime;
       const membershipVersion = version.seconds + ':' + version.nanoseconds;
-      return work({ db, tx, trip, uid, role, ownerUid: owner, now, membershipVersion });
+      const permissions = role === 'owner' ? { spending: true, reservations: true }
+        : guestPermissions(membership.get('permissions'));
+      return work({ db, tx, trip, uid, role, ownerUid: owner, now, membershipVersion, permissions });
     }, { readOnly: permission === 'read' });
   }
 
@@ -112,7 +123,8 @@ function adapter(app, verifyIdToken, now) {
   }
 
   async function issueInvitation(token, tripId, input) {
-    requireFields(input, ['recipientUid', 'role', ...(Object.hasOwn(input, 'ttlMs') ? ['ttlMs'] : [])]);
+    requireFields(input, ['recipientUid', 'role', ...['ttlMs', 'permissions'].filter(key => Object.hasOwn(input, key))]);
+    const optional = input.permissions === undefined ? {} : { permissions: guestPermissions(input.permissions) };
     const { recipientUid, role, ttlMs = dayMs } = input;
     requireAccess(shareable(role) && Number.isSafeInteger(ttlMs) && ttlMs > 0 && ttlMs <= 7 * dayMs);
     return withTrip(token, tripId, 'owner', ({ tx, uid }) => {
@@ -121,7 +133,7 @@ function adapter(app, verifyIdToken, now) {
       const code = randomBytes(32).toString('base64url');
       const expiresAt = now() + ttlMs;
       // One slot per recipient. Replacing it invalidates every older code.
-      tx.set(invitation, { role, expiresAt, digest: digest(tripId, recipientUid, code).toString('hex') });
+      tx.set(invitation, { role, ...optional, expiresAt, digest: digest(tripId, recipientUid, code).toString('hex') });
       return { code, expiresAt };
     });
   }
@@ -139,7 +151,8 @@ function adapter(app, verifyIdToken, now) {
         && Number.isSafeInteger(offer.expiresAt) && offer.expiresAt > now()
         && /^[0-9a-f]{64}$/.test(offer.digest)
         && timingSafeEqual(digest(tripId, uid, code), Buffer.from(offer.digest, 'hex')));
-      tx.set(member, { role: offer.role });
+      const optional = offer.permissions === undefined ? {} : { permissions: guestPermissions(offer.permissions) };
+      tx.set(member, { role: offer.role, ...optional });
       tx.delete(invitation);
       return offer.role;
     });

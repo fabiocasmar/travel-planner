@@ -93,7 +93,11 @@ test('an edit in the shared view advances the same revision and rejects stale ow
   assert.equal((await call({ action: 'list' })).trips.find(t => t.tripId === tripId).revision, updated.revision);
   await assert.rejects(save(updateTrip(trip, { title: 'Old' })), /changed/);
   await assert.rejects(call({ action: 'delete', tripId, expectedRevision }), /changed/);
-  assert.deepEqual(await load(tripId), updated);
+  const current = await load(tripId);
+  assert.equal(current.revision, updated.revision);
+  assert.equal(current.days[0].visits[0].name, 'Ferry');
+  assert.deepEqual((await shared.load('editor', tripId)).trip, updated);
+  assert.equal(updated.participants, undefined);
 });
 
 test('deletion revokes guests, clears all related records and keeps restored trips safe from old tabs', async () => {
@@ -183,7 +187,8 @@ test('shared editors cannot undo a private change or see an owner forecast in a 
   const preview = await shared.preview('editor', tripId, proposal);
   assert.doesNotMatch(JSON.stringify(preview), /Owner note|3879213|2031-07-11|cashNeededMinor|budgetMinor/);
   const forged = structuredClone(preview);
-  forged.forecast.knownDeltaMinor++;
+  assert.equal(preview.forecast, undefined);
+  forged.forecast = { knownDeltaMinor: 1 };
   await assert.rejects(apply(trip, { type: 'approve', preview: forged }));
   const { trip: moved } = await apply(trip, { type: 'approve', preview });
   assert.equal(moved.days[1].visits[0].visitId, visitId);
@@ -191,4 +196,32 @@ test('shared editors cannot undo a private change or see an owner forecast in a 
   const restored = await load(tripId);
   assert.deepEqual(restored.days, trip.days);
   assert.deepEqual(restored.forecastSettings, trip.forecastSettings);
+});
+
+test('a route-only editor cannot export a trip, write a payment, request costs or invoke arbitrary proposals', async () => {
+  const { ownerUid, save, load } = await fixture();
+  const draft = createTrip({ title: 'Two days', startDate: '2032-02-28', endDate: '2032-02-29', currency: 'EUR' });
+  const day = draft.days[0].dayId;
+  const source = await save(addExpense(addVisit(draft, day, { name: 'Hill', note: 'Personal diary' }), day,
+    { amountMinor: 5400, description: 'Private lunch' }));
+  const { tripId } = source;
+  const { code } = await access.issueInvitation(ownerUid, tripId, { recipientUid: 'limited', role: 'editor' });
+  await access.redeemInvitation('limited', tripId, code);
+  const current = await shared.load('limited', tripId);
+  assert.doesNotMatch(JSON.stringify(current), /Personal diary|Private lunch|currency|expenses|budgetMinor/);
+  assert.throws(() => toBackup(current.trip));
+  const command = operation => shared.apply('limited', tripId, { key: crypto.randomUUID(), base: baseOf(source), operation });
+  await assert.rejects(command({ type: 'expense', dayId: day,
+    expense: { expenseId: 'attempt', description: 'Forbidden', amountMinor: 100 } }), /denied/);
+  await assert.rejects(command({ type: 'add', dayId: day, visit: { name: 'Trail', estimateMinor: 40 } }), /denied/);
+  await assert.rejects(command({ type: 'edit', visitId: source.days[0].visits[0].visitId, changes: { estimateMinor: 30 } }), /denied/);
+  const op = { type: 'moveVisit', visitId: source.days[0].visits[0].visitId, dayId: source.days[1].dayId };
+  const proposal = makeProposal(source, [op], 'walk');
+  const preview = await shared.preview('limited', tripId, proposal);
+  assert.doesNotMatch(JSON.stringify(preview), /forecast|knownDeltaMinor|budgetMinor/);
+  await assert.rejects(shared.preview('limited', tripId, { ...proposal, operations: [op, op] }), /denied/);
+  await assert.rejects(command({ type: 'approve', preview: { ...preview, forecast: { knownDeltaMinor: 0 } } }));
+  const moved = await command({ type: 'approve', preview });
+  assert.doesNotMatch(JSON.stringify(moved), /Personal diary|Private lunch|currency|expenses|budgetMinor/);
+  assert.equal((await load(tripId)).expenses.length, 1);
 });

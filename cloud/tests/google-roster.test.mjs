@@ -89,8 +89,11 @@ test('only a verified Google identity with the pinned owner UID and matching tri
 
 test('pending access requires the exact invited Google account and only exposes the owner-facing fields', async () => {
   const f = await fixture();
-  const expected = status => ({ members: [{ email, role: 'viewer', status }] });
-  assert.deepEqual(await f.invite('viewer', '  ' + email.toUpperCase() + ' '), expected('pending'));
+  const first = await f.invite('viewer', '  ' + email.toUpperCase() + ' ');
+  const { version } = first.members[0];
+  const permissions = { spending: false, reservations: false };
+  const expected = status => ({ members: [{ email, role: 'viewer', status, permissions, version }] });
+  assert.deepEqual(first, expected('pending'));
   const { uid } = f.accounts.get(email);
   assert.equal(await f.isMember(uid), false);
   assert.equal(await f.admit(claims('another', email)), false);
@@ -162,5 +165,94 @@ test('the owner cannot accidentally invite a password account, assign ownership 
   assert.deepEqual(await f.request({ action: 'list' }), { members: [] });
   await Promise.all([f.invite(), f.invite()]);
   await assert.rejects(f.invite('editor'));
-  assert.deepEqual(await f.request({ action: 'list' }), { members: [{ email, role: 'viewer', status: 'pending' }] });
+  const { members } = await f.request({ action: 'list' });
+  assert.deepEqual(members, [{ email, role: 'viewer', status: 'pending', version: members[0].version,
+    permissions: { spending: false, reservations: false } }]);
+});
+
+test('legacy and new invitations default to the itinerary and update rights without changing identity', async () => {
+  const f = await fixture();
+  const { members: [pending] } = await f.invite('editor');
+  const route = { spending: false, reservations: false };
+  assert.deepEqual(pending.permissions, route);
+  assert.equal(typeof pending.version, 'string');
+  const { uid } = f.accounts.get(email);
+  const account = claims(uid, email);
+  f.tokens.set('guest', account);
+  assert.ok(await f.admit(account));
+  const read = () => f.settings.access.withTrip('guest', f.settings.tripId, 'read', s => ({
+    role: s.role, version: s.membershipVersion, permissions: s.permissions,
+  }));
+  const first = await read();
+  assert.deepEqual(first.permissions, route);
+  const grants = f.registry.firestore.collection('trips').doc(f.settings.tripId).collection('assistantGrants');
+  await grants.doc('active').set({ ownerUid: uid });
+  const change = { action: 'update', email, role: 'editor', expectedVersion: pending.version,
+    permissions: { spending: true, reservations: false } };
+  await assert.rejects(f.request(change, 'guest'), /denied/);
+  for (const permissions of [{}, null, 'editor', { ...route, spending: 'true' }, { ...route, notes: true }]) {
+    await assert.rejects(f.request({ ...change, permissions }));
+  }
+  const { members: [updated] } = await f.request(change);
+  assert.notEqual(updated.version, pending.version);
+  assert.ok(!(await grants.doc('active').get()).exists);
+  assert.notEqual((await read()).version, first.version);
+  assert.deepEqual((await read()).permissions, change.permissions);
+  await assert.rejects(f.request(change), /changed/);
+  await assert.rejects(f.invite('editor'), /changed/);
+  const { members: [viewer] } = await f.request({ ...change, role: 'viewer', permissions: route, expectedVersion: updated.version });
+  assert.equal(viewer.role, 'viewer');
+  await assert.rejects(f.settings.access.withTrip('guest', f.settings.tripId, 'edit', () => {}), /denied/);
+  assert.deepEqual((await read()).permissions, route);
+  assert.ok(await f.isMember(uid));
+  await f.revoke();
+  await assert.rejects(f.request({ ...change, expectedVersion: viewer.version }), /changed/);
+  assert.equal(await f.isMember(uid), false);
+});
+
+test('an old Google membership starts restricted and cannot acquire forged or inconsistent flags', async () => {
+  const f = await fixture();
+  const uid = randomUUID();
+  const roster = f.registry.collection('googleGuests').doc(uid);
+  const member = f.registry.collection('members').doc(uid);
+  await roster.set({ email, role: 'editor', status: 'active', issuedAt: start });
+  await member.set({ role: 'editor' });
+  const account = claims(uid, email);
+  assert.equal(await f.admit(account), true);
+  const [legacy] = (await f.request({ action: 'list' })).members;
+  assert.deepEqual(legacy.permissions, { spending: false, reservations: false });
+  const permissions = { spending: false, reservations: true };
+  const edit = { action: 'update', email, role: 'editor', expectedVersion: legacy.version, permissions };
+  await f.request(edit);
+  assert.equal(await f.isMember(uid), true);
+  await member.update({ permissions: { spending: true, reservations: true } });
+  assert.equal(await f.isMember(uid), false);
+  await member.update({ permissions: { spending: 1, reservations: true } });
+  assert.equal(await f.admit(account), false);
+});
+
+test('pending permission changes survive acceptance and an unchanged update leaves the guest session active', async () => {
+  const f = await fixture();
+  const { members: [pending] } = await f.invite();
+  const permissions = { spending: true, reservations: false };
+  const input = { action: 'update', email, role: 'viewer', expectedVersion: pending.version, permissions };
+  const { members: [latest] } = await f.request(input);
+  assert.notEqual(latest.version, pending.version);
+  const { uid } = f.accounts.get(email);
+  assert.ok(await f.admit(claims(uid, email)));
+  const member = f.registry.collection('members').doc(uid);
+  const before = await member.get();
+  assert.deepEqual(before.get('permissions'), permissions);
+  const { members: [same] } = await f.request({ ...input, expectedVersion: latest.version });
+  assert.equal(same.version, latest.version);
+  assert.ok(before.updateTime.isEqual((await member.get()).updateTime));
+});
+
+test('a malformed grant is unusable and the owner can still revoke it', async () => {
+  const f = await fixture();
+  await f.invite();
+  const { uid } = f.accounts.get(email);
+  await f.registry.collection('googleGuests').doc(uid).update({ permissions: { spending: 1 } });
+  assert.equal(await f.admit(claims(uid, email)), false);
+  assert.deepEqual(await f.revoke(), { members: [] });
 });

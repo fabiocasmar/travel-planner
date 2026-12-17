@@ -47,7 +47,8 @@ async function fixture(t, { files = false, invitations, remoteMcp, local = museu
     sessions.set(uid, { token: uid, tripId });
     if (uid !== 'host') {
       const role = uid === 'reader' ? 'viewer' : 'editor';
-      const grant = await access.issueInvitation('host', tripId, { recipientUid: uid, role });
+      const grant = await access.issueInvitation('host', tripId, { recipientUid: uid, role,
+        permissions: { spending: true, reservations: true } });
       await access.redeemInvitation(uid, tripId, grant.code);
     }
   }
@@ -704,7 +705,8 @@ test('a passed departure or replacement membership invalidates a shared delay ca
   await assert.rejects(late.apply('partner', tripId, input, scope), /departure time has passed/i);
   await access.revoke('host', tripId, 'partner');
   assert.equal((await post('partner', { action: 'apply', scope, input })).status, 403);
-  const invite = await access.issueInvitation('host', tripId, { recipientUid: 'partner', role: 'editor' });
+  const invite = await access.issueInvitation('host', tripId, { recipientUid: 'partner', role: 'editor',
+    permissions: { spending: true, reservations: true } });
   await access.redeemInvitation('partner', tripId, invite.code);
   const renewed = await load();
   assert.equal((await post('partner', { action: 'apply', scope: renewed.scope, input })).status, 409);
@@ -1129,4 +1131,49 @@ test('a saved-day draft never crosses into a different saved day after a tab swi
   await visibility(page, false);
   assert.doesNotMatch(await page.locator('body').innerText(), /Lookout/);
   assert.equal(await page.getByRole('button', { name: 'Confirm visit' }).count(), 0);
+});
+
+test('restricted delay reports require reservation visibility and redact cost differences independently', async t => {
+  const { post, trip } = await fixture(t, { local: dinnerTrip() });
+  const { tripId } = trip;
+  const base = baseOf(trip);
+  const query = { dayId: trip.days[0].dayId, baseTime: '17:20', delayMinutes: 50 };
+  const restrict = async reservations => {
+    const grant = await access.issueInvitation('host', tripId, { recipientUid: 'partner', role: 'editor',
+      permissions: { spending: false, reservations } });
+    await access.redeemInvitation('partner', tripId, grant.code);
+    return (await post('partner', { action: 'load' })).json();
+  };
+  const yes = await restrict(true);
+  const report = await (await post('partner', { action: 'delay', scope: yes.scope, input: { base, query } })).json();
+  assert.ok(report.options.length > 0);
+  assert.doesNotMatch(JSON.stringify(report), /forecast|incomplete|deltaMinor|Not a shared reference|providerReference/i);
+  const no = await restrict(false);
+  assert.equal(no.trip.days[0].delay, null);
+  assert.equal((await post('partner', { action: 'delay', scope: no.scope, input: { base, query } })).status, 403);
+  const operation = { type: 'approveDelay', candidateId: report.options[0].candidateId, query };
+  assert.equal((await post('partner', { action: 'apply', scope: no.scope, input: { base, operation, key: 'delay' } })).status, 403);
+});
+
+test('an itinerary-only editor can review a delay around an ordinary fixed stop without cost access', async t => {
+  const local = dinnerTrip();
+  const [reservation] = local.reservations;
+  const stop = local.days[0].visits.find(v => v.visitId === reservation.visitId);
+  Object.assign(stop, { time: reservation.time, fixed: true });
+  delete local.reservations;
+  const { post, trip } = await fixture(t, { local });
+  const grant = await access.issueInvitation('host', trip.tripId, { recipientUid: 'partner', role: 'editor' });
+  await access.redeemInvitation('partner', trip.tripId, grant.code);
+  const { scope, trip: view } = await (await post('partner', { action: 'load' })).json();
+  assert.ok(view.days[0].delay);
+  const base = baseOf(trip);
+  const query = { dayId: trip.days[0].dayId, baseTime: '17:20', delayMinutes: 50 };
+  const response = await post('partner', { action: 'delay', scope, input: { base, query } });
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.doesNotMatch(JSON.stringify(result), /incomplete|currency|minor|payment/i);
+  const operation = { type: 'approveDelay', candidateId: result.options[0].candidateId, query };
+  const approved = await post('partner', { action: 'apply', scope, input: { key: 'ordinary', operation, base } });
+  assert.equal(approved.status, 200);
+  assert.doesNotMatch(await approved.text(), /expenses|currency|amountMinor/);
 });

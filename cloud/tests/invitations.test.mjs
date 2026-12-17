@@ -76,7 +76,8 @@ test('owner chooses guest permission and confirms removal without sending or exp
   await role.selectOption('editor');
   await button('Invite').click();
   assert.ok(await button('Invite').isDisabled());
-  assert.deepEqual((await calls())[1], ['invitations', { action: 'invite', email, role: 'editor' }]);
+  assert.deepEqual((await calls())[1], ['invitations', { action: 'invite', email, role: 'editor',
+    permissions: { spending: false, reservations: false } }]);
   const pending = { email, role: 'editor', status: 'pending' };
   await reply([pending]);
   const row = page.getByRole('article');

@@ -104,8 +104,10 @@ function comparison(preview) {
     const order = route => route.visits.map(v => v.name).join(' → ') || 'Open day';
     panel.append(el('h2', 'Day ' + (offset + 1)), el('p', order(before) + ' → ' + order(after)));
   }
-  const { incomplete, knownDeltaMinor } = preview.forecast;
-  panel.append(el('p', (incomplete ? 'Incomplete prices · known change ' : 'Forecast change · ') + amount(knownDeltaMinor)));
+  if (preview.forecast) {
+    const { incomplete, knownDeltaMinor } = preview.forecast;
+    panel.append(el('p', (incomplete ? 'Incomplete prices · known change ' : 'Forecast change · ') + amount(knownDeltaMinor)));
+  }
   for (const text of [...preview.blockers, ...preview.warnings]) panel.append(el('small', text));
 }
 
@@ -183,7 +185,7 @@ function renderDelay(stale, waiting) {
       const title = option.kind === 'walk' ? 'Walk less' : 'Keep one more stop';
       const row = route(title, option);
       const prefix = option.incomplete ? 'Incomplete prices · known change ' : 'Forecast change · ';
-      row.append(el('p', prefix + amount(option.knownDeltaMinor)));
+      if ('knownDeltaMinor' in option) row.append(el('p', prefix + amount(option.knownDeltaMinor)));
       if (option.pending.length) row.append(el('p', 'Pending · ' + option.pending.join(', ')));
       if (!option.candidateId) row.append(el('small', 'This route cannot be verified.'));
       else if (!selected) row.append(action('Review ' + title, () => {
@@ -286,7 +288,7 @@ function renderDraft() {
     case 'undo':
       panel.append(el('p', 'Restore the earlier route and keep later visit records and payments.'));
       panel.append(el('small', 'Visits to keep · ' + state.trip.visitFacts.length
-        + ' · Payments to keep · ' + state.trip.expenses.length));
+        + (state.trip.expenses ? ' · Payments to keep · ' + state.trip.expenses.length : '')));
       label = 'Confirm undo';
       save = () => ({ type });
       break;
@@ -400,7 +402,12 @@ function itinerary(day, editable) {
     }
     section.append(row);
   }
-  const payments = trip.expenses.filter(e => e.dayId === dayId);
+  const bookings = trip.reservations?.filter(r => r.dayId === dayId) ?? [];
+  if (bookings.length) section.append(el('h2', 'Reservations'));
+  for (const r of bookings) {
+    section.append(el('p', [r.name, r.status, r.date, r.time, r.timeZone].join(' · ')));
+  }
+  const payments = trip.expenses?.filter(e => e.dayId === dayId) ?? [];
   if (payments.length) section.append(el('h2', 'Paid'));
   for (const item of payments) {
     const line = el('p', null, 'line');

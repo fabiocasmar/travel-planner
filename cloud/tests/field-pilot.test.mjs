@@ -78,7 +78,8 @@ test('J and K use the generated files to review a conflict, undo a move and reco
   });
   server.on('request', host.handler);
   const { trip: saved } = await host.plans.migrate('owner', trip);
-  const grant = await access.issueInvitation('owner', tripId, { recipientUid: 'editor', role: 'editor' });
+  const grant = await access.issueInvitation('owner', tripId, { recipientUid: 'editor', role: 'editor',
+    permissions: { spending: true, reservations: false } });
   await access.redeemInvitation('editor', tripId, grant.code);
   const review = await host.plans.preview('editor', tripId, proposal);
   assert.deepEqual(review.blockers, []);

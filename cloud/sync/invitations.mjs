@@ -40,15 +40,21 @@ export function mountInvitations(container, { client, state }) {
     toggle.setAttribute('aria-expanded', 'false');
   }
 
-  function guestRow({ email, status, role }) {
+  function guestRow(member) {
+    const { email, status, role, permissions } = member;
     const row = el('article');
     const controls = el('div');
     controls.className = 'line';
-    const label = status === 'active' ? 'Active' : 'Pending';
+    const label = permissions === null ? 'Access blocked' : status === 'active' ? 'Active' : 'Pending';
     const permission = role === 'editor' ? 'Can edit' : 'Can view';
+    const edit = button('Change access', () => {
+      panel.querySelector('form').replaceWith(accessForm(member));
+      panel.querySelector('select').focus();
+    });
+    edit.setAttribute('aria-label', 'Change access for ' + email);
     const remove = button('Remove', () => {
       const cancel = button('Cancel', () => {
-        controls.replaceChildren(remove);
+        controls.replaceChildren(edit, remove);
         remove.focus();
       });
       const confirm = button('Confirm removal', () => run({ action: 'revoke', email }));
@@ -56,16 +62,19 @@ export function mountInvitations(container, { client, state }) {
       cancel.focus();
     });
     remove.setAttribute('aria-label', 'Remove ' + email);
-    controls.append(remove);
-    row.append(el('strong', email), el('small', label + ' · ' + permission), controls);
+    controls.append(edit, remove);
+    const labels = [label, permission, 'Itinerary', permissions?.spending && 'Spending', permissions?.reservations && 'Reservations'];
+    row.append(el('strong', email), el('small', labels.filter(Boolean).join(' · ')), controls);
     return row;
   }
 
-  function render(members) {
+  function accessForm(member) {
     const form = el('form');
     form.autocomplete = 'off';
     const address = el('input');
     address.type = 'email';
+    address.value = member?.email ?? '';
+    address.readOnly = Boolean(member);
     address.autocomplete = 'off';
     address.spellcheck = false;
     address.autocapitalize = 'none';
@@ -76,15 +85,100 @@ export function mountInvitations(container, { client, state }) {
     const role = el('select');
     role.add(new Option('Can view', 'viewer'));
     role.add(new Option('Can edit', 'editor'));
+    role.value = member?.role ?? 'viewer';
     const permission = el('label', 'Permission');
     permission.append(role);
-    const submit = el('button', 'Invite');
+    const choices = el('div');
+    choices.className = 'access-choices';
+    function toggle(label, selected) {
+      const wrapper = el('label');
+      const control = el('input');
+      control.type = 'checkbox';
+      control.checked = selected === true;
+      wrapper.append(control, el('span', label));
+      choices.append(wrapper);
+      return control;
+    }
+    const spending = toggle('Share spending', member?.permissions?.spending);
+    const reservations = toggle('Share reservations', member?.permissions?.reservations);
+    const rights = () => ({ role: role.value,
+      permissions: { spending: spending.checked, reservations: reservations.checked } });
+    const hint = el('small');
+    const content = el('div');
+    const controls = el('div');
+    const submit = el('button', member ? 'Save access' : 'Invite');
     submit.className = 'primary';
-    form.append(who, permission, submit);
+    let version = 0;
+    function reset() {
+      version++;
+      content.replaceChildren();
+      const edit = role.value === 'editor';
+      hint.textContent = (edit ? 'Can edit the itinerary.' : 'Can view the itinerary.')
+        + (spending.checked ? (edit ? ' Can see spending and add payments.' : ' Can see spending.') : '')
+        + (reservations.checked ? ' Can view reservation times and status.' : '');
+    }
+    const preview = button('Preview guest view', async () => {
+      const request = ++version;
+      const active = () => request === version && form.isConnected;
+      content.replaceChildren(el('p', 'Checking guest view…'));
+      try {
+        const result = await client.extension('invitations', { action: 'preview', ...rights() });
+        if (active()) content.replaceChildren(guestPreview(result));
+      } catch {
+        if (active()) content.replaceChildren(el('p', 'Could not preview this trip. Check access and retry.'));
+      }
+    });
+    form.onchange = reset;
+    reset();
+    controls.append(preview, submit);
+    if (member) controls.append(button('Cancel', () => {
+      form.replaceWith(accessForm());
+      panel.querySelector('input').focus();
+    }));
+    controls.className = 'line';
+    form.append(who, permission, choices, hint, controls, content);
     form.onsubmit = event => {
       event.preventDefault();
-      if (!submit.disabled) void run({ action: 'invite', email: address.value.trim(), role: role.value });
+      if (submit.disabled) return;
+      reset();
+      void run({ action: member ? 'update' : 'invite', email: address.value.trim(), ...rights(),
+        ...(member && { expectedVersion: member.version }) });
     };
+    return form;
+  }
+
+  function guestPreview({ role, trip }) {
+    const view = el('section');
+    view.setAttribute('aria-label', 'Guest preview');
+    const scenario = trip.selectedScenario;
+    view.append(el('h2', trip.title), el('small', 'Revision ' + trip.revision + ' · Route ' + trip.routeRevision
+      + ' · Visits ' + trip.factsRevision + ' · ' + role), el('small', 'Active version ' + trip.currentVersionId));
+    if (scenario) view.append(el('small', 'Scenario ' + scenario.scenarioId + ' · ' + scenario.revisionId));
+    for (const day of trip.days) {
+      view.append(el('h3', ['Day ' + (day.offset + 1), day.date].filter(Boolean).join(' · ')));
+      for (const visit of day.visits) {
+        const fact = trip.visitFacts.find(item => item.visitId === visit.visitId);
+        if (fact) view.append(el('p', visit.name + ' · visited ' + fact.actualDate));
+        else view.append(el('strong', visit.name), el('small',
+          [visit.time, visit.location, visit.fixed && 'Fixed'].filter(Boolean).join(' · ')));
+      }
+      const bookings = trip.reservations?.filter(r => r.dayId === day.dayId) ?? [];
+      if (bookings.length) view.append(el('h3', 'Reservations'));
+      for (const r of bookings) view.append(el('p', [r.name, r.status, r.date, r.time, r.timeZone].join(' · ')));
+      const payments = trip.expenses?.filter(item => item.dayId === day.dayId) ?? [];
+      if (payments.length) view.append(el('h3', 'Paid'));
+      for (const item of payments) {
+        const format = new Intl.NumberFormat('en', { style: 'currency', currency: trip.currency, currencyDisplay: 'code' });
+        view.append(el('p', item.description + ' · ' + format.format(item.amountMinor / 10 ** format.resolvedOptions().maximumFractionDigits)));
+      }
+    }
+    if (trip.pendingVisits.length) view.append(el('h3', 'Pending visits'));
+    for (const name of trip.pendingVisits) view.append(el('p', name));
+    return view;
+  }
+
+  function render(members) {
+    const form = accessForm();
     const tripId = state.trip?.tripId;
     const link = el('a', location.origin + '/' + (tripId ? '#trip=' + encodeURIComponent(tripId) : ''));
     link.href = link.textContent;
@@ -105,7 +199,7 @@ export function mountInvitations(container, { client, state }) {
       help.append(copy);
     }
     const guests = members.filter(member => member.role === 'viewer' || member.role === 'editor');
-    const note = el('p', 'Guests see this itinerary and expenses. Editors can also change activities and add expenses. Invitations exclude private notes and other trips.');
+    const note = el('p', 'Guests start with just this itinerary. Private notes, provider references and other trips stay hidden.');
     return [note, form, help, el('h2', 'Guests · ' + guests.length), ...guests.map(guestRow)];
   }
 
@@ -124,7 +218,8 @@ export function mountInvitations(container, { client, state }) {
       if (!section.isConnected || sequence !== current) return;
       panel.replaceChildren(el('h2', 'Who can open this trip'), message, ...render(members));
       message.textContent = input.action === 'list' ? '' :
-        input.action === 'invite' ? 'Invitation saved. Share the sign-in link below.' : 'Access removed.';
+        input.action === 'invite' ? 'Invitation saved. Share the sign-in link below.' :
+          input.action === 'update' ? 'Access updated. The guest should sign in again.' : 'Access removed.';
     } catch {
       if (!section.isConnected || sequence !== current) return;
       message.textContent = input.action === 'list' ? 'Could not load guests.' :

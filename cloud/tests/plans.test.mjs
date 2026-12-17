@@ -69,7 +69,8 @@ test('two days, request receipt and active marker commit together, preserving un
     }),
   });
   await assert.rejects(send(command, interrupted), /interrupted/);
-  assert.deepEqual((await plans.load('guest', tripId)).trip, trip);
+  assert.deepEqual((await plans.load('owner', tripId)).trip, trip);
+  assert.equal((await plans.load('guest', tripId)).trip.days[0].visits[0].name, 'Walk');
   assert.equal((await ref.collection('requests').get()).size, 0);
   const [first, retry] = await Promise.all([send(command), send(command)]);
   assert.deepEqual(first.trip, retry.trip);

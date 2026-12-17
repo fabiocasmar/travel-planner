@@ -1,10 +1,16 @@
 // Authentication records alone never grant access. The owner invites a
 // specific email and Firebase UID. Only a fresh Google sign-in activates it.
 import { randomUUID } from 'node:crypto';
+import { guestPermissions } from './access.mjs';
+import { previewGuest } from './plans.mjs';
 import { requireFields, validateId } from '../src/domain/validation.mjs';
 
 const uidOK = uid => typeof uid === 'string' && /^[\w-]{1,128}$/.test(uid) && !/^__.*__$/.test(uid);
 const guestRole = role => role === 'viewer' || role === 'editor';
+
+function samePermissions(a, b) {
+  return Boolean(a && b && a.spending === b.spending && a.reservations === b.reservations);
+}
 
 function check(valid) {
   if (!valid) throw new Error('Trip access denied.');
@@ -66,9 +72,14 @@ export function createGoogleRoster({ auth, db, access, ownerUid, tripId, now = D
       if (!guestRole(guest?.role) || !Number.isSafeInteger(guest.issuedAt)) return false;
       if (claims && (guest.email !== normalize(claims.email) || !Number.isSafeInteger(claims.auth_time)
           || claims.auth_time * 1000 < guest.issuedAt)) return false;
-      if (guest.status === 'active') return member.get('role') === guest.role;
+      let permissions;
+      try {
+        permissions = guestPermissions(guest.permissions);
+        if (guest.status === 'active') return member.get('role') === guest.role
+          && samePermissions(permissions, guestPermissions(member.get('permissions')));
+      } catch { return false; }
       if (!claims || guest.status !== 'pending' || member.exists) return false;
-      tx.create(member.ref, { role: guest.role });
+      tx.create(member.ref, { role: guest.role, permissions });
       tx.update(entry.ref, { status: 'active' });
       return true;
     }, { readOnly: !claims });
@@ -84,13 +95,20 @@ export function createGoogleRoster({ auth, db, access, ownerUid, tripId, now = D
       return work(scope);
     });
     const { action, role } = input ?? {};
-    check(['invite', 'revoke', 'list'].includes(action));
-    requireFields(input, action === 'list' ? ['action'] : action === 'invite' ? ['action', 'email', 'role'] : ['action', 'email']);
+    check(['invite', 'revoke', 'list', 'preview', 'update'].includes(action));
+    const fields = {
+      list: [], revoke: ['email'], preview: ['role', 'permissions'],
+      invite: ['email', 'role', ...(Object.hasOwn(input, 'permissions') ? ['permissions'] : [])],
+      update: ['email', 'role', 'permissions', 'expectedVersion'],
+    };
+    requireFields(input, ['action', ...fields[action]]);
+    const permissions = guestPermissions(input.permissions);
+    if (fields[action].includes('role') && !guestRole(role)) throw new TypeError('Invalid role.');
+    if (action === 'preview') return owner(scope => previewGuest(scope, role, permissions));
     const email = normalize(input.email);
     if (action !== 'list' && (!email || email === normalize(claims.email))) throw new TypeError('Invalid invitation.');
     let uid;
     if (action === 'invite') {
-      if (!guestRole(role)) throw new TypeError('Invalid role.');
       // Auth provisioning is an external operation. Check ownership first,
       // keep it outside Firestore retries, then recheck before committing.
       await owner(() => true);
@@ -110,20 +128,44 @@ export function createGoogleRoster({ auth, db, access, ownerUid, tripId, now = D
         const { email, role, status } = doc.data();
         check(doc.id !== ownerUid && uidOK(doc.id) && guestRole(role)
           && normalize(email) && (status === 'pending' || status === 'active'));
-        return { email, role, status };
+        const version = doc.get('version') ?? doc.updateTime.seconds + ':' + doc.updateTime.nanoseconds;
+        // A damaged grant is unusable. Keep its row available to the
+        // owner for removal or an explicit repair.
+        let permissions = null;
+        try { permissions = guestPermissions(doc.get('permissions')); } catch { /* Inactive. */ }
+        return { email, role, status, permissions, version };
       });
       const index = rows.findIndex(row => row.email === email);
       if (action === 'invite') {
         if (index >= 0) {
-          if (entries[index].id !== uid || rows[index].role !== role) throw new Error('Invitation changed.');
+          if (entries[index].id !== uid || rows[index].role !== role
+              || !samePermissions(rows[index].permissions, permissions)) throw new Error('Invitation changed.');
         } else {
           check(!entries.some(doc => doc.id === uid) && !(await tx.get(members.doc(uid))).exists);
-          const invitation = { email, role, status: 'pending' };
+          const invitation = { email, role, permissions, status: 'pending', version: randomUUID() };
           tx.create(roster.doc(uid), { ...invitation, issuedAt: now() });
           tx.set(discovery(uid), { tripId });
           tx.delete(invitations.doc(uid));
           rows.push(invitation);
         }
+      }
+      if (action === 'update') {
+        if (index < 0 || rows[index].version !== input.expectedVersion) throw new Error('Invitation changed.');
+        const guest = entries[index];
+        if (rows[index].role === role && samePermissions(rows[index].permissions, permissions)) {
+          return { members: rows.sort((a, b) => a.email.localeCompare(b.email)) };
+        }
+        const member = await tx.get(members.doc(guest.id));
+        check(rows[index].status === 'active' ? member.get('role') === rows[index].role : !member.exists);
+        const grants = await tx.get(trip.collection('assistantGrants').where('ownerUid', '==', guest.id).select());
+        for (const grant of grants.docs) tx.delete(grant.ref);
+        tx.delete(invitations.doc(guest.id));
+        const change = { role, permissions, version: randomUUID() };
+        tx.update(guest.ref, change);
+        // A changed membership timestamp invalidates old watches, sessions,
+        // approval receipts and delegated tokens even if the role is unchanged.
+        if (member.exists) tx.update(member.ref, change);
+        Object.assign(rows[index], change);
       }
       if (action === 'revoke' && index >= 0) {
         const guest = entries[index];

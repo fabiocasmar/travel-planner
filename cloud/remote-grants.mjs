@@ -37,9 +37,16 @@ function replayApproval(ctx, input) {
   return { replayed: true, revision: approved.revision };
 }
 
+function permitted(ctx, fields) {
+  // Proposal timing can depend on a protected reservation. A guest without
+  // those rights may still share the ordinary itinerary in read-only mode.
+  return (!fields.costs || ctx.permissions.spending)
+    && (!fields.proposals || (ctx.role !== 'viewer'
+      && (ctx.permissions.reservations || !ctx.value.reservations?.length)));
+}
+
 function authorized(ctx, item) {
-  return item && item.expires > ctx.now() && item.member === ctx.membershipVersion &&
-    (!item.fields.proposals || ctx.role !== 'viewer');
+  return item && item.expires > ctx.now() && item.member === ctx.membershipVersion && permitted(ctx, item.fields);
 }
 
 function samePlan(ctx, item) {
@@ -63,7 +70,8 @@ function session(ctx, grant, offerId) {
   let index = 0;
   const issue = (kind, id) => createHmac('sha256', grant.seed)
     .update(JSON.stringify(kind ? [kind, id] : ['preview', offerId, ++index])).digest('base64url');
-  return createGrant(ctx.value, grant.fields, ctx.now, issue);
+  const visible = ctx.permissions.reservations ? ctx.value : { ...ctx.value, reservations: [] };
+  return createGrant(visible, grant.fields, ctx.now, issue);
 }
 
 async function restore(ctx, grant, offer, submission) {
@@ -135,17 +143,18 @@ async function runTool(ctx, grant, call, live, expires) {
 
 // Native traveler review receives a visual diff. No raw operations, receipt
 // keys, actor identities or credentials are returned to the planner client.
-function describe(impact, pending) {
+function describe(impact, pending, { spending }) {
   const stops = route => (route?.visits ?? []).map((visit, index) => {
     const { name, city, location, time, timeZone, mode, durationMinutes, fixed, estimateMinor, meal } = visit;
     const leg = route.legs.find(item => item.toId === visit.visitId);
-    return { name, city, location, time, timeZone, mode, durationMinutes, fixed, estimateMinor, meal,
-      rest: route.timeline[index].breakMinutes, travel: leg?.minutes ?? null, fare: leg?.estimateMinor ?? null };
+    return { name, city, location, time, timeZone, mode, durationMinutes, fixed, meal,
+      rest: route.timeline[index].breakMinutes, travel: leg?.minutes ?? null,
+      ...(spending && { estimateMinor, fare: leg?.estimateMinor ?? null }) };
   });
   return {
     pendingId: pending.id, impactDigest: pending.impactDigest,
     days: impact.days.map(day => ({ offset: day.offset, date: day.date, before: stops(day.before), after: stops(day.after) })),
-    warnings: impact.warnings, incomplete: impact.forecast.incomplete, deltaMinor: impact.forecast.deltaMinor,
+    warnings: impact.warnings, ...(spending && { incomplete: impact.forecast.incomplete, deltaMinor: impact.forecast.deltaMinor }),
   };
 }
 
@@ -201,7 +210,7 @@ export function travelerActions(access, clients) {
         fields('fields');
         requireFields(input.fields, ['dates', 'times', 'costs', 'proposals']);
         check(Object.values(input.fields).every(value => typeof value === 'boolean'));
-        check(!input.fields.proposals || ctx.role !== 'viewer');
+        check(permitted(ctx, input.fields));
         const selection = { id: randomUUID(), member: ctx.membershipVersion, base: baseOf(ctx.value),
           seed: randomBytes(32).toString('hex'), fields: input.fields, expires: now() + 2 * minute };
         persist(ctx, { ...record, draft: selection });
@@ -235,7 +244,7 @@ export function travelerActions(access, clients) {
       check(digest(impact) === pending.impactDigest && offer.expires > now());
       if (action === 'review') {
         fields();
-        return describe(impact, pending);
+        return describe(impact, pending, ctx.permissions);
       }
       check(action === 'approve' && input.pendingId === pending.id && input.impactDigest === pending.impactDigest);
       const result = await applySharedRequest(scope, {

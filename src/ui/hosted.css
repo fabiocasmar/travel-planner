@@ -103,3 +103,9 @@
 .cloud-trash small { color: #48675f; }
 .cloud-trash .actions { justify-content: flex-start; }
 .cloud-trash .actions button { padding-inline: 10px; }
+
+.sharing .access-choices, .sharing form > small, .sharing form > div { grid-column: 1 / -1; }
+.sharing .access-choices, .sharing .line { display: flex; flex-wrap: wrap; gap: 10px; }
+.sharing .access-choices label { display: flex; gap: 8px; align-items: center; min-height: 44px; }
+.sharing .access-choices input { width: 20px; height: 20px; min-height: 0; }
+.sharing .invitations section { overflow-wrap: anywhere; padding: 14px; border-radius: 12px; background: #fff; }

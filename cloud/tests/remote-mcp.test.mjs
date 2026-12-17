@@ -643,3 +643,12 @@ test('missed-visit recovery reuses the planner candidate check across hosts', as
   await native('approve', { pendingId, impactDigest, key: 'accepted' });
   assert.deepEqual((await plans.load('owner', tripId)).trip.pendingVisits, []);
 });
+
+test('costs cannot be delegated or reviewed beyond the current guest permissions', async () => {
+  const { native, grant } = await fixture();
+  await assert.rejects(native('preview', { fields: { ...fields, costs: true } }), /unavailable/);
+  const { token } = await grant();
+  await pending(token);
+  const result = await native('review');
+  assert.doesNotMatch(JSON.stringify(result), /estimateMinor|fare|deltaMinor|incomplete/);
+});

@@ -65,7 +65,17 @@ try {
     return result;
   };
   const owner = await request('owner');
-  const editor = await request('editor');
+  let editor = await request('editor');
+  // The fixture predates scoped invitations. Keep the explicit payment
+  // rehearsal under a deliberate grant, never a default grant on upgrade.
+  if (stage !== 'rollback' && !Object.hasOwn(editor.trip, 'expenses')) {
+    assert.equal(editor.trip.currency, undefined);
+    assert.equal(editor.trip.reservations, undefined);
+    const grant = await access.issueInvitation('owner', tripId, { recipientUid: 'editor', role: 'editor',
+      permissions: { spending: true, reservations: true } });
+    await access.redeemInvitation('editor', tripId, grant.code);
+    editor = await request('editor');
+  }
   assert.equal(editor.role, 'editor');
   assert.equal(owner.role, 'owner');
   assert.deepEqual(editor.trip, owner.trip);

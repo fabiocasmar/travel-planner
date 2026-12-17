@@ -25,15 +25,18 @@ function review(panel, impact, currency) {
       for (const [index, stop] of route.entries()) {
         const detail = [stop.time, stop.name, stop.city, stop.location, stop.timeZone, stop.fixed && 'Fixed',
           stop.meal && 'Meal', stop.durationMinutes && stop.durationMinutes + ' min',
-          stop.rest && stop.rest + ' min rest', amount(stop.estimateMinor, currency)];
+          stop.rest && stop.rest + ' min rest', 'estimateMinor' in stop && amount(stop.estimateMinor, currency)];
         if (index || stop.travel != null) section.append(el('small', [stop.mode || 'Travel',
-          stop.travel == null ? 'Unknown duration' : stop.travel + ' min', amount(stop.fare, currency)].join(' · ')));
+          stop.travel == null ? 'Unknown duration' : stop.travel + ' min',
+          'fare' in stop && amount(stop.fare, currency)].filter(Boolean).join(' · ')));
         section.append(el('p', detail.filter(Boolean).join(' · ')));
       }
     }
     panel.append(section);
   }
-  panel.append(el('strong', impact.incomplete ? 'Incomplete prices' : 'Forecast change · ' + amount(impact.deltaMinor, currency)));
+  if ('incomplete' in impact) {
+    panel.append(el('strong', impact.incomplete ? 'Incomplete prices' : 'Forecast change · ' + amount(impact.deltaMinor, currency)));
+  }
   for (const warning of impact.warnings) panel.append(el('small', warning));
 }
 
@@ -82,6 +85,7 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
       const input = el('input');
       input.type = 'checkbox';
       if (name === 'proposals' && state.role === 'viewer') input.disabled = true;
+      if (name === 'costs' && !Object.hasOwn(state.trip, 'expenses')) input.disabled = true;
       fields[name] = input;
       row.prepend(input);
       body.append(row);
