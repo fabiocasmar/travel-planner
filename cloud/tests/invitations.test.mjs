@@ -121,3 +121,31 @@ test('a failed update never claims success or displays upstream details, and ret
   await reply([{ email, role: 'viewer', status: 'pending' }]);
   assert.match(await page.getByRole('article').innerText(), /Can view/);
 });
+
+test('a blocked membership shows the intended rights for explicit repair', async t => {
+  const { page, button, mount, reply, calls } = await fixture(t);
+  await mount(owner);
+  await button('Manage access').click();
+  const permissions = { spending: true, reservations: false };
+  const guest = { email, role: 'editor', status: 'active', permissions, version: 'blocked' };
+  await reply([{ ...guest, blocked: true }]);
+  const row = page.getByRole('article');
+  assert.match(await row.innerText(), /Access blocked/);
+  assert.doesNotMatch(await row.innerText(), /Active/);
+  assert.match(await row.innerText(), /Repair access/);
+  await button('Change access for ' + email).click();
+  assert.ok(await page.getByLabel('Share spending').isChecked());
+  assert.ok(!(await page.getByLabel('Share reservations').isChecked()));
+  await button('Save access').click();
+  assert.deepEqual((await calls()).at(-1), ['invitations', { action: 'update', email, role: 'editor',
+    permissions, expectedVersion: guest.version }]);
+  await reply([{ ...guest, version: 'repaired' }]);
+  assert.match(await row.innerText(), /Active/);
+  assert.match(await page.getByRole('status').innerText(), /guest should sign in again/i);
+  await button('Manage access').click();
+  await button('Manage access').click();
+  await reply([{ ...guest, blocked: true, reinvite: true }]);
+  assert.match(await row.innerText(), /Remove this guest and invite them again/);
+  assert.equal(await button('Change access for ' + email).count(), 0);
+  assert.ok(await button('Remove ' + email).isEnabled());
+});

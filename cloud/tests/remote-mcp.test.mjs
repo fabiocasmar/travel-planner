@@ -660,17 +660,17 @@ test('costs cannot be delegated or reviewed beyond the current guest permissions
   assert.doesNotMatch(JSON.stringify(result), /estimateMinor|fare|deltaMinor|incomplete/);
 });
 
-async function booked(status, { reservations = false, spending = false } = {}) {
+async function booked(status, { reservations = false, spending = false, day = 0 } = {}) {
   // Save the owner's original record. Migration strips the private fields.
   const { trip: pilot } = await plans.migrate('owner', createTrip({ title: 'Pilot' }));
   const library = createLibrary({ db, access, ownerUid: 'owner', pilotTripId: pilot.tripId });
   const source = createTrip({ title: 'Canary', participants: ['Private traveler'], currency: 'EUR',
     startDate: '2038-04-01', endDate: '2038-04-02' });
-  const { dayId, date } = source.days[0];
+  const { dayId, date } = source.days[day];
   const plan = addVisit(source, dayId, { name: 'Harbor', note: 'Private note', time: '10:15', timeZone: 'UTC',
     durationMinutes: 45, estimateMinor: 3100 });
   const bookedTrip = saveReservation(plan, {
-    dayId, date, visitId: plan.days[0].visits[0].visitId, status, time: '17:45', timeZone: 'UTC',
+    dayId, date, visitId: plan.days[day].visits[0].visitId, status, time: '17:45', timeZone: 'UTC',
     attendeeIds: [plan.participants[0].id], deadline: '', providerReference: 'Private reference',
     amountMinor: 4200, depositMinor: 0, feeMinor: 0, penaltyMinor: 0, paymentIds: [],
   });
@@ -815,4 +815,15 @@ test('protected timing disables proposals while a guest can still preview and gr
   await tap('Revoke chat access');
   await proposals.waitFor();
   assert.equal(await proposals.isDisabled(), true);
+});
+
+test('a hidden booking on the second day still restricts whole-trip delegation', async () => {
+  const { native, grant } = await booked('confirmed', { day: 1 });
+  assert.equal((await native('status')).proposalsAllowed, false);
+  await assert.rejects(native('preview', { fields }), /unavailable/);
+  const { token } = await grant({ ...fields, proposals: false, times: true });
+  const context = await tool(token, read);
+  assert.equal(context.days[1].visits[0].fixed, false);
+  assert.doesNotMatch(JSON.stringify(context), /17:45|reservation|attendee|estimateMinor/i);
+  await assert.rejects(tool(token, preview, { baseRevision: context.baseRevision, operations: [] }));
 });
