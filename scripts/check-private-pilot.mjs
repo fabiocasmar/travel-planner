@@ -1,0 +1,57 @@
+// An operator runs this against the dedicated QA alias after a traffic change.
+// Never send a session, follow redirects, or include remote data in diagnostics.
+import { fileURLToPath } from 'node:url';
+
+const shared = ['/shared/', '/shared/style.css', '/shared/start.mjs', '/shared/app.mjs',
+  '/shared/client.mjs', '/shared/offline-ui.mjs', '/shared/api'];
+const unavailable = ['/mcp', '/shared/offline-worker.mjs', '/shared/integrations/private-files.mjs'];
+
+export async function checkPrivatePilot(origin, request = fetch) {
+  const url = URL.parse(origin);
+  if (url?.protocol !== 'https:' || origin !== url.origin) {
+    throw new TypeError('Provide the pilot HTTPS origin without a trailing slash.');
+  }
+
+  async function check(path, status) {
+    const api = path === '/shared/api';
+    const options = { credentials: 'omit', redirect: 'manual', signal: AbortSignal.timeout(20000) };
+    if (api) Object.assign(options, {
+      method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'load' }),
+    });
+    let response, body;
+    try {
+      response = await request(origin + path, options);
+      body = await response.text();
+    } catch {
+      throw new Error('Request failed for ' + path);
+    }
+    if (response.status !== status) {
+      throw new Error(path + ' expected HTTP ' + status + ', received ' + response.status);
+    }
+    if (status === 404) return;
+    if (!/(?:^|,)\s*no-store\s*(?:,|$)/i.test(response.headers.get('Cache-Control'))) {
+      throw new Error('Missing no-store on ' + path);
+    }
+    if (status === 401) {
+      if (body !== (api ? '{}' : '')) throw new Error('Unexpected response body on ' + path);
+    } else if (!/^text\/html\b/i.test(response.headers.get('Content-Type'))
+        || !body.includes('Travel Planner private pilot') || !body.includes('type="password"')) {
+      throw new Error('Missing pilot sign-in form on /');
+    }
+  }
+
+  await check('/', 200);
+  for (const path of shared) await check(path, 401);
+  for (const path of unavailable) await check(path, 404);
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  try {
+    await checkPrivatePilot(process.argv.length === 3 ? process.argv[2] : undefined);
+    console.log('Pilot sign-in page available. Anonymous access checks passed.');
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
+}

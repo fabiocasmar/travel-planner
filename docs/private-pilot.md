@@ -49,6 +49,7 @@ for the session key. Never export or print the environment.
 
 | Variable | Value |
 | --- | --- |
+| NODE_OPTIONS | `--experimental-require-module` for the Node.js 24 function |
 | PILOT_ORIGIN | Exact HTTPS origin of the pilot alias without a trailing slash |
 | PILOT_PROJECT_ID | Isolated Firebase project ID |
 | PILOT_PROJECT_NUMBER | Numeric Google Cloud project number |
@@ -57,23 +58,59 @@ for the session key. Never export or print the environment.
 | PILOT_TRIP_ID | Identifier of the single imported fictional trip |
 | PILOT_UIDS | Comma-separated approved Firebase user IDs |
 
+The locked Firebase Admin dependency uses `jwks-rsa`, which calls
+`require('jose')` for an ES module. With this feature disabled, the function
+fails at startup with `ERR_REQUIRE_ESM` and the sign-in page returns HTTP 500.
+Set `NODE_OPTIONS` on the pilot project before deploying. Changes to environment
+variables require a new deployment.
+
 The function reads the platform-issued deployment identity on each request.
 It writes a rotating token to a private temporary directory for the Google
 authentication library. Google checks that identity before issuing short-lived
 credentials. Preview environments and other hostnames cannot serve the trip.
 
-## Build and check
+## Build, deploy and check
 
 Run the locked installs described in the [installation guide](private-installation.md).
-Run `npm run verify`, `npm run test:mobile` and `npm run test:cloud`. Then run
-`node scripts/build-private-pilot.mjs`. Inspect the new directory printed
-by the command. Only this directory contains the prebuilt deployment.
-Link that directory to the dedicated project and deploy with the Vercel
-CLI in prebuilt mode. Never link or upload the repository root.
+Run `npm run verify`, `npm run test:mobile` and `npm run test:cloud`.
+Sign in to the Vercel CLI with the personal account. Set `pilot_team` and
+`pilot_project` to the existing test team slug and project name, and
+`pilot_origin` to the exact HTTPS alias in `PILOT_ORIGIN`. Record the current
+working deployment ID privately before replacing it.
 
-Confirm that the root shows only the sign-in form. In a fresh session
-verify that the shared page and assets cannot be retrieved, the shared API
-requires a session, and other paths are unavailable. Verify an invited
+From the checkout root run the following command. Inspect the printed directory
+under `.private/`. It should contain only the prebuilt `.vercel/output` tree
+with a single function and no static files.
+
+```sh
+stage=$(node scripts/build-private-pilot.mjs) && printf '%s\n' "$stage"
+```
+
+Stop on any mismatch. Link only that directory to the existing pilot. Decline
+any offer to download environment variables. Check the account, team and
+project again before deploying. Never link or upload the repository root.
+
+```sh
+(
+  cd "${stage:?Missing build directory}" || exit 1
+  vercel link --scope "${pilot_team:?}" --project "${pilot_project:?}" || exit 1
+  vercel deploy --scope "$pilot_team" --prebuilt --prod --archive=tgz
+)
+```
+
+Check the alias in the Vercel dashboard. From the checkout root run
+
+```sh
+node scripts/check-private-pilot.mjs "${pilot_origin:?}"
+```
+
+This anonymous check expects the pilot login form at `/`, HTTP 401 for the
+shared page, assets and load request, and HTTP 404 for the disabled chat,
+offline worker and private files module. It checks for `no-store` on the
+login and protected routes. It sends no credentials and follows no redirects.
+Stop on failure. A ready deployment alone does not prove the function starts.
+
+Open the alias in a fresh browser profile. Verify an invited
 account can load its assigned trip. Confirm that another account cannot
 load it. Check sign-out in both tabs, then remove one member and retry.
 Use the real phone checklist separately. Record only de-identified outcomes.
@@ -84,6 +121,33 @@ keeps the ID token encrypted in a client-inaccessible collection for up to
 access or in bounded batches on login. Remove the remaining test records
 when retiring the environment. The same-origin `POST /logout` endpoint
 also ends a session after the account has lost trip access.
+
+## Rehearse a traffic rollback
+
+On Hobby, [instant rollback](https://vercel.com/docs/instant-rollback) targets
+the immediately previous deployment. Only proceed if that deployment was
+tested with compatible Firestore rules, records, access lists and session
+settings. If there is no working baseline, block access and correct the
+configuration before redeploying.
+
+Set `previous_id` to the recorded working deployment ID. From the checkout
+root use the linked pilot directory for the [rollback](https://vercel.com/docs/cli/rollback).
+
+```sh
+(
+  cd "${stage:?Missing build directory}" || exit 1
+  vercel rollback "${previous_id:?}" --scope "${pilot_team:?}"
+)
+```
+
+Confirm in the dashboard that the pilot alias now serves the recorded deployment.
+Repeat the anonymous check and the invited and uninvited browser checks. Verify
+that the latest fictional changes are present and the revoked user is still
+blocked. Switching traffic does not restore database records or rules. Review
+the current project settings before deploying a fix. Confirm the new deployment
+receives traffic and repeat the checks. Keep the evidence free of identifiers.
+
+## Retire the pilot
 
 To retire the pilot, block the deployment, remove the workload identity
 binding, revoke test sessions and grants, and remove the test accounts
