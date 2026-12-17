@@ -1,5 +1,7 @@
 // Shared planner only. The host session authenticates the traveler. Never ask
 // the browser for a chat token or let a proposal supply an operation to save.
+import { rejected } from './client.mjs';
+
 function el(tag, text = '') {
   const node = document.createElement(tag);
   node.textContent = text;
@@ -98,7 +100,7 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
 
   const revoke = () => button('Revoke chat access', async () => {
     await command('revoke');
-    onStatus({ enabled: false });
+    onStatus({ enabled: false, revoked: true });
     setup();
     message.textContent = 'Chat access revoked.';
   });
@@ -114,10 +116,16 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
       try {
         await command('approve', { pendingId, impactDigest, key });
       } catch (error) {
-        finish(false);
-        throw error;
+        if (rejected(error)) {
+          finish('rejected');
+          throw error;
+        }
+        // The write may have committed. Require a status check before a new review.
+        finish('unconfirmed');
+        if (panel.isConnected) body.replaceChildren(button('Check for proposals', status), revoke());
+        return;
       }
-      finish(true);
+      finish('accepted');
       if (panel.isConnected) await client.retry();
     }), button('Decline chat proposal', async () => {
       await command('decline', { pendingId });

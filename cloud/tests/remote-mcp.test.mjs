@@ -164,6 +164,39 @@ test('a phone proposal is inert until the traveler approves, even across worker 
   await assert.rejects(tool(token, read));
 });
 
+test('a closed approval transaction can recover only an exact live receipt without another write', async () => {
+  const { grant, tripId, native, trip } = await fixture();
+  await pending((await grant()).token);
+  const { pendingId, impactDigest } = await native('review');
+  const input = { pendingId, impactDigest, key: 'recover-receipt' };
+  let edits = 0;
+  // Inject a closed transaction at the storage boundary. All receipt checks
+  // and the competing worker's approval still use the real emulator.
+  const interrupted = createRemoteMcp({ ...config, access: {
+    ...access,
+    async withTrip(token, id, permission, work) {
+      if (permission === 'edit') {
+        edits++;
+        throw Object.assign(new Error('3 INVALID_ARGUMENT: Transaction is invalid or closed.'), {
+          code: 3, details: 'Transaction is invalid or closed.',
+        });
+      }
+      return access.withTrip(token, id, permission, work);
+    },
+  } });
+  await assert.rejects(native('approve', input, interrupted));
+  assert.equal((await plans.load('owner', tripId)).trip.revision, trip.revision);
+  const result = await native('approve', input);
+  assert.equal(result.replayed, false);
+  assert.deepEqual(await native('approve', input, interrupted), { replayed: true, revision: trip.revision + 1 });
+  await assert.rejects(native('approve', { ...input, key: 'different' }, interrupted));
+  await assert.rejects(native('approve', { ...input, impactDigest: 'other' }, interrupted));
+  await native('revoke');
+  await assert.rejects(native('approve', input, interrupted));
+  assert.equal(edits, 5);
+  assert.equal((await plans.load('owner', tripId)).trip.revision, trip.revision + 1);
+});
+
 test('revocation, rejoining and another device editing all invalidate old pending changes', async () => {
   for (const cause of ['revoke', 'rejoin', 'conflict', 'decline']) {
     const { trip, grant, native, tripId, invite } = await fixture();
@@ -184,7 +217,18 @@ test('revocation, rejoining and another device editing all invalidate old pendin
       } });
     }
     if (cause !== 'decline') await assert.rejects(tool(token, read));
-    await assert.rejects(native('approve', { pendingId, impactDigest, key: 'once' }));
+    const request = { pendingId, impactDigest, key: 'once' };
+    const unavailable = /Assistant access unavailable/;
+    if (cause === 'conflict') {
+      await assert.rejects(native('approve', { ...request, pendingId: 'other' }), unavailable);
+      await assert.rejects(native('approve', { ...request, impactDigest: 'other' }), unavailable);
+      const expired = createRemoteMcp({ ...config, access: createEmulatorAccess({
+        app, now: () => Date.now() + 180000, verifyIdToken: async uid =>
+          ({ uid, email_verified: true, firebase: { sign_in_provider: 'password' } }),
+      }) });
+      await assert.rejects(native('approve', request, expired), unavailable);
+      await assert.rejects(native('approve', request), { status: 409 });
+    } else await assert.rejects(native('approve', request), unavailable);
     assert.equal((await plans.load('owner', tripId)).trip.days[1].visits.length, 0);
   }
 });
@@ -364,6 +408,98 @@ test('a shared edit discards an open chat review and requires a new grant and pr
   assert.deepEqual(await first.evaluate(() => [localStorage.length, sessionStorage.length]), [0, 0]);
 });
 
+for (const listenerFirst of [true, false]) {
+  const order = listenerFirst ? 'after' : 'before';
+  test('a lost approval response ' + order + ' the live update asks for verification without another proposal', async t => {
+    const phones = await mobilePair(t);
+    const { first, second, tap, tripId } = phones;
+    await tap('Remote chat');
+    await reviewFromPhone(phones);
+    const forward = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const approvals = [];
+    await first.route('**/shared/api', async route => {
+      const { action, input } = route.request().postDataJSON();
+      if (action === 'load' && !listenerFirst) await release.promise;
+      if (action !== 'extension' || input.input.action !== 'approve') return route.continue();
+      if (listenerFirst) await forward.promise;
+      const response = await route.fetch();
+      approvals.push(response.status());
+      if (listenerFirst) await release.promise;
+      return route.abort();
+    });
+    const chat = first.locator('#extensions');
+    const notice = chat.getByRole('status').filter({ hasText: /approval.*unconfirmed/i });
+    const open = chat.getByRole('button', { name: 'Remote chat', exact: true });
+    try {
+      await tap('Approve chat proposal');
+      if (listenerFirst) {
+        await tap('Close chat settings');
+        assert.ok(await open.isDisabled());
+        forward.resolve();
+        await first.getByText('Revision 2', { exact: true }).waitFor();
+        assert.ok(await open.isDisabled());
+        assert.doesNotMatch(await chat.innerText(), /unconfirmed|new proposal/i);
+      } else {
+        await notice.waitFor();
+        await first.getByText('Revision 1', { exact: true }).waitFor();
+        // The server has consumed the grant, but the updated plan is in flight.
+        await tap('Check for proposals');
+        await first.getByLabel('Allow proposals').waitFor();
+        assert.ok(await notice.isVisible());
+      }
+    } finally {
+      forward.resolve();
+      release.resolve();
+    }
+    for (const page of [first, second]) {
+      await page.getByText('Revision 2', { exact: true }).waitFor();
+      const days = page.locator('#plan section');
+      assert.equal(await days.first().locator('article').count(), 0);
+      assert.deepEqual(await days.nth(1).locator('article strong').allTextContents(), ['Harbor']);
+    }
+    await notice.waitFor();
+    assert.match(await notice.innerText(), /check.*itinerary/i);
+    assert.doesNotMatch(await chat.innerText(), /new proposal|Grant chat access|Approve chat proposal|Harbor|Canary/i);
+    assert.doesNotMatch(await second.locator('#extensions').innerText(), /unconfirmed/i);
+    assert.deepEqual(approvals, [200]);
+    assert.equal((await db.collection('trips').doc(tripId).collection('versions').get()).size, 2);
+    await open.tap();
+    await first.getByLabel('Allow proposals').waitFor();
+    assert.ok(await notice.isVisible());
+    await tap('Sign out');
+    await first.getByText('Signed out', { exact: true }).waitFor();
+    assert.doesNotMatch(await first.locator('body').innerText(), /unconfirmed/i);
+  });
+}
+
+test('an unavailable approval requires a fresh status check and explicit review before retrying', async t => {
+  const phones = await mobilePair(t);
+  const { first, second, tap, tripId } = phones;
+  await tap('Remote chat');
+  await reviewFromPhone(phones);
+  let attempts = 0;
+  await first.route('**/shared/api', route => {
+    const { action, input } = route.request().postDataJSON();
+    if (action === 'extension' && input.input.action === 'approve' && ++attempts === 1) {
+      return route.fulfill({ status: 503 });
+    }
+    return route.continue();
+  });
+  await tap('Approve chat proposal');
+  const chat = first.locator('#extensions');
+  await chat.getByText(/approval.*unconfirmed/i).waitFor();
+  assert.doesNotMatch(await chat.innerText(), /new proposal|Approve chat proposal|Harbor|Canary/i);
+  await tap('Check for proposals');
+  await tap('Review chat proposal');
+  assert.equal((await plans.load('owner', tripId)).trip.revision, 1);
+  assert.equal(attempts, 1);
+  await tap('Approve chat proposal');
+  for (const page of [first, second]) await page.getByText('Revision 2', { exact: true }).waitFor();
+  assert.equal(attempts, 2);
+  assert.doesNotMatch(await chat.innerText(), /unconfirmed|new proposal/i);
+});
+
 test('a competing edit during an approval request explains how to recover after rejection', async t => {
   const phones = await mobilePair(t);
   const { first, tap, trip, tripId } = phones;
@@ -372,6 +508,7 @@ test('a competing edit during an approval request explains how to recover after 
   const release = Promise.withResolvers();
   const isApproval = req => req.postDataJSON()?.input?.input?.action === 'approve';
   const waiting = first.waitForRequest(isApproval);
+  const reply = first.waitForResponse(res => isApproval(res.request()));
   await first.route('**/shared/api', async route => {
     if (isApproval(route.request())) await release.promise;
     await route.continue();
@@ -381,6 +518,7 @@ test('a competing edit during an approval request explains how to recover after 
     await waiting;
     await renameFromSecondPhone(phones, 'Harbor', 'West pier');
   } finally { release.resolve(); }
+  assert.equal((await reply).status(), 409);
   const chat = first.locator('#extensions');
   await chat.getByText(/shared plan changed/i).waitFor();
   assert.doesNotMatch(await chat.innerText(), /Harbor|Canary|Approve chat proposal/);

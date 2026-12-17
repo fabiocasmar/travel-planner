@@ -47,18 +47,26 @@ const chat = document.createElement('div');
 const notice = document.createElement('p');
 notice.role = 'status';
 notice.className = 'notice';
-let chatKey, pendingReview;
+let chatKey, pendingReview, chatToggle;
 
-// Remember only which session and revision displayed a pending offer.
+// Remember only the session, revision and approval status of a pending offer.
 // The old panel and all proposal details disappear on every revision.
 function refreshNotice() {
-  const changed = chatKey && pendingReview && !pendingReview.approving && pendingReview.key !== chatKey;
-  notice.hidden = !changed;
-  notice.textContent = changed
-    ? 'The shared plan changed. Check the latest itinerary before trying again. '
+  const review = chatKey && pendingReview;
+  // Closing a review stays possible. Reopening it could replace the in-flight
+  // approval marker, even if a live update has already rebuilt the controls.
+  if (chatToggle) chatToggle.disabled = review?.approval === 'sending';
+  let text = '';
+  if (review?.approval === 'unconfirmed') {
+    text = 'Approval unconfirmed. Check the latest itinerary first. '
+      + 'If the change is missing, check Remote chat for a pending proposal before trying again.';
+  } else if (review && review.approval !== 'sending' && review.key !== chatKey) {
+    text = 'The shared plan changed. Check the latest itinerary before trying again. '
       + 'In Remote chat, select the same client, allow proposals and preview the context. '
-      + 'Choose Grant chat access, reconnect your client and ask for a new proposal.'
-    : '';
+      + 'Choose Grant chat access, reconnect your client and ask for a new proposal.';
+  }
+  notice.hidden = !text;
+  notice.textContent = text;
 }
 
 // A listener may see our own commit before the approval response arrives.
@@ -66,17 +74,18 @@ function refreshNotice() {
 function beginApproval() {
   const review = pendingReview;
   if (!review) return () => {};
-  review.approving = true;
-  return accepted => {
+  review.approval = 'sending';
+  return outcome => {
     if (pendingReview !== review) return;
-    if (accepted) pendingReview = undefined;
-    else review.approving = false;
+    if (outcome === 'accepted') pendingReview = undefined;
+    else review.approval = outcome;
     refreshNotice();
   };
 }
 
 function closeChat() {
   chatKey = undefined;
+  chatToggle = undefined;
   refreshNotice();
   chat.replaceChildren();
   chat.remove();
@@ -92,21 +101,27 @@ function mountChat(container, { state, client }) {
   closeChat();
   chatKey = next;
   const open = document.createElement('button');
+  chatToggle = open;
   open.textContent = 'Remote chat';
   const content = document.createElement('div');
   chat.append(open, notice, content);
   container.append(chat);
   refreshNotice();
-  function onStatus({ pending, enabled }) {
+  function onStatus({ pending, enabled, revoked }) {
     if (!open.isConnected || chatKey !== next) return;
     if (pending) pendingReview = { member, key: next };
-    else if (enabled || pendingReview?.key === next) pendingReview = undefined;
+    // Approval also consumes the grant. A disabled grant alone cannot
+    // settle an unknown result while the latest itinerary is still loading.
+    else if (enabled || revoked || (pendingReview?.key === next && pendingReview.approval !== 'unconfirmed')) {
+      pendingReview = undefined;
+    }
     refreshNotice();
   }
   open.onclick = async () => {
     if (content.hasChildNodes()) {
       content.replaceChildren();
       open.textContent = 'Remote chat';
+      refreshNotice();
       return;
     }
     open.disabled = true;
