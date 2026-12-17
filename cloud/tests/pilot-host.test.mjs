@@ -1,0 +1,221 @@
+import assert from 'node:assert/strict';
+import { createHash, randomBytes } from 'node:crypto';
+import { once } from 'node:events';
+import { createServer, request } from 'node:http';
+import { after, test } from 'node:test';
+import { deleteApp, initializeApp } from 'firebase-admin/app';
+import { getFirestore } from 'firebase-admin/firestore';
+import { createTrip } from '../../src/domain/trips.mjs';
+import { createEmulatorAccess } from '../access.mjs';
+import { createPilotHost } from '../pilot-host.mjs';
+import { createPilotSessions } from '../pilot-sessions.mjs';
+
+const projectId = process.env.GCLOUD_PROJECT;
+assert.equal(projectId, 'demo-planner-test');
+assert.match(process.env.FIRESTORE_EMULATOR_HOST, /^127\.0\.0\.1:\d+$/);
+const app = initializeApp({ projectId }, 'pilot-host');
+after(() => deleteApp(app));
+
+const host = 'pilot.invalid';
+const origin = 'https://' + host;
+const hash = createHash('sha256').update('void 0').digest('base64');
+const loginPage = {
+  html: '<p>Sign in</p><script>void 0</script>',
+  csp: "default-src 'none'; script-src 'sha256-" + hash + "'; frame-ancestors 'none'",
+};
+const assets = ['', 'app.mjs', 'client.mjs', 'start.mjs', 'style.css', 'offline-ui.mjs'];
+const start = Date.UTC(2031, 0, 1);
+const seconds = start / 1000;
+const claims = new Map([
+  ['owner', {}], ['viewer', { uid: 'viewer', exp: seconds + 90 }],
+  ['outsider', { uid: 'outsider' }], ['unlisted', { uid: 'unlisted' }],
+  ['old', { auth_time: seconds - 301 }], ['future', { auth_time: seconds + 1 }],
+  ['expired', { exp: seconds }], ['unverified', { email_verified: false }],
+  ['bad-time', { auth_time: null }], ['boundary', { auth_time: seconds - 300 }],
+]);
+
+async function verify(token) {
+  if (!claims.has(token)) throw new Error('Invalid fixture ' + token);
+  return {
+    uid: 'owner', email_verified: true, firebase: { sign_in_provider: 'password' },
+    auth_time: seconds, exp: seconds + 3600, ...claims.get(token),
+  };
+}
+const access = createEmulatorAccess({ app, verifyIdToken: verify });
+
+// Simulate an isolated HTTPS edge. The actual HTTP socket is loopback only.
+async function fixture(t) {
+  let current = start;
+  const now = () => current;
+  const sessions = createPilotSessions({ db: getFirestore(app), key: randomBytes(32), now });
+  const trip = createTrip({ title: 'Pilot harbor', relativeDays: 2 });
+  const { tripId } = trip;
+  const config = { origin, sessions, access, tripId, allowedUids: ['owner', 'viewer', 'outsider'], verify, now, loginPage };
+  let pilot = createPilotHost(config);
+  await pilot.plans.migrate('owner', trip);
+  for (const recipientUid of ['viewer', 'unlisted']) {
+    const invite = await access.issueInvitation('owner', tripId, { recipientUid, role: 'viewer' });
+    await access.redeemInvitation(recipientUid, tripId, invite.code);
+  }
+  const server = createServer((req, res) => pilot.handler(req, res));
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const send = (path, { body, cookie, headers } = {}) => new Promise((resolve, reject) => {
+    const post = body !== undefined;
+    const call = request({
+      host: '127.0.0.1', port: server.address().port, path, method: post ? 'POST' : 'GET',
+      headers: { host, ...(post && { origin, 'content-type': 'application/json' }), ...(cookie && { cookie }), ...headers },
+    }, res => {
+      let text = '';
+      res.on('data', chunk => { text += chunk; });
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, text }));
+    });
+    call.on('error', reject);
+    call.end(typeof body === 'string' ? body : JSON.stringify(body));
+  });
+  const login = async (token, previous) => {
+    const response = await send('/session', { body: { token }, cookie: previous });
+    assert.equal(response.status, 204);
+    assert.equal(response.text, '');
+    const [set] = response.headers['set-cookie'];
+    assert.match(set, /^__Host-pilot=[a-zA-Z0-9_-]{43};/);
+    for (const part of ['Secure', 'HttpOnly', 'SameSite=Strict', 'Path=/']) assert.ok(set.split('; ').includes(part));
+    assert.doesNotMatch(set, /Domain=/i);
+    return { cookie: set.split(';')[0], set };
+  };
+  return { send, login, config, tick: ms => { current += ms; },
+    restart: options => { pilot = createPilotHost({ ...config, ...options }); } };
+}
+
+test('only a fixed HTTPS origin and a nonempty server allowlist enable the host', async t => {
+  const { config, send } = await fixture(t);
+  for (const bad of ['http://' + host, origin + '/', origin + '?test', origin + '/shared/']) {
+    assert.throws(() => createPilotHost({ ...config, origin: bad }));
+  }
+  for (const allowedUids of [[], 'owner', ['bad/path']]) {
+    assert.throws(() => createPilotHost({ ...config, allowedUids }));
+  }
+  const page = await send('/', { headers: { referer: 'https://example.invalid/' } });
+  assert.equal(page.status, 200);
+  assert.equal(page.text, loginPage.html);
+  assert.equal(page.headers['content-security-policy'], loginPage.csp);
+  assert.equal(page.headers['referrer-policy'], 'no-referrer');
+  assert.match(page.headers['cache-control'], /no-store/);
+  for (const path of ['/', '/shared/']) {
+    const wrong = await send(path, { headers: { host: 'other.invalid', 'x-forwarded-host': host } });
+    assert.equal(wrong.status, 403);
+  }
+  for (const name of assets) assert.equal((await send('/shared/' + name)).status, 401);
+  for (const path of ['/?x=1', '/shared/?x=1', '/mcp', '/cloud/access.mjs', '/shared/offline-worker.mjs']) {
+    assert.equal((await send(path)).status, 404);
+  }
+  assert.equal((await send('/shared/api', { body: { action: 'load' } })).status, 401);
+});
+
+test('exchange requires same-origin JSON, a fresh verified identity, allowlisting and membership', async t => {
+  const { send, login } = await fixture(t);
+  const body = { token: 'owner' };
+  for (const headers of [{ origin: 'null' }, { origin: 'https://other.invalid' }, { 'content-type': 'text/plain' }]) {
+    const result = await send('/session', { body, headers });
+    assert.ok([403, 415].includes(result.status));
+  }
+  for (const invalid of ['{', { ...body, tripId: 'other' }, { ...body, role: 'owner' }, { token: 1 }, {}]) {
+    assert.equal((await send('/session', { body: invalid })).status, 400);
+  }
+  assert.equal((await send('/session', { body: { token: 'x'.repeat(24000) } })).status, 413);
+  for (const token of ['unknown', 'old', 'future', 'expired', 'unverified', 'bad-time', 'outsider', 'unlisted']) {
+    const denied = await send('/session', { body: { token } });
+    assert.ok([401, 403].includes(denied.status));
+    assert.equal(denied.headers['set-cookie'], undefined);
+    assert.equal(denied.text, '');
+  }
+  assert.match((await login('boundary')).set, /Max-Age=1800\b/);
+});
+
+test('all shared assets stay behind the gate and a rotated cookie cannot read the API', async t => {
+  const { login, send, tick } = await fixture(t);
+  const previous = await login('owner');
+  const { cookie, set } = await login('viewer', previous.cookie);
+  assert.match(set, /Max-Age=90\b/);
+  const page = await send('/', { cookie });
+  assert.equal(page.status, 303);
+  assert.equal(page.headers.location, '/shared/');
+  for (const name of assets) {
+    const response = await send('/shared/' + name, { cookie });
+    assert.equal(response.status, 200);
+    assert.match(response.headers['cache-control'], /no-store/);
+    if (name === 'offline-ui.mjs') {
+      assert.match(response.text, /export .*createOfflineDay/);
+      assert.doesNotMatch(response.text, /localStorage|serviceWorker/);
+    }
+  }
+  for (const path of ['/shared/offline-worker.mjs', '/shared/remote-chat.mjs', '/mcp']) {
+    assert.equal((await send(path, { cookie })).status, 404);
+  }
+  const body = { action: 'load' };
+  for (const invalid of [previous.cookie, cookie + '; ' + previous.cookie]) {
+    assert.equal((await send('/shared/api', { body, cookie: invalid })).status, 401);
+  }
+  const snapshot = JSON.parse((await send('/shared/api', { cookie, body })).text);
+  assert.equal(snapshot.role, 'viewer');
+  assert.deepEqual(snapshot.features, []);
+  tick(90000);
+  assert.equal((await send('/shared/', { cookie })).status, 401);
+  assert.equal((await send('/shared/api', { cookie, body })).status, 401);
+});
+
+test('revocation and configuration changes block existing cookies, while logout still works', async t => {
+  const { login, send, config, restart } = await fixture(t);
+  const { cookie } = await login('viewer');
+  const body = { action: 'load' };
+  for (const change of [{ allowedUids: ['owner'] }, { tripId: 'different' }]) {
+    restart(change);
+    assert.equal((await send('/shared/', { cookie })).status, 401);
+    assert.equal((await send('/shared/api', { cookie, body })).status, 401);
+  }
+  restart({});
+  assert.equal((await send('/logout', { cookie, body: {}, headers: { origin: 'null' } })).status, 403);
+  assert.equal((await send('/shared/', { cookie })).status, 200);
+  await access.revoke('owner', config.tripId, 'viewer');
+  for (const name of assets) assert.equal((await send('/shared/' + name, { cookie })).status, 403);
+  assert.equal((await send('/shared/api', { cookie, body })).status, 403);
+  const exit = await send('/logout', { cookie, body: {} });
+  assert.equal(exit.status, 204);
+  assert.match(exit.headers['set-cookie'][0], /Max-Age=0\b/);
+  assert.equal(await config.sessions.read(cookie.split('=')[1]), null);
+});
+
+test('the shared page can sign out directly and cannot replay the cleared cookie', async t => {
+  const { login, send } = await fixture(t);
+  const { cookie } = await login('owner');
+  const load = () => send('/shared/api', { cookie, body: { action: 'load' } });
+  const { scope } = JSON.parse((await load()).text);
+  const body = { action: 'signOut', scope };
+  const blocked = await send('/shared/api', { cookie, body, headers: { origin: 'https://other.invalid' } });
+  assert.equal(blocked.status, 403);
+  const result = await send('/shared/api', { cookie, body });
+  assert.equal(result.status, 200);
+  assert.match(result.headers['set-cookie'][0], /Max-Age=0\b/);
+  assert.equal((await load()).status, 401);
+});
+
+test('the watch renewal sees a separately ended session', async t => {
+  const { login, send, config, restart } = await fixture(t);
+  const { cookie } = await login('viewer');
+  const loaded = await send('/shared/api', { cookie, body: { action: 'load' } });
+  const { scope, role, trip } = JSON.parse(loaded.text);
+  const started = Promise.withResolvers();
+  // Wait until the first access transaction finishes before ending the
+  // cookie. Revocation then wakes the listener for its second session check.
+  restart({ access: { ...access, async withTrip(...args) {
+    const result = await access.withTrip(...args);
+    started.resolve();
+    return result;
+  } } });
+  const pending = send('/shared/api', { cookie, body: { action: 'watch', scope, input: { role, revision: trip.revision } } });
+  await Promise.race([started.promise, pending]);
+  await send('/logout', { cookie, body: {} });
+  await access.revoke('owner', config.tripId, 'viewer');
+  assert.equal((await pending).status, 401);
+});
