@@ -115,6 +115,11 @@ Enter a local weather estimate manually and choose what you packed. Older entrie
 are marked as saved data. These readings stay outside backups. There is no automatic
 weather feed or change to the itinerary.
 
+Choose **Trip** → **Export calendar** to review dated activities and download
+the selected events as an iCalendar file. Check the names, locations and
+local times before importing. See [calendar export](docs/validation/r25.md)
+for time zone rules, privacy and repeat imports.
+
 The forecast separates actual payments, unpaid commitments and remaining estimates.
 A missing price keeps the forecast incomplete. Choose a cutoff and cash buffer,
 then close each finished day to see the final total. **Export forecast** saves a
