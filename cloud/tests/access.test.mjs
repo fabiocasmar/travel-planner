@@ -51,6 +51,7 @@ test('rules allow verified trip members to get only their shared marker, never l
   }
   batch.create(db.doc('trips/spring/days/first'), { dayId: 'first' });
   batch.create(db.doc('profiles/guest'), { private: true });
+  batch.create(db.doc('plannerTrash/host/items/deleted'), { title: 'Private' });
   await batch.commit();
   const viewer = client('guest');
   for (const store of [viewer, client('partner'), client('host')]) {
@@ -61,6 +62,9 @@ test('rules allow verified trip members to get only their shared marker, never l
     await assertFails(read(store, 'tripAccess/spring'));
     await assertFails(read(store, 'tripAccess/spring/members/guest'));
     await assertFails(read(store, 'profiles/guest'));
+    await assertFails(list(store, 'plannerTrash/host/items'));
+    await assertFails(read(store, 'plannerTrash/host/items/deleted'));
+    await assertFails(store.doc('plannerTrash/host/items/deleted').delete());
     await assertFails(read(store, 'trips/autumn'));
     await assertFails(store.doc('trips/spring').update({ revision: 2 }));
     await assertFails(store.doc('trips/autumn').delete());

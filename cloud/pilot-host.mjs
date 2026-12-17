@@ -182,6 +182,7 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
       return res.end(JSON.stringify(result));
     } catch (error) {
       const status = error instanceof Rejected ? error.status
+        : error.code === 'TRASH_FULL' ? 507 : error.code === 'TRASH_SIZE' ? 413 : error.code === 'TRASH_GONE' ? 410
         : /access denied/i.test(error.message) ? 403 : /changed|already exists/i.test(error.message) ? 409
           : error instanceof TypeError || error instanceof RangeError ? 422 : 503;
       if (!res.destroyed) res.writeHead(status).end('{}');

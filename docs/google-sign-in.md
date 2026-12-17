@@ -13,6 +13,12 @@ Restore cannot overwrite an existing ID. Download a backup before deleting
 a trip. The original pilot is required for owner authorization and cannot be
 deleted. Archive it to move it out of the active list.
 
+Personal trips and ideas go to **My trips → Trash** for 30 days. Only the
+owner can restore them or confirm permanent removal. Recovery includes the
+trip settings, shortlist and scenarios. Invite guests and authorize assistants
+again if you want to share a restored trip. See [recovery limits and
+cleanup](validation/r05.md).
+
 The hosted planner needs a connection. Wait for **Saved to cloud** and
 reopen a trip for the latest edits. The full editor checks the saved revision
 before writing. If someone else saved first, reopen and reapply your changes.
@@ -94,10 +100,10 @@ Run the second command after deployment. The single-trip build omits
 `--with-planner` on both commands. It opens the original `/shared/` view
 directly and cannot load other trips. The multi-trip build uses the existing
 Firestore trip parts, membership and revision markers. Keep the default
-deny rules on the owner-only `plannerPrivate`, `plannerGuests`,
-`plannerRevisions` and `ownerOptions` records. Delete removes the trip,
-settings, active grants and invitations. A revision counter prevents stale
-tabs from overwriting a restored backup. Backup files exclude owner settings,
+deny rules on `plannerPrivate`, `plannerGuests`, `plannerRevisions`,
+`plannerManifests`, `plannerTrash` and `ownerOptions`. Deletion moves the trip
+and its settings into private recovery and removes all grants and invitations.
+A revision counter prevents stale tabs from overwriting a restored trip. Backup files exclude owner settings,
 guest lists, comparisons and provider references.
 
 Add `--with-remote` to both

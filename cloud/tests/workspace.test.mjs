@@ -208,6 +208,7 @@ test('a guest follows a private link, edits one itinerary and sees no other trip
   assert.equal(await page.getByText('Original trip').count(), 0);
   assert.equal(await button('Create my trip').count(), 0);
   assert.equal(await button('Cloud usage').count(), 0);
+  assert.equal(await button('Trash').count(), 0);
   assert.deepEqual(errors, []);
 });
 
@@ -282,5 +283,91 @@ test('owner sees only this page’s API traffic across a saved trip, conflicting
   await button('Close').click();
   assert.deepEqual(actions.sort(), ['list', 'private', 'save', 'save']);
   assert.equal((await owner.json({ action: 'load', tripId })).trip.title, 'Another edit');
+  assert.deepEqual(errors, []);
+});
+
+test('owner restores a private trip on a phone, old guest sessions stay revoked and permanent removal needs confirmation', async t => {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const { client, ownerUid, guest, advance } = await setup(t, assets);
+  const owner = client(), editor = client();
+  await owner.login(ownerUid);
+  const { trip } = await owner.json({ action: 'save', trip: createTrip({ title: 'Island walk', relativeDays: 1 }),
+    expectedRevision: null });
+  const { tripId } = trip;
+  await owner.json({ action: 'putPrivate', key: 'trip-' + tripId, value: { interests: 'Harbor walks' }, revision: null });
+  await owner.json({ action: 'invitations', tripId, input: { action: 'invite', email: address(guest), role: 'editor' } });
+  advance();
+  await editor.login(guest);
+  const shared = () => editor.send('/shared/api', { action: 'load' });
+  const stale = await (await shared()).json();
+  assert.equal(stale.role, 'editor');
+  for (const action of ['trash', 'restoreTrash', 'purgeTrash']) assert.equal((await editor.api({ action })).status, 403);
+  await owner.json({ action: 'select', tripId });
+
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 730 } });
+  page.setDefaultTimeout(6000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.name));
+  let interrupted = false;
+  await page.route('**/*', async route => {
+    const req = route.request(), url = new URL(req.url());
+    if (url.origin !== origin) return route.abort();
+    const data = req.method() === 'POST' ? req.postDataJSON() : undefined;
+    if (interrupted && data?.action === 'restoreTrash') return route.abort();
+    const response = await owner.send(url.pathname, data);
+    return route.fulfill({ status: response.status, contentType: response.headers.get('content-type'),
+      body: Buffer.from(await response.arrayBuffer()) });
+  });
+  const button = name => page.getByRole('button', { name, exact: true });
+  const click = name => button(name).click();
+  const bin = page.getByRole('dialog', { name: 'Trash', exact: true });
+  const moveToTrash = async () => {
+    await click('Delete trip');
+    await page.getByRole('dialog').getByText(/30 days/).waitFor();
+    await click('Confirm deletion');
+    await button('Original trip').waitFor();
+    assert.equal(await button(trip.title).count(), 0);
+    await click('Trash');
+    await bin.getByText(trip.title, { exact: true }).waitFor();
+  };
+  await page.goto(origin + '/planner/#trip=' + tripId);
+  const watch = editor.send('/shared/api', { action: 'watch', scope: stale.scope,
+    input: { revision: stale.trip.revision, role: stale.role } });
+  await moveToTrash();
+  assert.equal((await watch).status, 401);
+  assert.equal((await shared()).status, 401);
+  assert.match(await bin.innerText(), /30 days/);
+  assert.match(await bin.innerText(), /Expires/);
+  assert.doesNotMatch(await bin.innerText(), /Harbor walks/);
+  assert.ok(await bin.evaluate(node => node.scrollWidth <= node.clientWidth));
+  interrupted = true;
+  await click('Restore trip');
+  await bin.getByRole('alert').filter({ hasText: /connection/ }).waitFor();
+  interrupted = false;
+  await click('Restore trip');
+  await click(trip.title);
+  await click('Trip preferences');
+  assert.equal(await page.getByLabel('Interests', { exact: true }).inputValue(), 'Harbor walks');
+  await click('Cancel');
+  assert.deepEqual((await owner.json({ action: 'invitations', tripId, input: { action: 'list' } })).members, []);
+  assert.equal((await shared()).status, 401);
+  assert.equal((await editor.send('/shared/api', { action: 'apply', scope: stale.scope, input: {} })).status, 401);
+  assert.equal((await editor.login(guest)).status, 403);
+  await moveToTrash();
+  await click('Delete forever');
+  await click('Cancel');
+  const { entries } = await owner.json({ action: 'trash' });
+  assert.equal(entries.length, 1);
+  await click('Delete forever');
+  await click('Confirm permanent deletion');
+  await bin.getByText(/Trash is empty/).waitFor();
+  assert.equal((await owner.api({ action: 'restoreTrash', trashId: entries[0].trashId })).status, 410);
+  await page.keyboard.press('Escape');
+  assert.ok(await button('Trash').evaluate(node => node === document.activeElement));
+  await page.reload();
+  await click('Trash');
+  await bin.getByText(/Trash is empty/).waitFor();
   assert.deepEqual(errors, []);
 });

@@ -93,3 +93,13 @@
   .brand img, .cloud-badge::before { display: none; }
   .brand { font-size: 15px; }
 }
+
+.cloud-trash article {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.cloud-trash h3 { margin-top: 0; }
+.cloud-trash small { color: #48675f; }
+.cloud-trash .actions { justify-content: flex-start; }
+.cloud-trash .actions button { padding-inline: 10px; }

@@ -42,6 +42,14 @@ export async function request(body) {
     throw new Error('Your session expired. Sign in again.');
   }
   if (response.status === 403) throw new Error('Access denied. Check your Google account and reopen the planner.');
+  if (response.status === 507) throw new Error('Trash is full. Go to My trips and open Trash to restore a trip or delete one forever.');
+  if (response.status === 410) throw new Error('This entry has expired or was already removed. Reopen Trash to refresh the list.');
+  if (response.status === 409 && body.action === 'restoreTrash') {
+    throw new Error('A trip with this ID already exists. The deleted copy stays in Trash. Check My trips before trying again.');
+  }
+  if (response.status === 413 && body.action === 'delete') {
+    throw new Error('This trip is too large for Trash. It stays active. Download a backup before reducing its size.');
+  }
   if (response.status === 409) throw new Error('The saved version changed or already exists. Reload before trying again.');
   if (response.status === 413) throw new Error('This change is too large. Try a smaller trip or update.');
   if (response.status === 422) throw new Error('The planner could not accept this change. Check the details and try again.');

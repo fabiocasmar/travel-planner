@@ -44,7 +44,7 @@ function start(config) {
       reportError('Restore failed. Check the backup version and contents. An existing trip cannot be overwritten.');
     }
   };
-  site.setup?.();
+  site.setup?.({ home });
   home(site.requestedTrip?.());
 }
 
@@ -152,6 +152,9 @@ function display(trip, index = 0) {
     remove: async () => {
       await storage.deleteTrip(trip.tripId, trip.revision);
       await home();
+      // Hosted deletion already moved these records atomically. A second
+      // write could erase settings restored from another window.
+      if (site.mode === 'cloud') return;
       try {
         await preferences.deleteTrip(trip.tripId);
         clearOperators(trip.tripId);

@@ -20,6 +20,23 @@ the address yourself. The guest opens the shared day view. The owner can
 also choose **Open shared view** for live collaboration, then **My trips** to
 return to the library. Reopen a trip in the full planner to see fresh edits.
 
+### Recover a deleted cloud trip
+
+Choose **Delete trip → Confirm deletion** to move a personal trip into your
+private **Trash** for 30 days. Guests and connected assistants immediately
+lose access. The protected example stays in **My trips**.
+
+Choose **My trips → Trash → Restore trip** to recover the itinerary, expenses,
+trip preferences, weather, operator settings, shortlist and scenarios. The trip
+returns unshared. If a backup already uses that trip ID, the active trip and
+the deleted copy both stay intact. Check the deletion times before choosing
+between copies.
+
+Trash holds up to 10 trips. When full, restore an entry or choose **Delete
+forever → Confirm permanent deletion** to make room. If a trip exceeds the
+[recovery size limits](docs/validation/r05.md), deletion leaves the trip active.
+The offline client deletes trips directly.
+
 ## Open the local client
 
 If you already have a trusted build, keep its files together and open

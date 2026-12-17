@@ -1,4 +1,5 @@
 import { mountInvitations } from '../../cloud/sync/invitations.mjs';
+import { trashButton } from './cloud-trash.mjs';
 import { usageButton } from './cloud-usage.mjs';
 import { createTripStorage, plannerUsage, request, requestedTrip } from '../storage/cloud.mjs';
 import { usePrivateWeather } from '../storage/weather.mjs';
@@ -20,7 +21,8 @@ async function signOut(event) {
   }
 }
 
-function setup() {
+function setup({ home }) {
+  document.querySelector('#library .tools').append(trashButton(request, home));
   usePrivateWeather({ readPrivate, savePrivate });
   const mode = document.querySelector('.mode');
   mode.replaceChildren(usageButton(plannerUsage), button('Sign out', signOut, 'quiet'));
@@ -55,7 +57,7 @@ export const site = {
   setTrip: tripId => history.replaceState(null, '', location.pathname + (tripId ? '#trip=' + tripId : '')),
   saved: 'Saved to cloud',
   readError: 'Could not load your trips. Check your connection and reload the planner.',
-  deletion: 'This deletes the cloud trip, shortlist, scenarios, activities and expenses for everyone. Guests lose access.',
+  deletion: 'Move this trip and its private settings, shortlist and scenarios to Trash for 30 days. Guests lose access immediately and assistant access ends. Restore the trip without sharing from My trips → Trash.',
   privateLocation: 'in your private cloud account',
   cancellation: 'Cancellation planned privately.',
 };

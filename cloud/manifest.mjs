@@ -3,7 +3,7 @@ import { digest } from './records.mjs';
 
 // One document per owner. A change in either collection advances its own
 // generation in the same transaction as the data, including guest writes.
-function marker(db, uid) {
+export function marker(db, uid) {
   return db.collection('plannerManifests').doc(uid);
 }
 
@@ -31,9 +31,9 @@ function previous(uid, collection, manifest) {
 
 // A stamp only validates cache coherence. The caller must first authenticate
 // the owner inside this transaction. Never accept document paths from a cache.
-export async function refresh({ tx, uid, db }, collection, manifest, load) {
+export async function refresh({ tx, uid, db }, collection, manifest, load, saved) {
   const known = previous(uid, collection, manifest);
-  const generation = (await tx.get(marker(db, uid))).get(collection) ?? 'initial';
+  const generation = (saved ?? await tx.get(marker(db, uid))).get(collection) ?? 'initial';
   if (generation === known?.generation) {
     return { [collection]: [], stamp: manifest.stamp, removed: [], replace: false };
   }
