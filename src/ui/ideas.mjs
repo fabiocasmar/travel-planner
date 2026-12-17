@@ -40,8 +40,15 @@ function reviewDates(before, after, apply) {
   // Keep the original editor open until the review successfully commits.
   return new Promise((resolve, reject) => {
     const form = editor('Review date changes', 'Apply dates', fields, async () => {
-      await apply();
-      resolve();
+      try {
+        await apply();
+        resolve();
+      } catch (error) {
+        // A failed cloud write belongs to the original trip editor. A new
+        // revision requires a fresh impact review before retrying.
+        if (error.status == null) throw error;
+        reject(error);
+      }
     });
     form.closest('dialog').addEventListener('close', () => reject(new Error('No dates changed.')));
   });

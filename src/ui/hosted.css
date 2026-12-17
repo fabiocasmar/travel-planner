@@ -67,3 +67,27 @@
   .brand { gap: 4px; }
   .brand img { width: 24px; height: 24px; }
 }
+
+/* Show both versions even on a narrow screen. Long travel notes wrap. */
+dialog .fields[hidden] { display: none; }
+.owner-conflict { margin-top: 16px; }
+.owner-conflict h3 { margin-top: 0; }
+.owner-conflict table {
+  table-layout: fixed;
+  width: 100%;
+  text-align: left;
+  border-spacing: 0;
+  margin-top: 12px;
+}
+.owner-conflict th, .owner-conflict td {
+  padding: 8px;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.owner-conflict th { font-size: 14px; background: #e9f3ed; }
+.owner-conflict td { border-bottom: 1px solid var(--line); }
+.owner-conflict td + td { border-left: 1px solid var(--line); }
+.owner-conflict small { display: block; color: #48675f; font-weight: 400; }
+.owner-conflict button { margin-top: 12px; }
+.owner-conflict button:disabled { cursor: not-allowed; }

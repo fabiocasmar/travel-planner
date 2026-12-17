@@ -68,7 +68,7 @@ function allocations(data, people, amount, currency) {
   }
 }
 
-export function expenseForm(trip, day, save, expense, recovered) {
+export function expenseFields(trip, day, expense) {
   const { currency } = trip;
   const people = travelers(trip);
   const payers = [...people, [sharedFund, 'Shared fund']];
@@ -129,6 +129,13 @@ export function expenseForm(trip, day, save, expense, recovered) {
     fields.push(apply, note);
   }
 
+  return fields;
+}
+
+export function expenseForm(trip, day, save, expense, recovered) {
+  const { currency } = trip;
+  const people = travelers(trip);
+  const fields = expenseFields(trip, day, expense);
   const expenseId = expense?.expenseId ?? recovered?.expenseId ?? crypto.randomUUID();
   editor((expense ? 'Edit' : 'Add') + ' expense · ' + currency, 'Save expense', fields, data => {
     const amountMinor = parseAmount(data.amount, currency);
@@ -142,7 +149,7 @@ export function expenseForm(trip, day, save, expense, recovered) {
     };
     return save(expense ? correctExpense(trip, expenseId, values) : addExpense(trip, day.dayId, values), day.offset);
   }, site.drafts?.watch({ kind: 'expense', tripId: trip.tripId, revision: trip.revision,
-    dayId: day.dayId, itemId: expense?.expenseId, expenseId }, recovered));
+    dayId: day.dayId, date: day.date, currency, itemId: expense?.expenseId, expenseId }, recovered));
 }
 
 export function renderLedger(trip, day, save) {

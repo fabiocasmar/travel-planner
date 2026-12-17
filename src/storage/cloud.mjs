@@ -16,18 +16,20 @@ export async function request(body) {
       signal: AbortSignal.timeout(35000),
     });
   } catch {
-    throw new Error('No response from the planner. Check your connection and reload before trying again.');
+    throw Object.assign(new Error('No response from the planner. Check your connection and reload before trying again.'), { status: 0 });
   }
   if (response.status === 401) {
     location.replace('/' + (requestedTrip() ? location.hash : ''));
     throw new Error('Your session expired. Sign in again.');
   }
-  if (response.status === 403) throw new Error('Access denied. Check your Google account and reopen the planner.');
-  if (response.status === 409) throw new Error('The saved version changed or already exists. Reload before trying again.');
+  const failure = message => Object.assign(new Error(message), { status: response.status });
+  if (response.status === 403) throw failure('Access denied. Check your Google account and reopen the planner.');
+  if (response.status === 409) throw failure('The saved version changed or already exists. Reload before trying again.');
   if (response.status === 413) throw new Error('This change is too large. Try a smaller trip or update.');
   if (response.status === 422) throw new Error('The planner could not accept this change. Check the details and try again.');
-  if (!response.ok) throw new Error('The planner could not confirm this request. Reload before trying again.');
-  return response.json();
+  if (!response.ok) throw failure('The planner could not confirm this request. Reload before trying again.');
+  try { return await response.json(); }
+  catch { throw failure('No response from the planner. Check the latest saved trip.'); }
 }
 
 export function createTripStorage() {

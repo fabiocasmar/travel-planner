@@ -13,11 +13,12 @@ Restore cannot overwrite an existing ID. Download a backup before deleting
 a trip. The original pilot is required for owner authorization and cannot be
 deleted. Archive it to move it out of the active list.
 
-The hosted planner needs a connection. Wait for **Saved to cloud** and
-reopen a trip for the latest edits. The full editor checks the saved revision
-before writing. If someone else saved first, reopen and reapply your changes.
-The shared day view at `/shared/` receives live changes. Use **Open shared view**
-on the intended trip to switch it, including before connecting remote chat.
+The hosted planner needs a connection. Wait for **Saved to cloud**.
+When you return to an open trip, the editor checks for newer revisions.
+Choose **Reload trip** to see them. The server checks the revision on every
+save. The shared day view at `/shared/` receives live changes.
+Use **Open shared view** on the intended trip to switch it, including before
+connecting remote chat.
 Switching changes the selected collaboration for this browser. Reopen any
 older shared tab before using it again. A session lasts at most 30 minutes.
 
@@ -32,9 +33,9 @@ While creating or editing a trip, activity or expense, wait for **Draft saved
 in this tab** before reloading. After a session expires, sign in again as the
 same owner in the same tab. Open the original trip if prompted. Choose
 **Recover draft**, check your entries and save. Select profile fields and
-confirm any warnings again. If the saved trip changed, use **Review draft**
-to compare and copy the details you still need. Check for a saved trip or
-payment before entering it again.
+confirm any warnings again. If the saved trip changed, choose **Compare
+changes**. Older drafts without the original values still support **Review
+draft** so you can copy your entries.
 
 The tab can hold one encrypted draft per owner for 30 minutes after the last
 successful draft update. Another form cannot replace it. **Discard draft**,
@@ -42,6 +43,26 @@ canceling the original editor, saving successfully or signing out removes the
 draft. Recovery depends on browser storage and encryption. Closing the tab,
 switching devices or leaving before encryption finishes can lose recent edits.
 Only **Saved to cloud** confirms that the trip was updated.
+
+## Resolve a concurrent edit
+
+If the trip changed while you were editing its details, an activity or an
+expense, compare **Your draft** and **Saved trip**. The original value appears
+with each changed field. Edits to other fields stay on the saved trip. For a
+field you both changed, the saved value stays selected until you choose
+**Use mine**. Read the full choice because related values such as a split
+and its shares can change together.
+
+Choose **Discard draft and reload** to take the saved version. To continue
+editing, choose **Reapply reviewed changes**. The planner checks the revision
+again and reopens your form. Review the result, confirm any new warnings
+and save. If another edit arrived during review, compare again.
+
+A moved, removed or completed activity cannot be recreated from a stale
+edit. Changed dates, currency or payment options may require a new form.
+If a response goes missing, wait for the check or choose **Check again**.
+An existing payment ID prevents a second insertion. Check the saved
+expense before entering a new payment.
 
 ## Invite or remove someone
 

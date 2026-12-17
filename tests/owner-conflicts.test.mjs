@@ -1,0 +1,61 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { compareFields, locateDraft } from '../src/domain/owner-conflicts.mjs';
+import { addVisit, addExpense, createTrip } from '../src/domain/trips.mjs';
+
+const fields = values => Object.entries(values).map(([name, value]) => ({ name, value }));
+
+test('only reviewed differences replace fresh values, including explicit clears and false', () => {
+  const base = fields({ name: 'A', note: 'Old', fixed: true, location: 'Bay', time: '', mode: 'walk' });
+  const mine = fields({ name: 'B', note: '', fixed: false, location: 'Bay', time: '12:00', mode: 'walk' });
+  const latest = fields({ name: 'C', note: 'Old', fixed: true, location: 'Sea', time: '12:00', mode: 'walk' });
+  const review = compareFields(base, mine, latest);
+  assert.deepEqual(review.rows.map(row => row.name), ['name', 'note', 'fixed', 'location', 'time']);
+  assert.deepEqual(review.rows.filter(row => row.conflict).map(row => row.name), ['name']);
+  assert.deepEqual(review.patch(new Set()), fields({ note: '', fixed: false }));
+  assert.deepEqual(review.patch(new Set(['name'])), fields({ name: 'B', note: '', fixed: false }));
+});
+
+test('changing split does not silently erase a concurrent budget owner change', () => {
+  const base = fields({ split: 'one', budgetOwnerId: 'first' });
+  const mine = fields({ split: 'exact', 'exact-first': '1', 'exact-second': '2' });
+  const latest = fields({ split: 'one', budgetOwnerId: 'second' });
+  const review = compareFields(base, mine, latest);
+  assert.deepEqual(review.patch(new Set()), []);
+  assert.deepEqual(review.patch(new Set(['split'])), mine);
+});
+
+test('a moved, completed or missing activity and a missing day cannot be edited by a stale form', () => {
+  const original = createTrip({ title: 'Trip', relativeDays: 2 });
+  const [first, second] = original.days;
+  const trip = addVisit(original, first.dayId, { name: 'Walk' });
+  const itemId = trip.days[0].visits[0].visitId;
+  const draft = { tripId: trip.tripId, kind: 'activity', dayId: first.dayId, itemId };
+  assert.equal(locateDraft(draft, trip).item.visitId, itemId);
+  assert.ok(locateDraft(draft, original).blocked);
+  assert.ok(locateDraft({ ...draft, dayId: second.dayId }, trip).blocked);
+  assert.ok(locateDraft({ ...draft, dayId: 'missing', itemId: null }, trip).blocked);
+  assert.ok(locateDraft(draft, { ...trip, visitFacts: [{ visitId: itemId }] }).blocked);
+  assert.ok(locateDraft(draft, { ...trip, tripId: 'other' }).blocked);
+});
+
+test('a payment already inserted on any day blocks a second creation and an unrelated ID does not', () => {
+  const original = createTrip({ title: 'Beach', currency: 'EUR', startDate: '2030-08-01', endDate: '2030-08-02' });
+  const [first, second] = original.days;
+  const trip = addExpense(original, first.dayId, { description: 'Tea', amountMinor: 200 });
+  const expenseId = trip.expenses[0].expenseId;
+  const draft = { tripId: trip.tripId, kind: 'expense', dayId: first.dayId, expenseId };
+  assert.ok(locateDraft(draft, trip).blocked);
+  assert.ok(locateDraft({ ...draft, dayId: second.dayId }, trip).blocked);
+  assert.ok(!locateDraft({ ...draft, expenseId: 'new' }, trip).blocked);
+  assert.ok(locateDraft({ ...draft, itemId: expenseId }, original).blocked);
+});
+
+test('reapplying an allowed control cannot clear a conflicting dependent value by side effect', () => {
+  const base = fields({ payerId: 'one', reimburse: false });
+  const mine = fields({ payerId: 'pool' });
+  const saved = fields({ payerId: 'one', reimburse: true });
+  const review = compareFields(base, mine, saved);
+  assert.equal(review.matches(mine, new Set()), false);
+  assert.equal(review.matches(mine, new Set(['reimburse'])), true);
+});

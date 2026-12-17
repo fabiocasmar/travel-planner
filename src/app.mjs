@@ -165,7 +165,7 @@ function display(trip, index = 0) {
   });
   navigate(trip.title, true);
   site.setTrip?.(trip.tripId);
-  site.drafts?.offer({ trip, save });
+  site.drafts?.offer({ trip, save, display, preferences });
   if (workspace.dataset.active !== trip.tripId) window.scrollTo(0, 0);
   workspace.dataset.active = trip.tripId;
 }
