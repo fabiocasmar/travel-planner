@@ -37,3 +37,19 @@ export function collectionCache(action, name) {
     return pending;
   } };
 }
+
+export const library = collectionCache('list', 'trips');
+export const preferences = collectionCache('private', 'entries');
+
+// An already dispatched read may predate a write. Do this synchronously
+// before resolving the write so a subsequent navigation sees its effects.
+export function saved(body) {
+  if (body.action === 'delete') {
+    library.cancelRead();
+    preferences.cancelRead();
+  } else if (body.action === 'save' || (body.action === 'options' && body.operation === 'promote')) {
+    library.cancelRead();
+  } else if (body.action === 'putPrivate') {
+    preferences.cancelRead();
+  }
+}
