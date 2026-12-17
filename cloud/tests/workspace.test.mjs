@@ -10,8 +10,8 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
-import { getFirestore } from 'firebase-admin/firestore';
-import { createTrip } from '../../src/domain/trips.mjs';
+import { getFirestore, Transaction, DocumentReference } from 'firebase-admin/firestore';
+import { createTrip, updateTrip } from '../../src/domain/trips.mjs';
 import { createEmulatorAccess } from '../access.mjs';
 import { createPilotHost } from '../pilot-host.mjs';
 import { createPilotSessions } from '../pilot-sessions.mjs';
@@ -283,4 +283,49 @@ test('owner sees only this page’s API traffic across a saved trip, conflicting
   assert.deepEqual(actions.sort(), ['list', 'private', 'save', 'save']);
   assert.equal((await owner.json({ action: 'load', tripId })).trip.title, 'Another edit');
   assert.deepEqual(errors, []);
+});
+
+test('measured library reads include sessions, membership and collection access on all refresh paths', async t => {
+  const { client, ownerUid } = await setup(t);
+  const owner = client(), other = client();
+  await owner.login(ownerUid);
+  await other.login(ownerUid);
+  const make = title => owner.json({ action: 'save', trip: createTrip({ title }), expectedRevision: null });
+  const { trip } = await make('North');
+  await make('South');
+  // Delegate to the real emulator SDK. Count reads at one layer only.
+  // Empty queries still require a read. Each session is a DocumentReference
+  // get outside a transaction. Transactional getAll covers membership.
+  const counts = {};
+  for (const [prototype, key, group] of [[DocumentReference.prototype, 'get', 'session'],
+    [Transaction.prototype, 'getAll', 'membership'], [Transaction.prototype, 'get', 'data']]) {
+    const read = prototype[key];
+    t.mock.method(prototype, key, async function (...args) {
+      const result = await read.apply(this, args);
+      counts[group] += Array.isArray(result) ? result.length : Math.max(1, result.size ?? 1);
+      return result;
+    });
+  }
+  async function measure(name, input) {
+    Object.assign(counts, { session: 0, membership: 0, data: 0 });
+    const value = await owner.json(input);
+    const total = counts.data + counts.membership + counts.session;
+    console.log('Measured', name, JSON.stringify(counts), 'total', total,
+      'request', Buffer.byteLength(JSON.stringify(input)), 'response', Buffer.byteLength(JSON.stringify(value)));
+    assert.equal(counts.session, 1);
+    assert.equal(counts.membership, 10);
+    return { value, total, data: counts.data };
+  }
+  const cold = await measure('cold', { action: 'list' });
+  const poll = { action: 'list', manifest: { stamp: cold.value.stamp,
+    revisions: cold.value.trips.map(row => [row.tripId, row.revision]) } };
+  const warm = await measure('warm', poll);
+  assert.equal(warm.data, 1);
+  assert.ok(warm.total < cold.total);
+  await other.json({ action: 'save', trip: updateTrip(trip, { title: 'Updated' }), expectedRevision: 1 });
+  const changed = await measure('changed', poll);
+  assert.equal(changed.total, cold.total);
+  assert.deepEqual(changed.value.trips.map(row => row.title), ['Updated']);
+  const empty = await measure('empty private', { action: 'private' });
+  assert.equal(empty.data, 2);
 });
