@@ -27,10 +27,12 @@ function showUsage(usage) {
     el('p', 'Bytes sent cover UTF-8 request bodies passed to the browser, even if delivery fails. Bytes received cover complete responses after decompression, including error bodies.'),
     el('p', 'Failures include timeouts, connection errors, HTTP errors and invalid JSON. These totals exclude headers, assets, sign-in and shared views.'));
   dialog.append(header,
-    el('p', 'Planner API in this tab since page load or reset. Totals stay in memory until reload or sign-out.'),
+    el('p', 'Planner API totals since page load or reset. In progress includes requests started before reset. These counters stay in this tab until reload or sign-out.'),
     values, button('Reset counters', () => usage.reset()),
     el('h3', 'Free quotas'),
-    el('p', 'One request can trigger several operations. Check Firestore usage in Firebase and data transfer in Vercel for project limits and billing. Resetting counters leaves quotas unchanged.'),
+    el('p', 'Firestore quotas for document reads, writes and deletes reset daily. Storage has a separate limit.'),
+    el('p', 'Vercel Hobby generally tracks data transfer and function invocations over a rolling window.'),
+    el('p', 'Providers follow their own schedules. Resetting here leaves quotas unchanged. One request can trigger several operations, so this panel cannot show remaining quota or charges. Check Firebase and Vercel for project usage.'),
     details);
   render();
   const stop = usage.subscribe(render);

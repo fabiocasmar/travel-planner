@@ -140,7 +140,7 @@ test('usage follows an interrupted startup live and clears only after a confirme
   t.after(() => browser.close());
   const page = await browser.newPage();
   page.setDefaultTimeout(5000);
-  const release = Promise.withResolvers();
+  let release = Promise.withResolvers();
   let logout = false;
   const requests = [];
   await page.route('**/*', async route => {
@@ -171,6 +171,13 @@ test('usage follows an interrupted startup live and clears only after a confirme
   await dialog.locator('summary').click();
   assert.ok(await explanation.isVisible());
   assert.ok(await dialog.getByText(/free quotas/i).isVisible());
+  const guidance = await dialog.innerText();
+  assert.match(guidance, /Firestore.*reads, writes and deletes.*daily/i);
+  assert.match(guidance, /storage.*separate/i);
+  assert.match(guidance, /Vercel Hobby.*transfer.*function invocations.*rolling/i);
+  assert.match(guidance, /own schedules/i);
+  assert.match(guidance, /cannot show remaining quota/i);
+  assert.match(guidance, /In progress.*before reset/i);
   assert.equal(await metric('In progress').innerText(), '1');
   release.resolve();
   await page.getByText(/Could not load your trips/).waitFor();
@@ -185,9 +192,20 @@ test('usage follows an interrupted startup live and clears only after a confirme
   await button('Cloud usage').click();
   assert.equal(await metric('Requests').innerText(), '2');
   await button('Close').click();
+  release = Promise.withResolvers();
+  await page.reload();
+  await button('Cloud usage').click();
+  await metric('Bytes received').filter({ hasText: /^12$/ }).waitFor();
+  await button('Reset counters').click();
+  assert.equal(await metric('Requests').innerText(), '0');
+  assert.equal(await metric('In progress').innerText(), '1');
+  await button('Close').click();
   logout = true;
   await Promise.all([page.waitForResponse(origin + '/'), button('Sign out').click()]);
   await button('Cloud usage').click();
   assert.deepEqual(await dialog.locator('dd').allInnerTexts(), Array(6).fill('0'));
-  assert.deepEqual(requests, ['/planner/api', '/planner/api', '/logout', '/logout']);
+  release.resolve();
+  await page.getByText(/Could not load your trips/).waitFor();
+  assert.deepEqual(await dialog.locator('dd').allInnerTexts(), Array(6).fill('0'));
+  assert.deepEqual(requests, ['/planner/api', '/planner/api', '/logout', '/planner/api', '/planner/api', '/logout']);
 });

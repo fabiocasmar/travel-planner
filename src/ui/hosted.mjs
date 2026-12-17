@@ -12,7 +12,7 @@ async function signOut(event) {
   try {
     const result = await fetch('/logout', { method: 'POST', credentials: 'same-origin', redirect: 'error' });
     if (!result.ok) throw new Error();
-    plannerUsage.reset();
+    plannerUsage.clearSession();
     location.replace('/');
   } catch {
     control.disabled = false;

@@ -54,6 +54,9 @@ test('reset excludes late responses from the previous interval without cancellin
     requests: 2, pending: 1, sent: 37, received: 2, failures: 0, timeouts: 0,
   });
   plannerUsage.reset();
+  assert.deepEqual(plannerUsage.snapshot(), {
+    requests: 0, pending: 1, sent: 0, received: 0, failures: 0, timeouts: 0,
+  });
   await request({ action: 'list' });
   old.resolve(new Response('{"entries":[]}'));
   assert.deepEqual(await pending, { entries: [] });
@@ -76,4 +79,40 @@ test('usage observers receive numeric snapshots and stop when the panel closes',
     { requests: 1, pending: 0, sent: 10, received: 9, failures: 1, timeouts: 0 },
     { requests: 0, pending: 0, sent: 0, received: 0, failures: 0, timeouts: 0 },
   ]);
+});
+
+test('late failures update the live count across resets and leave current totals alone', () => {
+  const usage = createUsage();
+  const old = usage.begin(17);
+  usage.reset();
+  const second = usage.begin(20);
+  usage.reset();
+  const current = usage.begin(23);
+  const updates = [];
+  const stop = usage.subscribe(() => updates.push(usage.snapshot()));
+  second({ received: 4, failed: true });
+  old({ received: 0, failed: true, timedOut: true });
+  current({ received: 9 });
+  stop();
+  assert.deepEqual(updates, [
+    { requests: 1, pending: 2, sent: 23, received: 0, failures: 0, timeouts: 0 },
+    { requests: 1, pending: 1, sent: 23, received: 0, failures: 0, timeouts: 0 },
+    { requests: 1, pending: 0, sent: 23, received: 9, failures: 0, timeouts: 0 },
+  ]);
+});
+
+test('clearing the session detaches old work even while a fresh request runs', () => {
+  const usage = createUsage();
+  const old = usage.begin(10);
+  usage.clearSession();
+  assert.deepEqual(usage.snapshot(), {
+    requests: 0, pending: 0, sent: 0, received: 0, failures: 0, timeouts: 0,
+  });
+  const current = usage.begin(11);
+  old({ received: 22, failed: true });
+  assert.deepEqual(usage.snapshot(), {
+    requests: 1, pending: 1, sent: 11, received: 0, failures: 0, timeouts: 0,
+  });
+  current({ received: 9 });
+  assert.equal(usage.snapshot().pending, 0);
 });
