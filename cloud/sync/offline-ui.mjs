@@ -213,12 +213,6 @@ export async function createOfflineDay() {
       // the missing persisted key when replaying it after reauthorization.
       store.queue(value, scope, key);
       if (value && state?.trip?.offlineDay && store.read()?.pending?.key === value.key) savedRequest = value.key;
-      // The read-only snapshot is valid for offline viewing even though
-      // the queued edit was rejected and no confirmation hook will run.
-      if (!value && state?.role === 'viewer') {
-        store.refresh(state);
-        render();
-      }
     }),
     onExit: forgetOnExit,
   };

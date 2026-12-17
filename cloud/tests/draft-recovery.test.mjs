@@ -79,7 +79,7 @@ test('a lost create response cannot duplicate a trip on retry or recovery', asyn
 });
 
 test('session expiry restores a second-day activity after sign-in, including a checkbox but no approval', async t => {
-  const { page, db, url, trip, control, click, field, clear, writes } = await setup(t);
+  const { page, db, url, trip, control, click, field, clear, writes, saved } = await setup(t);
   await page.goto(url);
   await field('Trip day').selectOption('1');
   await click('Add activity');
@@ -105,6 +105,7 @@ test('session expiry restores a second-day activity after sign-in, including a c
   await click('Edit activity');
   await field('Local time').fill('11:30');
   await field('Confirm change').check();
+  await saved();
   await page.reload();
   await click('Recover draft');
   assert.equal(await field('Local time').inputValue(), '11:30');
@@ -114,7 +115,7 @@ test('session expiry restores a second-day activity after sign-in, including a c
 });
 
 test('an interrupted split expense recovers dynamic inputs, validates normally and stays singular', async t => {
-  const { page, db, url, trip, control, click, field, clear, writes } = await setup(t);
+  const { page, db, url, trip, control, click, field, clear, writes, saved } = await setup(t);
   await page.goto(url);
   await click('Add expense');
   await field('Description').fill('Rental');
@@ -127,6 +128,7 @@ test('an interrupted split expense recovers dynamic inputs, validates normally a
   await click('Save expense');
   await page.getByRole('alert').filter({ hasText: /No response/ }).waitFor();
   control.offline = false;
+  await saved();
   await page.reload();
   await click('Recover draft');
   assert.equal(await field('Share for One').inputValue(), '10');
@@ -142,6 +144,7 @@ test('an interrupted split expense recovers dynamic inputs, validates normally a
   await clear();
   await click('Edit expense');
   await field('Description').fill('Boat rental');
+  await saved();
   await page.reload();
   await click('Recover draft');
   assert.equal(await field('Description').inputValue(), 'Boat rental');
@@ -182,6 +185,63 @@ test('expense recovery preserves an explicit planned item after applying a depos
   await clear();
 });
 
+test('a form blocked by this trip’s draft points to the recoverable panel and leaves the edit intact', async t => {
+  const { page, url, click, field, saved, storage, writes } = await setup(t);
+  await page.goto(url);
+  await click('Add activity');
+  await field('Activity name').fill('First visit');
+  await saved();
+  await page.reload();
+  await page.getByText('Unfinished activity').waitFor();
+  const previous = await storage();
+  await click('Edit trip');
+  const hint = await page.getByRole('dialog').getByRole('status').innerText();
+  assert.match(hint, /Draft saving is off for this form/);
+  assert.match(hint, /save your edits before leaving/i);
+  assert.match(hint, /unfinished draft for this trip is above/i);
+  assert.match(hint, /recover or discard/i);
+  assert.doesNotMatch(hint, /My trips/);
+  await field('Trip name').fill('Other changes');
+  await click('Cancel');
+  assert.equal(await storage(), previous);
+  await click('Recover draft');
+  assert.equal(await field('Activity name').inputValue(), 'First visit');
+  assert.equal(writes().length, 0);
+});
+
+test('the saved indicator waits for the latest encryption even after an earlier write finishes', async t => {
+  const { page, url, click, field, saved, storage, writes } = await setup(t);
+  await page.goto(url);
+  await click('Edit trip');
+  await field('Trip name').fill('First edit');
+  await saved();
+  const first = await storage();
+  await page.evaluate(() => {
+    const encrypt = SubtleCrypto.prototype.encrypt;
+    window.resumeDraft = [];
+    SubtleCrypto.prototype.encrypt = function (...args) {
+      return new Promise(resolve => window.resumeDraft.push(async () => {
+        resolve(await encrypt.apply(this, args));
+      }));
+    };
+  });
+  const status = page.getByRole('dialog').getByRole('status');
+  await field('Trip name').fill('Earlier edit');
+  assert.equal(await status.innerText(), 'Saving draft in this tab…');
+  await field('Trip name').fill('Latest edit');
+  assert.equal(await page.evaluate(() => window.resumeDraft.length), 2);
+  await page.evaluate(() => window.resumeDraft.shift()());
+  assert.equal(await status.innerText(), 'Saving draft in this tab…');
+  assert.equal(await storage(), first);
+  await page.evaluate(() => window.resumeDraft.shift()());
+  await saved();
+  assert.notEqual(await storage(), first);
+  await page.reload();
+  await click('Recover draft');
+  assert.equal(await field('Trip name').inputValue(), 'Latest edit');
+  assert.equal(writes().length, 0);
+});
+
 test('changed revisions allow read-only review and discard, never a silent rebase', async t => {
   const { page, db, url, trip, button, click, field, saved, clear, writes } = await setup(t);
   await page.goto(url);
@@ -192,6 +252,13 @@ test('changed revisions allow read-only review and discard, never a silent rebas
   await page.reload();
   await page.getByText(/trip changed/i).waitFor();
   assert.equal(await button('Recover draft').count(), 0);
+  await click('Add expense');
+  const hint = await page.getByRole('dialog').getByRole('status').innerText();
+  assert.match(hint, /Draft saving is off for this form/);
+  assert.match(hint, /unfinished draft for this trip is above/i);
+  assert.match(hint, /review or discard/i);
+  assert.doesNotMatch(hint, /My trips|recover/i);
+  await click('Cancel');
   await page.getByText('Review draft').click();
   await page.getByText(/Unsaved name/).waitFor();
   await page.getByRole('heading', { level: 1, name: 'Cloud title' }).waitFor();
@@ -221,6 +288,10 @@ test('another owner or trip cannot restore or overwrite this draft, and sign-out
   await page.reload();
   await click('Edit trip');
   assert.equal(await field('Trip name').inputValue(), other.title);
+  const hint = await page.getByRole('dialog').getByRole('status').innerText();
+  assert.match(hint, /Draft saving is off for this form/);
+  assert.match(hint, /My trips/);
+  assert.doesNotMatch(hint, /this trip is above/i);
   await field('Trip name').fill('Unrelated');
   await click('Cancel');
   assert.equal(await storage(), original);

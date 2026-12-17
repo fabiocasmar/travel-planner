@@ -85,14 +85,15 @@ export function createSyncClient({
     // retrying is forbidden, and the outcome of an earlier attempt is unknown.
     const keepPending = state.refreshing && Boolean(pending) && !discarded;
     if (keepPending && role === 'viewer') {
-      update({ ...snapshot, refreshing: false, showSavedDay: false, phase: 'rejected', pending: null,
+      update({ ...snapshot, refreshing: false, showSavedDay: false, phase: 'confirmed', skippedEdit: true, pending: null,
         change: 'You now have view-only access. Your queued change was not retried. Check the latest plan.' });
       onPending(null, scope, pending.key);
+      onConfirmed(snapshot);
       return;
     }
     const changeLabel = discarded ? 'Offline copy expired or removed. Review the latest trip.'
       : change(state.trip, trip) || state.change;
-    update({ ...snapshot, refreshing: false, showSavedDay: false, change: changeLabel,
+    update({ ...snapshot, refreshing: false, showSavedDay: false, change: changeLabel, skippedEdit: false,
       phase: keepPending ? 'pending' : 'confirmed', pending: keepPending ? pending : null });
     if (keepPending) return;
     if (pending) onPending(null, scope, pending.key);

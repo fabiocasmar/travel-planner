@@ -6,6 +6,7 @@ import { visitForm } from './visits.mjs';
 import { expenseForm } from './ledger.mjs';
 
 let store, pending, panel, timer, channel, context, submitting;
+let recoverable = false;
 let generation = 0;
 
 // On navigation the shared owner's sign-out handler only needs the opaque
@@ -141,13 +142,20 @@ function watch(target, recovered) {
       status.textContent = 'Draft recovered. Check your changes before saving.';
       if (writable && !recovered.reviewed) expire(status);
     }
-    if (!writable) {
-      status.textContent = store
-        ? 'Another draft is waiting in My trips. This form will not replace it.' : unavailable;
+    // A blocked tab slot still permits an in-memory conflict review.
+    if (!store) status.textContent = unavailable;
+    else if (!writable) {
+      const guidance = pending.tripId !== target.tripId
+        ? 'Find the other unfinished draft in My trips.'
+        : 'The unfinished draft for this trip is above. '
+          + (recoverable ? 'Recover or discard it first.' : 'Review or discard it first.');
+      status.textContent = 'Draft saving is off for this form. Save your edits before leaving. ' + guidance;
     }
     async function capture(event) {
       if (!writable || (event && !grid.contains(event.target))) return;
       const current = ++change;
+      // A previous confirmation no longer describes the visible inputs.
+      status.textContent = 'Saving draft in this tab…';
       try {
         const draft = read();
         const written = await store.put(draft);
@@ -193,6 +201,7 @@ function offer(options) {
   conflicts.reset(options);
   const { trip, trips, openTrip } = options;
   panel?.remove();
+  recoverable = false;
   const draft = pending;
   if (!draft || (trip && trip.tripId !== draft.tripId)) return;
   if (store.expires <= Date.now()) return clear();
@@ -227,6 +236,7 @@ function offer(options) {
       actions.append(compareButton);
     }
   } else {
+    recoverable = true;
     panel.append(el('p', 'Recover your changes in this tab. Nothing will be submitted until you save.'));
     actions.append(button('Recover draft', () => {
       if (store.expires <= Date.now()) return clear();
