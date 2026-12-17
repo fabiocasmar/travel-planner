@@ -33,7 +33,11 @@ function operatorUrl(services, city, mode) {
   if (!city || !services || !Object.hasOwn(services, city)) return null;
   const local = services[city];
   if (!local || !Object.hasOwn(local, mode)) return null;
-  const address = text(local[mode]);
+  return normalizeOperator(local[mode]);
+}
+
+function normalizeOperator(value) {
+  const address = text(value);
   if (!/^https:\/\/[^/]/i.test(address) || /[\s\\\x00-\x1f\x7f]/.test(address)) return null;
   try {
     const url = new URL(address);
@@ -65,4 +69,14 @@ export function directions({ mode: input, origin, destination, city, services })
     ? 'Transit directions may include other services. Check the route before leaving.'
     : '';
   return { mode, label, url, warning };
+}
+
+// Uploaded links must be reusable public pages, without account details,
+// query strings, fragments, IP literals or local hostnames.
+export function publicOperator(address) {
+  if (typeof address !== 'string' || address.length > 2048 || /[?#]/.test(address)) return null;
+  const href = normalizeOperator(address);
+  if (!href) return null;
+  const host = new URL(href).hostname;
+  return /\.[a-z][a-z0-9-]+$/i.test(host) && !/\.(local|localhost|internal)$/i.test(host) ? href : null;
 }

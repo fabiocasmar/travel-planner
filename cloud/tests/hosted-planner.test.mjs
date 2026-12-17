@@ -1,0 +1,135 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright-core';
+import { buildClient } from '../../scripts/build.mjs';
+import { createMemoryTripStorage } from '../../src/storage/trips.mjs';
+import { createTrip } from '../../src/domain/trips.mjs';
+
+const root = fileURLToPath(new URL('../../', import.meta.url));
+const origin = 'https://planner.example.test';
+const base = origin + '/planner/';
+
+test('the hosted bundle exposes the full planner and trip-specific invitations without a local trip cache', async t => {
+  const files = await buildClient(root, { hosted: true });
+  assert.equal(files.has('example.js'), false);
+  assert.match(files.get('index.html'), /connect-src 'self'/);
+  assert.doesNotMatch(files.get('app.js'), /indexedDB|planner-session/);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 360, height: 810 } });
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.setDefaultTimeout(5000);
+  const trips = createMemoryTripStorage();
+  const demo = await trips.saveTrip(createTrip({ title: 'Example trip' }));
+  const changes = [];
+  let conflict = false, expired = false, signedOut = false;
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: value => { window.copied = value; } } });
+  });
+  await page.route('**/*', async route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    assert.equal(url.origin, origin);
+    if (req.method() === 'GET') {
+      if (url.pathname === '/' || url.pathname === '/shared/') return route.fulfill({ body: 'Signed out or shared' });
+      const name = url.pathname.substring('/planner/'.length) || 'index.html';
+      const types = { js: 'text/javascript', html: 'text/html', css: 'text/css', svg: 'image/svg+xml' };
+      return route.fulfill({ contentType: types[name.split('.').at(-1)], body: files.get(name) });
+    }
+    assert.equal(req.method(), 'POST');
+    if (url.pathname === '/logout') {
+      signedOut = true;
+      return route.fulfill({ status: 204 });
+    }
+    assert.equal(url.pathname, '/planner/api');
+    const { action, trip, tripId, expectedRevision, input } = req.postDataJSON();
+    if (expired) return route.fulfill({ status: 401 });
+    switch (action) {
+      case 'private': return route.fulfill({ json: { entries: [] } });
+      case 'list': return route.fulfill({ json: { pilotTripId: demo.tripId, trips: await trips.listTrips() } });
+      case 'load': return route.fulfill({ json: { trip: await trips.loadTrip(tripId) } });
+      case 'save':
+        if (conflict) return route.fulfill({ status: 409 });
+        return route.fulfill({ json: { trip: await trips.saveTrip(trip, expectedRevision) } });
+      case 'delete':
+        await trips.deleteTrip(tripId, expectedRevision);
+        return route.fulfill({ json: {} });
+      case 'invitations':
+        changes.push({ tripId, input });
+        return route.fulfill({ json: { members: [] } });
+      case 'select':
+        changes.push({ tripId, action });
+        return route.fulfill({ json: {} });
+      default: throw new Error('Unexpected request');
+    }
+  });
+  const click = name => page.getByRole('button', { name, exact: true }).click();
+  const fill = (name, value) => page.getByLabel(name, { exact: true }).fill(value);
+  const fits = async () => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.goto(base);
+  await click('Example trip');
+  assert.equal(await page.getByRole('button', { name: 'Delete trip' }).count(), 0);
+  await click('My trips');
+  await click('Create my trip');
+  await fill('Trip name', 'Weekend');
+  await fill('Start date', '2030-08-01');
+  await fill('End date', '2030-08-03');
+  await fill('Currency', 'EUR');
+  await click('Create trip');
+  await page.getByText('Saved to cloud', { exact: true }).waitFor();
+  await click('Add activity');
+  await fill('Activity name', 'Waterfront');
+  await click('Save activity');
+  await page.getByText('Waterfront', { exact: true }).first().waitFor();
+  const [, { tripId }] = await trips.listTrips();
+  assert.equal(page.url(), base + '#trip=' + tripId);
+  await page.reload();
+  await page.getByText('Waterfront', { exact: true }).first().waitFor();
+  await page.getByLabel('Trip day').selectOption('1');
+  await click('Manage access');
+  await page.getByRole('link', { name: origin + '/#trip=' + tripId, exact: true }).waitFor();
+  await fits();
+  await click('Copy link');
+  assert.equal(await page.evaluate(() => window.copied), origin + '/#trip=' + tripId);
+  const email = ['guest', 'example.test'].join('@');
+  await fill('Google account email', email);
+  await page.getByRole('combobox', { name: 'Permission', exact: true }).selectOption('editor');
+  await click('Invite');
+  await page.getByText(/Invitation saved/).waitFor();
+  assert.deepEqual(changes, [
+    { tripId, input: { action: 'list' } },
+    { tripId, input: { action: 'invite', email, role: 'editor' } },
+  ]);
+  conflict = true;
+  await click('Edit trip');
+  await fill('Trip name', 'Unsaved');
+  await click('Save changes');
+  await page.getByRole('dialog').getByText(/changed/).waitFor();
+  await click('Cancel');
+  assert.equal((await trips.loadTrip(tripId)).title, 'Weekend');
+  await click('Open shared view');
+  await page.waitForURL(origin + '/shared/');
+  assert.deepEqual(changes.at(-1), { tripId, action: 'select' });
+  await page.goto(base);
+  await page.getByRole('button', { name: 'Weekend' }).waitFor();
+  await fits();
+  await click('Weekend');
+  await page.waitForURL(base + '#trip=' + tripId);
+  expired = true;
+  await click('Manage access');
+  await page.waitForURL(origin + '/#trip=' + tripId);
+  expired = false;
+  await page.goto(base + '#trip=' + tripId);
+  await click('Delete trip');
+  await page.getByRole('dialog').getByText(/Guests lose access/).waitFor();
+  await click('Confirm deletion');
+  await page.getByRole('button', { name: 'Example trip' }).waitFor();
+  assert.equal(page.url(), base);
+  assert.deepEqual(await trips.listTrips(), [demo]);
+  await click('Sign out');
+  await page.waitForURL(origin + '/');
+  assert.ok(signedOut);
+  assert.deepEqual(errors, []);
+});

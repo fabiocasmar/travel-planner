@@ -7,6 +7,19 @@ standard planner works offline without a server, account or AI connection.
 This is a private, unreleased build. Read the [draft release notes](RELEASE_NOTES.md)
 for the tested clients and remaining checks.
 
+## Open the private web planner
+
+On a [Google installation](docs/google-sign-in.md) with the full planner enabled,
+choose **Continue with Google**. The owner lands in **My trips**. Start with
+**Create my trip**, **Save an idea** or **Restore backup**. Wait for **Saved to cloud**
+before closing a new trip. Open it on another device with the same Google account.
+
+To share one trip, open **Manage access** on that trip and invite a Google
+account as **Can view** or **Can edit**. Use **Copy link** to send the guest
+the address yourself. The guest opens the shared day view. The owner can
+also choose **Open shared view** for live collaboration, then **My trips** to
+return to the library. Reopen a trip in the full planner to see fresh edits.
+
 ## Open the local client
 
 If you already have a trusted build, keep its files together and open

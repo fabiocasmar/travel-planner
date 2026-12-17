@@ -1,3 +1,4 @@
+import { site } from './site.mjs';
 import { familyEnabled, freshnessHours, garments, localClock, periods, weatherReport, weatherStops } from '../domain/weather.mjs';
 import { loadWeather, saveWeather } from '../storage/weather.mjs';
 import { button, editor, el, field, select } from './controls.mjs';
@@ -40,7 +41,7 @@ function weatherForm(stop, entry, preferences, save) {
     context, group,
   ];
   editor(entry ? 'Update weather' : 'Add weather', 'Save weather', inputs, data => {
-    save({
+    return save({
       period: stop.period || data.period, checkedAt: Date.now() - Math.round(Number(data.age) * hour),
       feelsLike: Number(data.temperature), wind: Number(data.wind), rain: Number(data.rain),
       breaks: Boolean(data.breaks), accessible: Boolean(data.access),
@@ -64,7 +65,7 @@ export function renderWeather(trip, day, preferences) {
   output.setAttribute('aria-live', 'polite');
   const actions = el('div', null, 'actions tools');
   panel.append(el('summary', 'Weather & clothing'),
-    el('small', 'Manual forecast for this outing. Saved only in this browser. Your itinerary stays unchanged.'),
+    el('small', 'Manual forecast for this outing. Saved only ' + site.privateLocation + '. Your itinerary stays unchanged.'),
     picker, output, actions);
 
   function scopedPreferences() {
@@ -83,10 +84,10 @@ export function renderWeather(trip, day, preferences) {
     try {
       entry = loadWeather(stop);
     } catch {
-      output.append(el('p', 'Saved weather is unavailable. Check browser storage access.', 'error'));
+      output.append(el('p', 'Saved weather is unavailable. Reopen the trip and try again.', 'error'));
     }
-    function save(value) {
-      try { saveWeather(stop, value); } catch { throw new Error('Could not save weather. Check entries and local storage.'); }
+    async function save(value) {
+      await saveWeather(stop, value);
       refresh();
     }
     const report = entry && weatherReport(stop, entry, entry.usePreferences ? scopedPreferences() : {}, now);

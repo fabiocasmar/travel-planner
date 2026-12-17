@@ -6,14 +6,14 @@ const shared = ['/shared/', '/shared/style.css', '/shared/start.mjs', '/shared/a
   '/shared/client.mjs', '/shared/offline-ui.mjs', '/shared/api'];
 const unavailable = ['/shared/offline-worker.mjs', '/shared/integrations/private-files.mjs'];
 
-export async function checkPrivatePilot(origin, request = fetch, { remote = false, google = false } = {}) {
+export async function checkPrivatePilot(origin, request = fetch, { remote = false, google = false, planner = false } = {}) {
   const url = URL.parse(origin);
   if (url?.protocol !== 'https:' || origin !== url.origin) {
     throw new TypeError('Provide the pilot HTTPS origin without a trailing slash.');
   }
 
   async function check(path, status) {
-    const api = path === '/shared/api', chat = remote && path === '/mcp';
+    const api = path === '/shared/api' || path === '/planner/api', chat = remote && path === '/mcp';
     const options = { credentials: 'omit', redirect: 'manual', signal: AbortSignal.timeout(20000) };
     if (api || chat) Object.assign(options, {
       method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
@@ -55,6 +55,12 @@ export async function checkPrivatePilot(origin, request = fetch, { remote = fals
     await check('/google-start.mjs', 200);
     await check('/shared/invitations.mjs', 401);
   }
+  if (planner) {
+    for (const name of ['', 'app.js', 'styles.css', 'landscape.svg', 'icon.svg', 'guest.js', 'api']) {
+      await check('/planner/' + name, 401);
+    }
+    await check('/planner/example.js', 404);
+  }
   for (const path of shared) await check(path, 401);
   if (remote) await check('/shared/remote-chat.mjs', 401);
   await check('/mcp', remote ? 401 : 404);
@@ -64,8 +70,9 @@ export async function checkPrivatePilot(origin, request = fetch, { remote = fals
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
     const [origin, ...options] = process.argv.slice(2);
-    if (options.some(opt => !['--with-remote', '--with-google'].includes(opt))) throw new Error('Invalid pilot mode.');
+    if (options.some(opt => !['--with-remote', '--with-google', '--with-planner'].includes(opt))) throw new Error('Invalid pilot mode.');
     await checkPrivatePilot(origin, fetch, {
+      planner: options.includes('--with-planner'),
       remote: options.includes('--with-remote'), google: options.includes('--with-google'),
     });
     console.log('Pilot sign-in page available. Anonymous access checks passed.');

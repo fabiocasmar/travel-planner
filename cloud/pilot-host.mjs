@@ -1,5 +1,5 @@
 // Opt-in only, behind an isolated HTTPS edge that preserves the Host header.
-// The browser never selects its UID, trip, permission or session lifetime.
+// Browsers may request a switch. Only a fresh server check can bind a session.
 import { requireFields, validateId } from '../src/domain/validation.mjs';
 import { createPrivateHost } from './private-host.mjs';
 
@@ -22,17 +22,22 @@ class Rejected extends Error {
   }
 }
 
-async function readToken(req) {
+async function readBody(req, limit) {
   if (req.headers['content-type']?.split(';')[0] !== 'application/json') throw new Rejected(415);
   let size = 0;
   const chunks = [];
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > 20 * 1024) throw new Rejected(413);
+    if (size > limit) throw new Rejected(413);
     chunks.push(chunk);
   }
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); }
+  catch { throw new Rejected(400); }
+}
+
+async function readToken(req) {
+  const body = await readBody(req, 20 * 1024);
   try {
-    const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
     requireFields(body, ['token']);
     if (typeof body.token === 'string' && body.token.trim() && body.token.length <= 16384) return body.token;
   } catch { /* Never expose the parser's input. */ }
@@ -69,25 +74,28 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
   if (google !== undefined && (!google?.script || [google.admit, google.isMember, google.extension]
     .some(fn => typeof fn !== 'function'))) throw new TypeError('Invalid Google access configuration.');
 
+  const workspace = google?.dispatch ? google : null;
+  const home = workspace ? '/planner/' : '/shared/';
+
   // The sync handler calls this again after each watch. Never cache a result
   // on the request, since the cookie may have been revoked during the wait.
   async function session(req) {
     const id = sid(req);
     if (!id) return null;
     const value = await sessions.read(id);
-    if (!value || value.tripId !== tripId || value.expiresAt <= now()) return null;
+    if (!value || (!workspace && value.tripId !== tripId) || value.expiresAt <= now()) return null;
     if (!google) return !value.membershipVersion && allowed.has(value.uid) ? value : null;
     // Revocation followed by a new invitation must never revive an old cookie.
-    if (!value.membershipVersion || !await google.isMember(value.uid)) return null;
+    if (!value.membershipVersion || !await google.isMember(value.uid, value.tripId)) return null;
     // The sync handler compares versions inside its own authorization
     // transaction on both sides of each watch. Avoid a second transaction.
     if (req.url === '/shared/api') return value;
     return await membership(value) === value.membershipVersion ? value : null;
   }
 
-  async function membership({ token, uid }) {
+  async function membership({ token, uid, tripId: selected = tripId }) {
     try {
-      return await access.withTrip(token, tripId, 'read', scope => scope.uid === uid && scope.membershipVersion);
+      return await access.withTrip(token, selected, 'read', scope => scope.uid === uid && scope.membershipVersion);
     } catch (error) {
       if (error.message === 'Trip access denied.') return false;
       throw error;
@@ -103,19 +111,23 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
   // trip must no longer grant access even if membership is still active.
   const scoped = remote ? { ...access, delegated: verifyClaims => access.delegated(async token => {
     const claims = await verifyClaims(token);
-    if (claims.trip_id !== tripId || !(google ? await google.isMember(claims.sub) : allowed.has(claims.sub))) {
+    if ((workspace ? claims.sub !== workspace.ownerUid : claims.trip_id !== tripId)
+        || !(google ? await google.isMember(claims.sub, claims.trip_id) : allowed.has(claims.sub))) {
       throw new Rejected(401);
     }
     return claims;
   }) } : access;
   const planner = createPrivateHost({
     enabled: true, origin, access: scoped, session, signOut, trustedTlsEdge: true,
-    invitations: google?.extension,
+    invitations: google?.extension, ownerChatOnly: Boolean(workspace),
     remote: remote && { enabled: true, issuer: remote.issuer, jwks: remote.jwks,
       bindingKey: remote.bindingKey, clients: ['claude-pilot'] },
   });
   const consent = remote?.createConsent({
-    origin, session, authorization: planner.authorization, db: remote.db, exchangeKey: remote.exchangeKey, now,
+    origin, session: async req => {
+      const identity = await session(req);
+      return !workspace || identity?.uid === workspace.ownerUid ? identity : null;
+    }, authorization: planner.authorization, db: remote.db, exchangeKey: remote.exchangeKey, now,
   });
   const authorizeLimit = limit(now, 30);
   const redeemLimit = limit(now, 30);
@@ -132,11 +144,66 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
     const seconds = Math.floor((expiresAt - current) / 1000);
     if (!Number.isSafeInteger(signed) || !Number.isSafeInteger(exp) || age < 0 || age > 5 * 60000
         || seconds < 1 || claims.email_verified !== true) throw new Rejected(401);
-    if (!(google ? await google.admit(claims) : allowed.has(uid))) throw new Rejected(403);
-    const membershipVersion = await membership({ token, uid });
+    const selected = workspace ? await workspace.initial(claims) : tripId;
+    if (!selected || (!workspace && !(google ? await google.admit(claims) : allowed.has(uid)))) throw new Rejected(403);
+    await bind(req, res, { token, uid, expiresAt }, selected);
+  }
+
+  async function bind(req, res, { token, uid, expiresAt }, selected) {
+    const membershipVersion = await membership({ token, uid, tripId: selected });
     if (!membershipVersion) throw new Rejected(403);
-    const id = await sessions.create({ token, uid, tripId, expiresAt, ...(google && { membershipVersion }) }, sid(req));
-    res.setHeader('Set-Cookie', cookie + id + attributes + seconds);
+    const remaining = Math.floor((expiresAt - now()) / 1000);
+    if (remaining < 1) throw new Rejected(401);
+    const id = await sessions.create({ token, uid, tripId: selected, expiresAt, ...(google && { membershipVersion }) }, sid(req));
+    res.setHeader('Set-Cookie', cookie + id + attributes + remaining);
+  }
+
+  async function api(req, res) {
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    try {
+      if (req.headers.origin !== origin) throw new Rejected(403);
+      const identity = await session(req);
+      if (!identity) throw new Rejected(401);
+      const input = await readBody(req, 3 * 1024 * 1024);
+      if (!input || typeof input.action !== 'string') throw new Rejected(400);
+      if (input.action === 'select') {
+        requireFields(input, ['action', 'tripId']);
+        const selected = validateId(input.tripId);
+        if (!await workspace.authorizeSelection(identity, selected)) throw new Rejected(403);
+        if (identity.tripId !== selected) await bind(req, res, identity, selected);
+        return res.end('{}');
+      }
+      // Keep the owner signed in when removing the selected collaboration.
+      if (input.action === 'delete' && identity.uid === workspace.ownerUid
+          && input.tripId === identity.tripId && identity.tripId !== tripId) {
+        await bind(req, res, identity, tripId);
+      }
+      const result = await workspace.dispatch(identity, input);
+      return res.end(JSON.stringify(result));
+    } catch (error) {
+      const status = error instanceof Rejected ? error.status
+        : /access denied/i.test(error.message) ? 403 : /changed|already exists/i.test(error.message) ? 409
+          : error instanceof TypeError || error instanceof RangeError ? 422 : 503;
+      if (!res.destroyed) res.writeHead(status).end('{}');
+    }
+  }
+
+  async function serveWorkspace(req, res) {
+    const identity = await session(req);
+    if (!identity && req.url === home && req.headers['sec-fetch-mode'] === 'navigate') {
+      return res.writeHead(303, { Location: '/' }).end();
+    }
+    if (!identity) throw new Rejected(401);
+    const guest = identity.uid !== workspace.ownerUid;
+    const file = req.url.slice(home.length) || 'index.html';
+    const types = { 'index.html': 'text/html', 'app.js': 'text/javascript', 'guest.js': 'text/javascript',
+      'styles.css': 'text/css', 'icon.svg': 'image/svg+xml', 'landscape.svg': 'image/svg+xml' };
+    const name = guest && file === 'index.html' ? 'guest.html' : file;
+    if (!Object.hasOwn(types, file) || (guest && file === 'app.js') || !workspace.assets.has(name)) throw new Rejected(404);
+    res.setHeader('Content-Type', types[file] + '; charset=utf-8');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
+      + "script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; form-action 'none'");
+    return res.end(workspace.assets.get(name));
   }
 
   async function handler(req, res) {
@@ -146,6 +213,8 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
     res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
     try {
       if (req.headers.host !== site.host) throw new Rejected(403);
+      if (workspace && req.method === 'POST' && req.url === '/planner/api') return await api(req, res);
+      if (workspace && req.method === 'GET' && req.url.startsWith(home)) return await serveWorkspace(req, res);
       if (consent) {
         const get = req.method === 'GET', post = req.method === 'POST';
         if (((get || post) && req.url === '/mcp') || (get && req.url === '/.well-known/oauth-protected-resource/mcp')) {
@@ -180,7 +249,7 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
       const identity = await session(req);
       const active = identity && (google || await membership(identity));
       if (req.url === '/') {
-        if (active) return res.writeHead(303, { Location: '/shared/' }).end();
+        if (active) return res.writeHead(303, { Location: home }).end();
         res.setHeader('Content-Security-Policy', loginPage.csp);
         if (google) res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
@@ -192,7 +261,8 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
       if (!active) throw new Rejected(identity ? 403 : 401);
       if (req.url === '/shared/offline-ui.mjs') {
         res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
-        return res.end('export function createOfflineDay() { return {}; }');
+        return res.end(workspace ? 'export function createOfflineDay() { return { planner: true }; }'
+          : 'export function createOfflineDay() { return {}; }');
       }
       return await planner.handler(req, res);
     } catch (error) {

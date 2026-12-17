@@ -64,7 +64,7 @@ test('Google popup works on a narrow screen and exchanges only the Firebase ID t
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 320, height: 640 }, serviceWorkers: 'block' });
   page.setDefaultTimeout(5000);
-  const { html, csp } = createGoogleLogin(config);
+  let { html, csp } = createGoogleLogin(config);
   const bundle = buildGoogleLogin(root);
   const logs = [], requests = [], unexpected = [];
   page.on('console', event => logs.push(event.text()));
@@ -86,7 +86,7 @@ test('Google popup works on a narrow screen and exchanges only the Firebase ID t
         requests.push({ method: request.method(), url: request.url(), body: request.postDataJSON() });
         return route.fulfill({ status });
       }
-      if (pathname === '/shared/') return route.fulfill({ contentType: 'text/html', body: 'Trip' });
+      if (pathname === '/shared/' || pathname === '/planner/') return route.fulfill({ contentType: 'text/html', body: 'Trip' });
     }
     if (host === 'https://apis.google.com' && pathname === '/js/api.js') {
       return route.fulfill({ contentType: 'text/javascript', body: '(' + bridge.toString() + ')()' });
@@ -133,6 +133,12 @@ test('Google popup works on a narrow screen and exchanges only the Firebase ID t
   await button.click();
   await page.waitForURL(origin + '/shared/');
   assert.deepEqual(requests, Array(3).fill({ method: 'POST', url: origin + '/session', body: { token: idToken } }));
+  ({ html, csp } = createGoogleLogin({ ...config, planner: true }));
+  const fragment = '#trip=' + randomUUID();
+  await page.goto(origin + '/' + fragment);
+  await button.click();
+  await page.waitForURL(origin + '/planner/' + fragment);
+  assert.deepEqual(requests.at(-1), { method: 'POST', url: origin + '/session', body: { token: idToken } });
   assert.deepEqual(unexpected, []);
   const stored = await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]));
   for (const value of [email, idToken, refreshToken, localId]) {

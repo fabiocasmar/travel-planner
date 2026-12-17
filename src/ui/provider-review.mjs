@@ -1,3 +1,4 @@
+import { site } from './site.mjs';
 import {
   disableReservationReminders, planCancellation, readConfirmation, reviewConfirmation, setDeadlineReminder,
 } from '../domain/provider-review.mjs';
@@ -162,11 +163,11 @@ export function providerTools(trip, record, tools, save) {
       () => setDeadlineReminder(trip, id, !active), save));
   }
   if (record.cancellationPlanned) {
-    tools.append(el('p', 'Cancellation planned locally. The reservation and its costs remain active. Contact the provider and verify the result before changing its status.', 'notice'),
+    tools.append(el('p', site.cancellation + ' The reservation and its costs remain active. Contact the provider and verify the result before changing its status.', 'notice'),
       localAction('Clear cancellation intention', () => planCancellation(trip, id, false), save));
   } else {
     tools.append(button('Plan to cancel', () => editor('Plan to cancel?', 'Save cancellation intention', [
-      el('p', 'This is a private note on this device. The reservation stays confirmed. You must contact the provider yourself.', 'wide'),
+      el('p', 'This note stays ' + site.privateLocation + '. The reservation stays confirmed. You must contact the provider yourself.', 'wide'),
       el('p', 'Potential penalty · ' + money(record.penaltyMinor, trip.currency), 'wide'),
     ], () => save(planCancellation(trip, id, true))), 'quiet'));
   }

@@ -1,3 +1,4 @@
+import { site } from './site.mjs';
 import {
   recordRefund, removeReservation, reservationConflict, reservationPayment, saveReservation,
 } from '../domain/reservations.mjs';
@@ -30,7 +31,7 @@ function reservationForm(trip, day, choices, save, current) {
     field('Confirmed time', 'time', current?.time ?? visit.time, { type: 'time', required: true }),
     zone, field('Cancellation deadline', 'deadline', current?.deadline, { type: 'datetime-local' }),
     field('Provider confirmation', 'reference', current?.providerReference, { maxLength: 200, autocomplete: 'off' }),
-    el('small', 'The confirmation stays in this browser and is omitted from backups. Enter times in the provider’s local time zone.', 'wide'),
+    el('small', 'The confirmation stays ' + site.privateLocation + ' and is omitted from backups. Enter times in the provider’s local time zone.', 'wide'),
     el('strong', 'Attendees', 'wide'),
     ...trip.participants.map(({ id, name }, i) => choice(name || 'Traveler ' + (i + 1), 'person-' + id,
       current ? current.attendeeIds.includes(id) : true)),

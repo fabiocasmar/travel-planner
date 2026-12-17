@@ -83,6 +83,8 @@ async function provision(env, subject) {
   const allowedUids = env.PILOT_UIDS.split(',');
   if (google !== (env.PILOT_AUTH === 'google') || (google && allowedUids.length !== 1)
       || (!google && env.PILOT_AUTH !== undefined)) throw new TypeError('Inconsistent login configuration.');
+  const hosted = google && existsSync(new URL('./planner/index.html', import.meta.url));
+  const { createWorkspace } = hosted ? await import('./workspace.mjs') : {};
   const { createGoogleRoster } = google ? await import('./google-roster.mjs') : {};
   const { createGoogleLogin } = google ? await import('./google-login.mjs') : {};
   if (pilot) return pilot; // A concurrent cold start may have completed the import.
@@ -94,14 +96,23 @@ async function provision(env, subject) {
   const auth = getAuth(app);
   const access = createTripAccess({ enabled: true, app, projectId });
   const tripId = env.PILOT_TRIP_ID;
+  const setup = { db, auth, access, ownerUid: allowedUids[0], tripId };
+  const assets = new Map();
+  if (hosted) {
+    for (const name of ['index.html', 'icon.svg', 'landscape.svg', 'styles.css', 'app.js']) {
+      assets.set(name, readFileSync(new URL('./planner/' + name, import.meta.url)));
+    }
+    assets.set('guest.html', readFileSync(new URL('./guest.html', import.meta.url)));
+    assets.set('guest.js', readFileSync(new URL('./guest.mjs', import.meta.url)));
+  }
   pilot = createPilotHost({
     origin: env.PILOT_ORIGIN, tripId, allowedUids, access,
     google: google ? {
-      ...createGoogleRoster({ db, auth, access, ownerUid: allowedUids[0], tripId }),
+      ...(hosted ? createWorkspace({ ...setup, assets }) : createGoogleRoster(setup)),
       script: readFileSync(bootstrap, 'utf8'),
     } : undefined,
     loginPage: google ? createGoogleLogin({
-      apiKey: env.PILOT_WEB_KEY, authDomain: projectId + '.firebaseapp.com', projectId,
+      planner: hosted, apiKey: env.PILOT_WEB_KEY, authDomain: projectId + '.firebaseapp.com', projectId,
     }) : createPilotLogin(env.PILOT_WEB_KEY),
     sessions: createPilotSessions({ db, key }),
     remote: config ? { ...config, db, createConsent } : undefined,

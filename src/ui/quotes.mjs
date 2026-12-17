@@ -1,3 +1,4 @@
+import { site } from './site.mjs';
 import {
   deleteMonitor, pauseMonitor, quoteReview, quoteStatus, recordFailure, recordQuote, startMonitor,
 } from '../domain/quotes.mjs';
@@ -108,7 +109,7 @@ export function openPriceTracker(trip, list, scenarioId, onChange) {
   const error = el('p', null, 'error');
   error.role = 'alert';
   error.hidden = true;
-  dialog.append(heading, el('p', 'Manual checks only. No provider access, scheduled lookups or fees. Alerts and history stay in this browser, outside trip backups.'), error, content);
+  dialog.append(heading, el('p', 'Manual checks only. No provider access, scheduled lookups or fees. Alerts and history stay ' + site.privateLocation + ', outside trip backups.'), error, content);
   let timer;
   dialog.onclose = () => {
     clearTimeout(timer);

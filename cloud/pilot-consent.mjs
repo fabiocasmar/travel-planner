@@ -86,7 +86,7 @@ function page(res, data) {
 <body><main><strong>Travel Planner · Private pilot</strong>
 <h1>Connect Claude?</h1>
 <p>First, <a href="/" target="_blank" rel="noopener noreferrer">open the planner</a> in this browser.
-Sign in, open Remote chat and grant access to your fictional trip. Then come back here.</p>
+Sign in and open the trip you intend to share. In its shared view, choose Remote chat and grant access. Then come back here.</p>
 <p>Claude can ${access}. Only you can approve changes in the planner.
 Claude may keep information it receives.</p>
 <p>Continue only if you started this request in Claude. To cancel, close this tab.</p>

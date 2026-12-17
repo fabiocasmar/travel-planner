@@ -1,11 +1,10 @@
-import { disconnectChat } from './ui/mcp.mjs';
+import { site } from './ui/site.mjs';
 import { forecastExport } from './domain/forecast.mjs';
 import { tripLegs } from './domain/routes.mjs';
 import { clearWeather } from './storage/weather.mjs';
 import { createWishlist } from './ui/wishlist.mjs';
 import { requireFields } from './domain/validation.mjs';
 import { fromBackup, toBackup } from './domain/trips.mjs';
-import { createTripStorage } from './storage/trips.mjs';
 import { loadExample, readTemplate } from './integrations/templates.mjs';
 import { showTrips, showPreview, reportError } from './ui/views.mjs';
 import { clearOperators } from './ui/transport.mjs';
@@ -13,7 +12,7 @@ import { createPreferences } from './ui/preferences.mjs';
 import { showTrip, tripForm } from './ui/trips.mjs';
 
 const byId = id => document.getElementById(id);
-const storage = createTripStorage();
+const storage = site.createTripStorage();
 const preferences = createPreferences();
 const wishlist = createWishlist({ storage, save });
 const workspace = byId('workspace');
@@ -21,7 +20,7 @@ const library = byId('library');
 
 function start(config) {
   requireFields(config, ['version', 'storage', 'example']);
-  if (config.version !== '1' || config.storage !== 'local' || !['true', 'false'].includes(config.example)) {
+  if (config.version !== '1' || config.storage !== site.mode || !['true', 'false'].includes(config.example)) {
     throw new TypeError('Unsupported configuration.');
   }
   for (const [id, type] of [['currencies', 'currency'], ['zones', 'timeZone']]) {
@@ -45,7 +44,8 @@ function start(config) {
       reportError('Restore failed. Check the backup version and contents. An existing trip cannot be overwritten.');
     }
   };
-  home();
+  site.setup?.();
+  home(site.requestedTrip?.());
 }
 
 let statusTimer;
@@ -66,10 +66,14 @@ function navigate(title, inTrip) {
   heading.focus({ preventScroll: true });
 }
 
-async function home() {
-  disconnectChat();
+let navigation = 0;
+async function home(requested) {
+  const current = ++navigation;
+  site.disconnectChat?.();
+  storageStatus(site.loading);
   try {
-    const trips = await storage.listTrips();
+    const [trips] = await Promise.all([storage.listTrips(), site.loadPrivate?.()]);
+    if (current !== navigation) return;
     showTrips(trips, {
       onFile: file => preview(() => readTemplate(file)),
       onExample: document.documentElement.dataset.example === 'true' ? () => preview(loadExample) : null,
@@ -79,17 +83,25 @@ async function home() {
     navigate('My trips', false);
     delete workspace.dataset.active;
     window.scrollTo(0, 0);
+    if (typeof requested === 'string' && trips.some(t => t.tripId === requested)) return openTrip(requested);
+    site.setTrip?.(null);
   } catch {
-    reportError('Could not read local storage. Allow browser storage and reload to try again.');
+    storageStatus();
+    reportError(site.readError);
   }
 }
 
 async function openTrip(id) {
+  const current = ++navigation;
+  storageStatus(site.loading);
   try {
     const trip = await storage.loadTrip(id);
+    if (current !== navigation) return;
     if (!trip) return home();
     display(trip);
   } catch {
+    if (current !== navigation) return;
+    storageStatus();
     reportError('Could not open this trip. Reload to try again.');
   }
 }
@@ -107,13 +119,12 @@ async function save(next, index = 0, selected = {}, reuseExisting = false) {
     return display(saved);
   }
   display(trip, index);
-  // saveTrip resolves on IndexedDB transaction completion, never on put success.
-  storageStatus('Saved locally');
+  storageStatus(site.saved);
   if (Object.keys(selected).length) {
     try {
-      preferences.setTrip(trip.tripId, selected);
+      await preferences.setTrip(trip.tripId, selected);
     } catch {
-      reportError('Trip saved. Could not copy the selected preferences. Check local storage settings.');
+      reportError('Trip saved. Could not copy the selected preferences. Review your trip settings.');
     }
   }
 }
@@ -137,12 +148,12 @@ async function downloadTrip(id, kind) {
 
 function display(trip, index = 0) {
   showTrip(workspace, trip, index, {
-    home, save, preferences, wishlist, storage, openTrip,
+    home: () => home(), save, preferences, wishlist, storage, openTrip,
     remove: async () => {
       await storage.deleteTrip(trip.tripId, trip.revision);
       await home();
       try {
-        preferences.deleteTrip(trip.tripId);
+        await preferences.deleteTrip(trip.tripId);
         clearOperators(trip.tripId);
         clearWeather(trip.tripId);
       } catch {
@@ -152,6 +163,7 @@ function display(trip, index = 0) {
     download: kind => downloadTrip(trip.tripId, kind),
   });
   navigate(trip.title, true);
+  site.setTrip?.(trip.tripId);
   if (workspace.dataset.active !== trip.tripId) window.scrollTo(0, 0);
   workspace.dataset.active = trip.tripId;
 }
@@ -168,5 +180,5 @@ async function preview(load) {
 try {
   start(document.documentElement.dataset);
 } catch {
-  reportError('Unsupported configuration. Open a supported local build of Travel Planner.');
+  reportError('Unsupported configuration. Open a supported build of Travel Planner.');
 }

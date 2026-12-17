@@ -168,6 +168,14 @@ function mountChat(container, { state, client }) {
 }
 
 const offline = await createOfflineDay();
+if (offline.planner) {
+  const library = document.createElement('button');
+  library.type = 'button';
+  library.textContent = 'My trips';
+  library.onclick = () => location.assign('/planner/');
+  document.querySelector('header span').replaceWith(library);
+  window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
+}
 mountSharedTrip({
   ...offline,
   mount(container, context) {

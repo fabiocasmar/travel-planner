@@ -6,6 +6,7 @@ import { devNull } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { privateCategories } from './privacy-rules.mjs';
+import { buildClient } from './build.mjs';
 import { buildGoogleLogin } from './build-google-login.mjs';
 
 const modules = (folder, names) => names.map(name => folder + '/' + name + '.mjs');
@@ -57,7 +58,8 @@ function inspectDependencies(directory) {
   }
 }
 
-export function buildPrivatePilot(directory, { remote = false, google = false } = {}) {
+export function buildPrivatePilot(directory, { remote = false, google = false, planner } = {}) {
+  if (planner !== undefined && (!google || !(planner instanceof Map))) throw new TypeError('Require Google and planner assets.');
   if (typeof remote !== 'boolean' || typeof google !== 'boolean') throw new TypeError('Choose a pilot mode.');
   const root = realpathSync(directory);
   const parent = join(root, '.private');
@@ -71,6 +73,8 @@ export function buildPrivatePilot(directory, { remote = false, google = false } 
     const inputs = [...files];
     if (remote) inputs.push('cloud/pilot-consent.mjs', 'cloud/sync/remote-chat.mjs');
     if (google) inputs.push('cloud/google-login.mjs', 'cloud/google-roster.mjs', 'cloud/sync/invitations.mjs');
+    if (planner) inputs.push('cloud/guest.html', ...modules('cloud', ['guest', 'workspace', 'library', 'options', 'outings']),
+      ...modules('src/domain', ['wishlist', 'shortlist', 'scenarios', 'quotes', 'weather']));
     for (const name of inputs) {
       const source = join(root, name);
       if (realpathSync(source) !== source) throw new Error('Linked pilot input.');
@@ -102,6 +106,20 @@ export function buildPrivatePilot(directory, { remote = false, google = false } 
       config.routes.push({ src: '^/(?:google-start|shared/invitations)[.]mjs$', methods: ['GET'],
         caseSensitive: true, dest: '/pilot' });
     }
+    if (planner) {
+      const target = join(cloud, 'planner');
+      mkdirSync(target);
+      for (const name of ['index.html', 'styles.css', 'icon.svg', 'landscape.svg', 'app.js']) {
+        const text = planner.get(name);
+        if (!text || privateCategories(text).length) throw new Error('Invalid planner asset.');
+        writeFileSync(join(target, name), text, { flag: 'wx' });
+      }
+      config.routes.push(
+        { src: '^/planner/(?:(?:app|guest)[.]js|styles[.]css|(?:icon|landscape)[.]svg)?$',
+          methods: ['GET'], caseSensitive: true, dest: '/pilot' },
+        { src: '^/planner/api$', methods: ['POST'], caseSensitive: true, dest: '/pilot' },
+      );
+    }
     config.routes.push({ src: '^/.*$', status: 404 });
     writeFileSync(join(output, 'config.json'), JSON.stringify(config, null, 2));
     return stage;
@@ -114,10 +132,11 @@ export function buildPrivatePilot(directory, { remote = false, google = false } 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const root = fileURLToPath(new URL('../', import.meta.url));
   const options = process.argv.slice(2);
-  if (options.some(opt => !['--with-remote', '--with-google'].includes(opt))) {
-    throw new Error('Usage: node scripts/build-private-pilot.mjs [--with-remote] [--with-google]');
+  if (options.some(opt => !['--with-remote', '--with-google', '--with-planner'].includes(opt))) {
+    throw new Error('Usage: node scripts/build-private-pilot.mjs [--with-remote] [--with-google] [--with-planner]');
   }
   console.log(relative(root, buildPrivatePilot(root, {
+    planner: options.includes('--with-planner') ? await buildClient(root, { hosted: true }) : undefined,
     remote: options.includes('--with-remote'), google: options.includes('--with-google'),
   })));
 }
