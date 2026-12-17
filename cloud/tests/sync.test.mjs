@@ -87,7 +87,11 @@ async function fixture(t, { files = false, invitations, remoteMcp, local = museu
     await page.getByRole('heading', { name: trip.title }).waitFor();
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     const tap = name => page.getByRole('button', { name, exact: true }).tap();
-    const text = name => page.getByText(name, { exact: true }).first().waitFor();
+    // A lost notification is recovered by the 15-second authorization
+    // heartbeat. Only cross-session revision waits need a full heartbeat.
+    const text = name => page.getByText(name, { exact: true }).first().waitFor(
+      /^Revision \d+$/.test(name) ? { timeout: 20000 } : {},
+    );
     const fill = (name, value) => page.getByLabel(name, { exact: true }).fill(value);
     const proposal = makeProposal(trip, [{
       type: 'moveVisit', visitId: trip.days[0].visits[0].visitId, dayId: trip.days[1].dayId,
@@ -1263,4 +1267,50 @@ for (const status of [409, 422]) test('owner tools survive a resumed write recei
   assert.equal(await page.getByLabel('Private attachment').evaluate(input => input.files[0].name), 'map.txt');
   if (status === 422) assert.ok(await page.getByLabel('Calendar dates').isChecked());
   assert.equal(await page.getByLabel('Activity name').inputValue(), 'Waiting');
+});
+
+test('removing a saved day in another tab preserves an online draft while sign-out closes it', async t => {
+  const { phone } = await fixture(t);
+  const { page, context, tap } = await phone('partner');
+  await page.getByText('Offline access', { exact: true }).click();
+  await tap('Save day offline');
+  await page.getByText(/Saved day · Revision 1/).waitFor();
+  const sibling = await context.newPage();
+  sibling.setDefaultTimeout(6000);
+  await sibling.goto(page.url(), { waitUntil: 'domcontentloaded' });
+  await sibling.getByRole('button', { name: 'Rename Lookout' }).click();
+  const field = sibling.getByLabel('Activity name', { exact: true });
+  await field.fill('Hidden cove');
+  await sibling.getByRole('button', { name: 'Remove offline copy' }).waitFor();
+  await tap('Remove offline copy');
+  await sibling.getByRole('button', { name: 'Remove offline copy' }).waitFor({ state: 'hidden' });
+  assert.equal(await sibling.getByText('Closed', { exact: true }).count(), 0);
+  assert.equal(await field.inputValue(), 'Hidden cove');
+  await tap('Sign out');
+  await sibling.getByText('Closed', { exact: true }).waitFor();
+  assert.equal(await field.count(), 0);
+});
+
+test('a missed Firestore notification still reports the latest revision at watch renewal', async t => {
+  const { trip, post } = await fixture(t);
+  const { scope, role } = await (await post('partner', { action: 'load' })).json();
+  const listening = Promise.withResolvers();
+  const ref = db.doc('trips/' + trip.tripId);
+  let subscribed = 0;
+  // Hold both listener callbacks, as if the stream stopped delivering.
+  t.mock.method(Object.getPrototypeOf(ref), 'onSnapshot', () => {
+    if (++subscribed === 2) listening.resolve();
+    return () => {};
+  });
+  const wait = () => post('partner', { action: 'watch', scope, input: { revision: trip.revision, role } });
+  const pending = wait();
+  await listening.promise;
+  await plans.apply('host', trip.tripId, {
+    key: 'during-watch', base: baseOf(trip),
+    operation: { type: 'complete', visitId: trip.days[0].visits[0].visitId, actualDate: trip.startDate },
+  });
+  assert.deepEqual(await (await pending).json(), { changed: true });
+  // An already-stale client has no reason to open another listener.
+  assert.deepEqual(await (await wait()).json(), { changed: true });
+  assert.equal(subscribed, 2);
 });
