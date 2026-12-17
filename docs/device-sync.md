@@ -37,6 +37,27 @@ Even another approved move has a different undo target.
 Sign out to end the session and clear the view. Loss of access also
 clears the page.
 
+### Switch tabs or lock your screen
+
+When the browser marks the shared page hidden, the page cancels its live
+wait and pauses automatic retries. Returning to a visible tab checks the
+current session and membership before showing the trip or sending a pending
+edit. The page keeps the open itinerary draft in memory during this check.
+An intervening change may require comparison with the latest plan.
+
+If the page is offline on return, leave it open until it reconnects.
+If the server rejects a refresh, the page shows **Access check failed**.
+The trip stays hidden and any queued change remains unconfirmed. Choose
+**Retry** to request another check before editing or replaying a change.
+The check respects any existing retry deadline. An expired session or a
+revoked membership clears the view and the optional saved day. Closing the
+tab still discards in-memory changes.
+
+If the server restores the trip with view-only access, a pending edit
+shows **Change rejected**. The page removes the edit from the queue and
+updates the saved day to view-only. Check the latest plan to see whether
+an earlier attempt reached the server.
+
 ### Reopen a move after the plan changes
 
 Choose **Recompute proposal** in the draft, or reopen the file with
@@ -65,6 +86,8 @@ Retries start at one second and double up to 30 seconds. A longer
 extends that wait up to five minutes. The client checks the deadline in
 intervals of at most 30 seconds. Disconnecting pauses retries. Coming back
 online or selecting **Retry** resumes them without shortening the wait.
+Choose **Retry** to restart a stalled access check or pending write.
+Automatic reconnect events leave an active request alone.
 Signing out, closing the page or receiving HTTP 401 or 403 ends this
 client session. Validation errors and revision conflicts require review.
 The client never automatically resubmits a rejected edit.
@@ -135,7 +158,10 @@ const shared = createSyncHandler({ origin, access, session, signOut });
 - Firestore listeners on the marker and membership document wake one waiting
   request per page. A 15-second timeout renews the session check. The listener
   sends only a change hint. A new authorized read returns the actual plan.
-  Disconnecting cancels listeners and retries use bounded backoff.
+  Disconnecting or hiding the page cancels the wait. A visible page resumes
+  with one scoped read before any replay and a single listener. A pending
+  request keeps its original key and base revision. Only its own response
+  can confirm it.
 
 ## Optional hooks
 

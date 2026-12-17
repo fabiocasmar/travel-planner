@@ -1,3 +1,4 @@
+import { preferences as cache } from './cloud-cache.mjs';
 import { request } from './cloud.mjs';
 
 // Keep the synchronous form readers in memory for the current owner page.
@@ -5,7 +6,7 @@ import { request } from './cloud.mjs';
 let entries = new Map();
 
 export async function loadPrivate() {
-  const result = await request({ action: 'private' });
+  const result = await cache.read(request);
   entries = new Map(result.entries.map(row => [row.key, row]));
 }
 

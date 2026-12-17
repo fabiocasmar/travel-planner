@@ -1,3 +1,4 @@
+import { invalidate, refresh } from './manifest.mjs';
 import { randomUUID } from 'node:crypto';
 import { requireFields, validateId } from '../src/domain/validation.mjs';
 import { normalizePreferences } from '../src/domain/preferences.mjs';
@@ -56,10 +57,11 @@ export function createWorkspace({ db, auth, access, ownerUid, tripId, now = Date
 
   async function personal({ token }, input) {
     if (input.action === 'private') {
-      requireFields(input, ['action']);
-      return access.withTrip(token, tripId, 'read', async ({ uid, tx }) => {
-        allow(uid === ownerUid);
-        return { entries: (await tx.get(entries)).docs.map(row => row.data()) };
+      requireFields(input, Object.hasOwn(input, 'manifest') ? ['action', 'manifest'] : ['action']);
+      return access.withTrip(token, tripId, 'read', async scope => {
+        allow(scope.uid === ownerUid);
+        return refresh(scope, 'entries', input.manifest, async () =>
+          (await scope.tx.get(entries)).docs.map(row => row.data()));
       });
     }
     requireFields(input, ['action', 'key', 'value', 'revision']);
@@ -76,6 +78,7 @@ export function createWorkspace({ db, auth, access, ownerUid, tripId, now = Date
       const saved = await tx.get(ref);
       if ((saved.get('revision') ?? null) !== revision) throw new Error('Preferences changed.');
       const update = { key, value, revision: randomUUID() };
+      invalidate({ db, tx, uid }, 'entries');
       tx.set(ref, update);
       return update;
     });

@@ -36,6 +36,7 @@ for (const width of [360, 1280]) {
     assert.equal(await page.locator('h1').innerText(), 'My trips');
     assert.ok(await page.getByText('No trips yet', { exact: true }).isVisible());
     assert.equal(await page.getByRole('button', { name: /example/i }).count(), 0);
+    assert.equal(await page.getByRole('button', { name: /cloud usage/i }).count(), 0);
     assert.equal(await page.locator('#trips > *').count(), 0);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     assert.ok(await page.evaluate(() => [...document.images].every(img => img.naturalWidth)));
