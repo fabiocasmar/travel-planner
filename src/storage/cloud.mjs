@@ -1,15 +1,23 @@
+import { clearCollections, library, saved } from './cloud-cache.mjs';
 import { validateId } from '../domain/validation.mjs';
 import { createUsage } from './cloud-usage.mjs';
 
 export const plannerUsage = createUsage();
+
+export async function signOut() {
+  const result = await fetch('/logout', { method: 'POST', credentials: 'same-origin', redirect: 'error' });
+  if (!result.ok) throw new Error('Could not sign out.');
+  clearCollections();
+  plannerUsage.clearSession();
+}
 
 export function requestedTrip() {
   const match = /^#trip=([\w-]+)$/.exec(location.hash);
   try { return match && validateId(match[1]); } catch { return null; }
 }
 
-// Only the hosted build imports this adapter. Do not cache trip data or
-// silently fall back to local writes when the network or session disappears.
+// Hosted metadata lives in this page only. Never fall back to local
+// writes when the network or session disappears.
 export async function request(body) {
   const payload = JSON.stringify(body);
   const signal = AbortSignal.timeout(35000);
@@ -23,6 +31,7 @@ export async function request(body) {
     bytes = await response.arrayBuffer();
     if (response.ok) {
       const result = JSON.parse(new TextDecoder().decode(bytes));
+      saved(body);
       success = true;
       return result;
     }
@@ -37,6 +46,7 @@ export async function request(body) {
     finish({ received: bytes?.byteLength ?? 0, failed: !success, timedOut });
   }
   if (response.status === 401) {
+    clearCollections();
     location.replace('/' + (requestedTrip() ? location.hash : ''));
     throw new Error('Your session expired. Sign in again.');
   }
@@ -51,7 +61,7 @@ export function createTripStorage() {
   let pilotTripId;
   return {
     async listTrips() {
-      const list = await request({ action: 'list' });
+      const list = await library.read(request);
       pilotTripId = list.pilotTripId;
       return list.trips;
     },

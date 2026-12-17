@@ -14,7 +14,7 @@ const files = [
   'cloud/package.json', 'cloud/package-lock.json', 'scripts/mcp-tools.mjs',
   ...modules('cloud', [
     'access', 'files', 'pilot-host', 'pilot-login', 'pilot-runtime', 'pilot-sessions', 'plans',
-    'private-host', 'records', 'remote-grants', 'remote-mcp', 'shared-delay', 'sync-handler',
+    'private-host', 'manifest', 'records', 'remote-grants', 'remote-mcp', 'shared-delay', 'sync-handler',
   ]),
   ...modules('src/domain', [
     'brief', 'checklist', 'delay', 'exchange', 'forecast', 'ledger', 'mcp-grant', 'preferences',
