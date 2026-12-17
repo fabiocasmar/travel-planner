@@ -97,7 +97,14 @@ export function renderOverview(trip, summary, { save, index, editBudget }) {
     if (!stop) updateStop(completed ? 'Trip complete' : 'No upcoming stops', '', false);
     else {
       const extra = uncertainStops && !stop.problem ? '\nUnconfirmed times · ' + uncertainStops : '';
-      updateStop('Day ' + (stop.offset + 1) + ' · ' + stop.name, stopTime(stop) + extra);
+      const prefix = stop.scheduledDay == null ? '' : 'Day ' + (stop.scheduledDay + 1) + ' · ';
+      updateStop(prefix + stop.name, stopTime(stop) + extra);
+    }
+    clearTimeout(timer);
+    if (completed) {
+      updateBooking('Trip complete', '', false);
+      updateTask('Trip complete', '', false);
+      return;
     }
     if (!nextDeadline) updateBooking('No active bookings', '', false);
     else {
@@ -108,7 +115,6 @@ export function renderOverview(trip, summary, { save, index, editBudget }) {
     const message = overdue ? overdue + ' overdue' : unknownTasks ? 'Check deadlines' : 'No overdue tasks';
     const unknown = unknownTasks && !task?.problem ? '\nUnknown · ' + unknownTasks : '';
     updateTask(message, task ? when(task) + unknown : 'All clear', taskCount > 0);
-    clearTimeout(timer);
     if (stop || nextDeadline || task) timer = setTimeout(tick, 60000 - Date.now() % 60000);
   }
   section.addEventListener('minute', () => {
