@@ -96,10 +96,23 @@ test('only the verified owner receives the same draft key after the session expi
     assert.equal(projection.status, 200);
     assert.ok(!(await projection.text()).includes(first.draftKey));
   }
+  assert.equal((await owner.send('/logout', {}, 'https://elsewhere.invalid')).status, 403);
+  assert.equal((await editor.send('/logout', {})).status, 204);
+  assert.ok((await owner.json(read)).draftKey === first.draftKey);
   advance(31 * 60000);
   assert.equal((await owner.api(read)).status, 401);
   await owner.login(ownerUid);
   assert.ok((await owner.json(read)).draftKey === first.draftKey);
+  const other = client();
+  await other.login(ownerUid);
+  assert.equal((await owner.send('/logout', {})).status, 204);
+  const afterLogout = await other.json(read);
+  assert.ok(afterLogout.draftKey !== first.draftKey);
+  await owner.login(ownerUid);
+  assert.ok((await owner.json(read)).draftKey === afterLogout.draftKey);
+  const { scope } = await (await owner.send('/shared/api', { action: 'load' })).json();
+  assert.equal((await owner.send('/shared/api', { action: 'signOut', scope, input: {} })).status, 200);
+  assert.ok((await other.json(read)).draftKey !== afterLogout.draftKey);
 });
 
 async function routeSession(page, session, drop) {
@@ -107,7 +120,7 @@ async function routeSession(page, session, drop) {
   await page.route('**/*', async route => {
     const request = route.request(), url = new URL(request.url());
     if (url.origin !== origin) return route.abort();
-    const data = request.method() === 'POST' ? request.postDataJSON() : undefined;
+    const data = request.method() === 'POST' ? request.postDataJSON() ?? {} : undefined;
     try {
       const response = await session.send(url.pathname, data);
       if (drop?.(data, response)) {
@@ -174,7 +187,43 @@ test('a signed-in owner recovers after expiry and can review a lost expense resp
   assert.equal(await page.evaluate(() => sessionStorage.length), 0);
 });
 
-test('sign-out from a directly opened shared view clears an open owner planner draft in another tab', async t => {
+test('a parked sign-in tab cannot recover after explicit owner logout even without messaging', async t => {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const { client, ownerUid, tripId, advance } = await setup(t, assets);
+  const owner = client();
+  await owner.login(ownerUid);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const context = await browser.newContext();
+  await context.addInitScript(() => { window.BroadcastChannel = undefined; });
+  context.setDefaultTimeout(7000);
+  const planner = await context.newPage(), second = await context.newPage();
+  await routeSession(planner, owner);
+  await routeSession(second, owner);
+  const url = origin + '/planner/#trip=' + tripId;
+  await planner.goto(url);
+  await planner.getByRole('button', { name: 'Add activity' }).click();
+  await planner.getByLabel('Activity name').fill('Unfinished visit');
+  await planner.getByText(/Draft saved in this tab/).waitFor();
+  advance(31 * 60000);
+  await planner.getByRole('button', { name: 'Save activity' }).click();
+  await planner.waitForURL(origin + '/#trip=' + tripId);
+  await planner.getByText('Sign in', { exact: true }).waitFor();
+  assert.ok(await planner.evaluate(() => sessionStorage.length > 0));
+  await owner.login(ownerUid);
+  await second.goto(origin + '/planner/');
+  await second.getByRole('button', { name: 'Sign out' }).click();
+  await second.waitForURL(origin + '/');
+  await owner.login(ownerUid);
+  await planner.goto(url);
+  await planner.getByRole('button', { name: 'Add activity' }).waitFor();
+  assert.equal(await planner.getByRole('button', { name: 'Recover draft' }).count(), 0);
+  assert.equal(await planner.getByRole('button', { name: 'Discard draft' }).count(), 0);
+  assert.equal(await planner.evaluate(() => sessionStorage.length), 0);
+  assert.equal((await owner.json({ action: 'load', tripId })).trip.days[0].visits.length, 0);
+});
+
+async function checkSharedSignOut(t, fallback) {
   const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
   const { client, ownerUid, tripId } = await setup(t, assets);
   const owner = client();
@@ -183,6 +232,7 @@ test('sign-out from a directly opened shared view clears an open owner planner d
   t.after(() => browser.close());
   const context = await browser.newContext();
   context.setDefaultTimeout(6000);
+  if (fallback) await context.addInitScript(() => { window.BroadcastChannel = undefined; });
   const planner = await context.newPage(), shared = await context.newPage();
   await routeSession(planner, owner);
   await routeSession(shared, owner);
@@ -201,7 +251,12 @@ test('sign-out from a directly opened shared view clears an open owner planner d
   await planner.goto(origin + '/planner/#trip=' + tripId);
   await planner.getByRole('button', { name: 'Edit trip' }).waitFor();
   assert.equal(await planner.getByRole('button', { name: 'Recover draft' }).count(), 0);
-});
+  assert.equal(await planner.evaluate(() => localStorage.length), 0);
+}
+
+test('sign-out from a directly opened shared view clears an open owner planner draft in another tab',
+  t => checkSharedSignOut(t, false));
+test('shared sign-out also clears active editors without BroadcastChannel', t => checkSharedSignOut(t, true));
 
 test('a Google guest can open only the individually authorized trips and loses each grant independently', async t => {
   const { client, ownerUid, guest, outsider, tripId, advance } = await setup(t);

@@ -92,7 +92,10 @@ export function editor(title, submitLabel, fields, save, watch) {
       error.scrollIntoView({ block: 'nearest' });
     } finally {
       form.removeAttribute('aria-busy');
-      if (draft) grid.inert = false;
+      if (draft) {
+        draft.settled();
+        grid.inert = false;
+      }
       submit.disabled = cancel.disabled = false;
     }
   };

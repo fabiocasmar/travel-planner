@@ -103,7 +103,7 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
   }
 
   async function signOut(req, res) {
-    await sessions.remove(sid(req));
+    await sessions.remove(sid(req), workspace?.revokeDrafts);
     res.setHeader('Set-Cookie', cookie + attributes + '0');
   }
 

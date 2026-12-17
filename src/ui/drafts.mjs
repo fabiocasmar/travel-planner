@@ -4,7 +4,7 @@ import { tripForm } from './trips.mjs';
 import { visitForm } from './visits.mjs';
 import { expenseForm } from './ledger.mjs';
 
-let store, pending, panel, timer, channel;
+let store, pending, panel, timer, channel, submitting;
 let generation = 0;
 
 // On navigation the shared owner's sign-out handler only needs the opaque
@@ -12,14 +12,17 @@ let generation = 0;
 const signOutSlot = 'planner-owner-sign-out';
 // All owner tabs on this installation share one login. Sign-out must work
 // before key import, after a timeout and in tabs with no draft of their own.
+function otherTabSignedOut() {
+  endSession();
+  location.replace('/');
+}
 try {
   channel = new BroadcastChannel(signOutSlot);
-  channel.onmessage = event => {
-    if (event.data !== 'signedOut') return;
-    endSession();
-    location.replace('/');
-  };
-} catch { /* Local cleanup is independent of cross-tab messaging. */ }
+  channel.onmessage = event => { if (event.data === 'signedOut') otherTabSignedOut(); };
+} catch { /* Storage events can still reach active tabs. */ }
+window.addEventListener('storage', event => {
+  if (event.key === signOutSlot && event.newValue === 'signedOut') otherTabSignedOut();
+});
 
 function rememberSlot() {
   if (!pending) return;
@@ -44,14 +47,16 @@ function snapshot(form) {
 }
 
 function restore(form, fields) {
-  // Restore in DOM order so changing Split builds the right share controls
-  // and changing the payer or payment type re-runs the existing constraints.
-  for (const { name, value } of fields) {
-    const input = form.elements.namedItem(name);
-    if (!input || input.readOnly || input.disabled || name === 'confirmed') continue;
-    if (input.type === 'checkbox') input.checked = value;
-    else input.value = value;
-    if (input.type === 'select-one') input.dispatchEvent(new Event('change', { bubbles: true }));
+  // Rebuild dependent controls (e.g. Split) first. Reapply the saved values
+  // after defaults such as the deposit's planned item have been calculated.
+  for (const notify of [true, false]) {
+    for (const { name, value } of fields) {
+      const input = form.elements.namedItem(name);
+      if (!input || input.readOnly || input.disabled || name === 'confirmed') continue;
+      if (input.type === 'checkbox') input.checked = value;
+      else input.value = value;
+      if (notify && input.type === 'select-one') input.dispatchEvent(new Event('change', { bubbles: true }));
+    }
   }
 }
 
@@ -92,7 +97,7 @@ async function bounded(work) {
   } finally { clearTimeout(timeout); }
 }
 
-async function connect(key) {
+async function connect({ key, scope }) {
   // Returning to My trips refreshes the key without a pagehide event.
   rememberSlot();
   const current = ++generation;
@@ -101,7 +106,8 @@ async function connect(key) {
   pending = store = null;
   if (!key) return;
   try {
-    const opened = await bounded(openDrafts(key).then(async tab => ({ tab, draft: await tab.read() })));
+    const opened = await bounded(openDrafts(key, sessionStorage, Date.now, scope)
+      .then(async tab => ({ tab, draft: await tab.read() })));
     if (!opened || current !== generation) return;
     sessionStorage.removeItem(signOutSlot);
     store = opened.tab;
@@ -142,9 +148,14 @@ function watch(target, recovered) {
     }
     form.addEventListener('input', capture);
     form.addEventListener('change', capture);
+    const discard = () => { change++; clear(); };
     return {
-      clear: () => { change++; clear(); },
-      flush: () => bounded(capture()),
+      clear: discard,
+      flush() {
+        submitting = { tripId: target.tripId, discard };
+        return bounded(capture());
+      },
+      settled() { submitting = null; },
     };
   };
 }
@@ -197,8 +208,19 @@ function offer({ trip, trips, openTrip, save, preferences }) {
 
 export const drafts = {
   connect, watch, offer,
+  committed(tripId) {
+    // An unrelated form may be saved while another draft awaits review.
+    if (submitting?.tripId === tripId) submitting.discard();
+  },
   signedOut() {
     endSession();
-    try { channel?.postMessage('signedOut'); } catch { /* Channel closed during navigation. */ }
+    try {
+      if (channel) return channel.postMessage('signedOut');
+    } catch { /* Channel closed during navigation. */ }
+    try {
+      // A transient event only. No owner, key or form data leaves this tab.
+      localStorage.setItem(signOutSlot, 'signedOut');
+      localStorage.removeItem(signOutSlot);
+    } catch { /* The server already rotated the key. */ }
   },
 };

@@ -18,7 +18,14 @@ export function createWorkspace({ db, auth, access, ownerUid, tripId, now = Date
   const roster = id => createGoogleRoster({ db, auth, access, ownerUid, now, tripId: validateId(id) });
   const library = createLibrary({ db, access, ownerUid, pilotTripId: tripId });
   const options = createOptions({ db, access, ownerUid });
-  const entries = db.collection('plannerPrivate').doc(ownerUid).collection('entries');
+  const privateOwner = db.collection('plannerPrivate').doc(ownerUid);
+  const entries = privateOwner.collection('entries');
+
+  function revokeDrafts(tx, uid, membershipVersion) {
+    if (draftSecret && uid === ownerUid && membershipVersion) {
+      tx.set(privateOwner, { draftEpoch: randomUUID() }, { merge: true });
+    }
+  }
 
   async function candidates(uid) {
     if (uid === ownerUid) return [tripId];
@@ -59,11 +66,17 @@ export function createWorkspace({ db, auth, access, ownerUid, tripId, now = Date
       requireFields(input, ['action']);
       return access.withTrip(token, tripId, 'read', async ({ uid, tx, role, membershipVersion }) => {
         allow(uid === ownerUid && role === 'owner');
-        // A renewed session can open this owner's tab. Changing the owner,
-        // installation or pilot membership invalidates the previous key.
-        const draftKey = draftSecret && createHmac('sha256', draftSecret)
-          .update(JSON.stringify([uid, tripId, membershipVersion])).digest('base64');
-        return { entries: (await tx.get(entries)).docs.map(row => row.data()), draftKey };
+        const result = { entries: (await tx.get(entries)).docs.map(row => row.data()) };
+        if (draftSecret) {
+          // Renewal preserves drafts. Explicit logout rotates the encryption
+          // key but keeps the opaque owner slot so unreadable data is purged.
+          const epoch = (await tx.get(privateOwner)).get('draftEpoch') ?? 'initial';
+          const derive = purpose => createHmac('sha256', draftSecret)
+            .update(JSON.stringify([uid, tripId, membershipVersion, purpose])).digest('base64');
+          result.draftScope = derive('slot');
+          result.draftKey = derive(['key', epoch]);
+        }
+        return result;
       });
     }
     requireFields(input, ['action', 'key', 'value', 'revision']);
@@ -106,7 +119,7 @@ export function createWorkspace({ db, auth, access, ownerUid, tripId, now = Date
     }
   }
 
-  return { ...roster(tripId), initial, authorizeSelection, extension, dispatch,
+  return { ...roster(tripId), initial, authorizeSelection, extension, dispatch, revokeDrafts,
     isMember: (uid, id = tripId) => roster(id).isMember(uid),
     ownerUid, assets };
 }

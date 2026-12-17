@@ -40,7 +40,10 @@ async function setup(t) {
     const body = req.postDataJSON();
     requests.push(body);
     switch (body.action) {
-      case 'private': return route.fulfill({ json: { entries: [], draftKey: control.draftKey } });
+      case 'private': return route.fulfill({ json: { entries: control.entries ?? [], draftKey: control.draftKey } });
+      case 'putPrivate':
+        await control.holdPreferences;
+        return route.fulfill({ json: { key: body.key, value: body.value, revision: 'saved' } });
       case 'list': return route.fulfill({ json: { trips: await db.listTrips(), pilotTripId: trip.tripId } });
       case 'load': return route.fulfill({ json: { trip: await db.loadTrip(body.tripId) } });
       case 'save': {
@@ -95,6 +98,28 @@ test('an unsaved trip stays private and requires explicit recovery before the on
   assert.equal(writes().length, 1);
   await clear();
   assert.deepEqual(errors, []);
+});
+
+test('a committed trip clears its draft before copying preferences and never shows a stale warning', async t => {
+  const { page, control, click, field, clear, writes } = await setup(t);
+  control.entries = [{ key: 'profile', revision: 'profile', value: { language: 'English' } }];
+  let release;
+  control.holdPreferences = new Promise(resolve => { release = resolve; });
+  await page.goto(home);
+  await click('Create my trip');
+  await field('Trip name').fill('Confirmed trip');
+  await page.getByText('Choose profile fields').click();
+  await page.getByRole('checkbox', { name: /Language/ }).check();
+  const pending = page.waitForRequest(req => req.method() === 'POST' && req.postDataJSON()?.action === 'putPrivate');
+  try {
+    await click('Create trip');
+    await pending;
+    assert.equal(await page.getByText(/This trip already exists/).count(), 0);
+    assert.equal(await page.getByText('Review draft').count(), 0);
+    await clear();
+  } finally { release(); }
+  await page.getByRole('dialog').waitFor({ state: 'detached' });
+  assert.equal(writes().length, 1);
 });
 
 test('a lost create response cannot duplicate a trip on retry or recovery', async t => {
@@ -188,6 +213,37 @@ test('an interrupted split expense recovers dynamic inputs, validates normally a
   await click('Save expense');
   await page.getByText('Boat rental', { exact: true }).first().waitFor();
   assert.equal((await db.loadTrip(trip.tripId)).expenses.length, 1);
+  await clear();
+});
+
+test('expense recovery preserves an explicit planned item after applying a deposit', async t => {
+  const { page, db, url, trip, click, field, saved, writes, clear } = await setup(t);
+  const dayId = trip.days[0].dayId;
+  const visits = addVisit(addVisit(trip, dayId, { name: 'Ferry' }), dayId, { name: 'Museum' });
+  const [ferry, museum] = visits.days[0].visits;
+  const initial = await db.saveTrip(addExpense(visits, dayId, {
+    description: 'Advance', amountMinor: 500, isDeposit: true, plannedItemId: ferry.visitId,
+  }), trip.revision);
+  await page.goto(url);
+  await click('Add expense');
+  await field('Description').fill('Balance');
+  await field('Amount').fill('15');
+  const select = name => page.getByRole('combobox', { name, exact: true });
+  await select('Apply deposit').selectOption(initial.expenses[0].expenseId);
+  assert.equal(await select('Planned item').inputValue(), ferry.visitId);
+  await select('Planned item').selectOption(museum.visitId);
+  await saved();
+  await page.reload();
+  await click('Recover draft');
+  assert.equal(await select('Apply deposit').inputValue(), initial.expenses[0].expenseId);
+  assert.equal(await select('Planned item').inputValue(), museum.visitId);
+  await click('Save expense');
+  await page.getByRole('alert').filter({ hasText: /same activity/ }).waitFor();
+  assert.equal(writes().length, 0);
+  await select('Planned item').selectOption(ferry.visitId);
+  await click('Save expense');
+  await page.getByRole('dialog').waitFor({ state: 'detached' });
+  assert.equal(writes().length, 1);
   await clear();
 });
 
@@ -292,6 +348,22 @@ test('signing out in another active owner tab clears its sibling without resurre
   await second.goto(url);
   await second.getByRole('button', { name: 'Edit trip' }).waitFor();
   assert.equal(await second.evaluate(() => sessionStorage.length), 0);
+  await second.getByRole('button', { name: 'Sign out' }).click();
+  await second.waitForURL(origin + '/');
+  await page.waitForURL(origin + '/');
+  await clear();
+});
+
+test('an open editor clears on confirmed owner logout without BroadcastChannel', async t => {
+  const { page, url, click, field, saved, clear } = await setup(t);
+  await page.context().addInitScript(() => { window.BroadcastChannel = undefined; });
+  await page.goto(url);
+  await click('Edit trip');
+  await field('Trip name').fill('Private edit');
+  await saved();
+  const second = await page.context().newPage();
+  second.setDefaultTimeout(4000);
+  await second.goto(url);
   await second.getByRole('button', { name: 'Sign out' }).click();
   await second.waitForURL(origin + '/');
   await page.waitForURL(origin + '/');

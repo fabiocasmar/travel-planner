@@ -119,6 +119,7 @@ async function save(next, index = 0, selected = {}, reuseExisting = false) {
     if (!saved) throw error;
     return display(saved);
   }
+  site.drafts?.committed(trip.tripId);
   display(trip, index);
   storageStatus(site.saved);
   if (Object.keys(selected).length) {

@@ -178,19 +178,30 @@ if (offline.planner) {
       sessionStorage.removeItem('planner-owner-sign-out');
     } catch { /* Blocked tab storage must not suppress the sign-out signal. */ }
   };
+  const signal = 'planner-owner-sign-out';
+  const otherTabSignedOut = () => {
+    if (!owner) return;
+    clearDraft();
+    location.replace('/');
+  };
   try {
-    signOut = new BroadcastChannel('planner-owner-sign-out');
-    signOut.onmessage = event => {
-      if (!owner || event.data !== 'signedOut') return;
-      clearDraft();
-      location.replace('/');
-    };
-  } catch { /* Local cleanup still works without cross-tab messaging. */ }
+    signOut = new BroadcastChannel(signal);
+    signOut.onmessage = event => { if (event.data === 'signedOut') otherTabSignedOut(); };
+  } catch { /* Storage events can still reach active tabs. */ }
+  window.addEventListener('storage', event => {
+    if (event.key === signal && event.newValue === 'signedOut') otherTabSignedOut();
+  });
   offline.onChange = state => {
     if (state.role) owner = state.role === 'owner';
     if (!owner || state.phase !== 'signedOut') return;
     clearDraft();
-    signOut?.postMessage('signedOut');
+    try {
+      if (signOut) return signOut.postMessage('signedOut');
+    } catch { /* Channel closed during navigation. */ }
+    try {
+      localStorage.setItem(signal, 'signedOut');
+      localStorage.removeItem(signal);
+    } catch { /* The server already rotated the key. */ }
   };
   const library = document.createElement('button');
   library.type = 'button';

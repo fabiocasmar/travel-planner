@@ -76,6 +76,40 @@ test('rotation deletes the previous session and sign-out works across instances'
   assert.equal((await records.get()).size, 0);
 });
 
+test('explicit logout commits the session deletion and owner cleanup together', async () => {
+  const sessions = store();
+  const sid = await sessions.create(session);
+  const marker = db.doc('plannerPrivate/' + session.uid);
+  await marker.delete();
+  await assert.rejects(sessions.remove(sid, tx => {
+    tx.set(marker, { changed: true });
+    throw new Error('Cleanup failed.');
+  }), /Cleanup failed/);
+  assert.deepEqual(await sessions.read(sid), session);
+  assert.equal((await marker.get()).exists, false);
+  const end = (tx, uid) => {
+    assert.equal(uid, session.uid);
+    tx.create(marker, { changed: true });
+  };
+  await sessions.remove(sid, end);
+  await sessions.remove(sid, end);
+  assert.equal((await marker.get()).get('changed'), true);
+  assert.equal(await sessions.read(sid), null);
+});
+
+test('an expired or tampered session cannot invalidate another draft while signing out', async () => {
+  let clock = start;
+  const sessions = store(() => clock);
+  const id = await sessions.create(session);
+  const tampered = await sessions.create(session);
+  const wrongKey = createPilotSessions({ db, key: randomBytes(32), now: () => clock });
+  const denied = () => assert.fail('Only a live session can rotate the owner draft key.');
+  await wrongKey.remove(tampered, denied);
+  clock = session.expiresAt;
+  await sessions.remove(id, denied);
+  assert.equal((await records.get()).size, 0);
+});
+
 test('expiry is inclusive, does not slide on read and abandoned records are pruned on login', async () => {
   let current = start;
   const sessions = store(() => current);

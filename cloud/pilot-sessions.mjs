@@ -77,9 +77,7 @@ export function createPilotSessions({ db, key, now = Date.now }) {
     return sid;
   }
 
-  async function read(sid) {
-    if (!validSid(sid)) return null;
-    const doc = await ref(sid).get();
+  function unpack(doc) {
     if (!doc.exists) return null;
     let session;
     try {
@@ -89,15 +87,33 @@ export function createPilotSessions({ db, key, now = Date.now }) {
     }
     const current = now();
     if (!Number.isSafeInteger(current) || session.expiresAt > current + lifetime) return null;
-    if (session.expiresAt <= current) {
-      await doc.ref.delete();
-      return null;
-    }
-    return session;
+    return { session, expired: session.expiresAt <= current };
   }
 
-  async function remove(sid) {
-    if (validSid(sid)) await ref(sid).delete();
+  async function read(sid) {
+    if (!validSid(sid)) return null;
+    const doc = await ref(sid).get();
+    const record = unpack(doc);
+    if (record?.expired) await doc.ref.delete();
+    return record && !record.expired ? record.session : null;
+  }
+
+  async function remove(sid, onSignOut) {
+    if (!validSid(sid)) return;
+    const doc = ref(sid);
+    if (!onSignOut) return doc.delete();
+    // Couple owner cleanup to removal of the authentic, live cookie. A
+    // retry, an invalid record or automatic expiry must not rotate keys.
+    await db.runTransaction(async tx => {
+      const row = await tx.get(doc);
+      if (!row.exists) return;
+      const record = unpack(row);
+      if (record && !record.expired) {
+        const { uid, membershipVersion } = record.session;
+        await onSignOut(tx, uid, membershipVersion);
+      }
+      tx.delete(doc);
+    });
   }
 
   return Object.freeze({ create, read, remove });
