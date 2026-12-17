@@ -53,6 +53,7 @@
           <select id="trip-filter" aria-label="Filter trips">
             <option value="all">All trips</option>
             <option value="upcoming">Upcoming</option>
+            <option value="past">Past</option>
             <option value="completed">Completed</option>
             <option value="archived">Archived</option>
             <option value="undated">Undated</option>
@@ -70,6 +71,7 @@
         </label>
         <span id="trip-count" role="status" aria-atomic="true"></span>
       </div>
+      <p id="trip-search-warning" hidden>Some destinations are unavailable. Search those trips by name.</p>
       <ul id="trips" aria-label="Saved trips"></ul>
       <section id="no-matches" hidden aria-labelledby="matches-title">
         <h2 id="matches-title">No matching trips</h2>

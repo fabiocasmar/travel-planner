@@ -153,6 +153,13 @@ test('keyboard creation, search, filtering, archive and recovery keep the correc
   assert.ok(await filter.evaluate(node => node === document.activeElement));
   await page.keyboard.press('u');
   assert.equal(await filter.inputValue(), 'upcoming');
+  await page.clock.setFixedTime('2032-03-01T18:00:00Z');
+  await filter.selectOption('all');
+  await filter.selectOption('upcoming');
+  assert.equal(await cards.count(), 1);
+  await page.clock.setFixedTime('2032-03-02T18:00:00Z');
+  await filter.selectOption('past');
+  assert.equal(await cards.count(), 1);
   await activate('Harbor weekend');
   await page.locator('.summary').filter({ hasText: 'Île Verte' }).waitFor();
   await activate('Archive');

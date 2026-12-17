@@ -37,7 +37,7 @@ function tripCard(trip, index, duplicate, onOpen) {
   item.querySelector('.trip-art use').setAttribute('href', '#' + covers[index % covers.length]);
   item.querySelector('.trip-stage').textContent = archived ? 'Archived · ' + stage : stage;
   item.querySelector('.trip-place span').textContent = trip.destinations
-    ? trip.destinations.join(' · ') || 'Destination undecided' : 'Open for destinations';
+    ? trip.destinations.join(' · ') || 'Destination undecided' : 'Destinations not shown';
   item.querySelector('.trip-period span').textContent = trip.startDate
     ? dates.formatRange(new Date(trip.startDate), new Date(trip.endDate))
     : 'Idea · ' + (timeWindow || 'Dates open');
@@ -52,6 +52,7 @@ export function showTrips(trips, { onFile, onExample, onOpen }) {
   const filter = byId('trip-filter');
   const sort = byId('trip-sort');
   byId('empty').hidden = trips.length > 0;
+  byId('trip-search-warning').hidden = trips.every(trip => Array.isArray(trip.destinations));
   byId('trip-controls').hidden = trips.length === 0;
   byId(trips.length ? 'page-heading' : 'empty').append(byId('trip-actions'));
 

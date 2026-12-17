@@ -14,7 +14,9 @@ function matches(trip, filter, today) {
   if (archived) return filter === 'archived';
   if (filter === 'completed') return stage === 'Completed';
   if (filter === 'undated') return !trip.startDate;
-  return filter === 'upcoming' && stage !== 'Completed' && trip.startDate >= today;
+  if (stage === 'Completed' || !trip.startDate) return false;
+  const lastDay = trip.endDate || trip.startDate;
+  return filter === (lastDay < today ? 'past' : 'upcoming');
 }
 
 function byDeparture(a, b) {
@@ -22,8 +24,8 @@ function byDeparture(a, b) {
   return a.startDate.localeCompare(b.startDate);
 }
 
-// Use only fields common to saved trips and compact owner summaries. Older
-// summaries may have no destinations until the next save.
+// Use only fields common to saved trips and compact owner summaries.
+// A server from an older installation can still omit destinations.
 export function visibleTrips(trips, { query = '', filter = 'all', sort = 'stage', today }) {
   const term = fold(query.trim());
   return trips.filter(trip => matches(trip, filter, today) && (!term || fold(trip.title).includes(term)

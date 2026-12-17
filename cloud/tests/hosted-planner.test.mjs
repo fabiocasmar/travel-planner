@@ -79,7 +79,11 @@ test('the hosted bundle exposes the full planner and trip-specific invitations w
   const fits = async () => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.goto(base);
   await page.getByRole('button', { name: 'Example trip' }).waitFor();
-  assert.match(await page.locator('#trips').innerText(), /Open for destination/);
+  assert.match(await page.locator('#trips').innerText(), /Destinations not shown/);
+  const search = page.getByRole('searchbox');
+  await search.fill('Old port');
+  await page.getByText(/Some destinations are unavailable/).waitFor();
+  await search.fill('Example trip');
   assert.equal(loads, 0);
   await click('Example trip');
   await page.locator('.summary').filter({ hasText: 'Old port' }).waitFor();

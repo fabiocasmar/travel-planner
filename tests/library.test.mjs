@@ -21,6 +21,22 @@ test('upcoming includes local departures today and respects explicit completion 
   assert.deepEqual(ids({}), ['idea', 'past', 'today', 'future', 'done', 'archived']);
 });
 
+test('the final day remains upcoming and past unfinished trips stay separate from completed trips', () => {
+  const source = [
+    { ...trips[1], endDate: '2032-02-28' },
+    { ...trips[1], tripId: 'active', endDate: '2032-02-29', planning: { stage: 'Preparing' } },
+    { ...trips[1], tripId: 'continuing', endDate: '2032-03-01' },
+    { ...trips[1], tripId: 'done', endDate: '2032-02-28', planning: { stage: 'Completed' } },
+    { ...trips[1], tripId: 'hidden', endDate: '2032-02-28', planning: { archived: true } },
+    trips[4],
+  ];
+  assert.deepEqual(ids({ filter: 'upcoming', sort: 'title' }, source), ['active', 'continuing']);
+  assert.deepEqual(ids({ filter: 'past' }, source), ['past']);
+  assert.deepEqual(ids({ filter: 'completed' }, source), ['done']);
+  assert.deepEqual(ids({ filter: 'archived' }, source), ['hidden']);
+  assert.deepEqual(ids({ filter: 'undated' }, source), ['idea']);
+});
+
 test('search matches names and all destinations across accents, duplicates and legacy summaries', () => {
   assert.deepEqual(ids({ query: '  LAke ' }), ['idea', 'today']);
   assert.deepEqual(ids({ query: 'ILE VER' }), ['today']);
