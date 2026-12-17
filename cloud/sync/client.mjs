@@ -64,6 +64,7 @@ export function createSyncClient({
     clearTimeout(retryTimer);
   }
   function offline() {
+    if (state.phase === 'refreshFailed') return;
     const day = state.refreshing && !hidden && readSavedDay(state);
     update({ ...(day && { trip: day }), showSavedDay: Boolean(day), phase: state.pending ? 'pending' : 'offline' });
   }
@@ -151,7 +152,7 @@ export function createSyncClient({
       // Never start with an edit after a hidden interval. The server checks
       // the original scope first, even when an earlier commit lost its reply.
       if (state.refreshing) {
-        if (state.phase === 'refreshFailed') update({ phase: 'loading' });
+        if (!state.pending && state.phase !== 'loading') update({ phase: 'loading' });
         snapshot = await rpc('load', undefined, signal);
         if (signal.aborted) return;
         if (state.scope && state.scope !== snapshot.scope) return stop('denied');
@@ -174,7 +175,7 @@ export function createSyncClient({
 
   function connected() {
     disconnected = false;
-    return synchronize();
+    if (state.phase !== 'refreshFailed') return synchronize();
   }
 
   async function auxiliary(action, input) {
@@ -200,6 +201,8 @@ export function createSyncClient({
     setHidden(value) {
       if (lifetime.signal.aborted || hidden === value) return;
       hidden = value;
+      // Only a deliberate retry may leave a rejected access check.
+      if (state.phase === 'refreshFailed') return;
       if (!hidden) {
         if (started && (disconnected || retryAt > Date.now())) offline();
         return synchronize();
@@ -213,6 +216,7 @@ export function createSyncClient({
       // Only a deliberate retry can interrupt an active read or write.
       // Keep the request key and any outstanding server deadline.
       if (state.refreshing || state.phase === 'pending' || state.phase === 'offline') cancel();
+      if (state.phase === 'refreshFailed') update({ phase: 'loading' });
       return connected();
     },
     disconnected() {
@@ -220,6 +224,9 @@ export function createSyncClient({
       disconnected = true;
       cancel();
       offline();
+    },
+    hideSavedDay() {
+      if (!lifetime.signal.aborted && state.showSavedDay) update({ showSavedDay: false });
     },
     apply(operation, base = baseOf(state.trip)) {
       if (!state.trip || (state.refreshing && !state.showSavedDay)

@@ -89,6 +89,12 @@ function refundForm(trip, record, payments, save) {
   })));
 }
 
+export function editReservation(trip, record, save) {
+  const bookedDay = trip.days.find(day => day.visits.some(visit => visit.visitId === record.visitId))
+    ?? trip.days.find(day => day.dayId === record.dayId);
+  reservationForm(trip, bookedDay, [], save, record);
+}
+
 export function renderReservations(trip, day, save) {
   const panel = el('section', null, 'panel');
   const records = trip.reservations ?? [];
@@ -100,6 +106,7 @@ export function renderReservations(trip, day, save) {
   }
   const persist = next => save(next, day.offset);
   const details = el('details');
+  details.id = 'trip-bookings';
   details.append(el('summary', 'Reservations'),
     el('small', 'Manual records only. No action here books, changes or cancels anything with a provider.'));
   const open = day.visits.filter(v => !records.some(r => r.visitId === v.visitId));
@@ -130,8 +137,7 @@ export function renderReservations(trip, day, save) {
       : 'Cancellation fee · ' + price(record.feeMinor)));
     for (const refund of record.refunds) details.append(el('small', 'Refund · ' + refund.date + ' · ' + price(refund.amountMinor)));
     const tools = el('div', null, 'actions tools');
-    const bookedDay = trip.days.find(d => d.visits.includes(visit)) ?? trip.days.find(d => d.dayId === record.dayId);
-    tools.append(button('Edit reservation', () => reservationForm(trip, bookedDay, [], persist, record)));
+    tools.append(button('Edit reservation', () => editReservation(trip, record, persist)));
     if (payment.netMinor > 0) tools.append(button('Record refund', () => refundForm(trip, record, payment.payments, persist)));
     if (!record.refunds.length) tools.append(button('Remove reservation', () => editor('Remove local record?', 'Confirm removal', [
       el('p', 'This removes the local record and restores the activity estimate. Existing payments stay recorded. A provider booking remains active until you cancel it directly.', 'wide'),

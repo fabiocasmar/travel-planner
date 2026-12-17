@@ -548,3 +548,61 @@ test('signing out while hidden prevents a same-turn visibility event from reopen
   await ending;
   assert.deepEqual(calls, ['load', 'watch', 'signOut']);
 });
+
+test('an access check rejection stays hidden across offline, online and visibility events until manual retry', async t => {
+  let state;
+  const calls = [];
+  const client = createSyncClient({
+    readSavedDay: () => ({ ...plan(1).trip, offlineDay: true }),
+    onChange: next => { state = next; },
+    request: async action => {
+      calls.push(action);
+      if (calls.length === 1) throw failure(422);
+      return action === 'watch' ? listening() : plan(2);
+    },
+  });
+  t.after(client.close);
+  client.setHidden(true);
+  await client.start({ snapshot: plan(1) });
+  await client.setHidden(false);
+  assert.equal(state.phase, 'refreshFailed');
+  client.disconnected();
+  assert.equal(state.showSavedDay, false);
+  assert.equal(state.phase, 'refreshFailed');
+  assert.throws(() => client.apply(payment), /writable trip/);
+  await client.connected();
+  client.setHidden(true);
+  await client.setHidden(false);
+  assert.equal(state.phase, 'refreshFailed');
+  assert.deepEqual(calls, ['load']);
+  await client.retry();
+  assert.deepEqual(calls, ['load', 'load', 'watch']);
+  assert.equal(state.phase, 'confirmed');
+});
+
+test('resuming after a hidden rate-limit deadline displays loading while the new read is pending', async t => {
+  const tick = clock(t);
+  const stalled = Promise.withResolvers();
+  const calls = [];
+  let state;
+  const client = createSyncClient({
+    onChange: next => { state = next; },
+    request: async action => {
+      calls.push(action);
+      if (calls.length === 2) throw Object.assign(failure(429), { retryAfter: '5' });
+      if (calls.length === 3) return stalled.promise;
+      return action === 'watch' ? listening() : plan(1);
+    },
+  });
+  t.after(client.close);
+  await client.start();
+  await setImmediate();
+  client.setHidden(true);
+  await tick(5100);
+  const resume = client.setHidden(false);
+  assert.deepEqual(calls, ['load', 'watch', 'load']);
+  assert.equal(state.phase, 'loading');
+  stalled.resolve(plan(2));
+  await resume;
+  assert.equal(state.phase, 'confirmed');
+});

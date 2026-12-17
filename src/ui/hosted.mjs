@@ -1,16 +1,19 @@
 import { mountInvitations } from '../../cloud/sync/invitations.mjs';
+import { confirmOversizedDeletion, trashButton } from './cloud-trash.mjs';
 import { usageButton } from './cloud-usage.mjs';
 import { createTripStorage, plannerUsage, request, requestedTrip, signOut as endSession } from '../storage/cloud.mjs';
 import { usePrivateWeather } from '../storage/weather.mjs';
 import { loadPrivate, readPrivate, savePrivate } from '../storage/cloud-private.mjs';
 import { button, el } from './controls.mjs';
 import { reportError } from './views.mjs';
+import { drafts } from './drafts.mjs';
 
 async function signOut(event) {
   const control = event.currentTarget;
   control.disabled = true;
   try {
     await endSession();
+    drafts.signedOut();
     location.replace('/');
   } catch {
     control.disabled = false;
@@ -18,7 +21,8 @@ async function signOut(event) {
   }
 }
 
-function setup() {
+function setup({ home }) {
+  document.querySelector('#library .tools').append(trashButton(request, home));
   usePrivateWeather({ readPrivate, savePrivate });
   const mode = document.querySelector('.mode');
   mode.replaceChildren(usageButton(plannerUsage), button('Sign out', signOut, 'quiet'));
@@ -48,12 +52,15 @@ function sharing(container, tripId) {
 
 export const site = {
   mode: 'cloud', readPrivate, savePrivate,
-  createTripStorage, loadPrivate, setup, sharing, requestedTrip,
+  createTripStorage, setup, sharing, requestedTrip, drafts, confirmOversizedDeletion,
+  loadPrivate: async () => drafts.connect(await loadPrivate()),
   loading: 'Loading your planner…',
   setTrip: tripId => history.replaceState(null, '', location.pathname + (tripId ? '#trip=' + tripId : '')),
   saved: 'Saved to cloud',
   readError: 'Could not load your trips. Check your connection and reload the planner.',
-  deletion: 'This deletes the cloud trip, shortlist, scenarios, activities and expenses for everyone. Guests lose access.',
+  deletion: 'Move this trip, private settings, shortlist and scenarios to Trash. Guests lose access immediately and assistant access ends. '
+    + 'Restore it without sharing within 30 days from My trips → Trash. '
+    + 'Expired copies can stay stored until you next open My trips or use Trash.',
   privateLocation: 'in your private cloud account',
   cancellation: 'Cancellation planned privately.',
 };

@@ -1,5 +1,6 @@
 // Opt-in only, behind an isolated HTTPS edge that preserves the Host header.
 // Browsers may request a switch. Only a fresh server check can bind a session.
+import { randomBytes } from 'node:crypto';
 import { requireFields, validateId } from '../src/domain/validation.mjs';
 import { createPrivateHost } from './private-host.mjs';
 
@@ -8,10 +9,11 @@ const assets = new Set(['', 'style.css', 'start.mjs', 'app.mjs', 'client.mjs', '
 const cookie = '__Host-pilot=';
 const attributes = '; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=';
 
-function sid(req) {
-  const matches = (req.headers.cookie ?? '').split(';').map(part => part.trim()).filter(part => part.startsWith(cookie));
+const resetCookie = '__Host-draft-reset=';
+function sid(req, prefix = cookie) {
+  const matches = (req.headers.cookie ?? '').split(';').map(part => part.trim()).filter(part => part.startsWith(prefix));
   if (matches.length !== 1) return null;
-  const value = matches[0].slice(cookie.length);
+  const value = matches[0].slice(prefix.length);
   return value.length === 43 && Buffer.from(value, 'base64url').toString('base64url') === value ? value : null;
 }
 
@@ -103,8 +105,15 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
   }
 
   async function signOut(req, res) {
-    await sessions.remove(sid(req));
-    res.setHeader('Set-Cookie', cookie + attributes + '0');
+    const identified = await sessions.remove(sid(req), workspace?.revokeDrafts);
+    const clear = cookie + attributes + '0';
+    // A browser may already have dropped its expired session cookie. In
+    // that case isolate any parked drafts in this browser only. The reset
+    // marker contains no account data and grants no access to the planner.
+    if (workspace?.revokeDrafts && !identified) {
+      const reset = resetCookie + randomBytes(32).toString('base64url') + '; Path=/; Secure; HttpOnly; SameSite=Strict';
+      res.setHeader('Set-Cookie', [clear, reset]);
+    } else res.setHeader('Set-Cookie', clear);
   }
 
   // A valid delegation issued before a change to the pilot allowlist or
@@ -173,18 +182,27 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
         if (identity.tripId !== selected) await bind(req, res, identity, selected);
         return res.end('{}');
       }
-      // Keep the owner signed in when removing the selected collaboration.
+      const result = await workspace.dispatch({ ...identity, draftReset: sid(req, resetCookie) }, input);
+      // A rejected deletion must leave the existing shared selection intact.
       if (input.action === 'delete' && identity.uid === workspace.ownerUid
           && input.tripId === identity.tripId && identity.tripId !== tripId) {
-        await bind(req, res, identity, tripId);
+        try {
+          await bind(req, res, identity, tripId);
+        } catch {
+          // Deletion is already committed. Do not turn it into a failed
+          // write or let a stale selection survive until the next login.
+          res.setHeader('Set-Cookie', cookie + attributes + '0');
+        }
       }
-      const result = await workspace.dispatch(identity, input);
       return res.end(JSON.stringify(result));
     } catch (error) {
       const status = error instanceof Rejected ? error.status
+        : error.code === 'TRASH_FULL' ? 507 : error.code === 'TRASH_SIZE' ? 413 : error.code === 'TRASH_GONE' ? 410
         : /access denied/i.test(error.message) ? 403 : /changed|already exists/i.test(error.message) ? 409
           : error instanceof TypeError || error instanceof RangeError ? 422 : 503;
-      if (!res.destroyed) res.writeHead(status).end('{}');
+      // Distinguish a checked recovery limit from a request rejected at
+      // the HTTP size limit. Never return raw storage or trip details.
+      if (!res.destroyed) res.writeHead(status).end(error.code === 'TRASH_SIZE' ? '{"code":"TRASH_SIZE"}' : '{}');
     }
   }
 

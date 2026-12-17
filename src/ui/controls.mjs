@@ -32,7 +32,7 @@ export function select(label, name, options, value) {
   return wrapper;
 }
 
-export function editor(title, submitLabel, fields, save) {
+export function editor(title, submitLabel, fields, save, watch) {
   const opener = document.activeElement;
   const section = opener?.closest('#workspace .panel')?.getAttribute('aria-labelledby');
   const dialog = el('dialog');
@@ -48,11 +48,19 @@ export function editor(title, submitLabel, fields, save) {
   const actions = el('div', null, 'actions');
   const submit = el('button', submitLabel);
   submit.type = 'submit';
-  actions.append(button('Cancel', () => dialog.close()), submit);
+  function close() {
+    draft?.clear();
+    dialog.close();
+  }
+  actions.append(button('Cancel', close), submit);
   form.append(heading, grid, error, actions);
   dialog.append(form);
   const cancel = actions.querySelector('button[type=button]');
-  dialog.oncancel = event => { if (cancel.disabled) event.preventDefault(); };
+  const draft = watch?.(form);
+  dialog.oncancel = event => {
+    if (cancel.disabled) event.preventDefault();
+    else draft?.clear();
+  };
   dialog.onclose = () => {
     dialog.remove();
     if (document.querySelector('dialog[open]') || document.activeElement !== document.body) return;
@@ -64,21 +72,34 @@ export function editor(title, submitLabel, fields, save) {
   };
   form.onsubmit = async event => {
     event.preventDefault();
-    if (submit.disabled) return;
+    if (submit.disabled || submit.hidden) return;
     submit.disabled = cancel.disabled = true;
     error.hidden = true;
     form.setAttribute('aria-busy', 'true');
     try {
-      await save(Object.fromEntries(new FormData(form)));
-      dialog.close();
+      const data = Object.fromEntries(new FormData(form));
+      if (draft) {
+        grid.inert = true;
+        await draft.flush();
+      }
+      await save(data);
+      close();
     } catch (cause) {
       error.textContent = cause.message || 'Could not save. Please try again.';
       form.removeAttribute('aria-busy');
       error.hidden = false;
       error.focus({ preventScroll: true });
       error.scrollIntoView({ block: 'nearest' });
+      // Keep submit locked until the cloud editor checks a possible
+      // commit. A dropped response must not enable a second payment.
+      cancel.disabled = false;
+      await draft?.failed?.(cause);
     } finally {
       form.removeAttribute('aria-busy');
+      if (draft) {
+        draft.settled();
+        grid.inert = false;
+      }
       submit.disabled = cancel.disabled = false;
     }
   };

@@ -3,13 +3,15 @@ import { scenariosButton } from './scenarios.mjs';
 import { site } from './site.mjs';
 import { summaryButton } from './wrap-up.mjs';
 import { shortlistButton } from './shortlist.mjs';
+import { calendarButton } from './calendar.mjs';
 import { checklist } from './checklist.mjs';
 import { renderReservations } from './reservations.mjs';
 import { briefButton } from './brief.mjs';
 import { createReview } from './proposals.mjs';
 import { renderWeather } from './weather.mjs';
 import { renderRoute } from './routes.mjs';
-import { tripLegs } from '../domain/routes.mjs';
+import { tripOverview } from '../domain/overview.mjs';
+import { renderOverview } from './overview.mjs';
 import { renderForecast } from './forecast.mjs';
 import { ideaFields, ideaPanel, savePlan } from './ideas.mjs';
 import { copyName, previewDuplicate } from '../domain/ideas.mjs';
@@ -24,7 +26,7 @@ import { button, decimal, editor, el, field, money, select } from './controls.mj
 const parts = text => text ? text.split(',').map(value => value.trim()) : [];
 
 
-export function tripForm(trip, idea, save, preferences) {
+export function tripFields(trip, idea) {
   const currency = field('Currency', 'currency', trip?.currency, { maxLength: 3 });
   currency.querySelector('input').setAttribute('list', 'currencies');
   const people = field('Travelers', 'travelers', trip?.participants.map(p => p.name).join(', '),
@@ -41,20 +43,28 @@ export function tripForm(trip, idea, save, preferences) {
     people, ...ideaFields(trip),
   ];
   people.className = 'wide';
+  return inputs;
+}
+
+export function tripForm(trip, idea, save, preferences, recovered) {
+  const inputs = tripFields(trip, idea);
   const chooser = el('div', null, 'wide');
   const selected = trip ? () => ({}) : preferences.setupSelection(chooser);
   if (chooser.hasChildNodes()) inputs.push(chooser);
   const title = trip ? 'Edit trip' : idea ? 'Save an idea' : 'Create my trip';
   const submit = trip ? 'Save changes' : idea ? 'Save idea' : 'Create trip';
-  editor(title, submit, inputs, data => {
+  // Keep insert-only retries on the original ID even after a lost response.
+  const tripId = trip?.tripId ?? recovered?.tripId ?? (site.drafts && crypto.randomUUID());
+  const persist = !trip && tripId ? (next, ...args) => save({ ...next, tripId }, ...args) : save;
+  return editor(title, submit, inputs, data => {
     const currency = data.currency.trim().toUpperCase();
     const input = {
       title: data.title, destinations: parts(data.destinations), startDate: data.startDate, endDate: data.endDate,
       currency, budgetMinor: data.budget.trim() ? parseAmount(data.budget, currency) : null,
       participants: parts(data.travelers),
     };
-    return savePlan(trip, input, data, save, selected());
-  });
+    return savePlan(trip, input, data, persist, selected());
+  }, site.drafts?.watch({ kind: 'trip', tripId, revision: trip?.revision ?? 0, idea }, recovered));
 }
 
 function section(heading, action) {
@@ -160,6 +170,7 @@ export function showTrip(container, trip, index, { home, save, duplicate, remove
   actions.append(
     button('Trip preferences', () => preferences.editTrip(trip.tripId), 'quiet'),
     button('Duplicate trip', () => duplicateForm(trip, duplicate), 'quiet'),
+    calendarButton(trip),
     button('Download backup', () => download('backup'), 'quiet'));
   if (storage.canDelete?.(trip.tripId) !== false) {
     actions.append(button('Delete trip', () => editor('Delete trip?', 'Confirm deletion', [
@@ -175,6 +186,10 @@ export function showTrip(container, trip, index, { home, save, duplicate, remove
     settings.append(el('small', 'Backups preserve reservation status and payments. Provider confirmation codes stay ' + site.privateLocation + '.'));
   }
   container.replaceChildren(toolbar, el('p', summary.filter(Boolean).join('  ·  '), 'summary'));
+  const overview = tripOverview(trip);
+  container.append(renderOverview(trip, overview, {
+    index, save, editBudget: () => tripForm(trip, false, next => save(next, index)).elements.budget.focus(),
+  }));
   site.sharing?.(container, trip.tripId);
   if (!day) {
     container.append(settings);
@@ -216,7 +231,7 @@ export function showTrip(container, trip, index, { home, save, duplicate, remove
   visits.append(stops.children.length ? stops : el('p', 'This day is open.'));
   if (day.date && stops.children.length) visits.append(delayButton(trip, day, preferences, review));
   visits.append(renderPending(trip, day, save, preferences, review.recover));
-  const forecast = trip.currency ? renderForecast(trip, day, persist, { legs: tripLegs(trip), onExport: () => download('forecast') }) : null;
+  const forecast = trip.currency ? renderForecast(trip, day, persist, { legs: overview.legs, plan: overview.plan, onExport: () => download('forecast') }) : null;
   const route = renderRoute(trip, day, save);
   const map = route.querySelector('svg[role="img"]');
   if (map) {

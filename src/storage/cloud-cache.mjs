@@ -54,7 +54,7 @@ export function clearCollections() {
 // An already dispatched read may predate a write. Do this synchronously
 // before resolving the write so a subsequent navigation sees its effects.
 export function saved(body) {
-  if (body.action === 'delete') {
+  if (body.action === 'delete' || body.action === 'restoreTrash') {
     library.cancelRead();
     preferences.cancelRead();
   } else if (body.action === 'save' || body.action === 'duplicate' || (body.action === 'options' && body.operation === 'promote')) {
