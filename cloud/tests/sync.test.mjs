@@ -1350,3 +1350,45 @@ test('a delayed replay of our own committed rename never presents a false confli
   await text('Late ferry');
   assert.equal((await plans.load('host', trip.tripId)).trip.revision, 2);
 });
+
+for (const reason of ['day', 'revision', 'pending']) {
+  test('a sibling tab replaces an offline projection and immediately hides the outdated ' + reason, async t => {
+    const { phone } = await fixture(t);
+    const { page, context, tap, text } = await phone('partner');
+    await page.getByText('Offline access', { exact: true }).click();
+    await tap('Save day offline');
+    await page.getByText(/Saved day · Revision 1/).waitFor();
+    const sibling = await context.newPage();
+    sibling.setDefaultTimeout(6000);
+    await sibling.goto(page.url(), { waitUntil: 'domcontentloaded' });
+    await sibling.getByText('Confirmed', { exact: true }).waitFor();
+    await page.evaluate(() => window.dispatchEvent(new Event('offline')));
+    await visibility(page, true);
+    await visibility(page, false);
+    await text('Offline · waiting to check access');
+    await text('Lookout');
+    await page.evaluate(() => {
+      window.changed = new Promise(resolve => addEventListener('storage', () => resolve(true), { once: true }));
+    });
+    if (reason === 'day') {
+      await sibling.getByText('Offline access', { exact: true }).click();
+      await sibling.getByLabel('Day to keep offline').selectOption({ index: 1 });
+      await sibling.getByRole('button', { name: 'Save day offline' }).click();
+    } else if (reason === 'revision') {
+      await sibling.getByRole('button', { name: 'Rename Lookout' }).click();
+      await sibling.getByLabel('Activity name').fill('Other stop');
+      await sibling.getByRole('button', { name: 'Save activity' }).click();
+    } else {
+      await sibling.evaluate(() => window.dispatchEvent(new Event('offline')));
+      await sibling.getByRole('button', { name: 'Complete Lookout' }).click();
+      await sibling.getByRole('button', { name: 'Confirm visit' }).click();
+    }
+    await page.waitForFunction(() => window.changed, undefined, { timeout: 4000 });
+    assert.equal(await page.getByText('Lookout', { exact: true }).count(), 0);
+    assert.equal(await page.getByRole('button', { name: 'Complete Lookout' }).count(), 0);
+    assert.ok(await page.getByRole('button', { name: 'Retry' }).isVisible());
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await text('Confirmed');
+    await text(reason === 'revision' ? 'Other stop' : 'Lookout');
+  });
+}
