@@ -590,6 +590,9 @@ test('the hosted owner can duplicate a shared trip once even after a lost reply'
   await alert.filter({ hasText: /No response/ }).waitFor();
   assert.match(await alert.innerText(), /retry here with the same choices/i);
   assert.doesNotMatch(await alert.innerText(), /reload/i);
+  // The initial attempt committed. Changing a field cannot create a
+  // second plan from the same dialog after its response was lost.
+  await page.getByLabel('Copy name', { exact: true }).fill('Changed after timeout');
   await button('Create private copy').click();
   await dialog.getByRole('alert').filter({ hasText: /may already exist.*My trips/ }).waitFor();
   assert.equal(attempts.length, 2);

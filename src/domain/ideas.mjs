@@ -209,8 +209,10 @@ export async function duplicateTrip(source, options) {
   // A hosted dialog keeps its attempt ID through retries. A new dialog
   // can create another plan while the first is recoverable from Trash.
   // Preserve the original stable key for offline and older requests.
-  const key = JSON.stringify(['duplicate-v1', source.tripId, source.revision, copy.title, copy.startDate,
-    options.tasks, options.estimates, options.locations, ...(options.attemptId ? [options.attemptId] : [])]);
+  const key = JSON.stringify(options.attemptId
+    ? ['duplicate-v2', source.tripId, source.revision, options.attemptId]
+    : ['duplicate-v1', source.tripId, source.revision, copy.title, copy.startDate,
+      options.tasks, options.estimates, options.locations]);
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key)));
   copy.tripId = 'copy-' + Array.from(hash, byte => byte.toString(16).padStart(2, '0')).join('');
   return validateTrip(copy);

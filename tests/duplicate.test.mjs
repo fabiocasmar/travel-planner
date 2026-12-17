@@ -246,6 +246,7 @@ test('one hosted dialog keeps an insert identity while a later dialog can create
   const second = { ...options, attemptId: crypto.randomUUID() };
   const copy = await plans.duplicateTrip(source, first);
   assert.equal((await plans.duplicateTrip(source, { ...first })).tripId, copy.tripId);
+  assert.equal((await plans.duplicateTrip(source, { ...first, title: 'Renamed', locations: true })).tripId, copy.tripId);
   assert.notEqual((await plans.duplicateTrip(source, second)).tripId, copy.tripId);
   assert.ok(!JSON.stringify(copy).includes(first.attemptId));
   for (const attemptId of ['', null, 3, {}, 'bad/path', 'x'.repeat(101)]) {

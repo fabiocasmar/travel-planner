@@ -183,10 +183,17 @@ function display(trip, index = 0) {
     home: () => home(), save, preferences, wishlist, storage, openTrip,
     duplicate: async (options, isOpen) => {
       const current = navigation;
-      const copy = await storage.duplicateTrip(trip, options);
-      if (current !== navigation || !isOpen() || workspace.dataset.active !== trip.tripId) {
-        return refreshAfterCopy();
+      const onSource = () => current === navigation && !workspace.hidden && workspace.dataset.active === trip.tripId;
+      let copy;
+      try {
+        copy = await storage.duplicateTrip(trip, options);
+      } catch (error) {
+        if (isOpen()) throw error;
+        if (onSource()) reportError('Could not confirm the copy. Check My trips before trying again.');
+        return;
       }
+      if (!onSource()) return refreshAfterCopy();
+      if (!isOpen()) return storageStatus('Copy saved. Open My trips to find it.');
       display(copy);
       storageStatus(site.saved);
     },

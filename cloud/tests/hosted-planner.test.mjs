@@ -253,7 +253,7 @@ test('usage follows an interrupted startup live and clears only after a confirme
   assert.deepEqual(requests, ['/planner/api', '/planner/api', '/logout', '/planner/api', '/planner/api', '/logout']);
 });
 
-async function holdCopy(t) {
+async function holdCopy(t, reject = false) {
   const files = await buildClient(root, { hosted: true });
   const browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 320, height: 740 }, hasTouch: true });
@@ -289,6 +289,7 @@ async function holdCopy(t) {
     attempts++;
     sent.resolve();
     await gate.promise;
+    if (reject) return route.fulfill({ status: 503 });
     if (attempts > 1) return route.fulfill({ status: 409 });
     return route.fulfill({ json: { trip: await trips.duplicateTrip(source, options) } });
   });
@@ -306,7 +307,7 @@ async function holdCopy(t) {
     await (await reply).finished();
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     assert.equal(attempts, 1);
-    assert.equal((await trips.listTrips()).length, 3);
+    assert.equal((await trips.listTrips()).length, reject ? 2 : 3);
   }
   return { page, dialog, button, finish, neighbor };
 }
@@ -349,4 +350,13 @@ for (const target of ['My trips', 'Neighbor']) test('a late hosted reply cannot 
   assert.equal(page.url(), target === 'Neighbor' ? base + '#trip=' + neighbor.tripId : base);
   if (target === 'Neighbor') await button('My trips').click();
   await button('New route').waitFor();
+});
+
+for (const reject of [false, true]) test('a dismissed copy dialog still reports the outcome on its source · ' + reject, async t => {
+  const { page, dialog, finish } = await holdCopy(t, reject);
+  await dialog.evaluate(node => node.close());
+  await finish();
+  assert.equal(await page.getByRole('heading', { level: 1 }).innerText(), 'Original route');
+  const outcome = page.locator(reject ? '#error' : '#storage-status');
+  assert.match(await outcome.innerText(), reject ? /could not confirm.*my trips/i : /copy saved.*my trips/i);
 });
