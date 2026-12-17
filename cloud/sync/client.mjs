@@ -77,20 +77,21 @@ export function createSyncClient({
     update({ phase });
     return onExit(reason, previous);
   }
-  function accept(result) {
+  function accept(result, discarded = false) {
     const { scope, trip, role } = result;
     const snapshot = { scope, trip, role, features: result.features ?? [] };
     const pending = state.pending;
     // A resume read cannot acknowledge a write. With read-only access even
     // retrying is forbidden, and the outcome of an earlier attempt is unknown.
-    const keepPending = state.refreshing && Boolean(pending);
+    const keepPending = state.refreshing && Boolean(pending) && !discarded;
     if (keepPending && role === 'viewer') {
       update({ ...snapshot, refreshing: false, showSavedDay: false, phase: 'rejected', pending: null,
         change: 'You now have view-only access. Your queued change was not retried. Check the latest plan.' });
       onPending(null, scope, pending.key);
       return;
     }
-    const changeLabel = change(state.trip, trip) || state.change;
+    const changeLabel = discarded ? 'Offline copy expired or removed. Review the latest trip.'
+      : change(state.trip, trip) || state.change;
     update({ ...snapshot, refreshing: false, showSavedDay: false, change: changeLabel,
       phase: keepPending ? 'pending' : 'confirmed', pending: keepPending ? pending : null });
     if (keepPending) return;
@@ -157,10 +158,13 @@ export function createSyncClient({
         if (signal.aborted) return;
         if (state.scope && state.scope !== snapshot.scope) return stop('denied');
       }
-      if (state.pending && !canReplay(state.pending, state.scope)) {
+      const discarded = Boolean(state.pending && !canReplay(state.pending, state.scope));
+      // Publish an authorized snapshot and retire its discarded edit in
+      // one transition. A transient empty trip would detach owner panels.
+      if (snapshot) accept(snapshot, discarded);
+      else if (discarded) {
         update({ phase: 'loading', trip: undefined, pending: null, change: 'Offline copy expired or removed. Review the latest trip.' });
       }
-      if (snapshot) accept(snapshot);
       if (signal.aborted) return;
       if (!snapshot || state.pending) {
         const result = state.pending ? await rpc('apply', state.pending, signal) : await rpc('load', undefined, signal);
