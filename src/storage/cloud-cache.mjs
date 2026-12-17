@@ -40,6 +40,16 @@ export function collectionCache(action, name) {
 
 export const library = collectionCache('list', 'trips');
 export const preferences = collectionCache('private', 'entries');
+export const privateValues = new Map();
+let session = 0;
+export const pageSession = () => session;
+
+export function clearCollections() {
+  ++session;
+  library.reset();
+  preferences.reset();
+  privateValues.clear();
+}
 
 // An already dispatched read may predate a write. Do this synchronously
 // before resolving the write so a subsequent navigation sees its effects.
