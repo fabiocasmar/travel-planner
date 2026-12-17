@@ -167,8 +167,19 @@ export async function createOfflineDay() {
 
   window.addEventListener('storage', event => {
     if (closed || !state?.scope || !age) return;
-    const stored = store.read();
-    if (!stored || stored.snapshot.scope !== state.scope) client.close();
+    safely(() => {
+      const stored = store.read();
+      if (event.key === null || (stored && stored.snapshot.scope !== state.scope)) return client.close();
+      if (!stored) {
+        // Expiry and removal affect the saved projection only. Sign-out
+        // travels separately, even when this browser has no saved copy.
+        clearInterval(timer);
+        age = undefined;
+        if (!live) return client.close();
+        client.hideSavedDay();
+        render();
+      }
+    });
   });
   window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
   function safely(action) {

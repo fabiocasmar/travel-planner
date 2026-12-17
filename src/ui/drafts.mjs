@@ -33,9 +33,13 @@ function rememberSlot() {
 window.addEventListener('pagehide', rememberSlot);
 const unavailable = 'Draft recovery unavailable. Save your changes before leaving.';
 
-function clear() {
+function clear(message) {
   generation++;
   clearTimeout(timer);
+  if (panel?.isConnected && panel.contains(document.activeElement)) {
+    document.querySelector('#page-heading h1')?.focus({ preventScroll: true });
+  }
+  if (message && panel?.isConnected) document.getElementById('storage-status').textContent = message;
   panel?.remove();
   pending = null;
   try { store?.clear(); } catch { /* Storage may be blocked after loading. */ }
@@ -57,7 +61,7 @@ function endSession() {
 function expire(status) {
   clearTimeout(timer);
   timer = setTimeout(() => {
-    clear();
+    clear('Draft expired.');
     if (status) status.textContent = 'Draft expired. Edit a field to save another copy in this tab.';
   }, Math.max(0, store.expires - Date.now()));
 }
@@ -145,10 +149,11 @@ function watch(target, recovered) {
     // A blocked tab slot still permits an in-memory conflict review.
     if (!store) status.textContent = unavailable;
     else if (!writable) {
-      const guidance = pending.tripId !== target.tripId
-        ? 'Find the other unfinished draft in My trips.'
-        : 'The unfinished draft for this trip is above. '
-          + (recoverable ? 'Recover or discard it first.' : 'Review or discard it first.');
+      const hint = pending.tripId === target.tripId
+        ? 'The unfinished draft for this trip is above. ' : 'The unfinished draft is above. ';
+      const guidance = panel?.isConnected
+        ? hint + (recoverable ? 'Recover or discard it first.' : 'Review or discard it first.')
+        : 'Find the other unfinished draft in My trips.';
       status.textContent = 'Draft saving is off for this form. Save your edits before leaving. ' + guidance;
     }
     async function capture(event) {
@@ -244,7 +249,7 @@ function offer(options) {
       open(trip, draft, { day, item });
     }, ''));
   }
-  actions.append(button('Discard draft', clear, 'quiet danger'));
+  actions.append(button('Discard draft', () => clear('Draft discarded.'), 'quiet danger'));
   panel.append(actions);
   document.getElementById('page-heading').after(panel);
 }

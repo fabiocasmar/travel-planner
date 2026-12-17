@@ -585,3 +585,42 @@ test('a failed key refresh on My trips cannot strand the previous draft after si
   await page.waitForURL(origin + '/');
   await clear();
 });
+
+test('a second new form points to the recovery panel already visible in My trips', async t => {
+  const { page, click, field, saved, button, writes } = await setup(t);
+  await page.goto(home);
+  await click('Create my trip');
+  await field('Trip name').fill('Unfinished coast');
+  await saved();
+  await page.reload();
+  await button('Recover draft').waitFor();
+  await click('Create my trip');
+  const message = await page.getByRole('dialog').getByRole('status').innerText();
+  assert.match(message, /draft is above.*recover or discard/i);
+  assert.doesNotMatch(message, /find the other/i);
+  await click('Cancel');
+  await click('Recover draft');
+  assert.equal(await field('Trip name').inputValue(), 'Unfinished coast');
+  assert.equal(writes().length, 0);
+});
+
+for (const reason of ['discard', 'expiry']) {
+  test('the recovery panel moves keyboard focus to the heading on ' + reason, async t => {
+    const { page, url, click, field, button, saved, clear, writes } = await setup(t);
+    await page.clock.install();
+    await page.goto(url);
+    await click('Add activity');
+    await field('Activity name').fill('Tide pools');
+    await saved();
+    await page.reload();
+    const discard = button('Discard draft');
+    await discard.focus();
+    if (reason === 'discard') await discard.press('Enter');
+    else await page.clock.fastForward(31 * 60000);
+    await discard.waitFor({ state: 'hidden' });
+    assert.equal(await page.evaluate(() => document.activeElement.tagName), 'H1');
+    assert.match(await page.locator('#storage-status').innerText(), reason === 'discard' ? /draft discarded/i : /draft expired/i);
+    await clear();
+    assert.equal(writes().length, 0);
+  });
+}
