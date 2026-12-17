@@ -417,7 +417,7 @@ function render() {
   const { phase, trip, role, change } = state;
   const status = byId('status'), summary = byId('summary'), plan = byId('plan');
   const labels = { loading: 'Connecting…', confirmed: 'Confirmed', offline: 'Offline · last confirmed plan',
-    pending: 'Pending · waiting for confirmation', signedOut: 'Signed out', denied: 'Access ended',
+    pending: 'Pending · waiting for confirmation', signingOut: 'Signing out…', signedOut: 'Signed out', denied: 'Access ended',
     conflict: 'Conflict · compare your draft', rejected: 'Change rejected', closed: 'Closed' };
   const conflict = draft && trip && (draft.conflict || draft.base.revision !== trip.revision);
   const label = phase === 'confirmed' && conflict ? 'Conflict · draft not saved' : labels[phase];
@@ -428,7 +428,7 @@ function render() {
   plan.replaceChildren();
   if (!trip) {
     clearDraft();
-    signOut.hidden = ['closed', 'denied', 'signedOut'].includes(phase);
+    signOut.hidden = ['closed', 'denied', 'signingOut', 'signedOut'].includes(phase);
     return;
   }
   if (role === 'viewer') clearDraft();
