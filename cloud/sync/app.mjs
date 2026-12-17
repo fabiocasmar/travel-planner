@@ -444,8 +444,9 @@ function render() {
     conflict: 'Conflict · compare your draft', rejected: 'Change rejected', closed: 'Closed' };
   const conflict = draft && trip && (draft.conflict || draft.base.revision !== trip.revision);
   const label = state.refreshing && phase === 'offline' ? 'Offline · waiting to check access'
+    : phase === 'confirmed' && state.skippedEdit ? labels.rejected
     : phase === 'confirmed' && conflict ? 'Conflict · draft not saved' : labels[phase];
-  status.className = phase === 'confirmed' && !conflict ? 'line' : 'line waiting';
+  status.className = phase === 'confirmed' && !conflict && !state.skippedEdit ? 'line' : 'line waiting';
   status.replaceChildren(el('strong', label));
   if (state.refreshing || phase === 'pending' || phase === 'offline') status.append(action('Retry', client.retry));
   summary.replaceChildren();
@@ -488,18 +489,28 @@ function render() {
 // Optional features are mounted by the host's shared entry module. The file
 // planner never imports this page or creates a connection.
 export function mountSharedTrip({
-  snapshot, pending, wait, readSavedDay, canReplay, onChange, onConfirmed, onPending, onExit, mount, mountOffline,
+  snapshot, pending, wait, request, readSavedDay, canReplay, onChange, onConfirmed, onPending, onExit, mount, mountOffline,
 } = {}) {
   if (client) throw new Error('A shared trip is already mounted.');
   const extensions = byId('extensions');
   const offline = el('div');
   extensions.before(offline);
   const events = new AbortController();
+  let sessionEvents;
+  try {
+    sessionEvents = new BroadcastChannel('travel-planner:shared-session');
+    sessionEvents.onmessage = ({ data }) => {
+      if (data === 'signedOut' || (data?.denied && data.denied === state?.scope)) client.close();
+    };
+  } catch { /* Storage partitioning may prevent cross-tab notifications. */ }
   let rejectedCompletion;
   client = createSyncClient({
-    readSavedDay, canReplay, onConfirmed, onPending,
+    request, readSavedDay, canReplay, onConfirmed, onPending,
     onExit(reason, scope) {
       events.abort();
+      if (reason === 'signedOut') sessionEvents?.postMessage('signedOut');
+      if (reason === 'denied' && scope) sessionEvents?.postMessage({ denied: scope });
+      sessionEvents?.close();
       return onExit?.(reason, scope);
     },
     onChange(next) {
@@ -518,16 +529,21 @@ export function mountSharedTrip({
         draft.error = 'The change was rejected. Check your draft.';
         if (draft.type === 'delay') draft.conflict = true;
       }
+      // A rejected edit triggers a scoped re-read. Keep the owner inputs
+      // suspended until it succeeds, unless access itself has changed.
+      const rechecking = state?.pending && next.role === state.role && next.scope === state.scope
+        && ['conflict', 'rejected'].includes(next.phase);
       state = next;
       render();
-      extensions.hidden = Boolean(state.refreshing);
+      const checking = rechecking || state.refreshing || ['loading', 'offline', 'pending'].includes(state.phase);
+      extensions.hidden = Boolean(checking);
       offline.hidden = state.refreshing && !state.showSavedDay;
       if (state.trip) {
         const context = { client, state };
         mountOffline?.(offline, context);
         // Preserve the mounted fields behind the access check. On success
         // the host revalidates each panel's role, features and revision.
-        if (!state.refreshing) mount?.(extensions, context);
+        if (!checking) mount?.(extensions, context);
       } else {
         offline.replaceChildren();
         extensions.replaceChildren();

@@ -433,17 +433,20 @@ test('a rejected resume read does not discard an edit and changed access prevent
     assert.equal(state.phase, 'refreshFailed');
     assert.equal(state.refreshing, true);
     await client.retry();
-    assert.deepEqual(confirmed, []);
     if (access.role === 'viewer') {
+      assert.equal(confirmed.length, 1);
+      assert.equal(confirmed[0].role, 'viewer');
       assert.deepEqual(calls, ['load', 'load', 'watch']);
       assert.deepEqual(acknowledgements, [[null, 'same-trip', 'original']]);
       assert.equal(state.pending, null);
       assert.equal(state.role, 'viewer');
-      assert.equal(state.phase, 'rejected');
+      assert.equal(state.phase, 'confirmed');
+      assert.equal(state.skippedEdit, true);
       assert.match(state.change, /view.only|read.only/i);
       assert.match(state.change, /not retried/i);
       assert.throws(() => client.apply(payment));
     } else {
+      assert.deepEqual(confirmed, []);
       assert.deepEqual(calls, ['load', 'load']);
       assert.deepEqual(state, { phase: 'denied' });
     }

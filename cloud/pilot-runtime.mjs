@@ -116,6 +116,7 @@ async function provision(env, subject) {
     loginPage: google ? createGoogleLogin({
       planner: hosted, apiKey: env.PILOT_WEB_KEY, authDomain: projectId + '.firebaseapp.com', projectId,
     }) : createPilotLogin(env.PILOT_WEB_KEY),
+    cleanupSecret: hosted ? env.CRON_SECRET : undefined,
     sessions: createPilotSessions({ db, key }),
     remote: config ? { ...config, db, createConsent } : undefined,
     verify: token => auth.verifyIdToken(token, true),

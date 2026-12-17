@@ -14,9 +14,11 @@ a trip. The original pilot is required for owner authorization and cannot be
 deleted. Archive it to move it out of the active list.
 
 Only the owner can restore a deleted trip or idea from **My trips → Trash**.
-Restoration expires after 30 days. An expired copy can remain stored until
-the owner next opens **My trips** or uses Trash. If the owner never returns,
-the expired data can remain stored indefinitely. Choose **Delete forever**
+Restoration expires after 30 days. A daily authenticated job removes
+expired copies even without a sign-in. Opening **My trips** or using
+Trash also checks for expired copies. For deployment and failure
+handling see [Trash cleanup](validation/r05.md#daily-cleanup).
+Choose **Delete forever**
 in Trash to remove a copy early. Recovery includes the trip settings,
 shortlist and scenarios. Invite guests and authorize assistants again to
 share a restored trip.
@@ -52,10 +54,18 @@ draft** so you can copy your entries.
 
 The tab can hold one encrypted draft per owner for 30 minutes after the last
 successful draft update. Another form cannot replace it. **Discard draft**,
-canceling the original editor, saving successfully or signing out removes the
-draft. Recovery depends on browser storage and encryption. Closing the tab,
-switching devices or leaving before encryption finishes can lose recent edits.
-Only **Saved to cloud** confirms that the trip was updated.
+canceling the original editor or saving successfully removes that draft.
+Explicit sign-out clears draft access for tabs in this browser profile.
+It leaves other browsers and devices signed in with their own drafts.
+Automatic login expiry lets the same owner sign in again to recover the form.
+
+If **Draft recovery unavailable** appears, keep the form open and save
+manually. A failed draft update discards the earlier copy when storage
+permits. Check recovered values before saving. If sign-out is unconfirmed,
+retry it before leaving the device. Recovery depends on browser cookies,
+tab storage and encryption. Closing the tab, switching devices or leaving
+before encryption finishes can lose recent edits. Only **Saved to cloud**
+confirms that the trip was updated.
 
 ## Resolve a concurrent edit
 
@@ -69,16 +79,32 @@ and its shares can change together.
 Choose **Discard draft and reload** to take the saved version. To continue
 editing, choose **Reapply reviewed changes**. The planner checks the revision
 again and reopens your form. Review the result, confirm any new warnings
-and save. If another edit arrived during review, compare again.
+and save. If another edit arrived during review, compare again. Reloading
+or reapplying trip details keeps your current day when it still exists.
+
+When a traveler is renamed, a planned stop moves or a deposit is
+corrected, the reopened expense shows the current label for the selected
+record. Check the payer, planned item and deposit before saving. A
+replacement with the same name still requires a new selection.
+
+If another session adds travelers while you edit an equal or exact split,
+the comparison shows their shares. Your draft leaves each new traveler
+unchecked for equal shares or blank for exact amounts. If the saved
+expense already assigns someone a share, compare both versions before
+choosing **Use mine**. Reapplying only reopens the form. Check each
+traveler and amount before selecting **Save expense**.
 
 A moved, removed or completed activity cannot be recreated from a stale
 edit. Changed dates, currency or payment options may require a new form.
-If a response goes missing, wait for the check or choose **Check again**.
+If a response goes missing, wait for the check. Save, Cancel and Escape
+stay locked during confirmation. If the check fails, choose **Check again**.
 An existing payment ID prevents a second insertion. Check the saved
 expense before entering a new payment.
 
-If the planner cannot verify access or receives the wrong trip or an older
-version, it hides the saved details and blocks saving. Select and copy
+If the server denies access or returns the wrong trip or an older version,
+the planner hides the saved details and blocks saving. Other dialogs
+close, including a pending date confirmation. Only trip, activity and
+expense forms offer a copy of your unsaved changes. Select and copy
 **Your unsaved input** before leaving. Linked selections omit names and IDs.
 An ellipsis can stand for saved text or an unchanged list item. Choose
 **Check again** to verify access before continuing.

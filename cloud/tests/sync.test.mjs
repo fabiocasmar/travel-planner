@@ -87,7 +87,11 @@ async function fixture(t, { files = false, invitations, remoteMcp, local = museu
     await page.getByRole('heading', { name: trip.title }).waitFor();
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     const tap = name => page.getByRole('button', { name, exact: true }).tap();
-    const text = name => page.getByText(name, { exact: true }).first().waitFor();
+    // A lost notification is recovered by the 15-second authorization
+    // heartbeat. Only cross-session revision waits need a full heartbeat.
+    const text = name => page.getByText(name, { exact: true }).first().waitFor(
+      /^Revision \d+$/.test(name) ? { timeout: 20000 } : {},
+    );
     const fill = (name, value) => page.getByLabel(name, { exact: true }).fill(value);
     const proposal = makeProposal(trip, [{
       type: 'moveVisit', visitId: trip.days[0].visits[0].visitId, dayId: trip.days[1].dayId,
@@ -835,7 +839,7 @@ test('hidden tabs cancel live waits and restore a conflicting draft only after o
   assert.equal((await plans.load('host', trip.tripId)).trip.days[0].visits[0].name, 'My draft');
 });
 
-for (const reason of ['expired session', 'revoked membership']) {
+for (const reason of ['expired session', 'revoked membership', 'changed membership']) {
   test(reason + ' while hidden clears an offline completion before any replay', async t => {
     const { phone, sessions, trip } = await fixture(t);
     const { page, tap, text, context } = await phone('partner');
@@ -851,7 +855,11 @@ for (const reason of ['expired session', 'revoked membership']) {
     page.on('request', request => calls.push(sharedAction(request)));
     await visibility(page, true);
     if (reason === 'expired session') sessions.delete('partner');
-    else await access.revoke('host', trip.tripId, 'partner');
+    else if (reason === 'changed membership') {
+      const next = await access.issueInvitation('host', trip.tripId, { recipientUid: 'partner', role: 'viewer' });
+      const role = await access.redeemInvitation('partner', trip.tripId, next.code);
+      assert.equal(role, 'viewer');
+    } else await access.revoke('host', trip.tripId, 'partner');
     await context.setOffline(false);
     await page.waitForFunction(() => navigator.onLine);
     assert.deepEqual(calls, []);
@@ -867,7 +875,7 @@ for (const reason of ['expired session', 'revoked membership']) {
 }
 
 test('a read-only resume rejects the queued visit visibly and updates the saved day', async t => {
-  const { phone, trip } = await fixture(t);
+  const { phone, trip } = await fixture(t, { files: true });
   const { page, tap, text, context } = await phone('partner');
   await page.getByText('Offline access', { exact: true }).click();
   await tap('Save day offline');
@@ -898,6 +906,9 @@ test('a read-only resume rejects the queued visit visibly and updates the saved 
   assert.match(status, /change rejected/i);
   assert.match(status, /not retried/i);
   assert.doesNotMatch(status, /confirmed/i);
+  assert.equal(await page.getByRole('button', { name: 'My private files' }).count(), 1);
+  await page.getByText('Offline access', { exact: true }).click();
+  assert.equal(await page.getByRole('button', { name: 'Save day offline' }).count(), 1);
   assert.deepEqual(calls, ['load', 'watch']);
   assert.equal(await page.getByRole('button', { name: 'Complete Lookout' }).count(), 0);
   const saved = await page.evaluate(async () => {
@@ -1185,4 +1196,121 @@ test('a blank completion date on an offline return cannot queue an invalid chang
   await text('Pending · waiting for confirmation');
   await context.setOffline(false);
   await text('Revision 2');
+});
+
+test('discarding a queued offline completion keeps owner tools and private draft inputs on reauthorization', async t => {
+  const { phone, trip } = await fixture(t, {
+    files: true, invitations: () => ({ members: [] }),
+    remoteMcp: ({ input }) => input.action === 'clients' ? { clients: ['test'] } : { enabled: false },
+  });
+  const { page, context, tap, fill, text } = await phone('host');
+  const address = ['waiting', 'example.invalid'].join('@');
+  await tap('Manage access');
+  await fill('Google account email', address);
+  await page.getByText('Offline access', { exact: true }).click();
+  await tap('Save day offline');
+  await page.getByText(/Saved day · Revision 1/).waitFor();
+  await context.setOffline(true);
+  await visibility(page, true);
+  await visibility(page, false);
+  await tap('Complete Lookout');
+  await tap('Confirm visit');
+  await text('Pending · waiting for confirmation');
+  await tap('Remove offline copy');
+  await context.setOffline(false);
+  await text('Confirmed');
+  assert.equal(await page.getByRole('button', { name: 'Confirm visit' }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'My private files' }).count(), 1);
+  assert.equal(await page.getByRole('button', { name: 'Remote chat' }).count(), 1);
+  assert.equal(await page.getByLabel('Google account email').inputValue(), address);
+  assert.equal((await plans.load('host', trip.tripId)).trip.visitFacts?.length ?? 0, 0);
+});
+
+for (const status of [409, 422]) test('owner tools survive a resumed write receiving ' + status, async t => {
+  const { phone, trip } = await fixture(t, {
+    files: true, invitations: () => ({ members: [] }),
+    remoteMcp: ({ input }) => input.action === 'clients' ? { clients: ['test'] } : { enabled: false },
+  });
+  const { page, tap, fill, context, text } = await phone('host');
+  const address = ['writer', 'example.invalid'].join('@');
+  await tap('Manage access');
+  await fill('Google account email', address);
+  await page.getByLabel('Permission').selectOption('editor');
+  await tap('My private files');
+  await page.getByLabel('Private attachment').setInputFiles({
+    name: 'map.txt', mimeType: 'text/plain', buffer: Buffer.from('Synthetic'),
+  });
+  await tap('Remote chat');
+  await page.getByLabel('Calendar dates').check();
+  await context.setOffline(true);
+  await text('Offline · last confirmed plan');
+  await tap('Rename Lookout');
+  await fill('Activity name', 'Waiting');
+  await tap('Save activity');
+  await text('Pending · waiting for confirmation');
+  await visibility(page, true);
+  if (status === 409) {
+    await plans.apply('host', trip.tripId, { key: 'competing-rename', base: baseOf(trip),
+      operation: { type: 'edit', visitId: trip.days[0].visits[0].visitId, changes: { name: 'Revised' } } });
+  } else {
+    await page.route('**/shared/api', route => sharedAction(route.request()) === 'apply'
+      ? route.fulfill({ status, body: '{}' }) : route.continue());
+  }
+  const watch = page.waitForRequest(request => sharedAction(request) === 'watch');
+  await context.setOffline(false);
+  await page.waitForFunction(() => navigator.onLine);
+  await visibility(page, false);
+  await watch;
+  assert.equal(await page.getByLabel('Google account email').count(), 1);
+  assert.equal(await page.getByLabel('Google account email').inputValue(), address);
+  assert.equal(await page.getByLabel('Permission').inputValue(), 'editor');
+  assert.equal(await page.getByLabel('Private attachment').evaluate(input => input.files[0].name), 'map.txt');
+  if (status === 422) assert.ok(await page.getByLabel('Calendar dates').isChecked());
+  assert.equal(await page.getByLabel('Activity name').inputValue(), 'Waiting');
+});
+
+test('removing a saved day in another tab preserves an online draft while sign-out closes it', async t => {
+  const { phone } = await fixture(t);
+  const { page, context, tap } = await phone('partner');
+  await page.getByText('Offline access', { exact: true }).click();
+  await tap('Save day offline');
+  await page.getByText(/Saved day · Revision 1/).waitFor();
+  const sibling = await context.newPage();
+  sibling.setDefaultTimeout(6000);
+  await sibling.goto(page.url(), { waitUntil: 'domcontentloaded' });
+  await sibling.getByRole('button', { name: 'Rename Lookout' }).click();
+  const field = sibling.getByLabel('Activity name', { exact: true });
+  await field.fill('Hidden cove');
+  await sibling.getByRole('button', { name: 'Remove offline copy' }).waitFor();
+  await tap('Remove offline copy');
+  await sibling.getByRole('button', { name: 'Remove offline copy' }).waitFor({ state: 'hidden' });
+  assert.equal(await sibling.getByText('Closed', { exact: true }).count(), 0);
+  assert.equal(await field.inputValue(), 'Hidden cove');
+  await tap('Sign out');
+  await sibling.getByText('Closed', { exact: true }).waitFor();
+  assert.equal(await field.count(), 0);
+});
+
+test('a missed Firestore notification still reports the latest revision at watch renewal', async t => {
+  const { trip, post } = await fixture(t);
+  const { scope, role } = await (await post('partner', { action: 'load' })).json();
+  const listening = Promise.withResolvers();
+  const ref = db.doc('trips/' + trip.tripId);
+  let subscribed = 0;
+  // Hold both listener callbacks, as if the stream stopped delivering.
+  t.mock.method(Object.getPrototypeOf(ref), 'onSnapshot', () => {
+    if (++subscribed === 2) listening.resolve();
+    return () => {};
+  });
+  const wait = () => post('partner', { action: 'watch', scope, input: { revision: trip.revision, role } });
+  const pending = wait();
+  await listening.promise;
+  await plans.apply('host', trip.tripId, {
+    key: 'during-watch', base: baseOf(trip),
+    operation: { type: 'complete', visitId: trip.days[0].visits[0].visitId, actualDate: trip.startDate },
+  });
+  assert.deepEqual(await (await pending).json(), { changed: true });
+  // An already-stale client has no reason to open another listener.
+  assert.deepEqual(await (await wait()).json(), { changed: true });
+  assert.equal(subscribed, 2);
 });

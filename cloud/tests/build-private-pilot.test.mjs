@@ -139,6 +139,10 @@ test('the multi-trip build protects its planner, includes only reviewed assets a
     assert.equal(match('POST', file).status, 404);
   }
   assert.equal(match('POST', 'api').dest, '/pilot');
+  assert.deepEqual(JSON.parse(readFileSync(join(output, 'config.json'), 'utf8')).crons,
+    [{ path: '/planner/expire-trash', schedule: '0 6 * * *' }]);
+  assert.equal(match('GET', 'expire-trash').dest, '/pilot');
+  assert.equal(match('POST', 'expire-trash').status, 404);
   for (const name of ['api', 'example.js', 'guest.html', 'workspace.mjs']) assert.equal(match('GET', name).status, 404);
   assert.ok(!existsSync(join(output, 'static')));
   assert.ok(!existsSync(join(output, 'functions/pilot.func/cloud/planner/example.js')));
