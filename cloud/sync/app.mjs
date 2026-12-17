@@ -518,9 +518,13 @@ export function mountSharedTrip({
         draft.error = 'The change was rejected. Check your draft.';
         if (draft.type === 'delay') draft.conflict = true;
       }
+      // A rejected edit triggers a scoped re-read. Keep the owner inputs
+      // suspended until it succeeds, unless access itself has changed.
+      const rechecking = state?.pending && next.role === state.role && next.scope === state.scope
+        && ['conflict', 'rejected'].includes(next.phase);
       state = next;
       render();
-      const checking = state.refreshing || ['loading', 'offline', 'pending'].includes(state.phase);
+      const checking = rechecking || state.refreshing || ['loading', 'offline', 'pending'].includes(state.phase);
       extensions.hidden = Boolean(checking);
       offline.hidden = state.refreshing && !state.showSavedDay;
       if (state.trip) {

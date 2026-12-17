@@ -1218,3 +1218,46 @@ test('discarding a queued offline completion keeps owner tools and private draft
   assert.equal(await page.getByLabel('Google account email').inputValue(), address);
   assert.equal((await plans.load('host', trip.tripId)).trip.visitFacts?.length ?? 0, 0);
 });
+
+for (const status of [409, 422]) test('owner tools survive a resumed write receiving ' + status, async t => {
+  const { phone, trip } = await fixture(t, {
+    files: true, invitations: () => ({ members: [] }),
+    remoteMcp: ({ input }) => input.action === 'clients' ? { clients: ['test'] } : { enabled: false },
+  });
+  const { page, tap, fill, context, text } = await phone('host');
+  const address = ['writer', 'example.invalid'].join('@');
+  await tap('Manage access');
+  await fill('Google account email', address);
+  await page.getByLabel('Permission').selectOption('editor');
+  await tap('My private files');
+  await page.getByLabel('Private attachment').setInputFiles({
+    name: 'map.txt', mimeType: 'text/plain', buffer: Buffer.from('Synthetic'),
+  });
+  await tap('Remote chat');
+  await page.getByLabel('Calendar dates').check();
+  await context.setOffline(true);
+  await text('Offline · last confirmed plan');
+  await tap('Rename Lookout');
+  await fill('Activity name', 'Waiting');
+  await tap('Save activity');
+  await text('Pending · waiting for confirmation');
+  await visibility(page, true);
+  if (status === 409) {
+    await plans.apply('host', trip.tripId, { key: 'competing-rename', base: baseOf(trip),
+      operation: { type: 'edit', visitId: trip.days[0].visits[0].visitId, changes: { name: 'Revised' } } });
+  } else {
+    await page.route('**/shared/api', route => sharedAction(route.request()) === 'apply'
+      ? route.fulfill({ status, body: '{}' }) : route.continue());
+  }
+  const watch = page.waitForRequest(request => sharedAction(request) === 'watch');
+  await context.setOffline(false);
+  await page.waitForFunction(() => navigator.onLine);
+  await visibility(page, false);
+  await watch;
+  assert.equal(await page.getByLabel('Google account email').count(), 1);
+  assert.equal(await page.getByLabel('Google account email').inputValue(), address);
+  assert.equal(await page.getByLabel('Permission').inputValue(), 'editor');
+  assert.equal(await page.getByLabel('Private attachment').evaluate(input => input.files[0].name), 'map.txt');
+  if (status === 422) assert.ok(await page.getByLabel('Calendar dates').isChecked());
+  assert.equal(await page.getByLabel('Activity name').inputValue(), 'Waiting');
+});
