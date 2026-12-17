@@ -154,6 +154,21 @@ export function createLibrary({ db, access, ownerUid, pilotTripId, now = Date.no
       authorize(scope.uid === ownerUid && scope.role === 'owner');
       return work(scope);
     });
+    const existing = async work => {
+      try {
+        return await owner(input.tripId, work);
+      } catch (error) {
+        if (error.message !== 'Trip access denied.') throw error;
+        // Authenticate against the pilot before checking an owner-specific
+        // tombstone. Never reveal whether another owner's trip exists.
+        return owner(pilotTripId, async ({ tx }) => {
+          const { registry, counter } = references(db, uid, input.tripId);
+          const [active, removed] = await tx.getAll(registry, counter);
+          if (active.exists || !removed.exists) throw error;
+          throw Object.assign(new Error('Trip already removed.'), { code: 'TRASH_GONE' });
+        });
+      }
+    };
     switch (input?.action) {
       case 'list':
         requireFields(input, Object.hasOwn(input, 'manifest') ? ['action', 'manifest'] : ['action']);
@@ -193,7 +208,7 @@ export function createLibrary({ db, access, ownerUid, pilotTripId, now = Date.no
         return owner(input.tripId, async scope => ({ trip: (await readSharedPlan(scope)).value }));
       case 'duplicate':
         requireFields(input, ['action', 'tripId', 'expectedRevision', 'options']);
-        return owner(input.tripId, async scope => {
+        return existing(async scope => {
           const { value } = await readSharedPlan(scope);
           sameRevision(value.revision, input.expectedRevision, 'COPY_STALE');
           const copy = await duplicateTrip(value, input.options);
@@ -219,19 +234,7 @@ export function createLibrary({ db, access, ownerUid, pilotTripId, now = Date.no
         requireFields(input, ['action', 'tripId', 'expectedRevision',
           ...(input.confirmedPermanent === true ? ['confirmedPermanent'] : [])]);
         authorize(input.tripId !== pilotTripId);
-        try {
-          return await owner(input.tripId, scope => remove(scope, input, now));
-        } catch (error) {
-          if (error.message !== 'Trip access denied.') throw error;
-          // Authenticate against the pilot before checking an owner-specific
-          // tombstone. Never reveal whether another owner's trip exists.
-          return owner(pilotTripId, async ({ tx }) => {
-            const { registry, counter } = references(db, uid, input.tripId);
-            const [active, removed] = await tx.getAll(registry, counter);
-            if (active.exists || !removed.exists) throw error;
-            throw Object.assign(new Error('Trip already removed.'), { code: 'TRASH_GONE' });
-          });
-        }
+        return existing(scope => remove(scope, input, now));
       case 'trash':
         requireFields(input, ['action']);
         return owner(pilotTripId, scope => listTrash(scope, now()));

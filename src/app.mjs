@@ -92,6 +92,8 @@ async function refreshAfterCopy() {
 async function home(requested) {
   const current = ++navigation;
   site.disconnectChat?.();
+  const returning = !workspace.hidden;
+  workspace.hidden = true;
   storageStatus(site.loading);
   try {
     const [trips] = await Promise.all([storage.listTrips(), site.loadPrivate?.()]);
@@ -105,6 +107,8 @@ async function home(requested) {
     site.setTrip?.(null);
     site.drafts?.offer({ trips, save, preferences, openTrip });
   } catch {
+    if (current !== navigation) return;
+    if (returning) workspace.hidden = false;
     storageStatus();
     reportError(site.readError);
   }
@@ -178,7 +182,7 @@ function display(trip, index = 0) {
   showTrip(workspace, trip, index, {
     home: () => home(), save, preferences, wishlist, storage, openTrip,
     duplicate: async (options, isOpen) => {
-      const current = ++navigation;
+      const current = navigation;
       const copy = await storage.duplicateTrip(trip, options);
       if (current !== navigation || !isOpen() || workspace.dataset.active !== trip.tripId) {
         return refreshAfterCopy();

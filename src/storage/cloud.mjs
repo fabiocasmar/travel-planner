@@ -56,6 +56,9 @@ export async function request(body) {
   const failure = message => Object.assign(new Error(message), { status: response.status });
   if (response.status === 403) throw failure('Access denied. Check your Google account and reopen the planner.');
   if (response.status === 507) throw new Error('Trash is full. Go to My trips and open Trash to restore a trip or delete one forever.');
+  if (response.status === 410 && body.action === 'duplicate') {
+    throw failure('The original trip was deleted. Cancel and check Trash in My trips for a recovery copy.');
+  }
   if (response.status === 410 && body.action === 'delete') {
     throw new Error('This trip was already removed. Go to My trips and open Trash to check for a recovery copy.');
   }

@@ -978,3 +978,42 @@ test('the owner can restore a deleted copy after repeating the same choices in a
   assert.deepEqual((await owner.json({ action: 'trash' })).entries, []);
   assert.deepEqual(errors, []);
 });
+
+test('a slow return to My trips blocks new copies until the library opens', async t => {
+  const { page, click, button, open, save, owner } = await trashPage(t);
+  const original = await save(createTrip({ title: 'Cove' }));
+  await open(original);
+  await button('Duplicate trip').waitFor();
+  const waiting = Promise.withResolvers(), resume = Promise.withResolvers();
+  await page.route('**/planner/api', async route => {
+    if (route.request().postDataJSON().action === 'list') {
+      waiting.resolve();
+      await resume.promise;
+    }
+    await route.fallback();
+  });
+  await click('My trips');
+  await waiting.promise;
+  try {
+    const duplicate = button('Duplicate trip');
+    assert.ok(!await duplicate.isVisible() || !await duplicate.isEnabled());
+  } finally {
+    resume.resolve();
+  }
+  await button('Cove').waitFor();
+  assert.equal((await owner.json({ action: 'list' })).trips.length, 2);
+});
+
+test('copying a deleted source points the owner to Trash without creating a copy', async t => {
+  const { page, click, open, save, owner, second } = await trashPage(t);
+  const original = await save(createTrip({ title: 'Cove' }));
+  await open(original);
+  await click('Duplicate trip');
+  await second.json({ action: 'delete', tripId: original.tripId, expectedRevision: original.revision });
+  await click('Create private copy');
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('alert').waitFor();
+  assert.match(await dialog.innerText(), /original trip was deleted.*Trash/i);
+  assert.equal((await owner.json({ action: 'list' })).trips.length, 1);
+  assert.equal((await owner.json({ action: 'trash' })).entries.length, 1);
+});
