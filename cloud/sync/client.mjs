@@ -225,6 +225,9 @@ export function createSyncClient({
       cancel();
       offline();
     },
+    hideSavedDay() {
+      if (!lifetime.signal.aborted && state.showSavedDay) update({ showSavedDay: false });
+    },
     apply(operation, base = baseOf(state.trip)) {
       if (!state.trip || (state.refreshing && !state.showSavedDay)
           || state.role === 'viewer' || state.pending || lifetime.signal.aborted) {

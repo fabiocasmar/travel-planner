@@ -263,6 +263,23 @@ test('sign-out from a directly opened shared view clears an open owner planner d
   t => checkSharedSignOut(t, false));
 test('shared sign-out also clears active editors without BroadcastChannel', t => checkSharedSignOut(t, true));
 
+
+test('a committed deletion still succeeds if too little session time remains to switch trips', async t => {
+  const { client, ownerUid, advance } = await setup(t);
+  const owner = client();
+  await owner.login(ownerUid);
+  const { trip } = await owner.json({ action: 'save', trip: createTrip({ title: 'Last second' }), expectedRevision: null });
+  await owner.json({ action: 'select', tripId: trip.tripId });
+  advance(30 * 60000 - 500);
+  const result = await owner.api({ action: 'delete', tripId: trip.tripId, expectedRevision: trip.revision });
+  assert.equal(result.status, 200);
+  assert.match(result.headers.get('set-cookie'), /Max-Age=0/);
+  assert.equal((await owner.api({ action: 'list' })).status, 401);
+  await owner.login(ownerUid);
+  const { entries } = await owner.json({ action: 'trash' });
+  assert.deepEqual(entries.map(row => row.title), ['Last second']);
+});
+
 test('failed deletion keeps the selected shared view and repeating a successful delete points to Trash', async t => {
   const { client, ownerUid, tripId } = await setup(t);
   const owner = client();
