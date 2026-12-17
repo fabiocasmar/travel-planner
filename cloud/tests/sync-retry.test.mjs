@@ -430,7 +430,8 @@ test('a rejected resume read does not discard an edit and changed access prevent
     await client.start({ snapshot: plan(1), pending });
     await client.setHidden(false);
     assert.deepEqual(state.pending, pending);
-    assert.equal(state.phase, 'pending');
+    assert.equal(state.phase, 'refreshFailed');
+    assert.equal(state.refreshing, true);
     await client.retry();
     assert.deepEqual(confirmed, []);
     if (access.role === 'viewer') {

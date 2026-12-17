@@ -114,7 +114,7 @@ export function createSyncClient({
     if (denied(error)) return stop('denied');
     if (rejected(error)) {
       // A failed authorization read says nothing about an interrupted edit.
-      if (state.refreshing) return update({ phase: state.pending ? 'pending' : 'offline' });
+      if (state.refreshing) return update({ phase: 'refreshFailed' });
       const hadWrite = state.pending !== null;
       if (hadWrite) onPending(null, state.scope, state.pending.key);
       update({ pending: null, phase: error.status === 409 ? 'conflict' : 'rejected' });
@@ -146,6 +146,7 @@ export function createSyncClient({
       // Never start with an edit after a hidden interval. The server checks
       // the original scope first, even when an earlier commit lost its reply.
       if (state.refreshing) {
+        if (state.phase === 'refreshFailed') update({ phase: 'loading' });
         snapshot = await rpc('load', undefined, signal);
         if (signal.aborted) return;
         if (state.scope && state.scope !== snapshot.scope) return stop('denied');

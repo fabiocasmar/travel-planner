@@ -947,3 +947,23 @@ test('Retry can replace a stalled resume and a lost payment reply while online e
   const { trip: saved } = await plans.load('host', trip.tripId);
   assert.deepEqual(saved.expenses.map(item => item.amountMinor), [425]);
 });
+
+test('a rejected resume check offers manual recovery without claiming connectivity loss', async t => {
+  const { phone } = await fixture(t);
+  const { page, tap, text } = await phone('host');
+  await visibility(page, true);
+  let checks = 0;
+  await page.route('**/shared/api', async route => {
+    if (sharedAction(route.request()) === 'load' && ++checks === 1) {
+      return route.fulfill({ status: 422, json: {} });
+    }
+    return route.continue();
+  });
+  await visibility(page, false);
+  await text('Access check failed · select Retry');
+  assert.equal(await page.getByText('Lookout', { exact: true }).count(), 0);
+  await tap('Retry');
+  await text('Confirmed');
+  await text('Lookout');
+  assert.equal(checks, 2);
+});

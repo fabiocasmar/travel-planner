@@ -418,7 +418,9 @@ function itinerary(day, editable) {
 function render() {
   const { phase, trip, role, change } = state;
   const status = byId('status'), summary = byId('summary'), plan = byId('plan');
-  const labels = { loading: 'Connecting…', confirmed: 'Confirmed', offline: 'Offline · last confirmed plan',
+  const labels = { refreshFailed: state.pending
+    ? 'Access check failed · change unconfirmed · select Retry' : 'Access check failed · select Retry',
+    loading: 'Connecting…', confirmed: 'Confirmed', offline: 'Offline · last confirmed plan',
     pending: 'Pending · waiting for confirmation', signingOut: 'Signing out…', signedOut: 'Signed out', denied: 'Access ended',
     conflict: 'Conflict · compare your draft', rejected: 'Change rejected', closed: 'Closed' };
   const conflict = draft && trip && (draft.conflict || draft.base.revision !== trip.revision);

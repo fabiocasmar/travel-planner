@@ -46,6 +46,9 @@ edit. The page keeps the open itinerary draft in memory during this check.
 An intervening change may require comparison with the latest plan.
 
 If the page is offline on return, leave it open until it reconnects.
+If the server rejects a refresh, the page shows **Access check failed**.
+The trip stays hidden and any queued change remains unconfirmed. Choose
+**Retry** to request another check before editing or replaying a change.
 The check respects any existing retry deadline. An expired session or a
 revoked membership clears the view and the optional saved day. Closing the
 tab still discards in-memory changes.
