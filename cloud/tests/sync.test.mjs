@@ -835,7 +835,7 @@ test('hidden tabs cancel live waits and restore a conflicting draft only after o
   assert.equal((await plans.load('host', trip.tripId)).trip.days[0].visits[0].name, 'My draft');
 });
 
-for (const reason of ['expired session', 'revoked membership']) {
+for (const reason of ['expired session', 'revoked membership', 'changed membership']) {
   test(reason + ' while hidden clears an offline completion before any replay', async t => {
     const { phone, sessions, trip } = await fixture(t);
     const { page, tap, text, context } = await phone('partner');
@@ -851,7 +851,11 @@ for (const reason of ['expired session', 'revoked membership']) {
     page.on('request', request => calls.push(sharedAction(request)));
     await visibility(page, true);
     if (reason === 'expired session') sessions.delete('partner');
-    else await access.revoke('host', trip.tripId, 'partner');
+    else if (reason === 'changed membership') {
+      const next = await access.issueInvitation('host', trip.tripId, { recipientUid: 'partner', role: 'viewer' });
+      const role = await access.redeemInvitation('partner', trip.tripId, next.code);
+      assert.equal(role, 'viewer');
+    } else await access.revoke('host', trip.tripId, 'partner');
     await context.setOffline(false);
     await page.waitForFunction(() => navigator.onLine);
     assert.deepEqual(calls, []);
