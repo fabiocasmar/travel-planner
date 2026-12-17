@@ -32,7 +32,12 @@ function choices(trip, query, scope, now) {
   requireFields(query, ['dayId', 'baseTime', 'delayMinutes']);
   const { dayId, baseTime, delayMinutes } = query;
   validateId(dayId);
-  const result = compareDelay(trip, dayId, { baseTime, delayMinutes, now });
+  // Cost and recovery calculations can scan other days. Recompute the
+  // guest's choices without protected bookings or their private reminders.
+  // The selected operation still runs against the complete trip below.
+  const visible = scope.permissions.reservations || !trip.reservations?.length
+    ? trip : { ...trip, reservations: [], checklist: [] };
+  const result = compareDelay(visible, dayId, { baseTime, delayMinutes, now });
   const { startTime, zone, target, targetTime, targetZone, bufferMinutes, dueBy, availableMinutes } = result;
   const summary = { startTime, zone, target, targetTime, targetZone, bufferMinutes, dueBy, availableMinutes,
     original: metrics(result.original) };
@@ -41,7 +46,7 @@ function choices(trip, query, scope, now) {
     const { kind, pending, route, forecast, operation } = item;
     const details = {
       kind, ...metrics(item), pending: pending.map(stop => stop.name),
-      incomplete: forecast.incomplete, knownDeltaMinor: forecast.knownDeltaMinor,
+      ...(scope.permissions.spending && { incomplete: forecast.incomplete, knownDeltaMinor: forecast.knownDeltaMinor }),
     };
     let candidateId = null;
     if (route.status === 'verified') {

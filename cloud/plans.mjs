@@ -145,10 +145,17 @@ function hideUndo(value) {
   return copy;
 }
 
-// Delay comparisons and chat proposals can depend on protected appointment
-// times. Canceled reservations and ordinary fixed stops need no booking grant.
-export function canUseReservationTiming(trip, bookings) {
-  return bookings || !trip.reservations?.some(row => row.status === 'confirmed');
+// A delegated proposal can span the whole trip. A delay targets one day,
+// including any visit moved onto that day after it was booked.
+export function canUseReservationTiming(trip, bookings, day) {
+  return bookings || !trip.reservations?.some(row => row.status === 'confirmed'
+    && (!day || row.dayId === day.dayId || day.visits.some(visit => visit.visitId === row.visitId)));
+}
+
+function checkDelayAccess(trip, permissions, query) {
+  const day = trip.days.find(day => day.dayId === query?.dayId);
+  check(day, 'Choose a day on this trip.');
+  check(canUseReservationTiming(trip, permissions.reservations, day), 'Trip access denied.');
 }
 
 // One allowlist for invitation previews, loads, edits and receipt replays.
@@ -157,7 +164,6 @@ export function sharedView(trip, role, permissions) {
   const { tripId, title, currency, selectedScenario, days, expenses, visitFacts = [] } = trip;
   const spending = role === 'owner' || permissions?.spending === true;
   const bookings = role === 'owner' || permissions?.reservations === true;
-  const delayAllowed = role !== 'viewer' && canUseReservationTiming(trip, bookings);
   const names = bookings && new Map([...days.flatMap(day => day.visits), ...(trip.pendingVisits ?? [])]
     .map(visit => [visit.visitId, visit.name]));
   return {
@@ -166,7 +172,7 @@ export function sharedView(trip, role, permissions) {
     pendingVisits: pendingVisits(trip).map(visit => visit.name),
     days: days.map(day => ({
       dayId: day.dayId, offset: day.offset, date: day.date,
-      delay: delayAllowed ? delaySettings(trip, day) : null,
+      delay: role !== 'viewer' && canUseReservationTiming(trip, bookings, day) ? delaySettings(trip, day) : null,
       visits: day.visits.map(({ visitId, name, location, city, timeZone, time, durationMinutes, mode, fixed }) =>
         ({ visitId, name, location, city, timeZone, time, durationMinutes, mode,
           fixed: Boolean(fixed || (bookings && activeReservation(trip, visitId))) })),
@@ -348,16 +354,9 @@ export function createCloudTrips(access) {
         check(scope.role !== 'viewer' && expectedScope === digest([scope.uid, id, scope.membershipVersion]),
           'Trip access denied.');
         const { value } = await readSharedPlan(scope);
-        check(canUseReservationTiming(value, scope.permissions.reservations), 'Trip access denied.');
+        checkDelayAccess(value, scope.permissions, input.query);
         check(digest(input.base) === digest(baseOf(value)), 'Shared trip changed. Review the latest plan.');
-        const report = delayReport(value, input.query, scope);
-        if (!scope.permissions.spending) {
-          for (const option of report.options) {
-            delete option.incomplete;
-            delete option.knownDeltaMinor;
-          }
-        }
-        return report;
+        return delayReport(value, input.query, scope);
       });
     },
 
@@ -394,7 +393,7 @@ export async function applySharedRequest(scope, input) {
   const receipt = trip.collection('requests').doc(digest([uid, request.key]));
   const previous = await tx.get(receipt);
   const current = await readSharedPlan(scope);
-  if (type === 'approveDelay') check(canUseReservationTiming(current.value, scope.permissions.reservations), 'Trip access denied.');
+  if (type === 'approveDelay') checkDelayAccess(current.value, scope.permissions, request.operation.query);
   const undoable = await canUndo(scope, current.value);
   const visible = undoable ? current.value : hideUndo(current.value);
   if (previous.exists) {

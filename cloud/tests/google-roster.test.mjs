@@ -256,3 +256,65 @@ test('a malformed grant is unusable and the owner can still revoke it', async ()
   assert.equal(await f.admit(claims(uid, email)), false);
   assert.deepEqual(await f.revoke(), { members: [] });
 });
+
+test('the owner can repair divergent active memberships by reviewing and saving the same rights', async () => {
+  const f = await fixture();
+  const { access, tripId } = f.settings;
+  const permissions = { spending: true, reservations: false };
+  const rights = { email, role: 'editor', permissions };
+  const initial = await f.request({ action: 'invite', ...rights });
+  const { uid } = f.accounts.get(email);
+  const guest = claims(uid, email);
+  f.tokens.set('editor', guest);
+  assert.ok(await f.admit(guest));
+  const member = f.registry.collection('members').doc(uid);
+  const grant = db.collection('trips').doc(tripId).collection('assistantGrants').doc('existing');
+  const save = row => f.request({ action: 'update', ...rights, expectedVersion: row.version });
+  const offer = await access.issueInvitation('owner', tripId, { recipientUid: uid, role: 'viewer' });
+  await access.redeemInvitation('editor', tripId, offer.code);
+  let prior = initial.members[0];
+  for (const change of [null, { permissions: { spending: true, reservations: true } }, { permissions: null }]) {
+    if (change) await member.update(change);
+    await grant.set({ ownerUid: uid });
+    assert.equal(await f.isMember(uid), false);
+    const [row] = (await f.request({ action: 'list' })).members;
+    assert.equal(row.blocked, true);
+    assert.equal(row.role, 'editor');
+    assert.deepEqual(row.permissions, permissions);
+    await assert.rejects(save(prior), /changed/);
+    assert.ok((await grant.get()).exists);
+    const { members: [fixed] } = await save(row);
+    assert.notEqual(fixed.version, row.version);
+    assert.ok(!fixed.blocked);
+    assert.equal(fixed.status, 'active');
+    assert.deepEqual((await member.get()).data(), { role: 'editor', permissions, version: fixed.version });
+    assert.ok(await f.isMember(uid));
+    assert.equal((await grant.get()).exists, false);
+    const healthy = await member.get();
+    assert.deepEqual((await save(fixed)).members[0], fixed);
+    assert.ok(healthy.updateTime.isEqual((await member.get()).updateTime));
+    prior = fixed;
+  }
+});
+
+test('a broken guest without an active membership must be removed and invited again', async () => {
+  const f = await fixture();
+  await f.invite();
+  const { uid } = f.accounts.get(email);
+  const member = f.registry.collection('members').doc(uid);
+  const ensureBlocked = async () => {
+    const [row] = (await f.request({ action: 'list' })).members;
+    assert.equal(row.blocked, true);
+    assert.equal(row.reinvite, true);
+    await assert.rejects(f.request({ action: 'update', email, role: row.role,
+      permissions: row.permissions, expectedVersion: row.version }), /changed/);
+  };
+  await member.set({ role: 'viewer' });
+  await ensureBlocked();
+  await member.delete();
+  assert.ok(await f.admit(claims(uid, email)));
+  await member.delete();
+  await ensureBlocked();
+  assert.equal((await member.get()).exists, false);
+  assert.deepEqual(await f.revoke(), { members: [] });
+});
