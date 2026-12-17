@@ -1,5 +1,10 @@
 # Private testing with a free Firebase project
 
+For owner-managed invitations, use the [Google configuration](google-sign-in.md).
+It replaces the password steps and fixed list of test accounts below. The
+password configuration is for separate synthetic rehearsals only. Never
+restore it over an installation that has switched to Google.
+
 This optional host serves one fictional shared trip. It uses the same planner
 and transaction code as [the private installation](private-installation.md).
 The sign-in page is reachable from the internet. Only test accounts on both

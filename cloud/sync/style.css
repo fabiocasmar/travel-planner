@@ -25,3 +25,8 @@ article .line { margin-top: 8px; }
 #extensions pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
 #extensions input[type=checkbox] { display: inline; min-height: 0; width: 18px; height: 18px; vertical-align: middle; margin-right: 8px; }
 #extensions button { margin: 4px 6px 4px 0; }
+.invitations a { color: #12594e; text-underline-offset: .15em; }
+.invitations h2 { margin: 16px 0 8px; }
+.invitations [role=status]:not(:empty) { border-radius: 10px; background: #def1e6; padding: 10px; }
+.invitations form { margin-bottom: 10px; }
+.invitations article small { margin-top: 3px; }

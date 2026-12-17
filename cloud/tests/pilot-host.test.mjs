@@ -324,3 +324,52 @@ test('the watch renewal sees a separately ended session', async t => {
   await access.revoke('owner', config.tripId, 'viewer');
   assert.equal((await pending).status, 401);
 });
+
+test('Google-only host rejects prior cookies and password tokens, and binds guests to their current membership', async t => {
+  const { send, login, restart, config } = await fixture(t);
+  const { cookie: previous } = await login('owner');
+  const ids = ['owner', 'unlisted'];
+  for (const uid of [...ids, 'outsider']) {
+    claims.set('google-' + uid, {
+      uid, email: uid + '@example.invalid',
+      firebase: { sign_in_provider: 'google.com', identities: { 'google.com': ['subject-' + uid] } },
+    });
+    t.after(() => claims.delete('google-' + uid));
+  }
+  const google = {
+    script: '/* firebase bootstrap */',
+    admit: async value => ids.includes(value.uid) && value.firebase.sign_in_provider === 'google.com',
+    isMember: async uid => ids.includes(uid),
+    extension: async ({ token, tripId }) => access.withTrip(token, tripId, 'owner', () => ({ members: [] })),
+  };
+  restart({ google, allowedUids: ['owner'] });
+  assert.equal((await send('/shared/', { cookie: previous })).status, 401);
+  const opened = await send('/shared/', { headers: { 'sec-fetch-mode': 'navigate', accept: 'text/html' } });
+  assert.equal(opened.status, 303);
+  assert.equal(opened.headers.location, '/');
+  assert.equal(opened.text, '');
+  assert.equal((await send('/shared/api', { body: { action: 'load' } })).status, 401);
+  assert.equal((await send('/session', { body: { token: 'owner' } })).status, 403);
+  assert.equal((await send('/session', { body: { token: 'google-outsider' } })).status, 403);
+  assert.equal((await send('/')).headers['cross-origin-opener-policy'], 'same-origin-allow-popups');
+  assert.equal((await send('/google-start.mjs')).text, google.script);
+  assert.equal((await send('/shared/invitations.mjs')).status, 401);
+  const { cookie } = await login('google-owner');
+  const { cookie: guest } = await login('google-unlisted');
+  const load = async cookie => JSON.parse((await send('/shared/api', { cookie, body: { action: 'load' } })).text);
+  const owner = await load(cookie), viewer = await load(guest);
+  assert.deepEqual(owner.features, ['invitations']);
+  assert.deepEqual(viewer.features, []);
+  assert.equal((await send('/shared/invitations.mjs', { cookie })).status, 200);
+  const list = (cookie, scope) => send('/shared/api', { cookie, body: {
+    action: 'extension', scope, input: { name: 'invitations', input: { action: 'list' } },
+  } });
+  assert.equal((await list(cookie, owner.scope)).status, 200);
+  assert.equal((await list(guest, viewer.scope)).status, 403);
+  await access.revoke('owner', config.tripId, 'unlisted');
+  const replacement = await access.issueInvitation('owner', config.tripId, { recipientUid: 'unlisted', role: 'editor' });
+  await access.redeemInvitation('unlisted', config.tripId, replacement.code);
+  assert.equal((await send('/shared/', { cookie: guest })).status, 401);
+  assert.equal((await send('/shared/api', { cookie: guest, body: { action: 'load' } })).status, 401);
+  assert.equal((await load((await login('google-unlisted')).cookie)).role, 'editor');
+});

@@ -7,7 +7,7 @@ import { createSyncHandler } from './sync-handler.mjs';
 // limits and HTTPS. Never initialize from a request body or a browser option.
 export function createPrivateHost({
   enabled = false, access, origin, session, signOut, trustedTlsEdge = false,
-  files = false, remote = {},
+  files = false, remote = {}, invitations,
 } = {}) {
   if (enabled !== true) return null;
   const site = new URL(origin);
@@ -23,7 +23,7 @@ export function createPrivateHost({
   const mcp = createRemoteMcp({
     ...remote, access, resource: origin + '/mcp', trustedTlsEdge,
   });
-  const extensions = { privateFiles, remoteMcp: mcp?.extension };
+  const extensions = { privateFiles, remoteMcp: mcp?.extension, invitations };
   const shared = createSyncHandler({ origin, access, plans, session, signOut, extensions });
 
   async function handler(req, res) {

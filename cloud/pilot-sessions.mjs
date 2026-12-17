@@ -17,13 +17,15 @@ function validSid(sid) {
 }
 
 function validate(session) {
-  requireFields(session, ['token', 'uid', 'tripId', 'expiresAt']);
+  const bound = Object.hasOwn(session, 'membershipVersion');
+  requireFields(session, ['token', 'uid', 'tripId', 'expiresAt', ...(bound ? ['membershipVersion'] : [])]);
   const { token, uid, tripId, expiresAt } = session;
   check(typeof token === 'string' && token.trim() && token.length <= 16384);
   check(typeof uid === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(uid) && !/^__.*__$/.test(uid));
   validateId(tripId);
   check(Number.isSafeInteger(expiresAt));
-  return { token, uid, tripId, expiresAt };
+  if (bound) check(typeof session.membershipVersion === 'string' && /^\d+:\d+$/.test(session.membershipVersion));
+  return { token, uid, tripId, expiresAt, ...(bound && { membershipVersion: session.membershipVersion }) };
 }
 
 // Bind the ciphertext to its document. Only a cleanup timestamp is public

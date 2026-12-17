@@ -120,7 +120,9 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
     (host.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(host.hostname))));
   check(access && plans && typeof session === 'function');
   const features = ['privateFiles', 'remoteMcp'].filter(name => typeof extensions[name] === 'function');
+  const canInvite = typeof extensions.invitations === 'function';
   const available = new Map(assets);
+  if (canInvite) available.set('/shared/invitations.mjs', ['invitations.mjs', 'text/javascript']);
   if (features.includes('remoteMcp')) {
     available.set('/shared/remote-chat.mjs', ['remote-chat.mjs', 'text/javascript']);
   }
@@ -134,6 +136,7 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
     check(identity?.token && identity.tripId, 401);
     const { token, tripId } = identity;
     return access.withTrip(token, tripId, 'read', ({ uid, db, trip, role, membershipVersion }) => {
+      check(identity.membershipVersion === undefined || identity.membershipVersion === membershipVersion, 401);
       const scope = digest([uid, tripId, membershipVersion]);
       check(expected === undefined || expected === scope, 403);
       return { token, tripId, role, scope, trip, member: db.doc('tripAccess/' + tripId + '/members/' + uid) };
@@ -150,9 +153,10 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
       return { ended: true };
     }
     const { token, tripId, scope, role } = context;
+    const visible = canInvite && role === 'owner' ? [...features, 'invitations'] : features;
     switch (action) {
       case 'load':
-        return { ...project(await plans.load(token, tripId), scope), features };
+        return { ...project(await plans.load(token, tripId), scope), features: visible };
       case 'watch': {
         requireFields(input, ['revision', 'role']);
         const hint = await watch(res, context, input);
@@ -169,9 +173,10 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
       case 'apply':
         check(role !== 'viewer', 403);
         validateOperation(input?.operation);
-        return { ...project(await plans.apply(token, tripId, input, scope), scope), features };
+        return { ...project(await plans.apply(token, tripId, input, scope), scope), features: visible };
       case 'extension':
         requireFields(input, ['name', 'input']);
+        if (input.name === 'invitations') check(canInvite && role === 'owner', 403);
         check(typeof input.name === 'string' && Object.hasOwn(extensions, input.name)
           && typeof extensions[input.name] === 'function', 404);
         return extensions[input.name]({ token, tripId, input: input.input, access, plans });
