@@ -92,3 +92,58 @@ test('a partial list edit or appended note never copies an intact saved value', 
   assert.match(input, /Check ferry/);
   assert.doesNotMatch(input, /Saved|Old|First city|Existing details/);
 });
+
+test('linked choices retain their IDs across label changes and reject missing or replaced IDs', () => {
+  for (const name of ['payerId', 'plannedItemId', 'depositId']) {
+    const pick = (value, choice) => [{ name, value, choice }];
+    const base = pick('old', 'Original');
+    const draft = pick('chosen', 'Selected');
+    const review = compareFields(base, draft, base);
+    const selected = new Set();
+    assert.equal(review.rows[0].mine.choice, 'Selected');
+    assert.deepEqual(review.patch(selected), draft);
+    assert.ok(review.matches(pick('chosen', 'New label'), selected));
+    assert.equal(review.matches(pick('other', 'Selected'), selected), false);
+    assert.equal(review.matches(pick('', 'Selected'), selected), false);
+    assert.equal(review.matches([], selected), false);
+  }
+});
+
+for (const [mode, first, second, empty, charged] of [
+  ['equal', true, true, false, true], ['exact', '5', '7', '', '1'],
+]) {
+  test('new travelers have an explicit unbilled ' + mode + ' share and all other controls remain strict', () => {
+    const benefits = { 'benefit-a': false, 'benefit-b': false };
+    const base = fields({ split: 'one', budgetOwnerId: 'a', ...benefits });
+    const mine = fields({ split: mode, [mode + '-a']: first, [mode + '-b']: second, ...benefits });
+    const latest = [...base, { name: 'benefit-c', value: false, label: 'Three' }];
+    const review = compareFields(base, mine, latest);
+    const choice = new Set();
+    const added = { name: mode + '-c', value: empty };
+    const result = [...mine, latest.at(-1), added];
+    assert.ok(review.matches(result, choice));
+    assert.equal(review.rows.find(row => row.name === added.name).mine.value, empty);
+    assert.equal(review.patch(choice).find(row => row.name === added.name).value, empty);
+    assert.equal(review.matches([...result.slice(0, -1), { ...added, value: charged }], choice), false);
+    assert.equal(review.matches(result.slice(0, -1), choice), false);
+    assert.equal(review.matches([...result, { name: mode + '-stranger', value: empty }], choice), false);
+    assert.equal(review.matches(result.filter(row => row.name !== mode + '-a'), choice), false);
+    assert.equal(review.matches([...result, { name: 'unrelated', value: '' }], choice), false);
+    assert.equal(review.matches([...result.slice(0, -1), { ...added, value: null }], choice), false);
+  });
+}
+
+test('existing split edits respect a saved new allocation unless explicitly replaced', () => {
+  const base = fields({ split: 'exact', 'exact-a': '6', 'exact-b': '6', 'benefit-a': false, 'benefit-b': false });
+  const mine = fields({ split: 'exact', 'exact-a': '5', 'exact-b': '7', 'benefit-a': false, 'benefit-b': false });
+  const latest = fields({ split: 'exact', 'exact-a': '4', 'exact-b': '4', 'exact-c': '4',
+    'benefit-a': false, 'benefit-b': false, 'benefit-c': false });
+  const review = compareFields(base, mine, latest);
+  const own = new Set(['split']);
+  assert.equal(review.matches(latest, new Set()), true);
+  assert.deepEqual(review.patch(new Set()), []);
+  assert.equal(review.patch(own).find(row => row.name === 'exact-c').value, '');
+  assert.equal(review.matches([...mine, ...fields({ 'benefit-c': false, 'exact-c': '' })], own), true);
+  assert.equal(review.matches([...mine, ...fields({ 'benefit-c': false, 'exact-c': '4' })], own), false);
+  assert.deepEqual(compareFields(base, base, latest).patch(own), []);
+});

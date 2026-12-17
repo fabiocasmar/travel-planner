@@ -167,8 +167,19 @@ export async function createOfflineDay() {
 
   window.addEventListener('storage', event => {
     if (closed || !state?.scope || !age) return;
-    const stored = store.read();
-    if (!stored || stored.snapshot.scope !== state.scope) client.close();
+    safely(() => {
+      const stored = store.read();
+      if (event.key === null || (stored && stored.snapshot.scope !== state.scope)) return client.close();
+      if (!stored) {
+        // Expiry and removal affect the saved projection only. Sign-out
+        // travels separately, even when this browser has no saved copy.
+        clearInterval(timer);
+        age = undefined;
+        if (!live) return client.close();
+        client.hideSavedDay();
+        render();
+      }
+    });
   });
   window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
   function safely(action) {
@@ -213,12 +224,6 @@ export async function createOfflineDay() {
       // the missing persisted key when replaying it after reauthorization.
       store.queue(value, scope, key);
       if (value && state?.trip?.offlineDay && store.read()?.pending?.key === value.key) savedRequest = value.key;
-      // The read-only snapshot is valid for offline viewing even though
-      // the queued edit was rejected and no confirmation hook will run.
-      if (!value && state?.role === 'viewer') {
-        store.refresh(state);
-        render();
-      }
     }),
     onExit: forgetOnExit,
   };

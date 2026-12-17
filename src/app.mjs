@@ -216,7 +216,10 @@ function display(trip, index = 0) {
   });
   navigate(trip.title, true);
   site.setTrip?.(trip.tripId);
-  site.drafts?.offer({ trip, save, display, preferences });
+  // The picker also changes days without calling display. Read it when
+  // resolving a conflict, including after a delayed foreground request.
+  const currentDay = () => Number(workspace.querySelector('.picker select')?.value ?? 0);
+  site.drafts?.offer({ trip, save, display, preferences, currentDay });
   if (workspace.dataset.active !== trip.tripId) window.scrollTo(0, 0);
   workspace.dataset.active = trip.tripId;
 }

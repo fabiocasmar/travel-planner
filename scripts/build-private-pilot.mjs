@@ -114,7 +114,9 @@ export function buildPrivatePilot(directory, { remote = false, google = false, p
         if (!text || privateCategories(text).length) throw new Error('Invalid planner asset.');
         writeFileSync(join(target, name), text, { flag: 'wx' });
       }
+      config.crons = [{ path: '/planner/expire-trash', schedule: '0 6 * * *' }];
       config.routes.push(
+        { src: '^/planner/expire-trash$', methods: ['GET'], caseSensitive: true, dest: '/pilot' },
         { src: '^/planner/(?:(?:app|guest)[.]js|styles[.]css|(?:icon|landscape)[.]svg)?$',
           methods: ['GET'], caseSensitive: true, dest: '/pilot' },
         { src: '^/planner/api$', methods: ['POST'], caseSensitive: true, dest: '/pilot' },
