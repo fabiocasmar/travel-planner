@@ -56,9 +56,39 @@ test('the private bundle routes only the login and authenticated surface to one 
     assert.ok(existsSync(join(func, path)));
   }
   for (const path of ['cloud/.env', 'cloud/unlisted.mjs', 'src/domain/unlisted.mjs', 'cloud/sync/unlisted.html',
-    'cloud/test.mjs', 'cloud/sync/offline-worker.mjs', 'cloud/sync/offline-ui.mjs']) {
+    'cloud/test.mjs', 'cloud/sync/offline-worker.mjs', 'cloud/sync/offline-ui.mjs',
+    'cloud/pilot-consent.mjs', 'cloud/pilot-issuer.mjs', 'cloud/sync/remote-chat.mjs']) {
     assert.equal(existsSync(join(func, path)), false);
   }
+});
+
+test('the remote pilot adds only its own consent, discovery and chat surface', t => {
+  const root = fixture(t);
+  writeFileSync(join(root, 'cloud/pilot-consent.mjs'), 'export function createPilotConsent() {}');
+  assert.throws(() => buildPrivatePilot(root, { remote: 'yes' }));
+  const path = join(buildPrivatePilot(root, { remote: true }), '.vercel/output');
+  const { routes } = JSON.parse(readFileSync(join(path, 'config.json'), 'utf8'));
+  const match = (method, url) => routes.find(route =>
+    (!route.methods || route.methods.includes(method)) && new RegExp(route.src).test(url));
+  const meta = '/.well-known/oauth-protected-resource/mcp';
+  for (const [method, urls] of [
+    ['GET', ['/mcp', '/oauth/authorize', meta, '/shared/remote-chat.mjs', '/']],
+    ['POST', ['/mcp', '/oauth/authorize', '/oauth/redeem', '/shared/api']],
+  ]) {
+    for (const url of urls) {
+      const route = match(method, url);
+      assert.equal(route.dest, '/pilot');
+      assert.equal(route.caseSensitive, true);
+    }
+  }
+  for (const [method, url] of [['GET', '/oauth/redeem'], ['POST', meta], ['POST', '/shared/remote-chat.mjs'],
+    ['GET', '/token'], ['GET', '/mcp/'], ['GET', '/shared/offline-worker.mjs'], ['PUT', '/mcp']]) {
+    assert.equal(match(method, url).status, 404);
+  }
+  const func = join(path, 'functions/pilot.func/cloud');
+  assert.ok(existsSync(join(func, 'pilot-consent.mjs')));
+  assert.ok(existsSync(join(func, 'sync/remote-chat.mjs')));
+  assert.ok(!existsSync(join(func, 'pilot-issuer.mjs')));
 });
 
 test('linked source files and redirected output folders cannot enter a private build', t => {

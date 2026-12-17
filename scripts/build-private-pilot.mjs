@@ -33,7 +33,11 @@ const routes = [
   { src: '^/(?:shared/(?:(?:app|client|start|offline-ui)[.]mjs|style[.]css)?)?$',
     methods: ['GET'], caseSensitive: true, dest: '/pilot' },
   { src: '^/(?:session|logout|shared/api)$', methods: ['POST'], caseSensitive: true, dest: '/pilot' },
-  { src: '^/.*$', status: 404 },
+];
+const remoteRoutes = [
+  { src: '^/(?:mcp|[.]well-known/oauth-protected-resource/mcp|oauth/authorize|shared/remote-chat[.]mjs)$',
+    methods: ['GET'], caseSensitive: true, dest: '/pilot' },
+  { src: '^/(?:mcp|oauth/authorize|oauth/redeem)$', methods: ['POST'], caseSensitive: true, dest: '/pilot' },
 ];
 
 function inspectDependencies(directory) {
@@ -52,7 +56,8 @@ function inspectDependencies(directory) {
   }
 }
 
-export function buildPrivatePilot(directory) {
+export function buildPrivatePilot(directory, { remote = false } = {}) {
+  if (typeof remote !== 'boolean') throw new TypeError('Choose a pilot mode.');
   const root = realpathSync(directory);
   const parent = join(root, '.private');
   mkdirSync(parent, { recursive: true, mode: 0o700 });
@@ -62,7 +67,8 @@ export function buildPrivatePilot(directory) {
   const func = join(output, 'functions/pilot.func');
   const cloud = join(func, 'cloud');
   try {
-    for (const name of files) {
+    const inputs = remote ? [...files, 'cloud/pilot-consent.mjs', 'cloud/sync/remote-chat.mjs'] : files;
+    for (const name of inputs) {
       const source = join(root, name);
       if (realpathSync(source) !== source) throw new Error('Linked pilot input.');
       const text = readFileSync(source, 'utf8');
@@ -87,7 +93,8 @@ export function buildPrivatePilot(directory) {
     const dependencies = join(cloud, 'node_modules');
     if (existsSync(dependencies)) inspectDependencies(dependencies);
     writeFileSync(join(func, '.vc-config.json'), JSON.stringify(runtime, null, 2));
-    writeFileSync(join(output, 'config.json'), JSON.stringify({ version: 3, routes }, null, 2));
+    const config = { version: 3, routes: [...routes, ...(remote ? remoteRoutes : []), { src: '^/.*$', status: 404 }] };
+    writeFileSync(join(output, 'config.json'), JSON.stringify(config, null, 2));
     return stage;
   } catch (error) {
     rmSync(stage, { recursive: true, force: true });
@@ -97,5 +104,9 @@ export function buildPrivatePilot(directory) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const root = fileURLToPath(new URL('../', import.meta.url));
-  console.log(relative(root, buildPrivatePilot(root)));
+  const [mode, ...extra] = process.argv.slice(2);
+  if (extra.length || mode !== undefined && mode !== '--with-remote') {
+    throw new Error('Usage: node scripts/build-private-pilot.mjs [--with-remote]');
+  }
+  console.log(relative(root, buildPrivatePilot(root, { remote: mode === '--with-remote' })));
 }

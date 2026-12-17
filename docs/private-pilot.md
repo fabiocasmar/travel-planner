@@ -4,8 +4,9 @@ This optional host serves one fictional shared trip. It uses the same planner
 and transaction code as [the private installation](private-installation.md).
 The sign-in page is reachable from the internet. Only test accounts on both
 the UID allowlist and the trip membership list can open the shared interface.
-The offline cache, attachments and remote MCP endpoints stay disabled. The
-default local client has no dependency on this host.
+The offline cache and attachments stay disabled. The default package also
+excludes MCP. For an optional remote test with a separate issuer, follow
+the [Claude pilot guide](claude-pilot.md). The local client works independently.
 
 ## Prepare isolated resources
 

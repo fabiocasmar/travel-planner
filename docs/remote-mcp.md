@@ -80,7 +80,9 @@ permissions.
 
 ## Operator integration
 
-This is an OAuth **protected resource**. The operator supplies the HTTPS host,
+For an isolated example with a dedicated issuer, see the
+[Claude pilot guide](claude-pilot.md). This is an OAuth **protected resource**.
+The operator supplies the HTTPS host,
 an OAuth authorization server, registered clients, Firebase sign-in, a trusted
 session and a dedicated shared project. None is provisioned by this repository.
 Follow the [access](cloud-access.md) and [storage](shared-trips.md) setup first.

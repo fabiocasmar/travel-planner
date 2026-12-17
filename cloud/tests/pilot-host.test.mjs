@@ -5,9 +5,11 @@ import { createServer, request } from 'node:http';
 import { after, test } from 'node:test';
 import { deleteApp, initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
+import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { createTrip } from '../../src/domain/trips.mjs';
 import { createEmulatorAccess } from '../access.mjs';
 import { createPilotHost } from '../pilot-host.mjs';
+import { createPilotConsent } from '../pilot-consent.mjs';
 import { createPilotSessions } from '../pilot-sessions.mjs';
 
 const projectId = process.env.GCLOUD_PROJECT;
@@ -107,10 +109,113 @@ test('only a fixed HTTPS origin and a nonempty server allowlist enable the host'
     assert.equal(wrong.status, 403);
   }
   for (const name of assets) assert.equal((await send('/shared/' + name)).status, 401);
-  for (const path of ['/?x=1', '/shared/?x=1', '/mcp', '/cloud/access.mjs', '/shared/offline-worker.mjs']) {
+  for (const path of ['/?x=1', '/shared/?x=1', '/mcp', '/cloud/access.mjs', '/shared/offline-worker.mjs',
+    '/oauth/authorize?client_id=claude-pilot', '/.well-known/oauth-protected-resource/mcp']) {
     assert.equal((await send(path)).status, 404);
   }
+  for (const path of ['/oauth/authorize', '/oauth/redeem', '/mcp']) {
+    assert.equal((await send(path, { body: {} })).status, 404);
+  }
   assert.equal((await send('/shared/api', { body: { action: 'load' } })).status, 401);
+});
+
+async function remoteFixture(t) {
+  const pilot = await fixture(t);
+  const { publicKey, privateKey } = await generateKeyPair('ES256');
+  const remote = {
+    db: getFirestore(app), issuer: 'https://issuer.invalid', jwks: { keys: [await exportJWK(publicKey)] },
+    bindingKey: randomBytes(32), exchangeKey: randomBytes(32).toString('base64url'),
+    createConsent: createPilotConsent,
+  };
+  pilot.restart({ remote });
+  return { ...pilot, remote, privateKey };
+}
+
+test('remote discovery is public but chat needs a session and the resource needs a separate grant', async t => {
+  const { send, login, remote } = await remoteFixture(t);
+  const metadata = '/.well-known/oauth-protected-resource/mcp';
+  const discovery = await send(metadata);
+  assert.equal(discovery.status, 200);
+  assert.deepEqual(JSON.parse(discovery.text).authorization_servers, [remote.issuer]);
+  assert.equal(JSON.parse(discovery.text).resource, origin + '/mcp');
+  assert.equal((await send(metadata, { body: {} })).status, 404);
+  assert.equal((await send('/mcp')).status, 405);
+  assert.equal((await send('/oauth/redeem', { body: {} })).status, 401);
+  for (const path of ['/oauth/redeem', '/mcp?trip=other', '/oauth/authorize/other', '/oauth/authorizeX']) {
+    assert.equal((await send(path)).status, 404);
+  }
+  const { cookie } = await login('owner');
+  const module = '/shared/remote-chat.mjs';
+  assert.equal((await send(module)).status, 401);
+  assert.equal((await send(module, { cookie })).status, 200);
+  const noToken = await send('/mcp', { cookie, body: { jsonrpc: '2.0', id: 1, method: 'ping' } });
+  assert.equal(noToken.status, 401);
+  assert.ok(noToken.headers['www-authenticate'].includes(origin + metadata));
+});
+
+test('an authorized pilot grant cannot outlive removal from the allowlist or a change of trip', async t => {
+  const { send, restart, login, remote, privateKey } = await remoteFixture(t);
+  const { cookie } = await login('owner');
+  const clientId = 'claude-pilot';
+  const client = { client_id: clientId, redirect_uri: 'https://claude.ai/api/mcp/auth_callback', resource: origin + '/mcp' };
+  const verifier = randomBytes(32).toString('base64url');
+  const params = { ...client, response_type: 'code', state: 'test-client-state',
+    code_challenge_method: 'S256', code_challenge: createHash('sha256').update(verifier).digest('base64url') };
+  const authorize = (session, site = origin) => send('/oauth/authorize', {
+    cookie: session, body: String(new URLSearchParams({ ...params, confirm: 'allow' })),
+    headers: { origin: site, 'content-type': 'application/x-www-form-urlencoded' },
+  });
+  assert.equal((await send('/oauth/authorize?' + new URLSearchParams(params))).status, 200);
+  assert.equal((await authorize()).status, 403);
+  assert.equal((await authorize(cookie)).status, 403);
+  const load = await send('/shared/api', { cookie, body: { action: 'load' } });
+  const { features, scope } = JSON.parse(load.text);
+  assert.deepEqual(features, ['remoteMcp']);
+  const command = async input => {
+    const body = { action: 'extension', scope, input: { name: 'remoteMcp', input } };
+    const res = await send('/shared/api', { cookie, body });
+    assert.equal(res.status, 200);
+    return JSON.parse(res.text);
+  };
+  assert.deepEqual((await command({ action: 'clients' })).clients, [clientId]);
+  const fields = { dates: false, times: false, proposals: true, costs: false };
+  const { consentId } = await command({ action: 'preview', clientId, fields });
+  await command({ action: 'grant', clientId, consentId });
+  assert.equal((await authorize(cookie, 'https://other.invalid')).status, 403);
+  const callback = await authorize(cookie);
+  assert.equal(callback.status, 303);
+  const code = new URL(callback.headers.location).searchParams.get('code');
+  const redeemed = await send('/oauth/redeem', {
+    body: { ...client, code, code_verifier: verifier }, headers: { authorization: 'Bearer ' + remote.exchangeKey },
+  });
+  assert.equal(redeemed.status, 200);
+  const token = await new SignJWT(JSON.parse(redeemed.text)).setProtectedHeader({ typ: 'at+jwt', alg: 'ES256' })
+    .setIssuer(remote.issuer).setAudience(origin + '/mcp').setIssuedAt().setJti(crypto.randomUUID())
+    .setExpirationTime('2m').sign(privateKey);
+  const ping = () => send('/mcp', { body: { jsonrpc: '2.0', id: 1, method: 'ping' },
+    headers: { authorization: 'Bearer ' + token } });
+  assert.equal((await ping()).status, 200);
+  for (const change of [{ allowedUids: ['viewer'] }, { tripId: 'other' }]) {
+    restart({ remote, ...change });
+    assert.equal((await ping()).status, 401);
+    assert.equal((await send('/shared/remote-chat.mjs', { cookie })).status, 401);
+  }
+});
+
+test('the per-instance consent limit ignores forwarded addresses and leaves the planner available', async t => {
+  const { send, login, tick } = await remoteFixture(t);
+  const { cookie } = await login('owner');
+  const prompt = '/oauth/authorize?invalid';
+  for (let i = 0; i < 30; i++) {
+    assert.equal((await send(prompt, { headers: { 'x-forwarded-for': '192.0.2.' + i } })).status, 400);
+  }
+  const limited = await send(prompt);
+  assert.equal(limited.status, 429);
+  assert.ok(Number(limited.headers['retry-after']) > 0);
+  assert.equal((await send('/shared/', { cookie })).status, 200);
+  assert.equal((await send('/mcp', { body: {} })).status, 401);
+  tick(60000);
+  assert.equal((await send(prompt)).status, 400);
 });
 
 test('exchange requires same-origin JSON, a fresh verified identity, allowlisting and membership', async t => {

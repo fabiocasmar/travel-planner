@@ -4,20 +4,20 @@ import { fileURLToPath } from 'node:url';
 
 const shared = ['/shared/', '/shared/style.css', '/shared/start.mjs', '/shared/app.mjs',
   '/shared/client.mjs', '/shared/offline-ui.mjs', '/shared/api'];
-const unavailable = ['/mcp', '/shared/offline-worker.mjs', '/shared/integrations/private-files.mjs'];
+const unavailable = ['/shared/offline-worker.mjs', '/shared/integrations/private-files.mjs'];
 
-export async function checkPrivatePilot(origin, request = fetch) {
+export async function checkPrivatePilot(origin, request = fetch, { remote = false } = {}) {
   const url = URL.parse(origin);
   if (url?.protocol !== 'https:' || origin !== url.origin) {
     throw new TypeError('Provide the pilot HTTPS origin without a trailing slash.');
   }
 
   async function check(path, status) {
-    const api = path === '/shared/api';
+    const api = path === '/shared/api', chat = remote && path === '/mcp';
     const options = { credentials: 'omit', redirect: 'manual', signal: AbortSignal.timeout(20000) };
-    if (api) Object.assign(options, {
+    if (api || chat) Object.assign(options, {
       method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'load' }),
+      body: JSON.stringify(chat ? { jsonrpc: '2.0', id: 1, method: 'ping' } : { action: 'load' }),
     });
     let response, body;
     try {
@@ -34,6 +34,10 @@ export async function checkPrivatePilot(origin, request = fetch) {
       throw new Error('Missing no-store on ' + path);
     }
     if (status === 401) {
+      if (chat && !response.headers.get('WWW-Authenticate')?.startsWith(
+        'Bearer resource_metadata="' + origin + '/.well-known/oauth-protected-resource/mcp"')) {
+        throw new Error('Missing pilot Bearer challenge on /mcp');
+      }
       if (body !== (api ? '{}' : '')) throw new Error('Unexpected response body on ' + path);
     } else if (!/^text\/html\b/i.test(response.headers.get('Content-Type'))
         || !body.includes('Travel Planner private pilot') || !body.includes('type="password"')) {
@@ -43,12 +47,16 @@ export async function checkPrivatePilot(origin, request = fetch) {
 
   await check('/', 200);
   for (const path of shared) await check(path, 401);
+  if (remote) await check('/shared/remote-chat.mjs', 401);
+  await check('/mcp', remote ? 401 : 404);
   for (const path of unavailable) await check(path, 404);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
-    await checkPrivatePilot(process.argv.length === 3 ? process.argv[2] : undefined);
+    const [origin, mode, ...extra] = process.argv.slice(2);
+    if (extra.length || mode !== undefined && mode !== '--with-remote') throw new Error('Invalid pilot mode.');
+    await checkPrivatePilot(origin, fetch, { remote: mode === '--with-remote' });
     console.log('Pilot sign-in page available. Anonymous access checks passed.');
   } catch (error) {
     console.error(error.message);

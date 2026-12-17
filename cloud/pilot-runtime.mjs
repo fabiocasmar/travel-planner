@@ -1,7 +1,8 @@
 // A single Vercel Node function for the isolated, invitation-only QA site.
 // The Google workload provider checks the signed deployment identity. No
 // service account private key or refresh token is part of the deployment.
-import { mkdtempSync, renameSync, writeFileSync } from 'node:fs';
+import { createPublicKey } from 'node:crypto';
+import { existsSync, mkdtempSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { applicationDefault, initializeApp } from 'firebase-admin/app';
@@ -39,21 +40,56 @@ export function configureFederation(folder, project, number) {
   } };
 }
 
+export function configureRemote(env) {
+  if (env.PILOT_REMOTE === undefined) return;
+  const issuer = env.PILOT_ISSUER;
+  const site = URL.parse(issuer);
+  const keys = [env.PILOT_SESSION_KEY, env.PILOT_BINDING_KEY, env.PILOT_EXCHANGE_KEY];
+  try {
+    if (env.PILOT_REMOTE !== 'claude' || site?.protocol !== 'https:' || site.origin !== issuer
+        || issuer === env.PILOT_ORIGIN || env.PILOT_SIGNING_JWK !== undefined
+        || new Set(keys).size !== keys.length
+        || keys.some(key => !/^[\w-]{43}$/.test(key) || Buffer.from(key, 'base64url').toString('base64url') !== key)) {
+      throw new Error();
+    }
+    // Only the separate issuer can sign. Reject a private JWK even though
+    // createPublicKey could derive a valid verification key from one.
+    const jwk = JSON.parse(env.PILOT_PUBLIC_JWK);
+    if (jwk.kty !== 'EC' || jwk.crv !== 'P-256' || 'd' in jwk
+        || ('kid' in jwk && (typeof jwk.kid !== 'string' || !/^[\w-]{1,100}$/.test(jwk.kid)))
+        || ('alg' in jwk && jwk.alg !== 'ES256') || ('use' in jwk && jwk.use !== 'sig')
+        || ('key_ops' in jwk && (!Array.isArray(jwk.key_ops) || !jwk.key_ops.includes('verify')))) throw new Error();
+    createPublicKey({ key: jwk, format: 'jwk' });
+    return { issuer, jwks: { keys: [jwk] }, bindingKey: Buffer.from(env.PILOT_BINDING_KEY, 'base64url'),
+      exchangeKey: env.PILOT_EXCHANGE_KEY };
+  } catch {
+    throw new TypeError('Invalid pilot chat configuration.');
+  }
+}
+
 let federation, pilot;
-function provision(env, subject) {
+async function provision(env, subject) {
   const projectId = env.PILOT_PROJECT_ID;
   federation ??= configureFederation(mkdtempSync(join(tmpdir(), 'tp-')), projectId, env.PILOT_PROJECT_NUMBER);
   federation.rotate(subject);
   if (pilot) return pilot;
+  // Both an opt-in build and operator configuration are required. The
+  // planner-only build contains neither this module nor the chat interface.
+  const consent = new URL('./pilot-consent.mjs', import.meta.url);
+  const config = existsSync(consent) && configureRemote(env);
+  const createConsent = config && (await import(consent)).createPilotConsent;
+  if (pilot) return pilot; // A concurrent cold start may have completed the import.
   process.env.GOOGLE_APPLICATION_CREDENTIALS = federation.file;
   process.env.GOOGLE_CLOUD_PROJECT = projectId;
   const key = Buffer.from(env.PILOT_SESSION_KEY, 'base64url');
   const app = initializeApp({ projectId, credential: applicationDefault() }, 'private-pilot');
+  const db = getFirestore(app);
   pilot = createPilotHost({
     origin: env.PILOT_ORIGIN, tripId: env.PILOT_TRIP_ID, allowedUids: env.PILOT_UIDS.split(','),
     loginPage: createPilotLogin(env.PILOT_WEB_KEY),
     access: createTripAccess({ enabled: true, app, projectId }),
-    sessions: createPilotSessions({ db: getFirestore(app), key }),
+    sessions: createPilotSessions({ db, key }),
+    remote: config ? { ...config, db, createConsent } : undefined,
     verify: token => getAuth(app).verifyIdToken(token, true),
   });
   return pilot;
@@ -67,7 +103,7 @@ export default async function handler(req, res) {
     if (env.VERCEL_ENV !== 'production' || !env.PILOT_ORIGIN || env.FIRESTORE_EMULATOR_HOST ||
         env.FIREBASE_AUTH_EMULATOR_HOST) return res.writeHead(503).end();
     if (env.PILOT_ORIGIN !== 'https://' + req.headers.host) return res.writeHead(403).end();
-    const host = provision(env, req.headers['x-vercel-oidc-token']);
+    const host = await provision(env, req.headers['x-vercel-oidc-token']);
     return await host.handler(req, res);
   } catch {
     if (!res.headersSent) res.writeHead(503);

@@ -75,3 +75,24 @@ test('reject dirty origins before any network access and keep diagnostics free o
   assert.match(failed.stderr, /HTTPS origin/);
   assert.doesNotMatch(failed.stderr, /private-content/);
 });
+
+test('an opted-in host requires a challenge and keeps the chat module private', async () => {
+  const challenge = 'Bearer resource_metadata="' + origin + '/.well-known/oauth-protected-resource/mcp", scope="trip:read"';
+  function remote(url, options) {
+    const path = new URL(url).pathname;
+    if (path === '/shared/remote-chat.mjs') return new Response(null, { status: 401, headers });
+    if (path !== '/mcp') return serve(path);
+    assert.equal(options.method, 'POST');
+    assert.equal(options.credentials, 'omit');
+    return new Response(null, { status: 401, headers: { ...headers, 'WWW-Authenticate': challenge } });
+  }
+  await checkPrivatePilot(origin, remote, { remote: true });
+  for (const path of ['/mcp', '/shared/remote-chat.mjs']) {
+    await assert.rejects(checkPrivatePilot(origin, (url, options) =>
+      url === origin + path ? new Response(null, { status: 200 }) : remote(url, options),
+    { remote: true }), /expected HTTP 401/);
+  }
+  await assert.rejects(checkPrivatePilot(origin, (url, options) =>
+    url === origin + '/mcp' ? new Response(null, { status: 401, headers }) : remote(url, options),
+  { remote: true }), /challenge/);
+});
