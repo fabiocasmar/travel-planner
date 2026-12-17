@@ -1,0 +1,101 @@
+// Build an isolated Vercel Build Output API v3 directory. This command never
+// links a project, deploys it, or reads Firebase or Vercel credentials.
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { devNull } from 'node:os';
+import { dirname, join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { privateCategories } from './privacy-rules.mjs';
+
+const modules = (folder, names) => names.map(name => folder + '/' + name + '.mjs');
+const files = [
+  'cloud/package.json', 'cloud/package-lock.json', 'scripts/mcp-tools.mjs',
+  ...modules('cloud', [
+    'access', 'files', 'pilot-host', 'pilot-login', 'pilot-runtime', 'pilot-sessions', 'plans',
+    'private-host', 'records', 'remote-grants', 'remote-mcp', 'shared-delay', 'sync-handler',
+  ]),
+  ...modules('src/domain', [
+    'brief', 'checklist', 'delay', 'exchange', 'forecast', 'ledger', 'mcp-grant', 'preferences',
+    'proposals', 'receipts', 'recovery', 'reserved-stops', 'route-data', 'routes', 'transport',
+    'trips', 'validation', 'visits',
+  ]),
+  'cloud/sync/index.html', 'cloud/sync/style.css', ...modules('cloud/sync', ['start', 'app', 'client']),
+];
+
+const runtime = {
+  runtime: 'nodejs24.x', handler: 'cloud/pilot-runtime.mjs', launcherType: 'Nodejs',
+  maxDuration: 45, regions: ['iad1'], shouldAddHelpers: false,
+};
+
+// Keep the browser's original path, including the slash on /shared/. The
+// host serves the offline UI stub. No static assets or query selectors.
+const routes = [
+  { src: '^/(?:shared/(?:(?:app|client|start|offline-ui)[.]mjs|style[.]css)?)?$',
+    methods: ['GET'], caseSensitive: true, dest: '/pilot' },
+  { src: '^/(?:session|logout|shared/api)$', methods: ['POST'], caseSensitive: true, dest: '/pilot' },
+  { src: '^/.*$', status: 404 },
+];
+
+function inspectDependencies(directory) {
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const path = join(directory, entry.name);
+    if (entry.isSymbolicLink()) throw new Error('Linked dependency.');
+    const docs = /[.](?:d[.][cm]?ts|[cm]?[jt]s[.]map)$/.test(entry.name);
+    const testFile = /(?:^|[.])(?:test|spec)[.][cm]?js$/.test(entry.name);
+    const extras = ['.github', '.npmignore', 'test', 'tests', '__tests__', 'browser-test', 'system-test',
+      'fixture', 'fixtures', '__fixtures__', 'example', 'examples'];
+    if (docs || testFile || extras.includes(entry.name)) {
+      rmSync(path, { recursive: true });
+    } else if (/^(?:[.]git|[.]npmrc|[.]env(?:[.].*)?)$|[.](?:pem|key|p12)$/i.test(entry.name)) {
+      throw new Error('Unexpected private dependency file.');
+    } else if (entry.isDirectory()) inspectDependencies(path);
+  }
+}
+
+export function buildPrivatePilot(directory) {
+  const root = realpathSync(directory);
+  const parent = join(root, '.private');
+  mkdirSync(parent, { recursive: true, mode: 0o700 });
+  if (realpathSync(parent) !== parent) throw new Error('Linked output directory.');
+  const stage = mkdtempSync(join(parent, 'vercel-pilot-'));
+  const output = join(stage, '.vercel/output');
+  const func = join(output, 'functions/pilot.func');
+  const cloud = join(func, 'cloud');
+  try {
+    for (const name of files) {
+      const source = join(root, name);
+      if (realpathSync(source) !== source) throw new Error('Linked pilot input.');
+      const text = readFileSync(source, 'utf8');
+      if (privateCategories(text).length) throw new Error('Private data in pilot input.');
+      const target = join(func, name);
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, text, { flag: 'wx' });
+    }
+    const lock = JSON.parse(readFileSync(join(cloud, 'package-lock.json'), 'utf8'));
+    for (const [name, pkg] of Object.entries(lock.packages)) {
+      if (name && (!pkg.integrity || !pkg.resolved?.startsWith('https://registry.npmjs.org/'))) {
+        throw new Error('Use locked public registry dependencies.');
+      }
+    }
+    execFileSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', [
+      'ci', '--prefix', cloud, '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund', '--no-bin-links',
+    ], {
+      cwd: cloud, stdio: 'ignore',
+      env: { PATH: process.env.PATH, HOME: process.env.HOME, npm_config_userconfig: devNull,
+        npm_config_offline: process.env.npm_config_offline },
+    });
+    const dependencies = join(cloud, 'node_modules');
+    if (existsSync(dependencies)) inspectDependencies(dependencies);
+    writeFileSync(join(func, '.vc-config.json'), JSON.stringify(runtime, null, 2));
+    writeFileSync(join(output, 'config.json'), JSON.stringify({ version: 3, routes }, null, 2));
+    return stage;
+  } catch (error) {
+    rmSync(stage, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const root = fileURLToPath(new URL('../', import.meta.url));
+  console.log(relative(root, buildPrivatePilot(root)));
+}

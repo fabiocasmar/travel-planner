@@ -1,0 +1,120 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { test } from 'node:test';
+import { chromium } from 'playwright-core';
+import { createPilotLogin } from '../pilot-login.mjs';
+
+const key = randomUUID();
+const origin = 'https://pilot.invalid';
+const signIn = 'https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=' + key;
+
+test('only a well-formed public Web API key can be embedded in the page', () => {
+  for (const bad of [undefined, [key], 'x'.repeat(29), 'x'.repeat(65), key + '&x=1', key + '</script>']) {
+    assert.throws(() => createPilotLogin(bad), TypeError);
+  }
+  for (const valid of ['_'.repeat(30), '-'.repeat(64)]) assert.ok(createPilotLogin(valid).html);
+});
+
+test('the login policy allows only the generated script, style and two request destinations', () => {
+  const { csp } = createPilotLogin(key);
+  const policies = csp.split(';').map(value => value.trim());
+  for (const rule of ["default-src 'none'", "connect-src 'self' https://identitytoolkit.googleapis.com",
+    "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'"]) assert.ok(policies.includes(rule));
+  for (const type of ['style', 'script']) {
+    assert.match(policies.find(rule => rule.startsWith(type + '-src ')), /^[a-z]+-src 'sha256-[A-Za-z0-9+/]{43}='$/);
+  }
+});
+
+test('sign-in exchanges only a valid ID token, hides denials and opens the trip only on 204', async t => {
+  const { html, csp } = createPilotLogin(key);
+  // Intercept every request and prevent DNS resolution even if interception regresses.
+  const browser = await chromium.launch({ args: ['--host-resolver-rules=MAP * ~NOTFOUND'] });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 640 }, serviceWorkers: 'block' });
+  page.setDefaultTimeout(5000);
+  const email = [randomUUID(), 'example.invalid'].join('@');
+  const password = randomUUID(), idToken = randomUUID(), refreshToken = randomUUID();
+  const sent = [], logs = [];
+  page.on('console', event => logs.push(event.text()));
+  page.on('pageerror', error => logs.push(error.message));
+  // Observe the browser's request policy before interception changes caching.
+  await page.addInitScript(() => {
+    const send = window.fetch;
+    window.policies = [];
+    window.fetch = (...args) => {
+      const { credentials, cache, redirect, referrerPolicy } = new Request(...args);
+      window.policies.push({ credentials, cache, redirect, referrerPolicy });
+      return send(...args);
+    };
+  });
+  let auth = { status: 400, json: { error: { message: 'EMAIL_NOT_FOUND' } } };
+  let status = 403;
+  await page.route('**/*', async route => {
+    const request = route.request();
+    const url = request.url();
+    if (url === origin + '/') return route.fulfill({ contentType: 'text/html', body: html,
+      headers: { 'Content-Security-Policy': csp, 'Referrer-Policy': 'no-referrer' } });
+    if (url === origin + '/shared/') return route.fulfill({ contentType: 'text/html', body: 'Shared trip' });
+    sent.push({ url, method: request.method(), headers: await request.allHeaders(), body: request.postDataJSON() });
+    if (url === signIn) return route.fulfill({ ...auth, headers: { 'Access-Control-Allow-Origin': origin } });
+    if (url === origin + '/session') return route.fulfill({ status });
+    return route.abort();
+  });
+
+  await page.goto(origin);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  const input = page.getByLabel('Password');
+  const submit = page.getByRole('button', { name: 'Sign in' });
+  const alert = page.getByRole('alert');
+  assert.ok((await submit.boundingBox()).height >= 44);
+  await page.getByLabel('Email').fill(email);
+  const attempt = async () => {
+    await input.fill(password);
+    await submit.click();
+  };
+
+  let denial;
+  const rejected = async expected => {
+    sent.length = 0;
+    await attempt();
+    await alert.waitFor({ state: 'visible' });
+    assert.deepEqual(sent.map(request => request.url), expected);
+    assert.equal(page.url(), origin + '/');
+    assert.equal(await input.inputValue(), '');
+    assert.ok(await submit.isEnabled());
+    denial ??= await alert.innerText();
+    assert.ok(denial && !denial.includes('EMAIL_NOT_FOUND'));
+    assert.equal(await alert.innerText(), denial);
+  };
+
+  await rejected([signIn]);
+  auth = { status: 200, json: { refreshToken } };
+  await rejected([signIn]);
+  auth.json = { idToken, refreshToken };
+  await rejected([signIn, origin + '/session']);
+  status = 200;
+  await rejected([signIn, origin + '/session']);
+  const policy = { cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer' };
+  assert.deepEqual(await page.evaluate(() => window.policies.slice(-2)), [
+    { ...policy, credentials: 'omit' }, { ...policy, credentials: 'same-origin' },
+  ]);
+
+  sent.length = 0;
+  status = 204;
+  await attempt();
+  await page.waitForURL(origin + '/shared/');
+  assert.deepEqual(sent.map(request => request.url), [signIn, origin + '/session']);
+  assert.deepEqual(sent[0].body, { email, password, returnSecureToken: true });
+  assert.deepEqual(sent[1].body, { token: idToken });
+  for (const { method, headers } of sent) {
+    assert.equal(method, 'POST');
+    assert.equal(headers['content-type'], 'application/json');
+    assert.equal(headers.referer, undefined);
+    assert.equal(headers.origin, origin);
+  }
+  assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
+  for (const secret of [email, password, idToken, refreshToken]) {
+    assert.ok(!logs.join(' ').includes(secret));
+    assert.ok(!denial.includes(secret));
+  }
+});

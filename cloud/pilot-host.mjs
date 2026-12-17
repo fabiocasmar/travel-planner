@@ -1,0 +1,129 @@
+// Opt-in only, behind an isolated HTTPS edge that preserves the Host header.
+// The browser never selects its UID, trip, permission or session lifetime.
+import { requireFields, validateId } from '../src/domain/validation.mjs';
+import { createPrivateHost } from './private-host.mjs';
+
+const assets = new Set(['', 'style.css', 'start.mjs', 'app.mjs', 'client.mjs', 'offline-ui.mjs']
+  .map(file => '/shared/' + file));
+const cookie = '__Host-pilot=';
+const attributes = '; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=';
+
+function sid(req) {
+  const matches = (req.headers.cookie ?? '').split(';').map(part => part.trim()).filter(part => part.startsWith(cookie));
+  if (matches.length !== 1) return null;
+  const value = matches[0].slice(cookie.length);
+  return value.length === 43 && Buffer.from(value, 'base64url').toString('base64url') === value ? value : null;
+}
+
+class Rejected extends Error {
+  constructor(status) {
+    super('Request rejected.');
+    this.status = status;
+  }
+}
+
+async function readToken(req) {
+  if (req.headers['content-type']?.split(';')[0] !== 'application/json') throw new Rejected(415);
+  let size = 0;
+  const chunks = [];
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > 20 * 1024) throw new Rejected(413);
+    chunks.push(chunk);
+  }
+  try {
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    requireFields(body, ['token']);
+    if (typeof body.token === 'string' && body.token.trim() && body.token.length <= 16384) return body.token;
+  } catch { /* Never expose the parser's input. */ }
+  throw new Rejected(400);
+}
+
+export function createPilotHost({ origin, access, sessions, tripId, allowedUids, verify, loginPage, now = Date.now }) {
+  const site = new URL(origin);
+  validateId(tripId);
+  if (site.protocol !== 'https:' || site.origin !== origin || !Array.isArray(allowedUids) || !allowedUids.length
+      || allowedUids.some(uid => typeof uid !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(uid) || /^__.*__$/.test(uid))
+      || [verify, now, access?.withTrip, sessions?.create, sessions?.read, sessions?.remove].some(fn => typeof fn !== 'function')
+      || !loginPage?.html || !loginPage.csp?.includes("default-src 'none'")) {
+    throw new TypeError('Configure a private pilot site.');
+  }
+  const allowed = new Set(allowedUids);
+
+  // The sync handler calls this again after each watch. Never cache a result
+  // on the request, since the cookie may have been revoked during the wait.
+  async function session(req) {
+    const id = sid(req);
+    if (!id) return null;
+    const value = await sessions.read(id);
+    return value?.tripId === tripId && allowed.has(value.uid) && value.expiresAt > now() ? value : null;
+  }
+
+  async function member({ token, uid }) {
+    try {
+      return await access.withTrip(token, tripId, 'read', scope => scope.uid) === uid;
+    } catch (error) {
+      if (error.message === 'Trip access denied.') return false;
+      throw error;
+    }
+  }
+
+  async function signOut(req, res) {
+    await sessions.remove(sid(req));
+    res.setHeader('Set-Cookie', cookie + attributes + '0');
+  }
+
+  const planner = createPrivateHost({ enabled: true, origin, access, session, signOut, trustedTlsEdge: true });
+
+  async function signIn(req, res) {
+    const token = await readToken(req);
+    let claims;
+    try { claims = await verify(token); } catch { throw new Rejected(401); }
+    const { uid, auth_time: signed, exp } = claims ?? {};
+    const current = now();
+    const age = current - signed * 1000;
+    const expiresAt = Math.min(current + 30 * 60000, exp * 1000);
+    const seconds = Math.floor((expiresAt - current) / 1000);
+    if (!Number.isSafeInteger(signed) || !Number.isSafeInteger(exp) || age < 0 || age > 5 * 60000
+        || seconds < 1 || claims.email_verified !== true) throw new Rejected(401);
+    if (!allowed.has(uid) || !await member({ token, uid })) throw new Rejected(403);
+    const id = await sessions.create({ token, uid, tripId, expiresAt }, sid(req));
+    res.setHeader('Set-Cookie', cookie + id + attributes + seconds);
+  }
+
+  async function handler(req, res) {
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
+    try {
+      if (req.headers.host !== site.host) throw new Rejected(403);
+      if (req.method === 'POST' && ['/session', '/logout', '/shared/api'].includes(req.url)) {
+        if (req.headers.origin !== origin) throw new Rejected(403);
+        if (req.url === '/shared/api') return await planner.handler(req, res);
+        if (req.url === '/session') await signIn(req, res);
+        else await signOut(req, res);
+        return res.writeHead(204).end();
+      }
+      if (req.method !== 'GET' || (req.url !== '/' && !assets.has(req.url))) throw new Rejected(404);
+      const identity = await session(req);
+      const active = identity && await member(identity);
+      if (req.url === '/') {
+        if (active) return res.writeHead(303, { Location: '/shared/' }).end();
+        res.setHeader('Content-Security-Policy', loginPage.csp);
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        return res.end(loginPage.html);
+      }
+      if (!active) throw new Rejected(identity ? 403 : 401);
+      if (req.url === '/shared/offline-ui.mjs') {
+        res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
+        return res.end('export function createOfflineDay() { return {}; }');
+      }
+      return await planner.handler(req, res);
+    } catch (error) {
+      if (!res.destroyed) res.writeHead(error instanceof Rejected ? error.status : 503).end();
+    }
+  }
+
+  return Object.freeze({ handler, plans: planner.plans });
+}
