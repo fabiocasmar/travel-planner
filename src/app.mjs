@@ -22,17 +22,46 @@ const library = byId('library');
 
 let activeTrip;
 
+// Keep private trip names in the workspace, outside tab titles and history.
+function tabTitle() {
+  document.title = activeTrip ? t('Trip · Travel Planner') : t('My trips · Travel Planner');
+}
+
+// Retain only inline controls during a synchronous translation of the
+// same trip and day. The sharing panel stays mounted with its own state.
+function redrawTrip() {
+  const day = Number(workspace.querySelector('select[name=day]')?.value ?? 0);
+  const panels = new Map();
+  for (const panel of workspace.querySelectorAll('details[id]')) {
+    if (!panel.closest('.sharing')) panels.set(panel.id, panel.open);
+  }
+  const operators = new Map([...workspace.querySelectorAll('.leg input[type=url]')]
+    .map(input => [input.closest('details').id, input.value]));
+  const stop = workspace.querySelector('select[name=stop]')?.value;
+  display(activeTrip, day, true);
+  for (const input of workspace.querySelectorAll('.leg input[type=url]')) {
+    const id = input.closest('details').id;
+    if (operators.has(id)) input.value = operators.get(id);
+  }
+  const picker = workspace.querySelector('select[name=stop]');
+  if (picker && stop) picker.value = stop;
+  // Opening Weather now refreshes the restored stop instead of the first.
+  for (const panel of workspace.querySelectorAll('details[id]')) {
+    if (panels.has(panel.id)) panel.open = panels.get(panel.id);
+  }
+}
+
 function start(config) {
   installLanguage({ ...planner, ...site.messages }, () => {
-    if (activeTrip) {
-      const index = Number(workspace.querySelector('select[name=day]')?.value ?? 0);
-      display(activeTrip, index, true);
-    } else {
+    tabTitle();
+    if (activeTrip) redrawTrip();
+    else {
       document.querySelector('h1').textContent = t('My trips');
       if (!library.hidden) byId('trip-search').oninput?.();
     }
     byId('language').focus({ preventScroll: true });
   });
+  tabTitle();
   requireFields(config, ['version', 'storage', 'example']);
   if (config.version !== '1' || config.storage !== site.mode || !['true', 'false'].includes(config.example)) {
     throw new TypeError(t('Unsupported configuration.'));
@@ -111,6 +140,7 @@ async function refreshVisibleLibrary(failure) {
 
 function clearWorkspace() {
   activeTrip = null;
+  tabTitle();
   workspace.hidden = true;
   workspace.replaceChildren();
   delete workspace.dataset.active;
@@ -187,7 +217,11 @@ async function save(next, index = 0, selected = {}, reuseExisting = false) {
       try { saved = await storage.loadTrip(next.tripId); }
       catch (cause) { error = cause; }
       if (saved) {
-        if (current === navigation) display(saved);
+        if (current === navigation) {
+          site.drafts?.committed(saved.tripId);
+          display(saved);
+          storageStatus(() => site.saved);
+        } else await refreshVisibleLibrary(() => site.readError);
         return;
       }
     }
@@ -276,6 +310,7 @@ function display(trip, index = 0, redraw = false) {
     download: kind => downloadTrip(trip.tripId, kind),
   });
   if (redraw) return;
+  tabTitle();
   navigate(trip.title, true);
   site.setTrip?.(trip.tripId);
   // The picker also changes days without calling display. Read it when
