@@ -134,7 +134,6 @@ export const owner = Object.fromEntries([
   ['Could not check the latest trip. Check your connection.', 'No se pudo comprobar la última versión del viaje. Revisa la conexión.'],
   ['Trip unavailable. Check your access.', 'Viaje no disponible. Comprueba tu acceso.'],
   ['Trip changed. Reload to see the latest edits.', 'El viaje cambió. Vuelve a cargarlo para ver los últimos cambios.'],
-  ['Reload trip', 'Volver a cargar el viaje'],
   ['A selection is no longer available with these changes. Review linked values or reload the trip.', 'Una opción ya no está disponible con estos cambios. Revisa los datos vinculados o vuelve a cargar el viaje.'],
   ['Trip unavailable.', 'Viaje no disponible.'],
   ['This day was removed.', 'Este día se eliminó.'],
