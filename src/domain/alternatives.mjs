@@ -28,7 +28,10 @@ export function planChoices(trip, list) {
   const empty = !stops && !trip.expenses.length && !trip.reservations?.length && !forecastSettings(trip).items.length;
   const knownMinor = cost.knownMinor + cost.bufferMinor;
   if (!Number.isSafeInteger(knownMinor)) throw new TypeError('Forecast total is too large.');
-  const missing = Math.max(cost.missing.length, Number(empty));
+  // The daily forecast allows a dated rest day to cost zero. A wholly
+  // empty plan still needs an itinerary before its buffer can be compared.
+  const gaps = empty && !cost.missing.length ? [{ key: 'Itinerary' }] : cost.missing;
+  const missing = gaps.length;
   const results = [choice({
     ref: { tripId, revision, scenarioId: null, listRevision: null }, name: title,
     destination: trip.destinations.join(', '), startDate, endDate, window: planningOf(trip).timeWindow,
@@ -36,7 +39,7 @@ export function planChoices(trip, list) {
     travelMinutes: legs.length && legs.every(leg => leg.minutes != null)
       ? legs.reduce((sum, leg) => sum + leg.minutes, 0) : null,
     paidMinor: cost.paidMinor, committedMinor: cost.committedMinor, estimatedMinor: cost.estimatedMinor,
-    missingItems: cost.missing.slice(0, 4),
+    missingItems: gaps.slice(0, 4),
     bufferMinor: cost.bufferMinor, knownMinor, totalMinor: missing ? null : knownMinor, missing,
   })];
   if (!list) return results;
