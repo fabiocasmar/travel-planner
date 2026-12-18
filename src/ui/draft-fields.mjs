@@ -94,8 +94,10 @@ export function readField(input, label, trip) {
   if (prefix) label = prefix + label.slice(t(prefix).length);
   const value = input.type === 'checkbox' ? input.checked : input.value;
   const field = { name, label, value, choice: choiceOf(input, trip) };
-  if (name === 'destinations' && input.type === 'textarea') {
-    field.onePerLine = true;
+  if (name === 'destinations') {
+    // An explicit false distinguishes today's simple lists from older
+    // drafts that joined even compound names with the same separator.
+    field.onePerLine = input.type === 'textarea';
     if (input.hasAttribute('data-review-destinations')) field.reviewDestinations = true;
   }
   if (isAmount(name)) {
@@ -126,6 +128,27 @@ function legacyDestinations(value, original) {
   // A changed or removed compound name no longer identifies its boundary.
   const reviewDestinations = ambiguous || known.some(name => name.includes(',') && !lines.includes(name));
   return { value: lines.join('\n'), reviewDestinations };
+}
+
+// A newer revision may have removed the only evidence of a compound name.
+// Match the original list first, then use those names to interpret the edit.
+// Keep this conversion local to the comparison, including its detached form.
+export function alignDestinations(draft, saved) {
+  if (draft.kind !== 'trip') return draft;
+  const before = draft.base?.find(field => field.name === 'destinations');
+  if (!before || before.onePerLine) return draft;
+  const legacy = before.onePerLine == null && before.value.includes(',');
+  if (!legacy && !saved.some(name => name.includes(','))) return draft;
+  const original = legacy && legacyDestinations(before.value, saved.join('\n'));
+  const uncertain = legacy && (original.reviewDestinations || !saved.some(name => name.includes(','))
+    || original.value.split('\n').some(name => !saved.includes(name)));
+  const align = fields => fields.map(field => {
+    if (field.name !== 'destinations' || field.onePerLine) return field;
+    const result = legacy ? legacyDestinations(field.value, original.value)
+      : { value: field.value.split(',').map(name => name.trim()).join('\n') };
+    return { ...field, onePerLine: true, value: result.value, reviewDestinations: uncertain || result.reviewDestinations };
+  });
+  return { ...draft, base: align(draft.base), fields: align(draft.fields) };
 }
 
 export function restoreField(input, field) {

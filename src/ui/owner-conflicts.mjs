@@ -1,5 +1,5 @@
 import { bindText, feedback, t } from '../i18n/language.mjs';
-import { action, displayInput, fieldLabel, fieldValue, live, readField, restoreField } from './draft-fields.mjs';
+import { action, alignDestinations, displayInput, fieldLabel, fieldValue, live, readField, restoreField } from './draft-fields.mjs';
 import { compareFields, locateDraft, unsavedInput } from '../domain/owner-conflicts.mjs';
 import { request, signInAgain } from '../storage/cloud.mjs';
 import { el } from './controls.mjs';
@@ -47,13 +47,7 @@ function currentForm(trip, draft, { day, item }) {
 function changes(section, draft, latest, { blocked, confirmInsert }, retry) {
   // A missing record has no server snapshot. Compare against the
   // original form to isolate local edits, without presenting it as live.
-  // When a poll introduced a comma while this editor was open, compare
-  // and restore each original comma-separated entry as a separate line.
-  const lines = latest?.some(field => field.onePerLine);
-  const align = fields => !lines ? fields : fields.map(field =>
-    field.name !== 'destinations' || field.onePerLine ? field
-      : { ...field, onePerLine: true, value: field.value.split(',').map(name => name.trim()).join('\n') });
-  const review = compareFields(align(draft.base), align(draft.fields), latest ?? draft.base);
+  const review = compareFields(draft.base, draft.fields, latest ?? draft.base);
   const selected = new Set(), choices = new Map();
   const table = el('table');
   bindText(table, () => '', () => t('Review changes'));
@@ -325,13 +319,12 @@ function checkFailed(subject, message, { offline = false, expired = false, passi
   if (subject?.form && unconfirmed) section.append(action(() => t('Reopen planner'), () => location.reload()));
 }
 
-function review(subject, trip) {
+function review(subject, trip, draft) {
   if (subject.reviewed === trip.revision) {
     subject.section.querySelector('[role=status]')?.remove();
     return;
   }
   subject.reviewed = trip.revision;
-  const draft = subject.read();
   const target = locateDraft(draft, trip);
   const fields = target.blocked && !target.item ? null : snapshot(currentForm(trip, draft, target), trip);
   const section = render(subject, () => t('Trip changed · revision {0} → {1}', draft.revision, trip.revision));
@@ -408,8 +401,8 @@ async function check({ reload, discard, revision, plan, selected, consent, denie
     if (trip.revision === latest.revision) return banner?.remove();
     return notice('Trip changed. Reload to see the latest edits.', true);
   }
-  const draft = subject.read();
-  if (latest.revision === draft.revision) {
+  const pending = subject.read();
+  if (latest.revision === pending.revision) {
     dateReview?.querySelector('[data-date-status]')?.remove();
     if (subject.form) {
       const restoreFocus = subject.section.contains(document.activeElement);
@@ -423,9 +416,10 @@ async function check({ reload, discard, revision, plan, selected, consent, denie
   // Approval was for the previous revision. Close the pending date review
   // and require a fresh impact check after the owner resolves the conflict.
   dateReview?.close();
-  if (!plan || revision !== latest.revision) return review(subject, latest);
+  const draft = alignDestinations(pending, latest.destinations);
+  if (!plan || revision !== latest.revision) return review(subject, latest, draft);
   const target = locateDraft(draft, latest);
-  if (target.blocked || (target.confirmInsert && !consent?.checked)) return review(subject, latest);
+  if (target.blocked || (target.confirmInsert && !consent?.checked)) return review(subject, latest, draft);
   const form = currentForm(latest, draft, target);
   restore(form, plan.patch(selected));
   const fields = snapshot(form, latest);
