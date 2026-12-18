@@ -101,7 +101,8 @@ export function compareItinerary(scope, current, id) {
   const restored = structuredClone(current);
   const oldVisits = [...saved.days.flat(), ...saved.pending];
   for (const { visitId, placeId } of oldVisits) {
-    if (remaining.get(visitId)?.visit.placeId !== placeId) return blocked('missing');
+    const row = remaining.get(visitId);
+    if (!row || !placeId || row.visit.placeId !== placeId) return blocked('missing');
     remaining.delete(visitId);
   }
   const recover = old => {
@@ -124,7 +125,11 @@ export function compareItinerary(scope, current, id) {
   for (const [visitId, { detail }] of positions(restored)) {
     const previous = before.get(visitId).detail;
     if (canonical(previous) === canonical(detail)) continue;
-    if (protectedIds.has(visitId) || previous.fixed) return blocked('protected');
+    // Bringing back an earlier stop can renumber a protected appointment.
+    // Keep its day and all schedule fields fixed, and still validate the
+    // affected routes and times below before permitting the restore.
+    if ((protectedIds.has(visitId) || previous.fixed)
+        && canonical({ ...previous, position: detail.position }) !== canonical(detail)) return blocked('protected');
     changes.push({ before: previous, after: detail });
   }
   if (!changes.length) return blocked('current');

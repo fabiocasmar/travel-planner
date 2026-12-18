@@ -1,6 +1,8 @@
 // Private planner only. Keep these messages out of guest and file builds.
 export const owner = Object.fromEntries([
   ["Itinerary versions","Versiones del itinerario"],
+  ["This version is too large to restore. Choose another version.","Esta versión es demasiado grande para restaurarla. Elige otra versión."],
+  ["This version cannot be restored. Choose another version.","No se puede restaurar esta versión. Elige otra versión."],
   ["Itinerary restored. Reopen the trip to see the latest revision.","Itinerario restaurado. Vuelve a abrir el viaje para ver la última revisión."],
   ["This version already matches the current itinerary.","Esta versión ya coincide con el itinerario actual."],
   ["The trip dates or days changed. Choose a version with the current calendar.","Las fechas o los días del viaje cambiaron. Elige una versión con el calendario actual."],

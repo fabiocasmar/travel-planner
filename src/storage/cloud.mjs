@@ -69,11 +69,14 @@ export async function request(body, { deferSignIn = false } = {}) {
     throw error;
   }
   const failure = message => Object.assign(new Error(message), { status: response.status });
-  if (['previewItinerary', 'restoreItinerary'].includes(body.action) && [403, 409, 413, 422].includes(response.status)) {
-    const message = response.status === 409
-      ? 'The trip or itinerary history changed. Reopen the trip and compare again.'
-      : 'This itinerary is unavailable. Check your access and reopen the trip.';
-    throw failure(message);
+  if (['previewItinerary', 'restoreItinerary'].includes(body.action)) {
+    if (response.status === 403) throw failure('This itinerary is unavailable. Check your access and reopen the trip.');
+    if (response.status === 409) throw failure('The trip or itinerary history changed. Reopen the trip and compare again.');
+    if (response.status === 413 || response.status === 422) {
+      const message = response.status === 413 ? 'This version is too large to restore. Choose another version.'
+        : 'This version cannot be restored. Choose another version.';
+      throw Object.assign(failure(message), { code: 'ITINERARY_VERSION' });
+    }
   }
   if (response.status === 403) throw failure('Access denied. Check your Google account and reopen the planner.');
   if (response.status === 507) throw new Error('Trash is full. Go to My trips and open Trash to restore a trip or delete one forever.');
