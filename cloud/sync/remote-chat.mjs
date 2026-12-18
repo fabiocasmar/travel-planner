@@ -182,6 +182,8 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
       body.replaceChildren(el('strong', () => t('Outgoing context for ') + clientId), el('pre', JSON.stringify(draft.context, null, 2)),
         el('p', () => t('Access lasts up to 15 minutes or until the trip changes. The client can retain shared data. Only you can approve a proposal here.')),
         button(() => t('Grant chat access'), async () => {
+          // Only the server can tell whether the grant beat the deadline.
+          clearTimeout(timer);
           select.value = clientId;
           ownerSetup?.lock(true);
           try {
