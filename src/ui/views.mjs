@@ -1,3 +1,4 @@
+import { bindText, dateRange, t } from '../i18n/language.mjs';
 import { copyTemplateForm } from './copy-template.mjs';
 import { planningOf } from '../domain/trips.mjs';
 import { openTaskCount } from '../domain/checklist.mjs';
@@ -7,17 +8,13 @@ import { button, el, money } from './controls.mjs';
 const byId = id => document.getElementById(id);
 
 export function reportError(message) {
-  byId('error').textContent = message;
+  bindText(byId('error'), typeof message === 'function' ? message : () => message);
   byId('error').hidden = !message;
 }
 
 // Dates in a plan are calendar labels. Keep them anchored to the same day
 // during formatting, but use the device's local day for upcoming departures.
-const calendarZone = 'UTC';
 const covers = ['coast', 'alpine', 'valley', 'skyline'];
-const dates = new Intl.DateTimeFormat('en', {
-  month: 'short', day: 'numeric', year: 'numeric', timeZone: calendarZone,
-});
 
 function today() {
   const now = new Date();
@@ -25,7 +22,13 @@ function today() {
   return [now.getFullYear(), pad(now.getMonth() + 1), pad(now.getDate())].join('-');
 }
 
-function tripCard(trip, { index, duplicate }, onOpen) {
+function duplicateNumber({ number, total }) {
+  return total ? number + t(' of ') + total : '';
+}
+
+function tripCard(trip, identity, onOpen) {
+  const { index } = identity;
+  const duplicate = duplicateNumber(identity);
   const { stage, timeWindow, archived } = planningOf(trip);
   const item = byId('trip-card').content.firstElementChild.cloneNode(true);
   const link = item.querySelector('button');
@@ -37,15 +40,15 @@ function tripCard(trip, { index, duplicate }, onOpen) {
   info.id = 'trip-info-' + index;
   link.setAttribute('aria-describedby', info.id);
   item.querySelector('.trip-art use').setAttribute('href', '#' + covers[index % covers.length]);
-  item.querySelector('.trip-stage').textContent = archived ? 'Archived · ' + stage : stage;
+  item.querySelector('.trip-stage').textContent = archived ? t('Archived · ') + t(stage) : t(stage);
   item.querySelector('.trip-place span').textContent = trip.destinations
-    ? trip.destinations.join(' · ') || 'Destination undecided' : 'Destinations not shown';
+    ? trip.destinations.join(' · ') || t('Destination undecided') : t('Destinations not shown');
   item.querySelector('.trip-period span').textContent = trip.startDate
-    ? dates.formatRange(new Date(trip.startDate), new Date(trip.endDate))
-    : 'Idea · ' + (timeWindow || 'Dates open');
+    ? dateRange(trip.startDate, trip.endDate)
+    : t('Idea · ') + (timeWindow || t('Dates open'));
   if (duplicate) item.querySelector('.trip-next small').textContent = duplicate;
   item.querySelector('.trip-next strong').textContent = archived || stage === 'Completed'
-    ? 'Review trip' : trip.startDate ? 'Open trip' : 'Open idea';
+    ? t('Review trip') : trip.startDate ? t('Open trip') : t('Open idea');
   return item;
 }
 
@@ -55,17 +58,19 @@ function showDepartures(trips, date, identities, onOpen) {
   const next = departures(trips, date).slice(0, 3);
   panel.hidden = !next.length;
   for (const [i, { trip, days }] of next.entries()) {
-    const { index, duplicate } = identities.get(trip.tripId);
+    const identity = identities.get(trip.tripId);
+    const { index } = identity;
+    const duplicate = duplicateNumber(identity);
     const card = el('div');
-    const timing = days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : 'In ' + days + ' days';
+    const timing = days === 0 ? t('Today') : days === 1 ? t('Tomorrow') : t('In {0} days', days);
     const count = trip.openTasks ?? (trip.participants ? openTaskCount(trip) : null);
-    const name = i === 0 ? 'Next departure' : 'Also coming up';
-    const task = count === null ? 'Check tasks' : count === 0 ? 'No open tasks'
-      : count === 1 ? '1 open task' : count + ' open tasks';
+    const name = i === 0 ? t('Next departure') : t('Also coming up');
+    const task = count === null ? t('Check tasks') : count === 0 ? t('No open tasks')
+      : count === 1 ? t('1 open task') : t('{0} open tasks', count);
     const shortcut = button(task, () => onOpen(trip.tripId, true), 'quiet');
     shortcut.id = 'prepare-trip-' + index;
-    shortcut.setAttribute('aria-label', task + ' · Prepare for departure ' + (i + 1));
-    const info = el('strong', timing + ' · ' + dates.format(new Date(trip.startDate)));
+    shortcut.setAttribute('aria-label', task + ' · ' + t('Prepare for departure {0}', i + 1));
+    const info = el('strong', timing + ' · ' + dateRange(trip.startDate, trip.startDate));
     info.id = 'departure-' + i;
     const title = el('span', duplicate ? trip.title + ' · ' + duplicate : trip.title);
     title.id = 'destination-' + i;
@@ -96,7 +101,7 @@ export function showTrips(trips, { onFile, onExample, onOpen }) {
   for (const trip of trips) {
     const identity = identities.get(trip.tripId);
     const count = counts.get(trip.title);
-    if (count > 1) identity.duplicate = identity.number + ' of ' + count;
+    if (count > 1) identity.total = count;
   }
   let renderedDate;
   function render() {
@@ -107,7 +112,7 @@ export function showTrips(trips, { onFile, onExample, onOpen }) {
       query: search.value, filter: filter.value, sort: sort.value, today: date,
     });
     byId('trips').replaceChildren(...matches.map(trip => tripCard(trip, identities.get(trip.tripId), onOpen)));
-    byId('trip-count').textContent = matches.length === 1 ? '1 trip' : matches.length + ' trips';
+    byId('trip-count').textContent = matches.length === 1 ? t('1 trip') : matches.length + t(' trips');
     byId('no-matches').hidden = !trips.length || matches.length > 0;
   }
   function clear() {
@@ -124,7 +129,12 @@ export function showTrips(trips, { onFile, onExample, onOpen }) {
       const active = document.activeElement;
       const restore = active?.matches('#departures button, #trips button') && active.id;
       render();
-      if (restore) (byId(restore) ?? document.querySelector('h1')).focus();
+      // The empty-state action can stay connected inside a hidden panel.
+      // Keep any control that is still visible in place.
+      if (active && (!active.isConnected || active.closest('[hidden]'))) {
+        const replacement = restore && byId(restore);
+        (replacement || document.querySelector('h1')).focus();
+      }
     }
     const now = new Date();
     const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
@@ -168,14 +178,14 @@ export function showPreview(template, save) {
   byId('title').textContent = title;
   const itinerary = byId('itinerary');
   const actions = el('div', null, 'actions');
-  actions.append(button('Use this template', () => copyTemplateForm(template, save, preview), ''));
-  itinerary.replaceChildren(el('p', 'Check current opening hours and prices before visiting.'), actions);
+  actions.append(button(t('Use this template'), () => copyTemplateForm(template, save, preview), ''));
+  itinerary.replaceChildren(el('p', t('Check current opening hours and prices before visiting.')), actions);
   for (const { offset, area, stops } of days) {
-    itinerary.append(el('h3', `Day ${offset + 1}` + (area ? ' · ' + area : '')));
+    itinerary.append(el('h3', t('Day {0}', offset + 1) + (area ? ' · ' + area : '')));
     const list = document.createElement('ol');
     for (const stop of stops) {
       const row = document.createElement('li');
-      const label = stop.kind === 'meal' ? 'Meal · ' + stop.name : stop.name;
+      const label = stop.kind === 'meal' ? t('Meal · ') + stop.name : stop.name;
       row.append(el('span', label), el('span', currency ? money(stop.estimateMinor, currency) : stop.city));
       list.append(row);
     }

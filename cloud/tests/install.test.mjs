@@ -278,3 +278,53 @@ test('the static install handler never serves extra sizes, query variants or oth
   assert.ok(html.endsWith('</head><body>Unchanged</body></html>'));
   assert.equal(html.match(/rel="manifest"/g).length, 1);
 });
+
+for (const engine of [chromium, webkit]) {
+  test(engine.name() + ' uses only the saved interface language when reopening the installed planner offline', async t => {
+    const { state, url } = await site(t);
+    const browser = await engine.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage({ locale: 'en-US', viewport: { width: 320, height: 700 }, hasTouch: true });
+    page.setDefaultTimeout(7500);
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.name));
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'standalone', { value: true });
+      const get = Storage.prototype.getItem;
+      window.readKeys = [];
+      Storage.prototype.getItem = function (key) {
+        window.readKeys.push(key);
+        return get.call(this, key);
+      };
+    });
+    const link = url + '/planner/#trip=test-route';
+    await page.goto(link);
+    await page.waitForFunction(() => navigator.serviceWorker.controller);
+    await page.evaluate(() => {
+      localStorage.setItem('travel-planner:language', 'es');
+      localStorage.setItem('unrelated', 'Never show this');
+    });
+    state.online = false;
+    await page.reload();
+    assert.equal(await page.locator('html').getAttribute('lang'), 'es');
+    assert.equal(await page.title(), 'Sin conexión');
+    assert.ok(await page.getByRole('button', { name: 'Reintentar' }).isVisible());
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    assert.deepEqual(await page.evaluate(() => window.readKeys), ['travel-planner:language']);
+    assert.doesNotMatch(await page.content(), /test-route|Never show|Private title/);
+    await page.evaluate(() => localStorage.setItem('travel-planner:language', 'invalid'));
+    await page.reload();
+    assert.equal(await page.title(), 'You are offline');
+    await page.addInitScript(() => {
+      Object.defineProperty(window, 'localStorage', { get() { throw new Error('Storage blocked'); } });
+    });
+    await page.reload();
+    assert.ok(await page.getByRole('button', { name: 'Try again' }).isVisible());
+    assert.deepEqual(await page.evaluate(() => caches.keys()), []);
+    state.online = true;
+    await page.getByRole('button', { name: 'Try again' }).tap();
+    await page.getByText('Private title').waitFor();
+    assert.equal(page.url(), link);
+    assert.deepEqual(errors, []);
+  });
+}

@@ -45,8 +45,15 @@ added after signing in, sign out and sign back in with the invited account.
 ## Recover an unfinished form
 
 While creating or editing a trip, activity or expense, wait for **Draft saved
-in this tab** before reloading. After a session expires, sign in again as the
-same owner in the same tab. Open the original trip if prompted. Choose
+in this tab** before reloading. The editor hides saved details if it
+detects an expired session when you return to the tab, compare drafts
+or check a payment after a missing reply. Copy **Your unsaved input**
+before choosing **Sign in again**.
+Keep a manual copy when draft storage is blocked or another form holds the
+tab's draft. A save you start yourself can still take you directly to
+sign-in when the session has expired.
+
+Sign in as the same owner in the same tab. Open the original trip if prompted. Choose
 **Recover draft**, check your entries and save. Select profile fields and
 confirm any warnings again. If the saved trip changed, choose **Compare
 changes**. Older drafts without the original values still support **Review
@@ -76,11 +83,13 @@ field you both changed, the saved value stays selected until you choose
 **Use mine**. Read the full choice because related values such as a split
 and its shares can change together.
 
-Choose **Discard draft and reload** to take the saved version. To continue
-editing, choose **Reapply reviewed changes**. The planner checks the revision
-again and reopens your form. Review the result, confirm any new warnings
-and save. If another edit arrived during review, compare again. Reloading
-or reapplying trip details keeps your current day when it still exists.
+**Reload trip** refreshes the workspace and keeps a stored draft, even when
+a comparison is open. Choose **Discard draft and reload** to delete it and
+take the saved version. Choose **Reapply reviewed changes** to keep editing.
+The planner checks the revision again and reopens your form. Review the
+result, confirm any new warnings and save. If another edit arrived during
+review, compare again. Reloading or reapplying trip details keeps your
+current day when it still exists.
 
 When a traveler is renamed, a planned stop moves or a deposit is
 corrected, the reopened expense shows the current label for the selected
@@ -97,9 +106,19 @@ traveler and amount before selecting **Save expense**.
 A moved, removed or completed activity cannot be recreated from a stale
 edit. Changed dates, currency or payment options may require a new form.
 If a response goes missing, wait for the check. Save, Cancel and Escape
-stay locked during confirmation. If the check fails, choose **Check again**.
-An existing payment ID prevents a second insertion. Check the saved
-expense before entering a new payment.
+stay locked during confirmation. If the editor cannot confirm a new
+payment or activity, it keeps the original ID and stays open. Choose
+**Check again** after reconnecting. If a later revision is missing the
+record, explicitly discard or reapply your draft. **Reopen planner** loads
+the trip from the server. You may lose unsaved changes if tab recovery is
+unavailable. If the session ends during the check, sign in again after
+copying your changes. Check the saved expense before entering another
+payment. The server may already have accepted the first one.
+
+If an activity may have been saved and then undone in another session,
+review the latest itinerary. Only select **Add this activity again** if
+you want to restore it. Reloading the page or seeing a newer revision
+requires a fresh decision. Reapplying still requires a separate save.
 
 If the server denies access or returns the wrong trip or an older version,
 the planner hides the saved details and blocks saving. Other dialogs
@@ -118,19 +137,39 @@ dated copy.
 The owner opens **Manage access**, enters the exact Google account email,
 chooses **Can view** or **Can edit**, and selects **Invite**. Share the
 sign-in link shown there separately. Saving an invitation sends no email.
-The first successful Google login activates the invitation. A guest can
-view the itinerary and shared expense descriptions and amounts. An editor
-can change activities, move visits, confirm visits and add expenses.
+The first successful Google login activates the invitation. Guests start
+with itinerary access. **Share spending** and **Share reservations** are
+independent options. An editor can change activities, move visits and
+confirm visits. Adding expenses also requires spending access.
 Private notes, provider references, checklists, cash settings, comparisons,
 profile, wishlist and guest lists stay with the owner. Only the owner can
 connect remote chat on this installation. Review the proposed scope first.
 Keep sensitive information out of shared text fields.
 
-Use **Remove** and **Confirm removal** to revoke a pending or active
-invitation. To change permissions, remove the guest and invite them again.
-The guest needs a fresh sign-in. Removal drops trip membership and chat
-grants. It retains the identity in Firebase Authentication. Only the owner
-can see the invitation list. A shared address does not convey ownership.
+Use **Change access** to edit permissions. A change requires a fresh
+guest sign-in and preserves the guest's traveler link. Use **Remove** and
+**Confirm removal** to revoke a pending or active invitation. This removes
+trip membership, any traveler link and chat grants. The identity remains
+in Firebase Authentication. Only the owner can see the invitation list.
+
+## Link a guest to a traveler
+
+In **Manage access**, find the pending or active account on this trip.
+Choose the traveler by position in the trip roster, then choose **Save
+traveler**. The position distinguishes people with identical names.
+If unsure, leave **No linked traveler** selected. An unresolved guest
+keeps the permissions you granted.
+
+To reassign, choose a different traveler and save. To unlink, choose
+**No linked traveler** and save. The guest sees only their own link in
+the shared view. The link applies to this trip only. It does not change
+the account's role or the trip's financial records. After changing the
+roster, review any unresolved links. Changing one of several identically
+named travelers can clear links for all of them. Select the right traveler
+again and save each link explicitly. If the traveler list or invitation
+changes while the picker is open, use **Refresh access** before choosing
+again. See [traveler links](validation/r14.md) for checks and privacy
+boundaries.
 
 ## Configure an isolated installation
 

@@ -69,7 +69,8 @@ test('the owner alone can persist a private shortlist and compare against the sa
   await assert.rejects(send('saveScenarios', { list: scenarios, sourceRevision: saved.revision }), /changed/i);
   const current = await send('saveScenarios', { list: scenarios, sourceRevision: updated.revision });
   assert.deepEqual(await send('loadScenarios'), current);
-  assert.deepEqual((await plans.load('editor', tripId)).trip, trip);
+  assert.deepEqual((await plans.load(owner.token, tripId)).trip, trip);
+  assert.equal((await plans.load('editor', tripId)).trip.selectedScenario, undefined);
   await plans.apply(owner.token, tripId, { key: 'change', base: baseOf(trip), operation: {
     type: 'add', dayId: trip.days[0].dayId, visit: { name: 'Walk' },
   } });

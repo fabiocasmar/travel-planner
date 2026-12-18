@@ -67,11 +67,15 @@ export function saveTask(trip, changes) {
   return next;
 }
 
-export function addSuggestions(trip, zone) {
+// Only new tasks receive the chosen label. Recognize prior suggestions
+// across languages without relabeling a saved or edited task.
+export function addSuggestions(trip, zone, titlesFor = title => [title]) {
   const next = structuredClone(trip);
   const items = next.checklist ??= [];
-  for (const [title, daysBefore] of suggestions) {
-    if (!items.some(item => item.title === title)) {
+  for (const [key, daysBefore] of suggestions) {
+    const titles = titlesFor(key);
+    const [title] = titles;
+    if (!items.some(item => titles.includes(item.title))) {
       items.push({ ...defaults(), title, daysBefore, zone, time: '09:00', taskId: crypto.randomUUID() });
     }
   }

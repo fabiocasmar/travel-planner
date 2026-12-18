@@ -1,6 +1,9 @@
+import { t } from '../i18n/language.mjs';
+import { action, fieldLabel, fieldValue, live } from './draft-fields.mjs';
 import { conflicts, snapshot, restore } from './owner-conflicts.mjs';
+import { insertionExists } from '../domain/owner-conflicts.mjs';
 import { openDrafts } from '../storage/cloud-drafts.mjs';
-import { button, el } from './controls.mjs';
+import { el } from './controls.mjs';
 import { tripForm } from './trips.mjs';
 import { visitForm } from './visits.mjs';
 import { expenseForm } from './ledger.mjs';
@@ -31,15 +34,15 @@ function rememberSlot() {
   try { sessionStorage.setItem(signOutSlot, store.slot); } catch { /* Storage blocked. */ }
 }
 window.addEventListener('pagehide', rememberSlot);
-const unavailable = 'Draft recovery unavailable. Save your changes before leaving.';
+const unavailable = () => t('Draft recovery unavailable. Save your changes before leaving.');
 
-function clear(message) {
+function clear(message, { focusHeading = false } = {}) {
   generation++;
   clearTimeout(timer);
-  if (panel?.isConnected && panel.contains(document.activeElement)) {
+  if (panel?.isConnected && (focusHeading || panel.contains(document.activeElement))) {
     document.querySelector('#page-heading h1')?.focus({ preventScroll: true });
   }
-  if (message && panel?.isConnected) document.getElementById('storage-status').textContent = message;
+  if (message && panel?.isConnected) context.storageStatus(message);
   panel?.remove();
   pending = null;
   try { store?.clear(); } catch { /* Storage may be blocked after loading. */ }
@@ -61,8 +64,8 @@ function endSession() {
 function expire(status) {
   clearTimeout(timer);
   timer = setTimeout(() => {
-    clear('Draft expired.');
-    if (status) status.textContent = 'Draft expired. Edit a field to save another copy in this tab.';
+    clear(() => t('Draft expired.'));
+    if (status) status.textContent = t('Draft expired. Edit a field to save another copy in this tab.');
   }, Math.max(0, store.expires - Date.now()));
 }
 
@@ -104,9 +107,9 @@ function open(trip, draft, { day, item }) {
   if (draft.kind === 'expense') expenseForm(trip, day, save, item, draft);
 }
 
-function compare(read, discard, form, section = el('section'), dismiss) {
+function compare({ read, discard, form, section = el('section'), dismiss, checked }) {
   conflicts.attach({
-    form, section, read, dismiss,
+    form, section, read, dismiss, checked,
     discard() {
       discard();
       // The close event runs later. Remove stale inputs before opening
@@ -124,67 +127,98 @@ function compare(read, discard, form, section = el('section'), dismiss) {
 }
 
 function watch(target, recovered) {
-  return form => {
+  return (form, retainDraft) => {
     form.autocomplete = 'off';
     const status = el('small');
     status.role = 'status';
     const grid = form.querySelector('.fields');
     grid.after(status);
     // Compare with the unmodified editor, never with restored inputs.
-    const base = target.revision ? snapshot(form) : undefined;
-    const read = () => ({ ...target, base, fields: snapshot(form) });
+    const trip = context?.trip;
+    const base = target.revision ? snapshot(form, trip) : undefined;
+    let unconfirmed = false, verified;
+    const read = () => ({ ...target, base, fields: snapshot(form, trip), ...(unconfirmed && { unconfirmed }) });
     const writable = store && (!pending || recovered === pending);
     let change = 0;
     const discard = () => {
       change++;
       if (writable) clear();
     };
-    if (target.revision) compare(read, discard, form);
+    if (target.revision) compare({
+      read, discard, form,
+      checked(latest) {
+        if (!unconfirmed) return;
+        // A newer revision without this ID is ambiguous. Require explicit
+        // discard or reapply, even after a successful confirmation read.
+        const unchanged = latest?.revision === target.revision;
+        verified = latest && (unchanged || insertionExists(target, latest)) ? latest : undefined;
+        retainDraft(!verified);
+        if (unchanged) {
+          unconfirmed = false;
+          void capture();
+        }
+      },
+    });
     if (recovered) {
       restore(form, recovered.fields);
-      if (recovered.reviewed) grid.before(el('p', 'Review your changes before saving. The trip has not been updated.'));
-      status.textContent = 'Draft recovered. Check your changes before saving.';
+      if (recovered.reviewed) grid.before(live('p', () => t('Review your changes before saving. The trip has not been updated.')));
+      status.textContent = t('Draft recovered. Check your changes before saving.');
       if (writable && !recovered.reviewed) expire(status);
     }
     // A blocked tab slot still permits an in-memory conflict review.
-    if (!store) status.textContent = unavailable;
+    if (!store) status.textContent = unavailable();
     else if (!writable) {
       const hint = pending.tripId === target.tripId
-        ? 'The unfinished draft for this trip is above. ' : 'The unfinished draft is above. ';
+        ? t('The unfinished draft for this trip is above. ') : t('The unfinished draft is above. ');
       const guidance = panel?.isConnected
-        ? hint + (recoverable ? 'Recover or discard it first.' : 'Review or discard it first.')
-        : 'Find the other unfinished draft in My trips.';
-      status.textContent = 'Draft saving is off for this form. Save your edits before leaving. ' + guidance;
+        ? hint + (recoverable ? t('Recover or discard it first.') : t('Review or discard it first.'))
+        : t('Find the other unfinished draft in My trips.');
+      status.textContent = t('Draft saving is off for this form. Save your edits before leaving. ') + guidance;
     }
     async function capture(event) {
       if (!writable || (event && !grid.contains(event.target))) return;
       const current = ++change;
       // A previous confirmation no longer describes the visible inputs.
-      status.textContent = 'Saving draft in this tab…';
+      status.textContent = t('Saving draft in this tab…');
       try {
         const draft = read();
         const written = await store.put(draft);
         if (!written || current !== change) return;
         pending = draft;
-        status.textContent = 'Draft saved in this tab for 30 minutes. Cancel discards it.';
+        status.textContent = draft.unconfirmed ? t('Draft saved in this tab for 30 minutes.')
+          : t('Draft saved in this tab for 30 minutes. Cancel discards it.');
         expire(status);
       } catch {
         if (current !== change) return;
         clear();
-        status.textContent = unavailable;
+        status.textContent = unavailable();
       }
     }
     form.addEventListener('input', capture);
     form.addEventListener('change', capture);
     if (recovered?.reviewed) void capture();
     return {
-      clear: discard,
+      clear() {
+        discard();
+        // Closing a confirmed insert must not return to the stale workspace
+        // that still invites the owner to enter the same payment again.
+        if (verified?.revision > target.revision) context.display(verified, context.currentDay());
+      },
       flush() {
         submitting = { tripId: target.tripId, discard };
+        // Persist uncertainty before the request. The tab might reload
+        // between a successful commit and the response or its follow-up.
+        unconfirmed = !target.itemId && Boolean(target.expenseId || target.visitId);
         return bounded(capture());
       },
       settled() { submitting = null; },
-      failed(error) {
+      async failed(error) {
+        const uncertain = error.status === 0 || error.status === 408 || error.status >= 500;
+        if (unconfirmed && uncertain) retainDraft(true);
+        else if (unconfirmed) {
+          unconfirmed = false;
+          await bounded(capture());
+        }
         if (target.revision && error.status != null) return conflicts.check({ denied: error.status === 403 });
       },
     };
@@ -193,10 +227,9 @@ function watch(target, recovered) {
 
 function review(fields) {
   const details = el('details');
-  details.append(el('summary', 'Review draft'));
-  for (const { label, value, choice } of fields) {
-    const text = choice ?? (typeof value === 'boolean' ? value ? 'Yes' : 'No' : value);
-    details.append(el('p', label + ' · ' + (text || 'Empty')));
+  details.append(live('summary', () => t('Review draft')));
+  for (const field of fields) {
+    details.append(live('p', () => fieldLabel(field) + ' · ' + fieldValue(field)));
   }
   return details;
 }
@@ -217,24 +250,29 @@ function offer(options) {
     : trip?.expenses.find(e => e.expenseId === itemId && e.dayId === dayId));
   const actions = el('div', null, 'actions tools');
   panel = el('section', null, 'panel');
-  panel.append(el('h2', 'Unfinished ' + kind));
+  const heading = () => kind === 'trip' ? t('Unfinished trip')
+    : kind === 'activity' ? t('Unfinished activity') : t('Unfinished expense');
+  panel.append(live('h2', heading));
   if (!trip && listed && revision) {
-    panel.append(el('p', 'Open ' + listed.title + ' to check this draft against the saved version.'));
-    actions.append(button('Open trip to review', () => openTrip(tripId)));
+    panel.append(live('p', () => t('Open {0} to check this draft against the saved version.', listed.title)));
+    actions.append(action(() => t('Open trip to review'), () => openTrip(tripId)));
   } else if (!revision && (listed || trip)) {
-    panel.append(el('p', 'This trip already exists. Check the saved trip before making any more changes.'), review(draft.fields));
+    panel.append(live('p', () => t('This trip already exists. Check the saved trip before making any more changes.')), review(draft.fields));
   } else if (revision && (!trip || trip.revision !== revision || (dayId && !day) || (itemId && !item))) {
-    panel.append(el('p', 'The trip changed or is unavailable. Check the latest trip before saving.'), review(draft.fields));
+    panel.append(live('p', () => t('The trip changed or is unavailable. Check the latest trip before saving.')), review(draft.fields));
     // Drafts from older versions have no original values to compare.
     if (trip && draft.base && trip.revision > revision) {
-      const compareButton = button('Compare changes', () => {
+      const compareButton = action(() => t('Compare changes'), () => {
         if (store.expires <= Date.now()) return clear();
         const section = el('section');
         compareButton.hidden = true;
         panel.append(section);
-        compare(() => draft, clear, null, section, () => {
-          section.remove();
-          compareButton.hidden = false;
+        compare({
+          read: () => draft, discard: clear, section,
+          dismiss() {
+            section.remove();
+            compareButton.hidden = false;
+          },
         });
         void conflicts.check();
       });
@@ -242,14 +280,16 @@ function offer(options) {
     }
   } else {
     recoverable = true;
-    panel.append(el('p', 'Recover your changes in this tab. Nothing will be submitted until you save.'));
-    actions.append(button('Recover draft', () => {
+    panel.append(live('p', () => t('Recover your changes in this tab. Nothing will be submitted until you save.')));
+    actions.append(action(() => t('Recover draft'), () => {
       if (store.expires <= Date.now()) return clear();
       panel.remove();
       open(trip, draft, { day, item });
     }, ''));
   }
-  actions.append(button('Discard draft', () => clear('Draft discarded.'), 'quiet danger'));
+  actions.append(action(() => t('Discard draft'), () => {
+    clear(() => t('Draft discarded.'), { focusHeading: true });
+  }, 'quiet danger'));
   panel.append(actions);
   document.getElementById('page-heading').after(panel);
 }

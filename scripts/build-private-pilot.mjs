@@ -16,6 +16,7 @@ const files = [
     'access', 'files', 'install', 'install-client', 'install-worker', 'pilot-host', 'pilot-login', 'pilot-runtime', 'pilot-sessions', 'plans',
     'private-host', 'manifest', 'records', 'remote-grants', 'remote-mcp', 'shared-delay', 'sync-handler',
   ]),
+  ...modules('src/i18n', ['language', 'shared', 'domain', 'pilot']),
   ...modules('src/domain', [
     'brief', 'checklist', 'delay', 'exchange', 'forecast', 'ledger', 'mcp-grant', 'preferences',
     'proposals', 'receipts', 'recovery', 'reserved-stops', 'route-data', 'routes', 'transport',
@@ -32,7 +33,7 @@ const runtime = {
 // Keep the browser's original path, including the slash on /shared/. The
 // host serves the offline UI stub. No static assets or query selectors.
 const routes = [
-  { src: '^/(?:shared/(?:(?:app|client|start|offline-ui)[.]mjs|style[.]css)?)?$',
+  { src: '^/(?:shared/(?:(?:app|client|start|offline-ui|i18n/(?:language|shared|domain))[.]mjs|style[.]css)?)?$',
     methods: ['GET'], caseSensitive: true, dest: '/pilot' },
   { src: '^/(?:session|logout|shared/api)$', methods: ['POST'], caseSensitive: true, dest: '/pilot' },
 ];

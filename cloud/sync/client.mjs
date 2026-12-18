@@ -9,9 +9,12 @@ export async function syncRequest(action, { input, scope } = {}, signal) {
     method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal,
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, input, scope }),
   });
-  if (!response.ok) throw Object.assign(new Error('Shared request failed.'), {
-    status: response.status, retryAfter: response.headers.get('Retry-After'),
-  });
+  if (!response.ok) {
+    const detail = response.status === 422 ? await response.json().catch(() => null) : null;
+    throw Object.assign(new Error('Shared request failed.'), {
+      status: response.status, retryAfter: response.headers.get('Retry-After'), protectedDetails: detail?.reason === 'protected',
+    });
+  }
   return response.json();
 }
 
@@ -79,7 +82,8 @@ export function createSyncClient({
   }
   function accept(result, discarded = false) {
     const { scope, trip, role } = result;
-    const snapshot = { scope, trip, role, features: result.features ?? [] };
+    const snapshot = { scope, trip, role, features: result.features ?? [],
+      traveler: result.traveler, travelerVersion: result.travelerVersion };
     const pending = state.pending;
     // A resume read cannot acknowledge a write. With read-only access even
     // retrying is forbidden, and the outcome of an earlier attempt is unknown.
@@ -103,7 +107,8 @@ export function createSyncClient({
   async function listen(signal) {
     try {
       while (!signal.aborted) {
-        const hint = await rpc('watch', { revision: state.trip.revision, role: state.role }, signal);
+        const hint = await rpc('watch', { revision: state.trip.revision, role: state.role,
+          ...(state.travelerVersion && { travelerVersion: state.travelerVersion }) }, signal);
         if (signal.aborted) return;
         // A successful reload alone does not mean the listener recovered.
         failures = 0;
@@ -125,7 +130,8 @@ export function createSyncClient({
       if (state.refreshing) return update({ phase: 'refreshFailed', showSavedDay: false });
       const hadWrite = state.pending !== null;
       if (hadWrite) onPending(null, state.scope, state.pending.key);
-      update({ pending: null, phase: error.status === 409 ? 'conflict' : 'rejected' });
+      update({ pending: null, phase: error.status === 409 ? 'conflict' : 'rejected',
+        protectedDetails: error.protectedDetails === true });
       // A definitely rejected write leaves its draft for comparison. Never
       // silently rebase or automatically submit against a different revision.
       // Reuse the scoped read when a replay conflicts on resume. A watch
@@ -153,19 +159,23 @@ export function createSyncClient({
     try {
       // Never start with an edit after a hidden interval. The server checks
       // the original scope first, even when an earlier commit lost its reply.
+      let discarded = Boolean(!snapshot && !state.refreshing && state.pending
+        && !canReplay(state.pending, state.scope));
+      if (discarded) {
+        // The stored completion disappeared during backoff. Mask the
+        // outgoing view without detaching its owner panels or inputs.
+        update({ refreshing: true, showSavedDay: false, phase: 'loading' });
+      }
       if (state.refreshing) {
         if (!state.pending && state.phase !== 'loading') update({ phase: 'loading' });
         snapshot = await rpc('load', undefined, signal);
         if (signal.aborted) return;
         if (state.scope && state.scope !== snapshot.scope) return stop('denied');
       }
-      const discarded = Boolean(state.pending && !canReplay(state.pending, state.scope));
+      if (snapshot && state.pending && !discarded) discarded = !canReplay(state.pending, state.scope);
       // Publish an authorized snapshot and retire its discarded edit in
       // one transition. A transient empty trip would detach owner panels.
       if (snapshot) accept(snapshot, discarded);
-      else if (discarded) {
-        update({ phase: 'loading', trip: undefined, pending: null, change: 'Offline copy expired or removed. Review the latest trip.' });
-      }
       if (signal.aborted) return;
       if (!snapshot || state.pending) {
         const result = state.pending ? await rpc('apply', state.pending, signal) : await rpc('load', undefined, signal);

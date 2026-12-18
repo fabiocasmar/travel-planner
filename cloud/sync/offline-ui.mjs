@@ -66,7 +66,9 @@ export async function resumeDay(store, request = syncRequest) {
   return { snapshot, pending: current.pending, wait };
 }
 
-export async function createOfflineDay() {
+export async function createOfflineDay({ t, locale, calendarDate, bindText }) {
+  // Translate the existing controls so the chosen day and a pending save survive.
+  const labelFor = (tag, read) => bindText(element(tag, ''), read);
   let store;
   try {
     store = offlineStore(localStorage);
@@ -101,6 +103,23 @@ export async function createOfflineDay() {
     else client.close();
   }
 
+  function projectionChanged(saved) {
+    const trip = state.trip;
+    if (!trip?.offlineDay) return false;
+    const next = saved.snapshot;
+    return next.scope !== state.scope || next.role !== state.role || next.trip.tripId !== trip.tripId
+      || saved.dayId !== trip.days[0].dayId || next.trip.revision !== trip.revision
+      // Storage can be full. A missing persisted key only means removal
+      // if this tab previously saved that exact completion.
+      || (saved.pending ? saved.pending.key !== state.pending?.key
+        : Boolean(state.pending && savedRequest === state.pending.key));
+  }
+
+  function retireProjection() {
+    if (!live) return client.close();
+    client.hideSavedDay();
+  }
+
   function followAge() {
     clearInterval(timer);
     timer = setInterval(() => {
@@ -108,22 +127,23 @@ export async function createOfflineDay() {
       if (!saved) {
         return removeCopy();
       }
-      if (age) age.textContent = describe(saved);
+      if (projectionChanged(saved)) return retireProjection();
+      if (age) bindText(age, () => describe(saved));
     }, 15000);
   }
 
   function describe(saved) {
-    const time = new Date(saved.savedAt).toLocaleString();
-    return 'Saved day · Revision ' + saved.snapshot.trip.revision + ' · ' + time
-      + ' · ' + saved.ageMinutes + ' min ago · Expires ' + new Date(saved.savedAt + dayMs).toLocaleString();
+    const time = new Date(saved.savedAt).toLocaleString(locale());
+    return t('Saved day · Revision ') + saved.snapshot.trip.revision + ' · ' + time
+      + ' · ' + saved.ageMinutes + t(' min ago · Expires ') + new Date(saved.savedAt + dayMs).toLocaleString(locale());
   }
 
   function render() {
     panel.replaceChildren();
     const saved = store.read();
     if (saved) {
-      age = element('small', describe(saved));
-      const remove = element('button', 'Remove offline copy');
+      age = labelFor('small', () => describe(saved));
+      const remove = labelFor('button', () => t('Remove offline copy'));
       remove.onclick = removeCopy;
       panel.append(age, remove);
       followAge();
@@ -133,12 +153,15 @@ export async function createOfflineDay() {
     if (!days.length) return;
     const details = element('details', '');
     const picker = element('select', '');
-    const label = element('label', 'Day to keep offline');
-    for (const day of days) picker.add(new Option('Day ' + (day.offset + 1) + ' · ' + day.date, day.dayId));
+    const label = labelFor('label', () => t('Day to keep offline'));
+    for (const day of days) {
+      const text = () => t('Day ') + (day.offset + 1) + ' · ' + calendarDate(day.date);
+      picker.add(bindText(new Option('', day.dayId), text));
+    }
     if (saved) picker.value = saved.dayId;
     label.append(picker);
-    const save = element('button', 'Save day offline');
-    const note = element('small', 'Personal devices only. Anyone using this browser can see the saved day, including locations. One completion can wait for reconnection. Local access can outlast a permission change until you reconnect or the copy expires after 24 hours.');
+    const save = labelFor('button', () => t('Save day offline'));
+    const note = labelFor('small', () => t('Personal devices only. Anyone using this browser can see the saved day, including locations. One completion can wait for reconnection. Local access can outlast a permission change until you reconnect or the copy expires after 24 hours.'));
     save.onclick = async () => {
       const snapshot = state;
       const selected = picker.value;
@@ -150,12 +173,12 @@ export async function createOfflineDay() {
         store.save(snapshot, selected);
         render();
       } catch {
-        note.textContent = 'Could not save the day. Check browser storage and try again while connected.';
+        bindText(note, () => t('Could not save the day. Check browser storage and try again while connected.'));
       } finally {
         saving = save.disabled = false;
       }
     };
-    details.append(element('summary', 'Offline access'), note, label, save);
+    details.append(labelFor('summary', () => t('Offline access')), note, label, save);
     panel.append(details);
   }
 
@@ -166,17 +189,22 @@ export async function createOfflineDay() {
   }
 
   window.addEventListener('storage', event => {
-    if (closed || !state?.scope || !age) return;
+    if (closed || !state?.scope) return;
     safely(() => {
       const stored = store.read();
       if (event.key === null || (stored && stored.snapshot.scope !== state.scope)) return client.close();
-      if (!stored) {
+      if (stored) {
+        // Never keep showing locations or completion actions for a
+        // projection another tab has replaced or edited.
+        if (projectionChanged(stored)) return retireProjection();
+        if (!age) render();
+        else age.textContent = describe(stored);
+      } else if (age) {
         // Expiry and removal affect the saved projection only. Sign-out
         // travels separately, even when this browser has no saved copy.
         clearInterval(timer);
         age = undefined;
-        if (!live) return client.close();
-        client.hideSavedDay();
+        if (state.trip?.offlineDay) return retireProjection();
         render();
       }
     });
@@ -187,7 +215,7 @@ export async function createOfflineDay() {
       action();
     } catch {
       clearInterval(timer);
-      panel.replaceChildren(element('small', 'Offline storage unavailable. Keep this page open until changes are confirmed.'));
+      panel.replaceChildren(labelFor('small', () => t('Offline storage unavailable. Keep this page open until changes are confirmed.')));
     }
   }
   return {

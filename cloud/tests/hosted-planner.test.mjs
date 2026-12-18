@@ -129,7 +129,7 @@ test('the hosted bundle exposes the full planner and trip-specific invitations w
   await page.getByText(/Invitation saved/).waitFor();
   assert.deepEqual(changes, [
     { tripId, input: { action: 'list' } },
-    { tripId, input: { action: 'invite', email, role: 'editor' } },
+    { tripId, input: { action: 'invite', email, role: 'editor', permissions: { spending: false, reservations: false } } },
   ]);
   conflict = true;
   await click('Edit trip');
@@ -184,6 +184,8 @@ test('usage follows an interrupted startup live and clears only after a confirme
   const page = await browser.newPage();
   page.setDefaultTimeout(5000);
   let release = Promise.withResolvers();
+  const { shared } = await import('../../src/i18n/shared.mjs');
+  const delayed = Promise.withResolvers();
   let logout = false;
   const requests = [];
   await page.route('**/*', async route => {
@@ -198,7 +200,10 @@ test('usage follows an interrupted startup live and clears only after a confirme
       return route.fulfill({ contentType: types[name.split('.').at(-1)], body: files.get(name) });
     }
     requests.push(url.pathname);
-    if (url.pathname === '/logout') return route.fulfill({ status: logout ? 204 : 503 });
+    if (url.pathname === '/logout') {
+      await delayed.promise;
+      return route.fulfill({ status: logout ? 204 : 503 });
+    }
     if (req.postDataJSON().action === 'list') return route.fulfill({ json: { trips: [] } });
     await release.promise;
     return route.abort('failed');
@@ -230,8 +235,25 @@ test('usage follows an interrupted startup live and clears only after a confirme
   assert.equal(await metric('Bytes sent').innerText(), '37');
   assert.equal(await metric('Bytes received').innerText(), '12');
   await button('Close').click();
-  await button('Sign out').click();
-  await page.getByText(/Sign-out was not confirmed/).waitFor();
+  const menu = page.locator('#language');
+  const pendingSignOut = await button('Sign out').elementHandle();
+  try {
+    await button('Sign out').click();
+    assert.ok(await button('Sign out').isDisabled());
+    await menu.selectOption('es');
+    const exit = button(shared['Sign out']);
+    assert.ok(await exit.isDisabled());
+    assert.ok(await pendingSignOut.evaluate(node => node.isConnected));
+    assert.equal(await exit.innerText(), shared['Sign out']);
+    assert.ok(await button(shared['Cloud usage']).isVisible());
+    await exit.evaluate(node => node.click());
+  } finally { delayed.resolve(); }
+  const message = 'Sign-out was not confirmed. Check your connection and try again.';
+  await page.getByText(shared[message], { exact: true }).waitFor();
+  assert.equal(requests.filter(path => path === '/logout').length, 1);
+  assert.ok(await button(shared['Sign out']).isEnabled());
+  await menu.selectOption('en');
+  await page.getByText(message, { exact: true }).waitFor();
   await button('Cloud usage').click();
   assert.equal(await metric('Requests').innerText(), '2');
   await button('Close').click();
@@ -253,7 +275,117 @@ test('usage follows an interrupted startup live and clears only after a confirme
   assert.deepEqual(requests, ['/planner/api', '/planner/api', '/logout', '/planner/api', '/planner/api', '/logout']);
 });
 
-async function holdCopy(t) {
+test('changing languages during a save keeps the pending status and translates its result', async t => {
+  const { planner } = await import('../../src/i18n/planner.mjs');
+  const { shared } = await import('../../src/i18n/shared.mjs');
+  const files = await buildClient(root, { hosted: true });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(4000);
+  const storage = createMemoryTripStorage();
+  const trip = await storage.saveTrip(createTrip({ title: 'Language' }));
+  const held = Promise.withResolvers();
+  await page.route('**/*', async route => {
+    const req = route.request(), url = new URL(req.url());
+    if (url.origin !== origin) return route.abort();
+    if (req.method() === 'GET') {
+      const name = url.pathname.slice('/planner/'.length) || 'index.html';
+      const types = { js: 'text/javascript', html: 'text/html', css: 'text/css', svg: 'image/svg+xml' };
+      return route.fulfill({ contentType: types[name.split('.').at(-1)], body: files.get(name) });
+    }
+    const data = req.postDataJSON();
+    if (data.action === 'private') return route.fulfill({ json: { entries: [] } });
+    if (data.action === 'list') return route.fulfill({ json: { pilotTripId: trip.tripId, trips: [tripSummary(trip)] } });
+    if (data.action === 'load') return route.fulfill({ json: { trip } });
+    if (data.action === 'save') {
+      await held.promise;
+      return route.fulfill({ json: { trip: await storage.saveTrip(data.trip, data.expectedRevision) } });
+    }
+    return route.abort();
+  });
+  await page.goto(base + '#trip=' + trip.tripId);
+  const menu = page.locator('#language'), status = page.locator('#storage-status');
+  try {
+    await page.getByRole('button', { name: 'Archive', exact: true }).click();
+    await status.filter({ hasText: 'Saving…' }).waitFor();
+    await menu.selectOption('es');
+    assert.equal(await status.innerText(), planner['Saving…']);
+  } finally { held.resolve(); }
+  await status.filter({ hasText: shared['Saved to cloud'] }).waitFor();
+  await menu.selectOption('en');
+  assert.equal(await status.innerText(), 'Saved to cloud');
+  assert.equal(await page.locator('h1').innerText(), 'Language');
+});
+
+for (const action of ['My trips', 'Delete trip']) {
+  test('switching languages during ' + action + ' cannot restore the old editor', async t => {
+    const { planner } = await import('../../src/i18n/planner.mjs');
+    const { shared } = await import('../../src/i18n/shared.mjs');
+    const files = await buildClient(root, { hosted: true });
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 320, height: 760 } });
+    page.setDefaultTimeout(4500);
+    const storage = createMemoryTripStorage();
+    const pilot = await storage.saveTrip(createTrip({ title: 'First' }));
+    const trip = await storage.saveTrip(createTrip({ title: 'Leaving', relativeDays: 1 }));
+    const pending = Promise.withResolvers(), release = Promise.withResolvers();
+    const calls = [];
+    await page.route('**/*', async route => {
+      const req = route.request(), url = new URL(req.url());
+      if (url.origin !== origin) return route.abort();
+      if (req.method() === 'GET') {
+        const name = url.pathname.slice('/planner/'.length) || 'index.html';
+        const types = { js: 'text/javascript', html: 'text/html', css: 'text/css', svg: 'image/svg+xml' };
+        return route.fulfill({ contentType: types[name.split('.').at(-1)], body: files.get(name) });
+      }
+      const input = req.postDataJSON();
+      calls.push(input.action);
+      if (input.action === 'private') return route.fulfill({ json: { entries: [] } });
+      if (input.action === 'list') {
+        if (calls.includes('load')) {
+          pending.resolve();
+          await release.promise;
+        }
+        return route.fulfill({ json: { pilotTripId: pilot.tripId, trips: (await storage.listTrips()).map(tripSummary) } });
+      }
+      if (input.action === 'load') return route.fulfill({ json: { trip } });
+      if (input.action === 'delete') {
+        await storage.deleteTrip(input.tripId, input.expectedRevision);
+        return route.fulfill({ json: {} });
+      }
+      if (input.action === 'putPrivate') return route.fulfill({ json: {} });
+      return route.abort();
+    });
+    await page.goto(base + '#trip=' + trip.tripId);
+    const click = name => page.getByRole('button', { name, exact: true }).click();
+    try {
+      await click(action);
+      if (action === 'Delete trip') await click('Confirm deletion');
+      await pending.promise;
+      for (const language of ['es', 'en', 'es']) {
+        await page.locator('#language').selectOption(language);
+        assert.equal(await page.locator('#workspace button').count(), 0);
+        const name = language === 'es' ? planner['Duplicate trip'] : 'Duplicate trip';
+        assert.equal(await page.getByRole('button', { name, exact: true }).count(), 0);
+        assert.ok(await page.locator('#workspace').isHidden());
+        assert.equal(await page.locator('h1').innerText(), language === 'es' ? planner['My trips'] : 'My trips');
+        assert.equal(await page.locator('#storage-status').innerText(),
+          language === 'es' ? shared['Loading your planner…'] : 'Loading your planner…');
+        assert.equal(page.url(), base);
+      }
+    } finally { release.resolve(); }
+    await page.getByRole('button', { name: pilot.title }).waitFor();
+    assert.equal(await page.getByRole('button', { name: trip.title }).count(), action === 'Delete trip' ? 0 : 1);
+    assert.equal(calls.filter(key => key === 'list').length, 2);
+    assert.equal(calls.filter(key => key === 'load').length, 1);
+    assert.equal(calls.filter(key => key === 'delete').length, Number(action === 'Delete trip'));
+    assert.equal(calls.includes('save'), false);
+  });
+}
+
+async function holdCopy(t, reject = false) {
   const files = await buildClient(root, { hosted: true });
   const browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 320, height: 740 }, hasTouch: true });
@@ -289,6 +421,7 @@ async function holdCopy(t) {
     attempts++;
     sent.resolve();
     await gate.promise;
+    if (reject) return route.fulfill({ status: 503 });
     if (attempts > 1) return route.fulfill({ status: 409 });
     return route.fulfill({ json: { trip: await trips.duplicateTrip(source, options) } });
   });
@@ -306,7 +439,7 @@ async function holdCopy(t) {
     await (await reply).finished();
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     assert.equal(attempts, 1);
-    assert.equal((await trips.listTrips()).length, 3);
+    assert.equal((await trips.listTrips()).length, reject ? 2 : 3);
   }
   return { page, dialog, button, finish, neighbor };
 }
@@ -349,4 +482,13 @@ for (const target of ['My trips', 'Neighbor']) test('a late hosted reply cannot 
   assert.equal(page.url(), target === 'Neighbor' ? base + '#trip=' + neighbor.tripId : base);
   if (target === 'Neighbor') await button('My trips').click();
   await button('New route').waitFor();
+});
+
+for (const reject of [false, true]) test('a dismissed copy dialog still reports the outcome on its source · ' + reject, async t => {
+  const { page, dialog, finish } = await holdCopy(t, reject);
+  await dialog.evaluate(node => node.close());
+  await finish();
+  assert.equal(await page.getByRole('heading', { level: 1 }).innerText(), 'Original route');
+  const outcome = page.locator(reject ? '#error' : '#storage-status');
+  assert.match(await outcome.innerText(), reject ? /could not confirm.*my trips/i : /copy saved.*my trips/i);
 });

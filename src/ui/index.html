@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
-  <title>My trips · Travel Planner</title>
+  <title data-i18n>My trips · Travel Planner</title>
   <link rel="icon" href="./icon.svg">
   <link rel="stylesheet" href="./styles.css">
   <script defer src="./app.js"></script>
@@ -13,7 +13,7 @@
   <header>
     <div class="wrap">
       <div class="brand"><img src="./icon.svg" width="36" height="36" alt="">Travel Planner</div>
-      <div class="mode">
+      <div class="mode" data-i18n>
         <svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true">
           <rect x="4" y="4" width="16" height="13" rx="2"/><path d="M2 20h20m-13-9 2 2 4-5"/>
         </svg>
@@ -29,69 +29,69 @@
     <div id="library" hidden>
       <section id="empty" aria-labelledby="empty-title">
         <img class="scene" src="./landscape.svg" width="460" height="260" alt="">
-        <h2 id="empty-title">No trips yet</h2>
-        <p>Start with a destination or just a name.</p>
+        <h2 id="empty-title" data-i18n>No trips yet</h2>
+        <p data-i18n>Start with a destination or just a name.</p>
         <div class="actions primary" id="trip-actions">
-          <button type="button" id="create">
+          <button type="button" id="create" data-i18n>
             <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M12 4v16"/></svg>
             Create my trip
           </button>
-          <button type="button" class="secondary" id="idea">Save an idea</button>
+          <button type="button" class="secondary" id="idea" data-i18n>Save an idea</button>
         </div>
       </section>
-      <section id="departures" aria-label="Upcoming departures" hidden></section>
+      <section id="departures" data-i18n aria-label="Upcoming departures" hidden></section>
       <div id="trip-controls" hidden>
         <label class="trip-search">
           <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
             <circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>
           </svg>
-          <input type="search" id="trip-search" aria-label="Search trips" placeholder="Search trips or destinations" autocomplete="off">
+          <input type="search" id="trip-search" aria-label="Search trips" placeholder="Search trips or destinations" autocomplete="off" data-i18n>
         </label>
         <label>
           <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
             <path d="M3 5h18M6 12h12M9 19h6"/>
           </svg>
-          <select id="trip-filter" aria-label="Filter trips">
-            <option value="all">All trips</option>
-            <option value="upcoming">Upcoming</option>
-            <option value="past">Past</option>
-            <option value="completed">Completed</option>
-            <option value="archived">Archived</option>
-            <option value="undated">Undated</option>
+          <select id="trip-filter" aria-label="Filter trips" data-i18n>
+            <option value="all" data-i18n>All trips</option>
+            <option value="upcoming" data-i18n>Upcoming</option>
+            <option value="past" data-i18n>Past</option>
+            <option value="completed" data-i18n>Completed</option>
+            <option value="archived" data-i18n>Archived</option>
+            <option value="undated" data-i18n>Undated</option>
           </select>
         </label>
         <label>
           <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
             <path d="M7 21V3m-4 4 4-4 4 4M17 3v18m-4-4 4 4 4-4"/>
           </svg>
-          <select id="trip-sort" aria-label="Sort trips">
-            <option value="stage">By stage</option>
-            <option value="departure">By departure</option>
-            <option value="title">By name</option>
+          <select id="trip-sort" aria-label="Sort trips" data-i18n>
+            <option value="stage" data-i18n>By stage</option>
+            <option value="departure" data-i18n>By departure</option>
+            <option value="title" data-i18n>By name</option>
           </select>
         </label>
         <span id="trip-count" role="status" aria-atomic="true"></span>
       </div>
-      <p id="trip-search-warning" hidden>Some destinations are unavailable. Search those trips by name.</p>
-      <ul id="trips" aria-label="Saved trips"></ul>
+      <p id="trip-search-warning" data-i18n hidden>Some destinations are unavailable. Search those trips by name.</p>
+      <ul id="trips" aria-label="Saved trips" data-i18n></ul>
       <section id="no-matches" hidden aria-labelledby="matches-title">
-        <h2 id="matches-title">No matching trips</h2>
-        <p>Try a different name or destination, or change the filter.</p>
-        <button type="button" class="secondary" id="clear-filters">Clear filters</button>
+        <h2 id="matches-title" data-i18n>No matching trips</h2>
+        <p data-i18n>Try a different name or destination, or change the filter.</p>
+        <button type="button" class="secondary" id="clear-filters" data-i18n>Clear filters</button>
       </section>
       <div class="actions tools">
-          <button type="button" id="open" class="quiet">
+          <button type="button" id="open" class="quiet" data-i18n>
             <svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M3 18V5a1 1 0 0 1 1-1h5l2 3h8a1 1 0 0 1 1 1v2M3 19l3-9h16l-3 9H3Z"/>
             </svg>
             Open template
           </button>
-          <input type="file" hidden id="template" accept=".json,application/json" aria-label="Choose a template">
-          <button type="button" id="example" hidden>{{exampleLabel}} <span aria-hidden="true">→</span></button>
-          <button type="button" class="quiet" id="wishlist">Wishlist</button>
-          <button type="button" class="quiet" id="profile">Traveler profile</button>
-          <button type="button" class="quiet" id="restore">Restore backup</button>
-          <input type="file" hidden id="restore-file" accept=".json,application/json" aria-label="Choose backup">
+          <input type="file" hidden id="template" accept=".json,application/json" aria-label="Choose a template" data-i18n>
+          <button type="button" id="example" data-i18n="View example" hidden>{{exampleLabel}} <span aria-hidden="true">→</span></button>
+          <button type="button" class="quiet" id="wishlist" data-i18n>Wishlist</button>
+          <button type="button" class="quiet" id="profile" data-i18n>Traveler profile</button>
+          <button type="button" class="quiet" id="restore" data-i18n>Restore backup</button>
+          <input type="file" hidden id="restore-file" accept=".json,application/json" aria-label="Choose backup" data-i18n>
       </div>
     </div>
     <section id="workspace" hidden></section>
@@ -223,11 +223,11 @@
   <datalist id="zones"></datalist>
   <dialog id="preview" aria-labelledby="title">
     <form method="dialog">
-      <span class="eyebrow">Template preview</span>
-      <button aria-label="Close preview" autofocus>×</button>
+      <span class="eyebrow" data-i18n>Template preview</span>
+      <button aria-label="Close preview" autofocus data-i18n>×</button>
     </form>
     <h2 id="title"></h2>
-    <p>Fictional estimates. This preview won’t save a trip.</p>
+    <p data-i18n>Fictional estimates. This preview won’t save a trip.</p>
     <div id="itinerary"></div>
   </dialog>
 </body>

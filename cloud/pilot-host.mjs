@@ -5,7 +5,8 @@ import { requireFields, validateId } from '../src/domain/validation.mjs';
 import { installPage, installAsset } from './install.mjs';
 import { createPrivateHost } from './private-host.mjs';
 
-const assets = new Set(['', 'style.css', 'start.mjs', 'app.mjs', 'client.mjs', 'offline-ui.mjs']
+const assets = new Set(['', 'style.css', 'start.mjs', 'app.mjs', 'client.mjs', 'offline-ui.mjs',
+  'i18n/language.mjs', 'i18n/shared.mjs', 'i18n/domain.mjs']
   .map(file => '/shared/' + file));
 const cookie = '__Host-pilot=';
 const secure = '; Path=/; Secure; HttpOnly; SameSite=Strict';

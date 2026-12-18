@@ -1,0 +1,187 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import { chromium, webkit } from 'playwright-core';
+import { planner } from '../../src/i18n/planner.mjs';
+import { shared } from '../../src/i18n/shared.mjs';
+import { fits, focused, keyboardTarget, scale, treeNode, visibleFocus } from '../../tests/accessibility.mjs';
+import { home, origin, setup } from './helpers/owner-page.mjs';
+
+for (const language of ['en', 'es']) {
+  const text = key => language === 'es' ? (shared[key] ?? planner[key]) : key;
+
+  test('hosted expense errors are reachable and the saved edit restores the named action · ' + language, async t => {
+    const { page, url, button, field, db, trip } = await setup(t);
+    await page.goto(url);
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.locator('#language').selectOption(language);
+    const enter = async name => {
+      await keyboardTarget(page, button(text(name)));
+      await page.keyboard.press('Enter');
+    };
+    await enter('Add expense');
+    await focused(field(text('Description')));
+    await page.keyboard.type('Cab');
+    await page.keyboard.press('Tab');
+    await page.keyboard.type('bad');
+    await enter('Save expense');
+    const error = page.getByRole('dialog').getByRole('alert');
+    await focused(error);
+    assert.ok(await error.innerText());
+    await keyboardTarget(page, field(text('Amount')));
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.type('10');
+    await enter('Save expense');
+    await focused(page.locator('#heading-costs'));
+    const action = await treeNode(page, 'button', text('Edit expense'));
+    assert.equal(action.description, 'Cab');
+    await enter('Edit expense');
+    await focused(field(text('Description')));
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.type('Taxi');
+    await enter('Save expense');
+    await visibleFocus(button(text('Edit expense')));
+    const saved = await db.loadTrip(trip.tripId);
+    assert.deepEqual(saved.expenses.map(({ amountMinor, description }) => [amountMinor, description]), [[1000, 'Taxi']]);
+  });
+
+  test('owner can invite, cancel removal, confirm and retry with keyboard focus · ' + language, async t => {
+    const { page, url, button } = await setup(t);
+    const email = ['invited', 'example.invalid'].join('@');
+    let fail = false;
+    const changes = [];
+    await page.route('**/planner/api', route => {
+      const body = route.request().postDataJSON();
+      if (body.action !== 'invitations') return route.fallback();
+      const { input } = body;
+      changes.push(input.action);
+      if (fail) return route.fulfill({ status: 503 });
+      return route.fulfill({ json: { members: input.action === 'invite'
+        ? [{ email, role: input.role, status: 'pending' }] : [] } });
+    });
+    await page.goto(url);
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.locator('#language').selectOption(language);
+    const enter = async name => {
+      await keyboardTarget(page, button(name));
+      await page.keyboard.press('Enter');
+    };
+    await enter(text('Manage access'));
+    const emailField = page.getByLabel(text('Google account email'), { exact: true });
+    await focused(emailField);
+    await page.keyboard.type('missing');
+    await enter(text('Invite'));
+    const node = await treeNode(page, 'textbox', text('Google account email'));
+    assert.equal(node.description, text('Enter a valid email address.'));
+    await emailField.fill(email);
+    await page.keyboard.press('Tab');
+    await visibleFocus(page.getByRole('combobox', { name: text('Permission'), exact: true }));
+    await page.keyboard.press('End');
+    await enter(text('Invite'));
+    const message = page.locator('.invitations [role=status]');
+    await page.getByText(text('Invitation saved. Share the sign-in link below.')).waitFor();
+    await focused(message);
+    const remove = text('Remove {0}').replace('{0}', email);
+    await enter(remove);
+    await focused(button(text('Cancel')));
+    const confirm = await treeNode(page, 'button', text('Confirm removal'));
+    assert.equal(confirm.description, text('Remove access for {0}?').replace('{0}', email));
+    await page.keyboard.press('Escape');
+    await focused(button(remove));
+    await scale(page);
+    await button(remove).click();
+    await fits(page);
+    await scale(page, 'zoom');
+    await button(text('Confirm removal')).click();
+    await page.getByText(text('Access removed.')).waitFor();
+    await focused(message);
+    fail = true;
+    await emailField.fill(email);
+    await button(text('Invite')).click();
+    await focused(page.locator('.invitations [role=alert]'));
+    fail = false;
+    await enter(text('Refresh access'));
+    await focused(emailField);
+    await page.keyboard.press('Escape');
+    await focused(button(text('Manage access')));
+    assert.deepEqual(changes, ['list', 'invite', 'revoke', 'invite', 'list']);
+  });
+
+  test('guest invitations expose trip context and failed selection keeps a reachable retry · ' + language, async t => {
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 320, height: 600 }, hasTouch: true });
+    page.setDefaultTimeout(5000);
+    await page.route('**/*', route => {
+      const { pathname, origin: requestOrigin } = new URL(route.request().url());
+      assert.equal(requestOrigin, origin);
+      if (pathname === '/planner/api') return route.request().postDataJSON().action === 'list'
+        ? route.fulfill({ json: { trips: ['Hill', 'Bay'].map(title => ({ title, role: 'editor', tripId: title })) } })
+        : route.fulfill({ status: 409 });
+      const files = {
+        '/guest/': '../guest.html', '/guest/guest.js': '../guest.mjs', '/shared/style.css': '../sync/style.css',
+        '/shared/i18n/shared.mjs': '../../src/i18n/shared.mjs', '/shared/i18n/domain.mjs': '../../src/i18n/domain.mjs',
+        '/shared/i18n/language.mjs': '../../src/i18n/language.mjs',
+      };
+      const file = files[pathname];
+      assert.ok(file, pathname);
+      return route.fulfill({ contentType: file.endsWith('html') ? 'text/html' : file.endsWith('css') ? 'text/css' : 'text/javascript',
+        body: readFileSync(new URL(file, import.meta.url)) });
+    });
+    await page.goto(origin + '/guest/');
+    await page.locator('#language').selectOption(language);
+    const buttons = page.getByRole('button', { name: text('Open to edit'), exact: true });
+    await buttons.last().waitFor();
+    assert.equal((await treeNode(page, 'button', text('Open to edit'))).description, 'Hill');
+    await scale(page);
+    await buttons.last().tap();
+    await page.getByText(text('Could not open this trip. Refresh to check access.')).waitFor();
+    await focused(buttons.last());
+    await scale(page, 'zoom');
+  });
+}
+
+test('WebKit owner creates a trip at 320 px and rechecks a Spanish invitation without stealing focus', async t => {
+  const { page, db, button, field, errors } = await setup(t, { engine: webkit, hasTouch: true });
+  const ready = Promise.withResolvers();
+  const pending = Promise.withResolvers();
+  await page.route('**/planner/api', async route => {
+    const body = route.request().postDataJSON();
+    if (body.action !== 'invitations') return route.fallback();
+    if (body.input.action === 'invite') {
+      ready.resolve();
+      await pending.promise;
+    }
+    await route.fulfill({ json: { members: [] } });
+  });
+  await page.goto(home);
+  await page.locator('#language').selectOption('es');
+  await page.locator('#library').waitFor();
+  await scale(page);
+  await button(planner['Create my trip']).tap();
+  await field(planner['Trip name']).fill('Wharf');
+  await field(planner['Start date']).fill('2031-04-01');
+  await field(planner['End date']).fill('2031-04-02');
+  await field(planner.Currency).fill('USD');
+  await fits(page);
+  await button(planner['Create trip']).tap();
+  await page.getByRole('heading', { level: 1, name: 'Wharf' }).waitFor();
+  await button(shared['Manage access']).tap();
+  const address = field(shared['Google account email']);
+  await focused(address);
+  await address.fill(['guest', 'example.invalid'].join('@'));
+  await fits(page);
+  await button(shared.Invite).tap();
+  await ready.promise;
+  const menu = page.locator('#language');
+  try {
+    await menu.selectOption('en');
+    await menu.focus();
+  } finally {
+    pending.resolve();
+  }
+  await page.getByText('Invitation saved. Share the sign-in link below.').waitFor();
+  await focused(menu);
+  assert.equal((await db.listTrips()).length, 2);
+  assert.deepEqual(errors, []);
+});

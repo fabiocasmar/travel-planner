@@ -2,14 +2,18 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import test, { after } from 'node:test';
-import { chromium } from 'playwright-core';
+import { chromium, webkit } from 'playwright-core';
+import { shared } from '../../src/i18n/shared.mjs';
+import { fits, focused, keyboardTarget, scale, treeNode, visibleFocus } from '../../tests/accessibility.mjs';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { createEmulatorAccess } from '../access.mjs';
-import { createCloudTrips, baseOf } from '../plans.mjs';
+import { createCloudTrips, baseOf, previewGuest } from '../plans.mjs';
+import { createLibrary } from '../library.mjs';
 import { createPrivateFileHandler } from '../files.mjs';
 import { createSyncHandler } from '../sync-handler.mjs';
-import { addVisit, createTrip } from '../../src/domain/trips.mjs';
+import { addVisit, createTrip, endDateFor, updateTrip } from '../../src/domain/trips.mjs';
+import { configureRoute } from '../../src/domain/routes.mjs';
 import { makeProposal } from '../../src/domain/proposals.mjs';
 import { pilotCases } from '../../scripts/pilot-fixtures.mjs';
 
@@ -47,7 +51,8 @@ async function fixture(t, { files = false, invitations, remoteMcp, local = museu
     sessions.set(uid, { token: uid, tripId });
     if (uid !== 'host') {
       const role = uid === 'reader' ? 'viewer' : 'editor';
-      const grant = await access.issueInvitation('host', tripId, { recipientUid: uid, role });
+      const grant = await access.issueInvitation('host', tripId, { recipientUid: uid, role,
+        permissions: { spending: true, reservations: true } });
       await access.redeemInvitation(uid, tripId, grant.code);
     }
   }
@@ -94,7 +99,7 @@ async function fixture(t, { files = false, invitations, remoteMcp, local = museu
     );
     const fill = (name, value) => page.getByLabel(name, { exact: true }).fill(value);
     const proposal = makeProposal(trip, [{
-      type: 'moveVisit', visitId: trip.days[0].visits[0].visitId, dayId: trip.days[1].dayId,
+      type: 'moveVisit', visitId: trip.days[0].visits[0].visitId, dayId: (trip.days[1] ?? trip.days[0]).dayId,
     }], 'move-lookout');
     const review = async (stale = false, source = proposal) => {
       await page.getByLabel('Review proposal file').setInputFiles({
@@ -524,7 +529,10 @@ test('opt in to one day, restart without a network, replay one completion and cl
     const cache = await caches.open('travel-planner-shared-shell-v1');
     return (await cache.keys()).map(r => new URL(r.url).pathname);
   });
-  assert.equal(shell.length, 7);
+  assert.deepEqual(shell.sort(), [
+    '/shared/', '/shared/app.mjs', '/shared/client.mjs', '/shared/i18n/domain.mjs', '/shared/i18n/language.mjs',
+    '/shared/i18n/shared.mjs', '/shared/offline-ui.mjs', '/shared/offline.mjs', '/shared/start.mjs', '/shared/style.css',
+  ]);
   assert.ok(!shell.some(file => /api|private|files/.test(file)));
   await a.context.setOffline(true);
   await a.page.close();
@@ -708,7 +716,8 @@ test('a passed departure or replacement membership invalidates a shared delay ca
   await assert.rejects(late.apply('partner', tripId, input, scope), /departure time has passed/i);
   await access.revoke('host', tripId, 'partner');
   assert.equal((await post('partner', { action: 'apply', scope, input })).status, 403);
-  const invite = await access.issueInvitation('host', tripId, { recipientUid: 'partner', role: 'editor' });
+  const invite = await access.issueInvitation('host', tripId, { recipientUid: 'partner', role: 'editor',
+    permissions: { spending: true, reservations: true } });
   await access.redeemInvitation('partner', tripId, invite.code);
   const renewed = await load();
   assert.equal((await post('partner', { action: 'apply', scope: renewed.scope, input })).status, 409);
@@ -783,6 +792,97 @@ test('two shared delay reviews reject stale choices, commit once, reload and und
   assert.deepEqual(restored.routeData, trip.routeData);
   assert.deepEqual(restored.visitFacts, trip.visitFacts);
   assert.deepEqual(restored.expenses.map(e => e.amountMinor), [1200]);
+});
+
+test('Spanish shared amounts reject ambiguous KWD and mixed separators without sending a payment', async t => {
+  const source = museumWeekend();
+  source.currency = 'KWD';
+  const { phone, trip } = await fixture(t, { local: source });
+  const { page, tap } = await phone('partner');
+  const writes = [];
+  page.on('request', request => {
+    if (request.method() === 'POST' && request.postDataJSON().action === 'apply') writes.push(request.postDataJSON());
+  });
+  await tap('Add expense for day 1');
+  await page.getByLabel('Description').fill('Keep this text');
+  const menu = page.locator('#language');
+  await menu.selectOption('es');
+  const input = page.locator('#draft input').last();
+  for (const value of ['1.234,5', '1.234,500', '1,234,500', '1.234.500', '1.234']) {
+    await input.fill(value);
+    await page.locator('#draft button.primary').click();
+    assert.equal(writes.length, 0);
+    assert.ok(await page.locator('#draft .notice').isVisible());
+    assert.equal(await input.inputValue(), value);
+  }
+  await menu.selectOption('en');
+  assert.equal(await input.inputValue(), '1.234');
+  await page.locator('#draft button.primary').click();
+  assert.ok(await page.locator('#draft .notice').isVisible());
+  assert.equal(writes.length, 0);
+  await menu.selectOption('es');
+  assert.equal(await input.inputValue(), '1.234');
+  await input.fill('1234,500');
+  await page.locator('#draft button.primary').click();
+  await page.getByText('Keep this text', { exact: true }).waitFor();
+  assert.equal(writes.length, 1);
+  const stored = (await plans.load('partner', trip.tripId)).trip;
+  assert.deepEqual(stored.expenses.map(row => row.amountMinor), [1234500]);
+});
+
+test('language changes preserve private file selection, retention and a pending upload', { timeout: 20000 }, async t => {
+  const { shared } = await import('../../src/i18n/shared.mjs');
+  const { phone } = await fixture(t, { files: true });
+  const { page, tap } = await phone('host');
+  const menu = page.locator('#language');
+  const held = Promise.withResolvers(), waiting = Promise.withResolvers();
+  await page.route('**/shared/api', async route => {
+    if (route.request().postDataJSON().input?.input?.op === 'upload') {
+      waiting.resolve();
+      await held.promise;
+    }
+    return route.continue();
+  });
+  await tap('My private files');
+  await page.getByLabel('Private attachment').setInputFiles({
+    name: 'sample.txt', mimeType: 'text/plain', buffer: Buffer.from('Demo ticket'),
+  });
+  await page.getByLabel('Keep for days').fill('12');
+  await menu.selectOption('es');
+  assert.equal(await page.getByLabel(shared['Keep for days']).inputValue(), '12');
+  assert.equal(await page.getByLabel(shared['Private attachment']).evaluate(node => node.files[0].name), 'sample.txt');
+  try {
+    await tap(shared['Save private file']);
+    await waiting.promise;
+    await menu.selectOption('en');
+  } finally { held.resolve(); }
+  await page.getByRole('button', { name: 'Download file' }).waitFor();
+  await page.getByText('Private file saved.').waitFor();
+  await menu.selectOption('es');
+  await page.getByText(shared['Private file saved.']).waitFor();
+  await page.getByRole('button', { name: shared['Download file'] }).waitFor();
+});
+
+test('an incomplete shared sign-out stays visible in both languages after a failed request', async t => {
+  const { shared } = await import('../../src/i18n/shared.mjs');
+  const { phone, trip } = await fixture(t);
+  const { page, tap } = await phone('partner');
+  let exits = 0;
+  await page.route('**/shared/api', route => {
+    if (route.request().postDataJSON().action !== 'signOut') return route.continue();
+    exits++;
+    return route.fulfill({ status: 503 });
+  });
+  await tap('Sign out');
+  const warning = 'Sign-out incomplete. Sign out of the host and clear site data on this device.';
+  await page.getByText(warning, { exact: true }).waitFor();
+  for (const language of ['es', 'en', 'es']) {
+    await page.locator('#language').selectOption(language);
+    assert.equal(await page.locator('#status').innerText(), language === 'es' ? shared[warning] : warning);
+    assert.equal(await page.getByText(trip.title, { exact: true }).count(), 0);
+    assert.ok(await page.locator('#sign-out').isHidden());
+    assert.equal(exits, 1);
+  }
 });
 
 // Playwright emulates a focused tab even when a second page is brought to
@@ -906,6 +1006,13 @@ test('a read-only resume rejects the queued visit visibly and updates the saved 
   assert.match(status, /change rejected/i);
   assert.match(status, /not retried/i);
   assert.doesNotMatch(status, /confirmed/i);
+  const { shared } = await import('../../src/i18n/shared.mjs');
+  await page.locator('#language').selectOption('es');
+  const warning = await page.locator('#status').innerText();
+  assert.ok(warning.includes(shared['Change rejected']));
+  assert.ok(warning.includes(shared['You now have view-only access. Your queued change was not retried. Check the latest plan.']));
+  await page.locator('#language').selectOption('en');
+  assert.equal(await page.locator('#status').innerText(), status);
   assert.equal(await page.getByRole('button', { name: 'My private files' }).count(), 1);
   await page.getByText('Offline access', { exact: true }).click();
   assert.equal(await page.getByRole('button', { name: 'Save day offline' }).count(), 1);
@@ -976,6 +1083,11 @@ test('a rejected resume check offers manual recovery without claiming connectivi
   });
   await visibility(page, false);
   await text('Access check failed · select Retry');
+  const { shared } = await import('../../src/i18n/shared.mjs');
+  await page.locator('#language').selectOption('es');
+  assert.equal(await page.locator('#status strong').innerText(), shared['Access check failed · select Retry']);
+  assert.equal(checks, 1);
+  await page.locator('#language').selectOption('en');
   assert.equal(await page.getByText('Lookout', { exact: true }).count(), 0);
   await tap('Retry');
   await text('Confirmed');
@@ -1001,6 +1113,7 @@ for (const full of [false, true]) test('an offline return queues one completion 
   assert.ok(await page.getByText(/Saved day · Revision 1/).isVisible());
   assert.equal(await page.getByRole('heading', { name: /Day 2/ }).count(), 0);
   assert.equal(await page.getByRole('button', { name: /Rename|expense|private files/i }).count(), 0);
+  if (full) await page.clock.install();
   if (full) await page.evaluate(() => {
     Storage.prototype.setItem = () => { throw new DOMException('Full', 'QuotaExceededError'); };
   });
@@ -1011,6 +1124,7 @@ for (const full of [false, true]) test('an offline return queues one completion 
   if (full) await page.getByText(/Offline storage unavailable/).waitFor();
   await visibility(page, true);
   await visibility(page, false);
+  if (full) await page.clock.fastForward(16000);
   assert.ok(await page.getByText('Gallery', { exact: true }).isVisible());
   assert.deepEqual(calls, []);
   const watch = page.waitForRequest(request => sharedAction(request) === 'watch');
@@ -1056,6 +1170,13 @@ test('an unreachable resume uses a valid saved day and masks unrelated draft dat
   assert.doesNotMatch(await page.locator('body').innerText(), /Day 2/);
   assert.ok(await page.getByText(/unsaved draft is waiting for reconnection/).isVisible());
   assert.ok(await page.getByRole('button', { name: 'Discard hidden draft' }).isVisible());
+  const { shared } = await import('../../src/i18n/shared.mjs');
+  await page.locator('#language').selectOption('es');
+  assert.equal(await page.locator('#status strong').innerText(), shared['Offline · waiting to check access']);
+  assert.equal(await page.locator('#draft button').innerText(), shared['Discard hidden draft']);
+  assert.ok(await page.getByRole('button', { name: shared['Remove offline copy'] }).isVisible());
+  assert.doesNotMatch(await page.locator('body').innerText(), /Other day draft/);
+  await page.locator('#language').selectOption('en');
   assert.equal(await page.getByRole('button', { name: 'Complete Gallery' }).count(), 0);
   reachable = true;
   await text('Confirmed');
@@ -1147,6 +1268,258 @@ test('a saved-day draft never crosses into a different saved day after a tab swi
   assert.equal(await page.getByRole('button', { name: 'Confirm visit' }).count(), 0);
 });
 
+test('restricted delay reports require reservation visibility and redact cost differences independently', async t => {
+  const { post, trip } = await fixture(t, { local: dinnerTrip() });
+  const { tripId } = trip;
+  const base = baseOf(trip);
+  const query = { dayId: trip.days[0].dayId, baseTime: '17:20', delayMinutes: 50 };
+  const restrict = async reservations => {
+    const grant = await access.issueInvitation('host', tripId, { recipientUid: 'partner', role: 'editor',
+      permissions: { spending: false, reservations } });
+    await access.redeemInvitation('partner', tripId, grant.code);
+    return (await post('partner', { action: 'load' })).json();
+  };
+  const yes = await restrict(true);
+  const report = await (await post('partner', { action: 'delay', scope: yes.scope, input: { base, query } })).json();
+  assert.ok(report.options.length > 0);
+  assert.doesNotMatch(JSON.stringify(report), /forecast|incomplete|deltaMinor|Not a shared reference|providerReference/i);
+  const no = await restrict(false);
+  assert.equal(no.trip.days[0].delay, null);
+  const denied = await post('partner', { action: 'delay', scope: no.scope, input: { base, query } });
+  assert.equal(denied.status, 422);
+  assert.deepEqual(await denied.json(), { reason: 'protected' });
+  const operation = { type: 'approveDelay', candidateId: report.options[0].candidateId, query };
+  assert.equal((await post('partner', { action: 'apply', scope: no.scope, input: { base, operation, key: 'delay' } })).status, 422);
+  const add = { type: 'add', dayId: trip.days[0].dayId, visit: { name: 'Overlook' } };
+  const saved = await post('partner', { action: 'apply', scope: no.scope,
+    input: { base, operation: add, key: 'continue-planning' } });
+  assert.equal(saved.status, 200);
+  assert.equal((await saved.json()).trip.days[0].visits.at(-1).name, 'Overlook');
+});
+
+test('an itinerary-only editor can review a delay around an ordinary fixed stop without cost access', async t => {
+  const local = dinnerTrip();
+  const [reservation] = local.reservations;
+  const stop = local.days[0].visits.find(v => v.visitId === reservation.visitId);
+  Object.assign(stop, { time: reservation.time, fixed: true });
+  delete local.reservations;
+  const { post, trip } = await fixture(t, { local });
+  const grant = await access.issueInvitation('host', trip.tripId, { recipientUid: 'partner', role: 'editor' });
+  await access.redeemInvitation('partner', trip.tripId, grant.code);
+  const { scope, trip: view } = await (await post('partner', { action: 'load' })).json();
+  assert.ok(view.days[0].delay);
+  const base = baseOf(trip);
+  const query = { dayId: trip.days[0].dayId, baseTime: '17:20', delayMinutes: 50 };
+  const response = await post('partner', { action: 'delay', scope, input: { base, query } });
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.doesNotMatch(JSON.stringify(result), /incomplete|currency|minor|payment/i);
+  const operation = { type: 'approveDelay', candidateId: result.options[0].candidateId, query };
+  const approved = await post('partner', { action: 'apply', scope, input: { key: 'ordinary', operation, base } });
+  assert.equal(approved.status, 200);
+  assert.doesNotMatch(await approved.text(), /expenses|currency|amountMinor/);
+});
+
+test('a malformed stored grant ends an open guest session and blocks stale writes', async t => {
+  const { trip, post, phone } = await fixture(t);
+  const { page, tap, text, fill } = await phone('partner');
+  const { scope } = await (await post('partner', { action: 'load' })).json();
+  await tap('Add expense for day 1');
+  await fill('Description', 'Unsent purchase');
+  await db.doc('tripAccess/' + trip.tripId + '/members/partner').update({ permissions: null });
+  assert.equal((await post('partner', { action: 'load' })).status, 403);
+  assert.equal((await post('partner', { action: 'apply', scope, input: {} })).status, 403);
+  await text('Access ended');
+  assert.equal(await page.getByLabel('Description').count(), 0);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Museum weekend|Unsent purchase|Lookout/);
+  assert.deepEqual((await plans.load('host', trip.tripId)).trip, trip);
+});
+
+test('route-only editors can watch scenario revisions but cannot see or submit an undo of spending', async t => {
+  const { trip, post, sessions } = await fixture(t);
+  const { tripId } = trip;
+  const permissions = { spending: false, reservations: true };
+  const invitation = await access.issueInvitation('host', tripId, { recipientUid: 'route', role: 'editor', permissions });
+  await access.redeemInvitation('route', tripId, invitation.code);
+  sessions.set('route', { token: 'route', tripId });
+  const load = async () => {
+    const response = await post('route', { action: 'load' });
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.doesNotMatch(JSON.stringify(result), /selectedScenario|relaxed|autumn|estimateMinor|amountMinor/);
+    return result;
+  };
+  const before = await load();
+  const { scope } = before;
+  const waiting = post('route', { action: 'watch', scope, input: { role: 'editor', revision: trip.revision } });
+  const visitId = trip.days[0].visits[0].visitId;
+  const priced = await plans.apply('partner', tripId, { key: 'price', base: baseOf(trip),
+    operation: { type: 'edit', visitId, changes: { estimateMinor: 5000 } } });
+  assert.equal(priced.trip.undo, 'edit');
+  const wake = await waiting;
+  assert.equal(wake.status, 200);
+  assert.deepEqual(await wake.json(), { changed: true });
+  const updated = await load();
+  assert.equal(updated.trip.revision, trip.revision + 1);
+  assert.equal(updated.trip.undo, null);
+  const preview = rights => access.withTrip('host', tripId, 'owner',
+    context => previewGuest(context, 'editor', rights));
+  assert.deepEqual((await preview(permissions)).trip, updated.trip);
+  assert.equal((await preview({ ...permissions, spending: true })).trip.undo, 'edit');
+  const apply = input => post('route', { action: 'apply', scope, input });
+  const forged = { key: 'undo-cost', base: baseOf(updated.trip), operation: { type: 'undo' } };
+  assert.ok([403, 409].includes((await apply(forged)).status));
+  const owner = async () => (await plans.load('host', tripId)).trip;
+  assert.equal((await owner()).days[0].visits[0].estimateMinor, 5000);
+  assert.equal((await owner()).revision, updated.trip.revision);
+  const complete = { key: 'completed', base: baseOf(updated.trip), operation: {
+    type: 'complete', visitId: trip.days[0].visits[1].visitId, actualDate: trip.days[0].date,
+  } };
+  for (const key of ['completed', 'completed', 'same-fact']) {
+    const response = await apply({ ...complete, key, base: key === 'same-fact' ? baseOf(await owner()) : complete.base });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).trip.undo, null);
+  }
+  const current = await owner();
+  assert.equal(current.routeUndo.previous.estimateMinor, 200);
+  await plans.apply('partner', tripId, { ...forged, base: baseOf(current) });
+  assert.equal((await owner()).days[0].visits[0].estimateMinor, 200);
+  assert.deepEqual((await owner()).visitFacts, current.visitFacts);
+});
+
+test('another day’s booking permits a scoped delay preview and approval without exposing the booking', async t => {
+  const dinner = dinnerTrip();
+  dinner.days[0].visits.at(-1).fixed = true;
+  let local = updateTrip(dinner, { endDate: endDateFor(dinner.startDate, 3) });
+  const [, second, last] = local.days;
+  local = addVisit(local, second.dayId, { name: 'Park', timeZone: 'UTC', durationMinutes: 10 });
+  local.days[1].visits.reverse();
+  local = addVisit(local, last.dayId, { name: 'Garden', timeZone: 'UTC', durationMinutes: 15 });
+  local = addVisit(local, last.dayId, { name: 'Ferry', timeZone: 'UTC', durationMinutes: 30 });
+  local = configureRoute(local, { days: [{ dayId: last.dayId, origin: 'Pier', startTime: '14:00', timeZone: 'UTC' }] });
+  Object.assign(local.reservations[0], { dayId: last.dayId, date: last.date,
+    visitId: local.days[2].visits.at(-1).visitId, time: '15:47', amountMinor: 98321 });
+  const { trip, post, phone } = await fixture(t, { local });
+  const grant = await access.issueInvitation('host', trip.tripId, { recipientUid: 'partner', role: 'editor' });
+  await access.redeemInvitation('partner', trip.tripId, grant.code);
+  const { scope, trip: view } = await (await post('partner', { action: 'load' })).json();
+  const allowed = value => value.days.map(day => Boolean(day.delay));
+  assert.deepEqual(allowed(view), [true, true, false]);
+  const preview = await access.withTrip('host', trip.tripId, 'owner', ctx =>
+    previewGuest(ctx, 'editor', { spending: false, reservations: false }));
+  assert.deepEqual(preview.trip, view);
+  const hidden = /Not a shared reference|15:47|98321|reservation|attendee|providerReference|incomplete|minor/i;
+  assert.doesNotMatch(JSON.stringify(view), hidden);
+  const { page } = await phone('partner');
+  assert.deepEqual(await page.getByRole('button', { name: /Compare after a delay/ }).allTextContents(),
+    ['Compare after a delay', 'Compare after a delay']);
+  const base = baseOf(trip);
+  const query = { dayId: trip.days[0].dayId, baseTime: '17:20', delayMinutes: 50 };
+  const compare = query => post('partner', { action: 'delay', scope, input: { base, query } });
+  const response = await compare(query);
+  assert.equal(response.status, 200);
+  const report = await response.json();
+  assert.equal(report.target, 'Dinner');
+  assert.doesNotMatch(JSON.stringify(report), /Ferry|Garden|Museum|Park/);
+  assert.doesNotMatch(JSON.stringify(report), hidden);
+  const candidateId = report.options[0].candidateId;
+  const apply = query => post('partner', { action: 'apply', scope, input: { key: 'allowed-day',
+    operation: { type: 'approveDelay', candidateId, query }, base } });
+  const protectedDay = { ...query, dayId: last.dayId };
+  assert.equal((await compare(protectedDay)).status, 422);
+  assert.equal((await apply(protectedDay)).status, 422);
+  for (const replayed of [false, true]) {
+    const result = await apply(query);
+    assert.equal(result.status, 200);
+    const saved = await result.json();
+    assert.equal(saved.replayed, replayed);
+    assert.doesNotMatch(JSON.stringify(saved), hidden);
+  }
+  const owner = (await plans.load('host', trip.tripId)).trip;
+  assert.deepEqual(owner.reservations, trip.reservations);
+  assert.deepEqual(owner.days.slice(1), trip.days.slice(1));
+});
+
+for (const action of ['compare', 'approve', 'replay']) {
+  test('a later protected booking preserves delay ' + action + ' semantics and current membership checks', async t => {
+    const local = dinnerTrip();
+    const [record] = local.reservations;
+    local.days[0].visits.find(visit => visit.visitId === record.visitId).fixed = true;
+    delete local.reservations;
+    const { post, trip } = await fixture(t, { local });
+    const { tripId } = trip;
+    const grant = await access.issueInvitation('host', tripId, { recipientUid: 'partner', role: 'editor' });
+    await access.redeemInvitation('partner', tripId, grant.code);
+    const { scope } = await (await post('partner', { action: 'load' })).json();
+    const base = baseOf(trip);
+    const query = { dayId: record.dayId, baseTime: '17:20', delayMinutes: 50 };
+    const compare = base => post('partner', { action: 'delay', scope, input: { base, query } });
+    const report = await (await compare(base)).json();
+    const operation = { type: 'approveDelay', candidateId: report.options[0].candidateId, query };
+    const request = { base, operation, key: 'delay-choice' };
+    const apply = input => post('partner', { action: 'apply', scope, input });
+    if (action === 'replay') {
+      const saved = await apply(request);
+      assert.equal(saved.status, 200);
+      await saved.body.cancel();
+    }
+    const library = createLibrary({ db, access, ownerUid: 'host', pilotTripId: tripId });
+    const current = (await plans.load('host', tripId)).trip;
+    const { trip: updated } = await library({ uid: 'host', token: 'host' }, {
+      action: 'save', expectedRevision: current.revision, trip: { ...current, reservations: [record] },
+    });
+    if (action === 'replay') {
+      const retry = await apply(request);
+      assert.equal(retry.status, 200);
+      const response = await retry.json();
+      assert.equal(response.replayed, true);
+      assert.equal(response.trip.revision, updated.revision);
+      assert.equal(response.trip.days[0].delay, null);
+      assert.doesNotMatch(JSON.stringify(response), /reservation|Not a shared reference|amountMinor/i);
+      assert.equal((await apply({ ...request, base: baseOf(updated) })).status, 409);
+    } else {
+      const stale = action === 'compare' ? await compare(base) : await apply(request);
+      assert.equal(stale.status, 409);
+      assert.doesNotMatch(await stale.text(), /reservation|Not a shared reference/i);
+    }
+    assert.equal((await compare(baseOf(updated))).status, 422);
+    assert.equal((await apply({ ...request, key: 'fresh', base: baseOf(updated) })).status, 422);
+    assert.deepEqual((await plans.load('host', tripId)).trip, updated);
+    const receipts = await db.collection('trips').doc(tripId).collection('requests').get();
+    assert.equal(receipts.size, action === 'replay' ? 1 : 0);
+    await access.revoke('host', tripId, 'partner');
+    assert.equal((await compare(base)).status, 403);
+    assert.equal((await apply(request)).status, 403);
+    const replacement = await access.issueInvitation('host', tripId, { recipientUid: 'partner', role: 'editor' });
+    await access.redeemInvitation('partner', tripId, replacement.code);
+    assert.equal((await apply(request)).status, 403);
+  });
+}
+
+test('a protected venue change keeps the itinerary editor signed in and the draft available', async t => {
+  const { trip, phone } = await fixture(t, { local: dinnerTrip() });
+  const grant = await access.issueInvitation('host', trip.tripId, { recipientUid: 'partner', role: 'editor' });
+  await access.redeemInvitation('partner', trip.tripId, grant.code);
+  const { page, tap, fill } = await phone('partner');
+  await tap('Rename Lookout');
+  await fill('Activity name', 'Overlook');
+  const reply = page.waitForResponse(response => response.url().endsWith('/shared/api')
+    && response.request().postDataJSON()?.action === 'apply');
+  await tap('Save activity');
+  assert.equal((await reply).status(), 422);
+  await page.getByText(/affects protected details/i).waitFor();
+  assert.equal(await page.getByLabel('Activity name').inputValue(), 'Overlook');
+  assert.doesNotMatch(await page.locator('body').innerText(), /Access ended|Not a shared reference|19:30 UTC/);
+  await tap('Cancel draft');
+  await tap('Add activity for day 2');
+  await fill('Activity name', 'Walk');
+  await tap('Save activity');
+  await page.getByText('Walk', { exact: true }).first().waitFor();
+  const next = (await plans.load('host', trip.tripId)).trip;
+  assert.deepEqual(next.routeData.legs, trip.routeData.legs);
+  assert.deepEqual(next.reservations, trip.reservations);
+});
+
 for (const cause of ['remove', 'expire']) test('an online session survives saved day loss after a tab switch · ' + cause, async t => {
   const { phone } = await fixture(t);
   const { page, context, tap, text, fill } = await phone('partner');
@@ -1198,7 +1571,24 @@ test('a blank completion date on an offline return cannot queue an invalid chang
   await text('Revision 2');
 });
 
-test('discarding a queued offline completion keeps owner tools and private draft inputs on reauthorization', async t => {
+test('an offline language switch keeps the chosen day and the guest controls attached', async t => {
+  const { shared } = await import('../../src/i18n/shared.mjs');
+  const { phone, trip } = await fixture(t);
+  const { page, tap } = await phone('partner');
+  await page.getByText('Offline access', { exact: true }).click();
+  const picker = page.locator('#offline-day select');
+  await picker.selectOption(trip.days[1].dayId);
+  await page.locator('#language').selectOption('es');
+  assert.equal(await page.locator('#offline-day summary').innerText(), shared['Offline access']);
+  assert.equal(await picker.inputValue(), trip.days[1].dayId);
+  assert.match(await picker.locator('option:checked').innerText(), /02\/04\/2038/);
+  await tap(shared['Save day offline']);
+  await page.getByRole('button', { name: shared['Remove offline copy'] }).waitFor();
+  await page.locator('#language').selectOption('en');
+  await page.getByText(/Saved day · Revision 1/).waitFor();
+});
+
+for (const throttled of [true, false]) test('discarding a queued offline completion keeps owner tools and private draft inputs on reauthorization · ' + (throttled ? 'after throttling' : 'on resume'), async t => {
   const { phone, trip } = await fixture(t, {
     files: true, invitations: () => ({ members: [] }),
     remoteMcp: ({ input }) => input.action === 'clients' ? { clients: ['test'] } : { enabled: false },
@@ -1216,9 +1606,24 @@ test('discarding a queued offline completion keeps owner tools and private draft
   await tap('Complete Lookout');
   await tap('Confirm visit');
   await text('Pending · waiting for confirmation');
-  await tap('Remove offline copy');
-  await context.setOffline(false);
-  await text('Confirmed');
+  if (throttled) {
+    let attempts = 0;
+    await page.route('**/shared/api', route => {
+      if (sharedAction(route.request()) !== 'apply') return route.continue();
+      attempts++;
+      return route.fulfill({ status: 429, headers: { 'Retry-After': '2' } });
+    });
+    const rateLimit = page.waitForResponse(res => res.status() === 429);
+    await context.setOffline(false);
+    await rateLimit;
+    await tap('Remove offline copy');
+    await text('Confirmed');
+    assert.equal(attempts, 1);
+  } else {
+    await tap('Remove offline copy');
+    await context.setOffline(false);
+    await text('Confirmed');
+  }
   assert.equal(await page.getByRole('button', { name: 'Confirm visit' }).count(), 0);
   assert.equal(await page.getByRole('button', { name: 'My private files' }).count(), 1);
   assert.equal(await page.getByRole('button', { name: 'Remote chat' }).count(), 1);
@@ -1248,6 +1653,9 @@ for (const status of [409, 422]) test('owner tools survive a resumed write recei
   await fill('Activity name', 'Waiting');
   await tap('Save activity');
   await text('Pending · waiting for confirmation');
+  await page.locator('#language').selectOption('es');
+  assert.ok(await page.locator('#extensions').isHidden());
+  await page.locator('#language').selectOption('en');
   await visibility(page, true);
   if (status === 409) {
     await plans.apply('host', trip.tripId, { key: 'competing-rename', base: baseOf(trip),
@@ -1313,4 +1721,429 @@ test('a missed Firestore notification still reports the latest revision at watch
   // An already-stale client has no reason to open another listener.
   assert.deepEqual(await (await wait()).json(), { changed: true });
   assert.equal(subscribed, 2);
+});
+
+for (const language of ['en', 'es']) {
+  test('accessible guest editor reorders a single day by keyboard and corrects a payment · ' + language, async t => {
+    const { trip, phone } = await fixture(t);
+    const { page } = await phone('partner');
+    const label = key => language === 'es' ? shared[key] : key;
+    const button = name => page.getByRole('button', { name, exact: true });
+    const field = key => ['Move to day', 'Position'].includes(key)
+      ? page.getByRole('combobox', { name: label(key), exact: true }) : page.getByLabel(label(key), { exact: true });
+    const press = value => page.keyboard.press(value);
+    const activate = async name => {
+      await keyboardTarget(page, button(name));
+      await press('Enter');
+    };
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.locator('#language').selectOption(language);
+    await activate(label('Move ') + 'Gallery');
+    await focused(field('Move to day'));
+    await page.keyboard.type(label('Day ') + '1');
+    await press('Tab');
+    await focused(field('Position'));
+    await page.keyboard.type(label('Before ').slice(0, 3));
+    assert.equal(await field('Position').inputValue(), '0');
+    await activate(label('Review move'));
+    await button(label('Approve move')).waitFor();
+    await focused(page.locator('#draft h2').first());
+    await activate(label('Approve move'));
+    const first = page.locator('#plan article').first();
+    await first.getByText('Gallery', { exact: true }).waitFor();
+    await visibleFocus(button(label('Move ') + 'Gallery'));
+    await activate(label('Rename ') + 'Lookout');
+    await focused(field('Activity name'));
+    await press('Escape');
+    await focused(button(label('Rename ') + 'Lookout'));
+    await activate(label('Add expense for day ') + '1');
+    await focused(field('Description'));
+    await page.keyboard.type('Dock');
+    await press('Tab');
+    await visibleFocus(field('Amount'));
+    await page.keyboard.type('oops');
+    await activate(label('Save expense'));
+    await focused(field('Amount'));
+    const amount = await treeNode(page, 'textbox', label('Amount'));
+    assert.equal(amount.properties.invalid, 'true');
+    assert.ok(amount.description.includes(label('Check the amount and currency.')));
+    await scale(page);
+    await scale(page, 'zoom');
+    await field('Amount').fill(language === 'es' ? '7,55' : '7.55');
+    assert.equal(await field('Amount').getAttribute('aria-invalid'), null);
+    await button(label('Save expense')).tap();
+    await page.getByText('Dock', { exact: true }).waitFor();
+    await focused(button(label('Add expense for day ') + '1'));
+    const saved = (await plans.load('host', trip.tripId)).trip;
+    assert.deepEqual(saved.days[0].visits.map(stop => stop.name), ['Gallery', 'Lookout']);
+    assert.deepEqual(saved.expenses.map(payment => payment.amountMinor), [755]);
+  });
+}
+
+test('accessible guest on WebKit can reorder a one-day itinerary while the viewer has no editing controls', async t => {
+  let local = createTrip({ title: 'Waterfront', startDate: '2038-04-01', endDate: '2038-04-01', currency: 'EUR' });
+  for (const name of ['Pier', 'Ferry']) local = addVisit(local, local.days[0].dayId, { name });
+  const { phone } = await fixture(t, { local });
+  const browser = await webkit.launch();
+  t.after(() => browser.close());
+  const viewer = await phone('reader', browser);
+  await scale(viewer.page);
+  assert.equal(await viewer.page.locator('#plan button').count(), 0);
+  const { page, tap } = await phone('partner', browser);
+  await page.locator('#language').selectOption('es');
+  await scale(page);
+  await tap(shared['Move '] + 'Pier');
+  await fits(page);
+  const position = page.getByRole('combobox', { name: shared.Position });
+  assert.equal(await position.inputValue(), '1');
+  await tap(shared['Review move']);
+  await tap(shared['Approve move']);
+  await page.locator('#plan article').first().getByText('Ferry', { exact: true }).waitFor();
+  await focused(page.getByRole('button', { name: shared['Move '] + 'Pier' }));
+  await viewer.text('Revision 2');
+  await viewer.page.locator('#plan article').first().getByText('Ferry', { exact: true }).waitFor();
+  assert.equal(await viewer.page.locator('#plan button').count(), 0);
+});
+
+test('accessible guest keeps text selection and focus when a new revision arrives in the background', async t => {
+  const { phone } = await fixture(t);
+  const a = await phone('partner'), b = await phone('host');
+  await a.tap('Rename Lookout');
+  const name = a.page.getByLabel('Activity name', { exact: true });
+  await name.fill('Upper overlook');
+  await a.page.keyboard.press('Shift+ArrowLeft');
+  await b.tap('Rename Gallery');
+  await b.fill('Activity name', 'Market');
+  await b.tap('Save activity');
+  await a.text('Revision 2');
+  await focused(name);
+  assert.deepEqual(await name.evaluate(input => [input.selectionStart, input.selectionEnd]), [13, 14]);
+  await a.page.keyboard.press('Escape');
+  await focused(a.page.getByRole('button', { name: 'Rename Lookout' }));
+});
+
+test('accessible guest sees a rejected write announced and focused after the access check', async t => {
+  const { phone } = await fixture(t);
+  const { page, tap, fill } = await phone('partner');
+  await page.route('**/shared/api', route => sharedAction(route.request()) === 'apply'
+    ? route.fulfill({ status: 422 }) : route.continue());
+  await tap('Rename Gallery');
+  await fill('Activity name', 'Keep this');
+  const watching = page.waitForRequest(request => sharedAction(request) === 'watch');
+  await tap('Save activity');
+  await watching;
+  await focused(page.getByRole('alert'));
+  await page.keyboard.press('Escape');
+  await focused(page.getByRole('button', { name: 'Rename Gallery' }));
+});
+
+test('a delayed replay of our own committed rename never presents a false conflict', async t => {
+  const { phone, trip } = await fixture(t);
+  const { page, tap, fill, text } = await phone('partner');
+  const committed = Promise.withResolvers(), replay = Promise.withResolvers();
+  const release = Promise.withResolvers(), attempts = [];
+  await page.route('**/shared/api', async route => {
+    if (sharedAction(route.request()) === 'apply') {
+      attempts.push(route.request().postDataJSON().input);
+      if (attempts.length === 1) {
+        committed.resolve((await route.fetch()).status());
+        return;
+      }
+      replay.resolve();
+      await release.promise;
+    }
+    await route.continue();
+  });
+  await tap('Rename Lookout');
+  await fill('Activity name', 'Late ferry');
+  await tap('Save activity');
+  assert.equal(await committed.promise, 200);
+  await visibility(page, true);
+  await visibility(page, false);
+  await replay.promise;
+  try {
+    await text('Revision 2');
+    await text('Pending · waiting for confirmation');
+    assert.doesNotMatch(await page.locator('#draft').innerText(), /shared plan changed|compare with latest/i);
+    assert.equal(await page.getByLabel('Activity name').inputValue(), 'Late ferry');
+    assert.deepEqual(attempts, [attempts[0], attempts[0]]);
+  } finally { release.resolve(); }
+  await text('Confirmed');
+  await text('Late ferry');
+  assert.equal((await plans.load('host', trip.tripId)).trip.revision, 2);
+});
+
+for (const reason of ['day', 'revision', 'pending']) {
+  test('a sibling tab replaces an offline projection and immediately hides the outdated ' + reason, async t => {
+    const { phone } = await fixture(t);
+    const { page, context, tap, text } = await phone('partner');
+    await page.getByText('Offline access', { exact: true }).click();
+    await tap('Save day offline');
+    await page.getByText(/Saved day · Revision 1/).waitFor();
+    const sibling = await context.newPage();
+    sibling.setDefaultTimeout(6000);
+    await sibling.goto(page.url(), { waitUntil: 'domcontentloaded' });
+    await sibling.getByText('Confirmed', { exact: true }).waitFor();
+    await page.evaluate(() => window.dispatchEvent(new Event('offline')));
+    await visibility(page, true);
+    await visibility(page, false);
+    await text('Offline · waiting to check access');
+    await text('Lookout');
+    await page.evaluate(() => {
+      window.changed = new Promise(resolve => addEventListener('storage', () => resolve(true), { once: true }));
+    });
+    if (reason === 'day') {
+      await sibling.getByText('Offline access', { exact: true }).click();
+      await sibling.getByLabel('Day to keep offline').selectOption({ index: 1 });
+      await sibling.getByRole('button', { name: 'Save day offline' }).click();
+    } else if (reason === 'revision') {
+      await sibling.getByRole('button', { name: 'Rename Lookout' }).click();
+      await sibling.getByLabel('Activity name').fill('Other stop');
+      await sibling.getByRole('button', { name: 'Save activity' }).click();
+    } else {
+      await sibling.evaluate(() => window.dispatchEvent(new Event('offline')));
+      await sibling.getByRole('button', { name: 'Complete Lookout' }).click();
+      await sibling.getByRole('button', { name: 'Confirm visit' }).click();
+    }
+    await page.waitForFunction(() => window.changed, undefined, { timeout: 4000 });
+    assert.equal(await page.getByText('Lookout', { exact: true }).count(), 0);
+    assert.equal(await page.getByRole('button', { name: 'Complete Lookout' }).count(), 0);
+    assert.ok(await page.getByRole('button', { name: 'Retry' }).isVisible());
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await text('Confirmed');
+    await text(reason === 'revision' ? 'Other stop' : 'Lookout');
+  });
+}
+
+test('a full browser after an offline restart keeps the unpersisted completion through an age check', async t => {
+  const { phone, origin, trip } = await fixture(t);
+  const first = await phone('partner');
+  await first.page.getByText('Offline access', { exact: true }).click();
+  await first.tap('Save day offline');
+  await first.page.getByText(/Saved day · Revision 1/).waitFor();
+  await first.context.setOffline(true);
+  await first.page.close();
+  const page = await first.context.newPage();
+  page.setDefaultTimeout(6500);
+  await page.clock.install();
+  await page.goto(origin + '/shared/');
+  const tap = name => page.getByRole('button', { name, exact: true }).tap();
+  await page.getByText(/Saved day · Revision 1/).waitFor();
+  await page.evaluate(() => {
+    Storage.prototype.setItem = () => { throw new DOMException('Full', 'QuotaExceededError'); };
+  });
+  await tap('Complete Lookout');
+  await tap('Confirm visit');
+  await page.getByText('Pending · waiting for confirmation').waitFor();
+  await visibility(page, true);
+  await visibility(page, false);
+  await page.clock.fastForward(16000);
+  assert.equal(await page.getByText('Pending · waiting for confirmation').count(), 1);
+  assert.equal(await page.getByText('Lookout', { exact: true }).count(), 1);
+  await first.context.setOffline(false);
+  await page.clock.fastForward(32000);
+  await page.getByText('Revision 2', { exact: true }).waitFor();
+  assert.equal((await plans.load('host', trip.tripId)).trip.visitFacts.length, 1);
+});
+
+async function renameInBackground(trip, page, label = key => key) {
+  const { trip: latest } = await plans.load('host', trip.tripId);
+  const visitId = trip.days[0].visits[1].visitId;
+  await plans.apply('host', trip.tripId, {
+    key: crypto.randomUUID(), base: baseOf(latest),
+    operation: { type: 'edit', visitId, changes: { name: 'Gallery ' + latest.revision } },
+  });
+  await page.getByText(label('Revision ') + (latest.revision + 1), { exact: true }).waitFor({ timeout: 20000 });
+}
+
+for (const [language, engine] of [['en', chromium], ['es', webkit]]) {
+  test('shared focus follows live draft buttons and falls back when Save is disabled · ' + language, async t => {
+    const { phone, trip } = await fixture(t);
+    const browser = await engine.launch();
+    t.after(() => browser.close());
+    const { page, tap } = await phone('partner', browser);
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.locator('#language').selectOption(language);
+    const label = key => language === 'es' ? shared[key] : key;
+    const button = key => page.getByRole('button', { name: label(key), exact: true });
+    await tap(label('Rename ') + 'Lookout');
+    await page.getByLabel(label('Activity name'), { exact: true }).fill('My private draft');
+    if (language === 'en') await page.keyboard.press('Tab');
+    else await button('Save activity').focus();
+    await focused(button('Save activity'));
+    await renameInBackground(trip, page, label);
+    assert.ok(await button('Save activity').isDisabled());
+    await focused(page.locator('#draft-heading'));
+    for (const key of ['Cancel draft', 'Compare with latest']) {
+      await button(key).focus();
+      await renameInBackground(trip, page, label);
+      await focused(button(key));
+    }
+    await fits(page);
+    await page.keyboard.press('Escape');
+    await focused(page.getByRole('button', { name: label('Rename ') + 'Lookout', exact: true }));
+    assert.equal((await plans.load('host', trip.tripId)).trip.days[0].visits[0].name, 'Lookout');
+  });
+}
+
+test('shared focus preserves the proposal picker then the completion fallback heading across revisions', async t => {
+  const { phone, trip } = await fixture(t);
+  const { page, tap, text } = await phone('partner');
+  await scale(page);
+  const file = page.getByLabel('Review proposal file', { exact: true });
+  await keyboardTarget(page, file);
+  await renameInBackground(trip, page);
+  await focused(file);
+  await tap('Complete Lookout');
+  await tap('Confirm visit');
+  await text('Revision 3');
+  const heading = page.locator('#summary h1');
+  await focused(heading);
+  const scroll = await page.evaluate(() => scrollY);
+  await renameInBackground(trip, page);
+  await focused(heading);
+  assert.equal(await page.evaluate(() => scrollY), scroll);
+  await page.locator('#language').focus();
+  await renameInBackground(trip, page);
+  await focused(page.locator('#language'));
+  await fits(page);
+});
+
+test('shared focus stays on Retry while access is checked and lands on the heading when it disappears', async t => {
+  const { phone } = await fixture(t);
+  const { page, text } = await phone('partner');
+  await page.setViewportSize({ width: 320, height: 640 });
+  await visibility(page, true);
+  let reads = 0;
+  const held = Promise.withResolvers();
+  await page.route('**/shared/api', async route => {
+    if (sharedAction(route.request()) === 'load') {
+      if (++reads === 1) return route.fulfill({ status: 422, body: '{}' });
+      await held.promise;
+    }
+    return route.continue();
+  });
+  await visibility(page, false);
+  await text('Access check failed · select Retry');
+  const retry = page.getByRole('button', { name: 'Retry', exact: true });
+  try {
+    await retry.focus();
+    await page.keyboard.press('Enter');
+    await text('Connecting…');
+    await visibleFocus(retry);
+  } finally { held.resolve(); }
+  await text('Confirmed');
+  await focused(page.locator('#summary h1'));
+  assert.equal(reads, 2);
+});
+
+test('shared focus stays with the selected delay action as the language changes', async t => {
+  const { phone } = await fixture(t, { local: dinnerTrip() });
+  const { page, tap, fill } = await phone('partner');
+  await page.setViewportSize({ width: 320, height: 640 });
+  const change = language => page.locator('#language').evaluate((input, language) => {
+    input.value = language;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }, language);
+  const button = name => page.getByRole('button', { name, exact: true });
+  await tap('Compare after a delay on day 1');
+  await fill('Delay (min)', '50');
+  await button('Compare options').focus();
+  await change('es');
+  await focused(button(shared['Compare options']));
+  await page.keyboard.press('Enter');
+  await button(shared['Review '] + shared['Keep one more stop']).focus();
+  await change('en');
+  await focused(button('Review Keep one more stop'));
+  await page.keyboard.press('Enter');
+  await button('Back to options').focus();
+  await change('es');
+  await focused(button(shared['Back to options']));
+  await fits(page);
+});
+
+test('shared focus and Escape preserve an unseen draft until reconnection or explicit discard', async t => {
+  const { phone, trip } = await fixture(t);
+  const { page, tap, text, fill } = await phone('partner');
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.getByText('Offline access', { exact: true }).click();
+  await tap('Save day offline');
+  await page.getByText(/Saved day · Revision 1/).waitFor();
+  await tap('Rename Lookout');
+  await fill('Activity name', 'Offline draft');
+  const offline = async () => {
+    await page.evaluate(() => window.dispatchEvent(new Event('offline')));
+    await visibility(page, true);
+    await visibility(page, false);
+    await text('Offline · waiting to check access');
+  };
+  const discard = page.getByRole('button', { name: 'Discard hidden draft', exact: true });
+  await offline();
+  await discard.focus();
+  await page.keyboard.press('Escape');
+  assert.ok(await discard.isVisible());
+  await focused(discard);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Offline draft/);
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await text('Confirmed');
+  assert.equal(await page.getByLabel('Activity name', { exact: true }).inputValue(), 'Offline draft');
+  await offline();
+  await discard.focus();
+  await page.keyboard.press('Enter');
+  await tap('Complete Gallery');
+  await page.keyboard.press('Escape');
+  await focused(page.getByRole('button', { name: 'Complete Gallery', exact: true }));
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await text('Confirmed');
+  assert.equal(await page.locator('#draft input').count(), 0);
+  assert.deepEqual((await plans.load('host', trip.tripId)).trip, trip);
+});
+
+for (const request of ['preview', 'delay']) {
+  test('shared focus stays in the waiting editor without stealing focus on ' + request + ' completion', async t => {
+    const delay = request === 'delay';
+    const { phone } = await fixture(t, { local: delay ? dinnerTrip() : museumWeekend() });
+    const { page, tap, fill } = await phone('partner');
+    await page.setViewportSize({ width: 320, height: 640 });
+    const held = Promise.withResolvers();
+    await page.route('**/shared/api', async route => {
+      if (sharedAction(route.request()) === request) await held.promise;
+      return route.continue();
+    });
+    await tap(delay ? 'Compare after a delay on day 1' : 'Move Lookout');
+    if (delay) await fill('Delay (min)', '50');
+    const menu = page.locator('#language');
+    try {
+      const waiting = page.waitForRequest(req => sharedAction(req) === request);
+      await page.getByRole('button', { name: delay ? 'Compare options' : 'Review move', exact: true }).press('Enter');
+      await waiting;
+      await focused(page.locator('#draft-heading'));
+      await page.keyboard.press('Escape');
+      assert.ok(await page.locator('#draft-heading').isVisible());
+      await menu.focus();
+    } finally { held.resolve(); }
+    await page.getByRole('button', { name: delay ? 'Review Keep one more stop' : 'Approve move' }).waitFor();
+    await focused(menu);
+  });
+}
+
+test('shared focus resumes the same field after a scoped access check unless the user moved on', async t => {
+  const { phone } = await fixture(t);
+  const { page, tap, fill, text } = await phone('partner');
+  const field = page.getByLabel('Activity name', { exact: true }), menu = page.locator('#language');
+  await tap('Rename Gallery');
+  await fill('Activity name', 'North gallery');
+  await field.evaluate(node => node.setSelectionRange(1, 4, 'backward'));
+  await visibility(page, true);
+  await focused(page.locator('#status'));
+  await visibility(page, false);
+  await text('Confirmed');
+  await focused(field);
+  assert.deepEqual(await field.evaluate(node => [node.selectionStart, node.selectionEnd, node.selectionDirection]),
+    [1, 4, 'backward']);
+  await visibility(page, true);
+  await menu.focus();
+  await visibility(page, false);
+  await text('Confirmed');
+  await focused(menu);
 });

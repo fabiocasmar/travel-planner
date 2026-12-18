@@ -95,12 +95,18 @@ export async function datedCopy(idea, { startDate, endDate }) {
 // or instruction. Keep those words unless the token contains a digit, is
 // capitalized like a code, or follows an explicit identifier marker.
 export function hasBookingReference(value) {
-  const numbered = /\b(?:booking|confirmation|reservation|pnr|record[\s_-]*locator)(?:[\s_-]*(?:code|ref(?:erence)?|id|number))?[\s:#=·_-]*(?=[a-z\d_-]*\d)[a-z\d][a-z\d_-]{3,}\b/i;
-  const explicit = /\b(?:pnr|record[\s_-]*locator|(?:booking|confirmation|reservation)[\s_-]*(?:code|ref(?:erence)?|id|number))[\s:#=·_-]+[a-z\d][a-z\d_-]{3,}\b/i;
-  const marked = /\b(?:booking|confirmation|reservation)\s*[#=]\s*[a-z\d][a-z\d_-]{3,}\b/i;
-  if (numbered.test(value) || explicit.test(value) || marked.test(value)) return true;
+  // Normalize punctuation for classification only. Preserve the owner's
+  // original spelling in safe labels. Check abbreviations in both locales.
+  // Bare "no" can be a negation. Require an abbreviation mark before
+  // classifying a letters-only token after "no" or "nr" as a locator.
+  const text = value.replace(/\b(?:no|nr)\s*[.:#º°=]/gi, 'number ')
+    .normalize('NFKC').replace(/[.·:–—]/g, ' ');
+  const numbered = /\b(?:booking|confirmation|reservation|reserva|confirmaci[oó]n|pnr|record[\s_-]*locator)(?:[\s_-]*(?:code|ref(?:erence)?|id|number|no|nr|n[uú]m(?:ero)?|c[oó]digo))?[\s#=_-]*(?=[a-z\d_-]*\d)[a-z\d][a-z\d_-]{3,}\b/i;
+  const explicit = /\b(?:pnr|record[\s_-]*locator|(?:booking|confirmation|reservation|reserva|confirmaci[oó]n)[\s_-]*(?:code|ref(?:erence)?|id|number|n[uú]m(?:ero)?|c[oó]digo))[\s#=_-]+[a-z\d][a-z\d_-]{3,}\b/i;
+  const marked = /\b(?:booking|confirmation|reservation|reserva|confirmaci[oó]n)\s*[#=]\s*[a-z\d][a-z\d_-]{3,}\b/i;
+  if (numbered.test(text) || explicit.test(text) || marked.test(text)) return true;
   // Look ahead so a second marker in "booking confirmation" is checked too.
-  for (const [, word] of value.matchAll(/\b(?:booking|confirmation|reservation)(?=[\s:·_-]+([a-z][a-z_-]{3,})\b)/gi)) {
+  for (const [, word] of text.matchAll(/\b(?:booking|confirmation|reservation|reserva|confirmaci[oó]n)(?=[\s_-]+([a-z][a-z_-]{3,})\b)/gi)) {
     if (word === word.toUpperCase()) return true;
   }
   return false;
@@ -113,9 +119,9 @@ function safeText(value, fallback = '') {
   return value.trim();
 }
 
-export function copyName(trip) {
+export function copyName(trip, translate = key => key) {
   const label = safeText(trip.title);
-  return label ? ('Copy of ' + label).slice(0, 200).replace(/[\uD800-\uDBFF]$/, '') : 'New trip';
+  return label ? (translate('Copy of ') + label).slice(0, 200).replace(/[\uD800-\uDBFF]$/, '') : translate('New trip');
 }
 
 export function inspectDuplicate(source, options) {
@@ -209,8 +215,10 @@ export async function duplicateTrip(source, options) {
   // A hosted dialog keeps its attempt ID through retries. A new dialog
   // can create another plan while the first is recoverable from Trash.
   // Preserve the original stable key for offline and older requests.
-  const key = JSON.stringify(['duplicate-v1', source.tripId, source.revision, copy.title, copy.startDate,
-    options.tasks, options.estimates, options.locations, ...(options.attemptId ? [options.attemptId] : [])]);
+  const key = JSON.stringify(options.attemptId
+    ? ['duplicate-v2', source.tripId, source.revision, options.attemptId]
+    : ['duplicate-v1', source.tripId, source.revision, copy.title, copy.startDate,
+      options.tasks, options.estimates, options.locations]);
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key)));
   copy.tripId = 'copy-' + Array.from(hash, byte => byte.toString(16).padStart(2, '0')).join('');
   return validateTrip(copy);

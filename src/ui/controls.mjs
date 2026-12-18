@@ -1,3 +1,4 @@
+import { decimalInput, feedback, t, watchValues } from '../i18n/language.mjs';
 // DOM helpers keep labels, file contents and user data out of HTML strings.
 export function el(tag, text, className) {
   const node = document.createElement(tag);
@@ -10,7 +11,11 @@ export function button(label, action, style = 'secondary') {
   const node = el('button', label, style);
   node.type = 'button';
   node.setAttribute('aria-label', label);
-  node.onclick = action;
+  node.onclick = event => {
+    // Touch and WebKit clicks can open a modal without focusing its opener.
+    if (document.activeElement !== node) node.focus({ preventScroll: true });
+    return action.call(node, event);
+  };
   return node;
 }
 
@@ -32,6 +37,24 @@ export function select(label, name, options, value) {
   return wrapper;
 }
 
+let descriptionId = 0;
+
+function returnFocus(opener, section) {
+  if (opener?.isConnected && opener !== document.body && opener.getClientRects().length) return opener;
+  // A successful edit rebuilds the active day. Use the same record and
+  // action, never an array index or a possibly repeated, user-entered name.
+  const key = opener?.getAttribute('aria-describedby');
+  const label = opener?.getAttribute('aria-label');
+  if (key && label) {
+    const control = [...document.querySelectorAll('#workspace button[aria-describedby]')].find(item =>
+      item.getAttribute('aria-describedby') === key && item.getAttribute('aria-label') === label && !item.hidden);
+    if (control) return control;
+  }
+  const replacement = opener?.id ? document.getElementById(opener.id) : null;
+  if (replacement?.getClientRects().length) return replacement;
+  return (section && document.getElementById(section)) || document.querySelector('main h1');
+}
+
 export function editor(title, submitLabel, fields, save, watch) {
   const opener = document.activeElement;
   const section = opener?.closest('#workspace .panel')?.getAttribute('aria-labelledby');
@@ -41,6 +64,10 @@ export function editor(title, submitLabel, fields, save, watch) {
   const form = el('form');
   const grid = el('div', null, 'fields');
   grid.append(...fields);
+  const description = fields.filter(node => node.tagName === 'P' && !node.hidden);
+  if (description.length) {
+    dialog.setAttribute('aria-describedby', description.map(node => node.id ||= 'dialog-description-' + ++descriptionId).join(' '));
+  }
   const error = el('p', null, 'error');
   error.role = 'alert';
   error.tabIndex = -1;
@@ -52,11 +79,15 @@ export function editor(title, submitLabel, fields, save, watch) {
     draft?.clear();
     dialog.close();
   }
-  actions.append(button('Cancel', close), submit);
+  actions.append(button(t('Cancel'), close), submit);
   form.append(heading, grid, error, actions);
   dialog.append(form);
   const cancel = actions.querySelector('button[type=button]');
-  const draft = watch?.(form);
+  let retainDraft = false;
+  const draft = watch?.(form, retain => {
+    retainDraft = retain;
+    cancel.disabled = submit.disabled || retainDraft;
+  });
   dialog.oncancel = event => {
     if (cancel.disabled) event.preventDefault();
     else draft?.clear();
@@ -66,9 +97,9 @@ export function editor(title, submitLabel, fields, save, watch) {
     if (document.querySelector('dialog[open]') || document.activeElement !== document.body) return;
     // Saving rebuilds the workspace. Give keyboard users a meaningful position
     // even if the browser can no longer restore the original button.
-    const target = opener?.isConnected && opener !== document.body ? opener
-      : (section && document.getElementById(section)) || document.querySelector('main h1');
+    const target = returnFocus(opener, section);
     target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: 'nearest' });
   };
   form.onsubmit = async event => {
     event.preventDefault();
@@ -77,7 +108,7 @@ export function editor(title, submitLabel, fields, save, watch) {
     error.hidden = true;
     form.setAttribute('aria-busy', 'true');
     try {
-      const data = Object.fromEntries(new FormData(form));
+      const data = readFields(form);
       if (draft) {
         grid.inert = true;
         await draft.flush();
@@ -88,7 +119,7 @@ export function editor(title, submitLabel, fields, save, watch) {
       // A foreground conflict can close a nested confirmation and replace
       // this form with its review. Keep focus on that review.
       if (submit.hidden || !dialog.open) return;
-      error.textContent = cause.message || 'Could not save. Please try again.';
+      error.textContent = feedback(cause.message) || t('Could not save. Please try again.');
       form.removeAttribute('aria-busy');
       error.hidden = false;
       error.focus({ preventScroll: true });
@@ -102,23 +133,24 @@ export function editor(title, submitLabel, fields, save, watch) {
         draft.settled();
         grid.inert = false;
       }
-      submit.disabled = cancel.disabled = false;
+      submit.disabled = false;
+      cancel.disabled = retainDraft;
     }
   };
   document.body.append(dialog);
   dialog.showModal();
+  watchValues(dialog);
   return form;
 }
 
-export function decimal(minor, currency) {
-  if (minor == null) return '';
-  if (minor < 0) return '-' + decimal(-minor, currency);
-  const digits = new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions().maximumFractionDigits;
-  const amount = String(minor).padStart(digits + 1, '0');
-  return digits ? amount.slice(0, -digits) + '.' + amount.slice(-digits) : amount;
+export function readFields(form) {
+  const values = Object.fromEntries(new FormData(form));
+  for (const input of form.querySelectorAll('input[inputmode=decimal]')) {
+    if (!Object.hasOwn(values, input.name)) continue;
+    if (input.hasAttribute('data-invalid-decimal')) throw new TypeError(t('Check the decimal separator before saving this value.'));
+    values[input.name] = decimalInput(values[input.name]);
+  }
+  return values;
 }
 
-export function money(minor, currency) {
-  return new Intl.NumberFormat('en', { style: 'currency', currency, currencyDisplay: 'code' })
-    .format(decimal(minor, currency));
-}
+export { money, decimal } from '../i18n/language.mjs';

@@ -51,7 +51,7 @@ test('offline shortlist respects strict criteria, survives reload, protects stal
   const request = JSON.parse(await field('Request JSON').inputValue());
   assert.deepEqual(request.preferences, { interests: 'Art' });
   assert.doesNotMatch(JSON.stringify(request), /Private|Journey|tripId|participants|expenses/);
-  await click('Done');
+  await click('Close', page.getByRole('dialog', { name: 'Review request' }));
   await click('Add destination');
   await field('Destination').fill('Harbor');
   await field('Travel window').fill('Summer');

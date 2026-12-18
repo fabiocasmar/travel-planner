@@ -16,9 +16,13 @@ export function requestedTrip() {
   try { return match && validateId(match[1]); } catch { return null; }
 }
 
+export function signInAgain() {
+  location.replace('/' + (requestedTrip() ? location.hash : ''));
+}
+
 // Hosted metadata lives in this page only. Never fall back to local
 // writes when the network or session disappears.
-export async function request(body) {
+export async function request(body, { deferSignIn = false } = {}) {
   const payload = JSON.stringify(body);
   const signal = AbortSignal.timeout(35000);
   const finish = plannerUsage.begin(new TextEncoder().encode(payload).byteLength);
@@ -50,8 +54,10 @@ export async function request(body) {
   }
   if (response.status === 401) {
     clearCollections();
-    location.replace('/' + (requestedTrip() ? location.hash : ''));
-    throw new Error('Your session expired. Sign in again.');
+    const error = new Error('Your session expired. Sign in again.');
+    if (deferSignIn) error.status = 401;
+    else signInAgain();
+    throw error;
   }
   const failure = message => Object.assign(new Error(message), { status: response.status });
   if (response.status === 403) throw failure('Access denied. Check your Google account and reopen the planner.');
@@ -64,6 +70,9 @@ export async function request(body) {
   }
   if (response.status === 410) {
     throw Object.assign(new Error('This Trash entry has expired or was already removed.'), { code: 'TRASH_GONE' });
+  }
+  if (response.status === 409 && body.action === 'invitations' && body.input?.action === 'link') {
+    throw Object.assign(new Error('The traveler list or invitation changed.'), { status: 409 });
   }
   if (response.status === 409 && body.action === 'restoreTrash') {
     throw new Error('A trip with this ID already exists. The deleted copy stays in Trash. Check My trips before trying again.');

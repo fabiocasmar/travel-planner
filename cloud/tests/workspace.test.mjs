@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { pilotCases } from '../../scripts/pilot-fixtures.mjs';
 import { buildClient } from '../../scripts/build.mjs';
 import { exportJWK, generateKeyPair } from 'jose';
 import { createPilotConsent } from '../pilot-consent.mjs';
@@ -11,7 +12,10 @@ import { createServer } from 'node:http';
 import { test } from 'node:test';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getFirestore, Transaction, DocumentReference } from 'firebase-admin/firestore';
-import { createTrip, updateTrip } from '../../src/domain/trips.mjs';
+import { addVisit, addExpense, createTrip, updateTrip } from '../../src/domain/trips.mjs';
+import { makeProposal } from '../../src/domain/proposals.mjs';
+import { saveReservation } from '../../src/domain/reservations.mjs';
+import { baseOf } from '../plans.mjs';
 import { createEmulatorAccess } from '../access.mjs';
 import { createPilotHost } from '../pilot-host.mjs';
 import { createPilotSessions } from '../pilot-sessions.mjs';
@@ -36,7 +40,7 @@ async function setup(t, assets = new Map([['index.html', 'Owner planner'], ['app
     exp: Math.floor(clock / 1000) + 3600,
     firebase: { sign_in_provider: 'google.com', identities: { 'google.com': [uid] } },
   });
-  const auth = { verifyIdToken: verify, getUserByEmail: async email => ({ uid: guest, email }) };
+  const auth = { verifyIdToken: verify, getUserByEmail: async email => ({ uid: email === address(outsider) ? outsider : guest, email }) };
   const access = createEmulatorAccess({ app, verifyIdToken: verify });
   const sessions = createPilotSessions({ db, key: randomBytes(32), now });
   assets.set('guest.html', readFileSync(new URL('../guest.html', import.meta.url)));
@@ -88,10 +92,11 @@ async function setup(t, assets = new Map([['index.html', 'Owner planner'], ['app
     };
     return { send, api, json, cookies, expireCookie: () => cookies.delete('__Host-pilot'), login: token => send('/session', { token }) };
   }
+  const registry = db.collection('tripAccess').doc(tripId);
   const sweep = key => fetch('http://127.0.0.1:' + server.address().port + '/planner/expire-trash', {
     headers: key ? { Authorization: 'Bearer ' + key } : {},
   });
-  return { client, ownerUid, guest, outsider, tripId, sweep, cleanupSecret, ownerDoc: db.doc('plannerPrivate/' + ownerUid),
+  return { client, ownerUid, guest, outsider, tripId, registry, sweep, cleanupSecret, ownerDoc: db.doc('plannerPrivate/' + ownerUid),
     items: db.collection('plannerTrash').doc(ownerUid).collection('items'), advance: (duration = 2000) => { clock += duration; } };
 }
 
@@ -338,6 +343,9 @@ for (const mode of ['fresh', 'expired', 'cookie removed']) test('a parked tab ca
   await planner.getByLabel('Activity name').fill('Unfinished visit');
   await planner.getByText(/Draft saved in this tab/).waitFor();
   await second.goto(origin + '/planner/');
+  // Sign out belongs to the static shell. Finish both authenticated
+  // library reads before moving the server clock past the session limit.
+  await second.getByRole('button', { name: 'Original trip', exact: true }).waitFor();
   await second.getByRole('button', { name: 'Sign out' }).waitFor();
   advance(31 * 60000);
   await planner.getByRole('button', { name: 'Save activity' }).click();
@@ -599,6 +607,9 @@ test('the hosted owner can duplicate a shared trip once even after a lost reply'
   await alert.filter({ hasText: /No response/ }).waitFor();
   assert.match(await alert.innerText(), /retry here with the same choices/i);
   assert.doesNotMatch(await alert.innerText(), /reload/i);
+  // The initial attempt committed. Changing a field cannot create a
+  // second plan from the same dialog after its response was lost.
+  await page.getByLabel('Copy name', { exact: true }).fill('Changed after timeout');
   await button('Create private copy').click();
   await dialog.getByRole('alert').filter({ hasText: /may already exist.*My trips/ }).waitFor();
   assert.equal(attempts.length, 2);
@@ -718,7 +729,8 @@ test('a second session removes the edit target and sees one payment after a drop
   const { trip } = await owner.json({ action: 'save', expectedRevision: null,
     trip: createTrip({ title: 'Weekend', currency: 'EUR', startDate: '2030-09-09', endDate: '2030-09-10' }) });
   const { tripId } = trip;
-  await owner.json({ action: 'invitations', tripId, input: { action: 'invite', email: address(guest), role: 'editor' } });
+  await owner.json({ action: 'invitations', tripId, input: { action: 'invite', email: address(guest), role: 'editor',
+      permissions: { spending: true, reservations: false } } });
   advance();
   await editor.login(guest);
   await editor.json({ action: 'select', tripId });
@@ -843,6 +855,169 @@ test('owner sees only this page’s API traffic across a saved trip, conflicting
   assert.equal((await owner.json({ action: 'load', tripId })).trip.title, 'Another edit');
   assert.deepEqual(errors, []);
 });
+
+test('guest and owner reopen the same localized expense with unchanged dates, minor units and revision', async t => {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const { client, ownerUid, guest, advance } = await setup(t, assets);
+  const owner = client(), editor = client();
+  assert.equal((await owner.login(ownerUid)).status, 204);
+  const { trip } = await owner.json({ action: 'save', expectedRevision: null,
+    trip: createTrip({ title: 'My trips', startDate: '2030-10-01', endDate: '2030-10-02', currency: 'EUR',
+      participants: ['Zoë'] }) });
+  const { tripId } = trip;
+  await owner.json({ action: 'invitations', tripId,
+    input: { action: 'invite', email: address(guest), role: 'editor',
+      permissions: { spending: true, reservations: false } } });
+  advance();
+  assert.equal((await editor.login(guest)).status, 204);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const errors = [];
+  async function open(session) {
+    const page = await browser.newPage({ viewport: { width: 320, height: 720 }, hasTouch: true });
+    page.setDefaultTimeout(6000);
+    page.on('pageerror', error => errors.push(error.message));
+    await page.route('**/*', async route => {
+      const req = route.request(), url = new URL(req.url());
+      if (url.origin !== origin) return route.abort();
+      try {
+        const response = await session.send(url.pathname, req.method() === 'POST' ? req.postDataJSON() : undefined);
+        const headers = {};
+        for (const key of ['content-type', 'content-security-policy']) {
+          if (response.headers.has(key)) headers[key] = response.headers.get(key);
+        }
+        await route.fulfill({ status: response.status, headers, body: Buffer.from(await response.arrayBuffer()) });
+      } catch { await route.abort().catch(() => {}); }
+    });
+    await page.goto(origin + '/planner/');
+    return page;
+  }
+  const fits = async page => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  const guestPage = await open(editor);
+  const choice = guestPage.locator('#language');
+  await guestPage.getByRole('button', { name: 'Open to edit' }).waitFor();
+  await choice.selectOption('es');
+  await fits(guestPage);
+  assert.notEqual(await guestPage.locator('h1').innerText(), 'Shared with me');
+  await guestPage.locator('#trips button').tap();
+  await guestPage.waitForURL(origin + '/shared/');
+  await guestPage.locator('#plan section').first().waitFor();
+  assert.equal(await choice.inputValue(), 'es');
+  assert.equal(await guestPage.locator('h1').innerText(), 'My trips');
+  assert.equal(await guestPage.locator('.invitations').count(), 0);
+  const { shared } = await import('../../src/i18n/shared.mjs');
+  const button = guestPage.getByRole('button', { name: shared['Add expense for day '] + '1', exact: true });
+  assert.notEqual(await button.getAttribute('aria-label'), 'Add expense for day 1');
+  await button.tap();
+  const description = 'Café · ' + 'É'.repeat(170);
+  await guestPage.locator('#draft input').first().fill(description);
+  await guestPage.locator('#draft input').last().fill('14,25');
+  await choice.selectOption('en');
+  assert.equal(await guestPage.locator('#draft input').last().inputValue(), '14.25');
+  assert.equal(await guestPage.locator('#draft input').first().inputValue(), description);
+  await choice.selectOption('es');
+  assert.equal(await guestPage.locator('#draft input').last().inputValue(), '14,25');
+  await guestPage.locator('#draft button.primary').tap();
+  await guestPage.getByText(description, { exact: true }).waitFor();
+  await fits(guestPage);
+  const saved = (await owner.json({ action: 'load', tripId })).trip;
+  assert.equal(saved.expenses[0].amountMinor, 1425);
+  assert.equal(saved.expenses[0].date, '2030-10-01');
+  assert.equal(saved.expenses[0].description, description);
+  await choice.selectOption('en');
+  await guestPage.reload();
+  await guestPage.getByText(description, { exact: true }).waitFor();
+  assert.match(await guestPage.locator('#plan').innerText(), /14\.25/);
+  await guestPage.close();
+  const page = await open(owner);
+  await page.locator('#trips').getByRole('button', { name: trip.title }).tap();
+  await page.getByRole('button', { name: 'Edit expense' }).waitFor();
+  await page.locator('#language').selectOption('es');
+  await fits(page);
+  assert.match(await page.locator('#section-costs').innerText(), /14,25/);
+  await page.locator('#section-costs li').filter({ hasText: description }).first().locator('button').first().tap();
+  assert.equal(await page.locator('[name=amount]').inputValue(), '14,25');
+  assert.equal(await page.locator('[name=date]').inputValue(), '2030-10-01');
+  await page.keyboard.press('Escape');
+  await page.reload();
+  await page.getByText(description, { exact: true }).waitFor();
+  assert.equal(await page.locator('#language').inputValue(), 'es');
+  await page.locator('#language').selectOption('en');
+  assert.deepEqual((await owner.json({ action: 'load', tripId })).trip, saved);
+  assert.deepEqual(errors, []);
+});
+
+for (const routeName of ['planner', 'shared']) {
+  test('language switches preserve invite inputs and pending results in the ' + routeName, { timeout: 20000 }, async t => {
+    const { shared } = await import('../../src/i18n/shared.mjs');
+    const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+    const { client, ownerUid, guest, tripId } = await setup(t, assets);
+    const owner = client();
+    await owner.login(ownerUid);
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 360, height: 760 } });
+    page.setDefaultTimeout(4500);
+    const email = address(guest);
+    const pending = Promise.withResolvers();
+    const invitation = Promise.withResolvers();
+    let inviteCount = 0;
+    await page.route('**/*', async route => {
+      const req = route.request(), url = new URL(req.url());
+      if (url.origin !== origin) return route.abort();
+      const body = req.method() === 'POST' ? req.postDataJSON() : undefined;
+      const input = body?.action === 'invitations' ? body.input : body?.input?.input;
+      try {
+        const response = await owner.send(url.pathname, body);
+        if (input?.action === 'invite') {
+          inviteCount++;
+          invitation.resolve();
+          await pending.promise;
+        }
+        await route.fulfill({ status: response.status, contentType: response.headers.get('content-type'),
+          body: Buffer.from(await response.arrayBuffer()) });
+      } catch { await route.abort().catch(() => {}); }
+    });
+    await page.goto(origin + '/' + routeName + '/' + (routeName === 'planner' ? '#trip=' + tripId : ''));
+    const menu = page.locator('#language');
+    const click = name => page.getByRole('button', { name, exact: true }).click();
+    await click('Manage access');
+    await page.getByLabel('Google account email').fill(email);
+    await page.getByLabel('Permission').selectOption('editor');
+    await menu.selectOption('es');
+    assert.equal(await page.getByLabel(shared['Google account email']).inputValue(), email);
+    assert.equal(await page.getByLabel(shared.Permission).inputValue(), 'editor');
+    try {
+      await click(shared.Invite);
+      await invitation.promise;
+      await menu.selectOption('en');
+      assert.equal(await page.getByLabel('Google account email').inputValue(), email);
+      assert.ok(await page.getByLabel('Permission').isDisabled());
+    } finally { pending.resolve(); }
+    const success = 'Invitation saved. Share the sign-in link below.';
+    await page.getByText(success, { exact: true }).waitFor();
+    await menu.selectOption('es');
+    await page.getByText(shared[success], { exact: true }).waitFor();
+    const row = page.locator('#trip-invitations article');
+    const remove = row.getByRole('button', { name: shared['Remove {0}'].replace('{0}', email), exact: true })
+      .or(row.getByRole('button', { name: 'Remove ' + email, exact: true }));
+    assert.ok(await row.getByRole('button', { name: shared['Change access for {0}'].replace('{0}', email), exact: true }).isVisible());
+    assert.equal(await remove.getAttribute('aria-label'), shared['Remove {0}'].replace('{0}', email));
+    await remove.click();
+    assert.equal(await row.locator('p').innerText(), shared['Remove access for {0}?'].replace('{0}', email));
+    await menu.selectOption('en');
+    await row.getByText('Remove access for ' + email + '?').waitFor();
+    await click('Cancel');
+    assert.equal(await remove.getAttribute('aria-label'), 'Remove ' + email);
+    await remove.click();
+    await click('Confirm removal');
+    await page.getByText('Access removed.').waitFor();
+    await menu.selectOption('es');
+    await page.getByText(shared['Access removed.']).waitFor();
+    assert.equal(inviteCount, 1);
+    assert.deepEqual((await owner.json({ action: 'invitations', tripId, input: { action: 'list' } })).members, []);
+  });
+}
 
 test('owner restores a private trip on a phone, old guest sessions stay revoked and permanent removal needs confirmation', async t => {
   const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
@@ -1085,6 +1260,728 @@ for (const action of ['Restore trip', 'Delete forever']) {
   });
 }
 
+async function guestTrip(owner, title) {
+  const plan = createTrip({ title, currency: 'EUR', startDate: '2032-02-28', endDate: '2032-02-29',
+    planning: { stage: 'Planning', notes: 'Private notebook', timeWindow: '', archived: false } });
+  const [day] = plan.days;
+  let trip = addVisit(plan, day.dayId, { name: 'Pier', note: 'Personal visit', time: '10:00', timeZone: 'UTC', durationMinutes: 10 });
+  trip = addVisit(trip, day.dayId, { name: 'Park', estimateMinor: 100 });
+  const visitId = trip.days[0].visits[0].visitId;
+  trip = saveReservation(trip, {
+    visitId, dayId: day.dayId, date: day.date, time: '11:30', timeZone: 'UTC',
+    attendeeIds: [trip.participants[0].id], status: 'confirmed', deadline: '2032-02-01T12:00',
+    amountMinor: 9101, depositMinor: 0, penaltyMinor: 0, feeMinor: 0, providerReference: 'Sensitive code', paymentIds: [],
+  });
+  trip = addExpense(trip, day.dayId, { description: 'Ferry ticket', amountMinor: 8237 });
+  return (await owner.json({ action: 'save', trip, expectedRevision: null })).trip;
+}
+
+test('permissions differ across two invitations and enforce scoped reads, edits, previews, watches and revocation', async t => {
+  const { client, ownerUid, guest, advance } = await setup(t);
+  const owner = client(), other = client();
+  await owner.login(ownerUid);
+  const a = await guestTrip(owner, 'East'), b = await guestTrip(owner, 'West');
+  const email = address(guest), route = { spending: false, reservations: false };
+  const manage = (trip, input) => owner.json({ action: 'invitations', tripId: trip.tripId, input });
+  const invite = (trip, role, permissions) => manage(trip, { action: 'invite', email, role, permissions });
+  const { members: [limited] } = await invite(a, 'editor');
+  const { members: [reader] } = await invite(b, 'viewer', { spending: false, reservations: true });
+  advance();
+  assert.equal((await other.login(guest)).status, 204);
+  const select = trip => other.json({ action: 'select', tripId: trip.tripId });
+  const send = (action, scope, input) => other.send('/shared/api', { action, scope, input });
+  const data = async (action = 'load', scope, input) => {
+    const response = await send(action, scope, input);
+    assert.equal(response.status, 200, action);
+    const result = await response.json();
+    assert.doesNotMatch(JSON.stringify(result), /Private notebook|Personal visit|Sensitive code|providerReference|attendeeIds|deadline|:9101\b/);
+    return result;
+  };
+  const noSpending = value => assert.doesNotMatch(JSON.stringify(value), /Ferry ticket|:8237\b|currency|amountMinor|knownDeltaMinor|forecast/);
+  await select(a);
+  const initial = await data();
+  noSpending(initial);
+  assert.equal(initial.trip.reservations, undefined);
+  assert.equal(initial.trip.expenses, undefined);
+  const preview = await manage(a, { action: 'preview', role: 'editor', permissions: route });
+  assert.deepEqual(preview.trip, initial.trip);
+  const expense = trip => ({ key: randomUUID(), base: baseOf(trip),
+    operation: { type: 'expense', dayId: trip.days[0].dayId,
+      expense: { expenseId: randomUUID(), description: 'Lunch', amountMinor: 1513 } } });
+  assert.equal((await send('apply', initial.scope, expense(a))).status, 403);
+  assert.ok((await send('apply', initial.scope, { ...expense(a), permissions: { spending: true } })).status >= 400);
+  assert.ok((await send('export', initial.scope, {})).status >= 400);
+  for (const action of ['load', 'private', 'trash', 'invitations', 'export', 'duplicate']) {
+    assert.equal((await other.api({ action, tripId: a.tripId })).status, 403);
+  }
+  const proposal = makeProposal(a, [{ type: 'moveVisit', visitId: a.days[0].visits[1].visitId, dayId: a.days[1].dayId }], 'walk');
+  const move = await data('preview', initial.scope, proposal);
+  noSpending(move);
+  const changed = await data('apply', initial.scope, { key: randomUUID(), base: baseOf(a),
+    operation: { type: 'approve', preview: move } });
+  noSpending(changed);
+  assert.equal(changed.trip.days[1].visits[0].name, 'Park');
+  await select(b);
+  assert.equal((await send('load', initial.scope)).status, 403);
+  const reservations = await data();
+  noSpending(reservations);
+  assert.deepEqual(reservations.trip.reservations.map(r => [r.status, r.time]), [['confirmed', '11:30']]);
+  assert.equal((await send('apply', reservations.scope, expense(b))).status, 403);
+  const rights = { spending: true, reservations: false };
+  const change = (trip, expectedVersion, permissions, role = 'editor') => manage(trip,
+    { action: 'update', role, email, expectedVersion, permissions });
+  const { members: [allowed] } = await change(a, limited.version, rights);
+  await select(a);
+  const paid = await data();
+  assert.equal(paid.trip.expenses[0].description, 'Ferry ticket');
+  assert.equal(paid.trip.reservations, undefined);
+  assert.deepEqual((await manage(a, { action: 'preview', role: 'editor', permissions: rights })).trip, paid.trip);
+  const payment = expense(paid.trip);
+  const committed = await data('apply', paid.scope, payment);
+  assert.equal(committed.trip.expenses.length, 2);
+  const waiting = send('watch', paid.scope, { revision: committed.trip.revision, role: 'editor' });
+  await change(a, allowed.version, route);
+  const wake = await waiting;
+  assert.ok([401, 403].includes(wake.status));
+  for (const [action, input] of [['load'], ['apply', payment], ['preview', proposal], ['delay', {}]]) {
+    assert.ok([401, 403].includes((await send(action, paid.scope, input)).status));
+  }
+  await other.login(guest);
+  await select(a);
+  const reduced = await data();
+  assert.notEqual(reduced.scope, paid.scope);
+  noSpending(reduced);
+  assert.equal((await send('apply', reduced.scope, payment)).status, 403);
+  await change(b, reader.version, rights, 'viewer');
+  await select(b);
+  const viewOnly = await data();
+  assert.equal(viewOnly.trip.expenses.length, 1);
+  assert.equal((await send('apply', viewOnly.scope, expense(b))).status, 403);
+  await manage(b, { action: 'revoke', email });
+  assert.ok([401, 403].includes((await send('load', viewOnly.scope)).status));
+  await other.login(guest);
+  assert.equal((await other.api({ action: 'select', tripId: b.tripId })).status, 403);
+  assert.deepEqual((await other.json({ action: 'list' })).trips.map(t => t.tripId), [a.tripId]);
+});
+
+test('owner previews and changes the open guest view, including a same-role downgrade', async t => {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const { client, ownerUid, guest, advance } = await setup(t, assets);
+  const owner = client(), other = client();
+  await owner.login(ownerUid);
+  const { tripId } = await guestTrip(owner, 'Harbor visit');
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const host = await browser.newPage({ viewport: { width: 320, height: 740 } });
+  const visitor = await browser.newPage({ viewport: { width: 360, height: 740 } });
+  for (const page of [host, visitor]) page.setDefaultTimeout(9000);
+  await routeSession(host, owner);
+  await routeSession(visitor, other);
+  const button = name => host.getByRole('button', { name, exact: true });
+  const email = address(guest);
+  const panel = host.locator('#trip-invitations');
+  const preview = panel.getByRole('region', { name: 'Guest preview' });
+  const check = name => panel.getByRole('checkbox', { name, exact: true });
+  await host.goto(origin + '/planner/#trip=' + tripId);
+  await button('Manage access').click();
+  await panel.getByLabel('Google account email').fill(email);
+  await panel.getByRole('combobox', { name: 'Permission', exact: true }).selectOption('editor');
+  assert.equal(await check('Share spending').isChecked(), false);
+  assert.equal(await check('Share reservations').isChecked(), false);
+  await button('Preview guest view').click();
+  await preview.getByText('Pier', { exact: true }).waitFor();
+  const privateValues = /Private notebook|Personal visit|Sensitive code|\b9101\b|91[.,]01|2032-02-01/;
+  assert.doesNotMatch(await preview.innerText(), privateValues);
+  assert.doesNotMatch(await preview.innerText(), /Ferry ticket|11:30/);
+  await check('Share reservations').check();
+  assert.equal(await preview.count(), 0);
+  await button('Preview guest view').click();
+  await preview.getByText(/11:30/).waitFor();
+  assert.doesNotMatch(await preview.innerText(), /Ferry ticket/);
+  await check('Share spending').check();
+  await button('Preview guest view').click();
+  await preview.getByText(/Ferry ticket/).waitFor();
+  assert.doesNotMatch(await preview.innerText(), privateValues);
+  assert.ok(await host.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await button('Invite').click();
+  await panel.getByText(/Invitation saved/).waitFor();
+  advance();
+  assert.equal((await other.login(guest)).status, 204);
+  await other.json({ action: 'select', tripId });
+  await visitor.goto(origin + '/shared/');
+  await visitor.getByText(/Ferry ticket/).waitFor();
+  await visitor.getByText(/11:30/).waitFor();
+  assert.doesNotMatch(await visitor.locator('body').innerText(), privateValues);
+  await visitor.getByRole('button', { name: 'Add expense for day 1' }).click();
+  await visitor.getByLabel('Description').fill('Unsent purchase');
+  await button('Change access for ' + email).click();
+  await button('Save access').click();
+  await panel.getByRole('status').filter({ hasText: /No changes to save/ }).waitFor();
+  assert.doesNotMatch(await panel.getByRole('status').innerText(), /sign in again/);
+  assert.equal(await visitor.getByLabel('Description').inputValue(), 'Unsent purchase');
+  assert.equal((await other.send('/shared/api', { action: 'load' })).status, 200);
+  await button('Change access for ' + email).click();
+  await check('Share spending').uncheck();
+  await check('Share reservations').uncheck();
+  await button('Save access').click();
+  await panel.getByText(/Access updated/).waitFor();
+  await visitor.getByText('Access ended', { exact: true }).waitFor();
+  assert.doesNotMatch(await visitor.locator('body').innerText(), /Ferry ticket|11:30|Unsent purchase/);
+  assert.equal(await visitor.getByLabel('Description').count(), 0);
+  await other.login(guest);
+  await other.json({ action: 'select', tripId });
+  await visitor.reload();
+  await visitor.getByRole('heading', { name: 'Harbor visit' }).waitFor();
+  assert.equal(await visitor.getByRole('button', { name: /Add expense/ }).count(), 0);
+  assert.doesNotMatch(await visitor.locator('body').innerText(), /Ferry ticket|11:30|Unsent purchase/);
+  await visitor.getByRole('button', { name: 'Rename Park' }).waitFor();
+});
+
+test('verified guest links are explicit, trip-specific and independent of role and spending access', async t => {
+  const { client, ownerUid, guest, advance } = await setup(t);
+  const owner = client(), visitor = client();
+  await owner.login(ownerUid);
+  const email = address(guest);
+  const create = async title => (await owner.json({ action: 'save', expectedRevision: null,
+    trip: createTrip({ title, relativeDays: 1, participants: ['Alex', 'Alex', 'Other person'] }) })).trip;
+  const a = await create('North'), b = await create('South');
+  const request = (trip, input) => ({ action: 'invitations', tripId: trip.tripId, input });
+  const manage = (trip, input) => owner.json(request(trip, input));
+  const invite = trip => manage(trip, { action: 'invite', role: 'viewer', email });
+  const link = (listing, version, participantId) => ({ action: 'link', email, expectedVersion: version,
+    expectedRosterVersion: listing.rosterVersion, participantId });
+  const initial = await invite(a);
+  const other = await invite(b);
+  assert.deepEqual(initial.travelers, a.participants.map(({ id, name }, i) => ({ id, name, number: i + 1 })));
+  assert.match(initial.rosterVersion, /^[a-f0-9]{64}$/);
+  assert.notEqual(initial.rosterVersion, other.rosterVersion);
+  assert.equal(initial.members[0].participantId, null);
+  const initialLink = link(initial, initial.members[0].version, a.participants[1].id);
+  const pending = (await manage(a, initialLink)).members[0];
+  assert.equal(pending.status, 'pending');
+  assert.equal(pending.participantId, a.participants[1].id);
+  assert.equal((await owner.api(request(a, initialLink))).status, 409);
+  const bad = link(initial, pending.version, b.participants[0].id);
+  assert.equal((await owner.api(request(a, bad))).status, 422);
+  assert.equal((await owner.api(request(a, { ...bad, participantId: 'Alex' }))).status, 422);
+  assert.equal((await owner.api(request(a, { ...initialLink, guest }))).status, 422);
+  advance();
+  assert.equal((await visitor.login(guest)).status, 204);
+  const select = trip => visitor.json({ action: 'select', tripId: trip.tripId });
+  const load = async () => {
+    const response = await visitor.send('/shared/api', { action: 'load' });
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.ok(!JSON.stringify(result).includes(guest));
+    assert.doesNotMatch(JSON.stringify(result), /Other person|@|budgetMinor|permissions|googleGuests/);
+    assert.equal(result.trip.participants, undefined);
+    assert.equal(result.trip.expenses, undefined);
+    return result;
+  };
+  await select(a);
+  const first = await load();
+  assert.deepEqual(first.traveler, initial.travelers[1]);
+  assert.equal(first.role, 'viewer');
+  const preview = { action: 'preview', email, expectedVersion: pending.version, role: 'viewer',
+    permissions: { spending: false, reservations: false } };
+  const projected = await manage(a, preview);
+  assert.deepEqual(projected.traveler, first.traveler);
+  assert.deepEqual(projected.trip, first.trip);
+  assert.ok(!JSON.stringify(projected).includes(email));
+  const pick = link(initial, pending.version, a.participants[0].id);
+  assert.equal((await visitor.api(request(a, pick))).status, 403);
+  assert.equal((await visitor.send('/shared/api', { action: 'extension', scope: first.scope,
+    input: { name: 'invitations', input: pick } })).status, 403);
+  const linked = (await manage(a, pick)).members[0];
+  assert.equal((await owner.api(request(a, preview))).status, 409);
+  const changed = await load();
+  assert.deepEqual(changed.traveler, initial.travelers[0]);
+  assert.equal(changed.scope, first.scope);
+  assert.notEqual(changed.travelerVersion, first.travelerVersion);
+  assert.equal(changed.trip.revision, first.trip.revision);
+  await select(b);
+  assert.equal((await load()).traveler, null);
+  await manage(b, link(other, other.members[0].version, b.participants[1].id));
+  assert.deepEqual((await load()).traveler, other.travelers[1]);
+  await select(a);
+  const edit = { action: 'update', email, role: 'editor', permissions: { spending: false, reservations: false },
+    expectedVersion: linked.version };
+  const promoted = (await manage(a, edit)).members[0];
+  assert.equal(promoted.participantId, a.participants[0].id);
+  assert.ok([401, 403].includes((await visitor.send('/shared/api', { action: 'load', scope: first.scope })).status));
+  assert.equal((await owner.api(request(a, link(initial, linked.version, null)))).status, 409);
+  await visitor.login(guest);
+  await select(a);
+  const editor = await load();
+  assert.equal(editor.role, 'editor');
+  assert.deepEqual(editor.traveler, initial.travelers[0]);
+  const apply = await visitor.send('/shared/api', { action: 'apply', scope: editor.scope, input: {
+    key: randomUUID(), base: baseOf(editor.trip), operation: { type: 'add', dayId: a.days[0].dayId, visit: { name: 'Walk' } },
+  } });
+  assert.equal(apply.status, 200);
+  assert.deepEqual((await apply.json()).traveler, editor.traveler);
+  // Opening Manage access before another guest edits a visit must still
+  // allow unlinking, since the participant IDs, labels and order are intact.
+  const remove = link(initial, promoted.version, null);
+  const removed = await manage(a, remove);
+  const latest = await manage(a, { action: 'list' });
+  assert.equal(removed.members[0].participantId, null);
+  assert.equal((await load()).traveler, null);
+  assert.equal(latest.rosterVersion, initial.rosterVersion);
+  const fresh = { ...initialLink, expectedVersion: removed.members[0].version };
+  await manage(a, fresh);
+  await manage(a, { action: 'revoke', email });
+  assert.ok([401, 403].includes((await visitor.send('/shared/api', { action: 'load' })).status));
+  assert.equal((await owner.api(request(a, fresh))).status, 409);
+  assert.equal((await invite(a)).members[0].participantId, null);
+  advance();
+  await visitor.login(guest);
+  await select(a);
+  assert.equal((await load()).traveler, null);
+  await select(b);
+  assert.deepEqual((await load()).traveler, other.travelers[1]);
+});
+
+test('removing a participant or reusing a position never transfers or resurrects a guest link', async t => {
+  const { client, ownerUid, guest, advance } = await setup(t);
+  const owner = client(), visitor = client();
+  await owner.login(ownerUid);
+  const email = address(guest);
+  const { trip } = await owner.json({ action: 'save', expectedRevision: null,
+    trip: createTrip({ title: 'Weekend', participants: ['First', 'Second'] }) });
+  const { tripId } = trip;
+  const manage = input => owner.json({ action: 'invitations', tripId, input });
+  const initial = await manage({ action: 'invite', email, role: 'viewer' });
+  const link = (row, id) => manage({ action: 'link', email, expectedVersion: row.members[0].version,
+    expectedRosterVersion: row.rosterVersion, participantId: id });
+  await link(initial, trip.participants[0].id);
+  advance();
+  await visitor.login(guest);
+  await visitor.json({ action: 'select', tripId });
+  const load = async () => (await (await visitor.send('/shared/api', { action: 'load' })).json()).traveler;
+  assert.equal((await load()).name, 'First');
+  const save = async (current, next) => (await owner.json({ action: 'save', expectedRevision: current.revision, trip: next })).trip;
+  const changed = await save(trip, updateTrip(trip, { participants: ['Second'] }));
+  assert.equal(changed.participants[0].id, trip.participants[0].id);
+  assert.equal(await load(), null);
+  const again = await save(changed, { ...trip, revision: changed.revision });
+  assert.equal(await load(), null);
+  const roster = await manage({ action: 'list' });
+  assert.equal(roster.members[0].participantId, null);
+  await link(roster, again.participants[1].id);
+  assert.equal((await load()).name, 'Second');
+  const gone = await save(again, updateTrip(again, { participants: ['First'] }));
+  assert.equal(await load(), null);
+  await save(gone, { ...again, revision: gone.revision });
+  assert.equal(await load(), null);
+});
+
+test('two live browser sessions show only the selected traveler and update on reassignment and unlink', async t => {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const { client, ownerUid, guest, advance } = await setup(t, assets);
+  const owner = client(), visitor = client();
+  await owner.login(ownerUid);
+  const { trip } = await owner.json({ action: 'save', expectedRevision: null,
+    trip: createTrip({ title: 'Harbor', relativeDays: 1, participants: ['Alex', 'Alex', 'Private passenger'] }) });
+  const email = address(guest);
+  await owner.json({ action: 'invitations', tripId: trip.tripId, input: { action: 'invite', role: 'editor', email } });
+  advance();
+  await visitor.login(guest);
+  await visitor.json({ action: 'select', tripId: trip.tripId });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const host = await browser.newPage({ viewport: { width: 320, height: 760 } });
+  const other = await browser.newPage({ viewport: { width: 320, height: 760 } });
+  for (const page of [host, other]) page.setDefaultTimeout(7000);
+  await routeSession(host, owner);
+  await routeSession(other, visitor);
+  await host.goto(origin + '/planner/#trip=' + trip.tripId);
+  await other.goto(origin + '/shared/');
+  const control = name => host.getByRole('button', { name, exact: true });
+  await control('Manage access').click();
+  const row = host.locator('#trip-invitations article');
+  await row.getByText('Traveler unresolved', { exact: true }).waitFor();
+  const select = row.getByRole('combobox', { name: 'Traveler for ' + email, exact: true });
+  const summary = other.locator('#summary');
+  await summary.getByText('Your traveler is unresolved.', { exact: true }).waitFor();
+  assert.equal(await select.inputValue(), '');
+  assert.deepEqual(await select.locator('option').allTextContents(),
+    ['No linked traveler', 'Traveler 1 · Alex', 'Traveler 2 · Alex', 'Traveler 3 · Private passenger']);
+  // The guest changes the itinerary after the owner opened the picker.
+  await other.getByRole('button', { name: 'Add activity for day 1' }).click();
+  await other.getByLabel('Activity name').fill('Guest walk');
+  await other.getByRole('button', { name: 'Save activity' }).click();
+  await other.getByText('Guest walk', { exact: true }).waitFor();
+  for (const i of [1, 0, null]) {
+    const participant = i === null ? null : trip.participants[i];
+    await select.selectOption(participant?.id ?? '');
+    if (i === 1) {
+      await host.locator('#language').selectOption('es');
+      const translated = row.getByRole('combobox', { name: 'Viajero de ' + email, exact: true });
+      assert.equal(await translated.inputValue(), participant.id);
+      assert.equal(await translated.locator('option:checked').innerText(), 'Viajero 2 · Alex');
+      assert.ok(await control('Guardar viajero de ' + email).isEnabled());
+      await host.locator('#language').selectOption('en');
+      assert.equal(await select.inputValue(), participant.id);
+    }
+    await control('Save traveler for ' + email).click();
+    const label = participant ? 'Traveler ' + (i + 1) + ' · Alex' : 'Traveler unresolved';
+    await row.getByText(label, { exact: true }).first().waitFor();
+    await summary.getByText(participant ? 'Your traveler · ' + label : 'Your traveler is unresolved.', { exact: true }).waitFor();
+    assert.equal(await select.inputValue(), participant?.id ?? '');
+    await control('Change access for ' + email).click();
+    await control('Preview guest view').click();
+    const preview = host.getByRole('region', { name: 'Guest preview' });
+    await preview.getByText(participant ? 'Your traveler · ' + label : 'Your traveler is unresolved.', { exact: true }).waitFor();
+    assert.doesNotMatch(await preview.innerText(), /@|Private passenger/);
+    await control('Cancel').click();
+    assert.doesNotMatch(await other.locator('body').innerText(), /@|Private passenger/);
+    for (const page of [host, other]) assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+  // A real roster change must invalidate the stale picker. The invitation
+  // itself has not changed since it was unlinked.
+  const loaded = await owner.json({ action: 'load', tripId: trip.tripId });
+  const next = updateTrip(loaded.trip, { participants: ['Alex', 'Private passenger'] });
+  await owner.json({ action: 'save', trip: next, expectedRevision: loaded.trip.revision });
+  await select.selectOption(trip.participants[0].id);
+  await control('Save traveler for ' + email).click();
+  await host.getByText(/traveler list or invitation changed/i).waitFor();
+  await control('Refresh access').click();
+  await row.getByText('Traveler unresolved', { exact: true }).waitFor();
+  assert.equal(await select.inputValue(), '');
+  assert.equal(await select.locator('option').count(), 3);
+  await control('Remove ' + email).click();
+  await control('Confirm removal').click();
+  await other.getByText('Access ended', { exact: true }).waitFor();
+  assert.doesNotMatch(await other.locator('body').innerText(), /Alex|Harbor/);
+});
+
+test('two guests on the same trip see only their own explicit traveler and cannot forge another account', async t => {
+  const { client, ownerUid, guest, outsider, advance } = await setup(t);
+  const owner = client();
+  await owner.login(ownerUid);
+  const { trip } = await owner.json({ action: 'save', expectedRevision: null,
+    trip: createTrip({ title: 'Weekend', participants: ['East', 'West'] }) });
+  const { tripId } = trip;
+  const manage = input => owner.json({ action: 'invitations', tripId, input });
+  const accounts = [guest, outsider], visitors = [client(), client()];
+  for (const [i, uid] of accounts.entries()) {
+    const email = address(uid);
+    const { members, rosterVersion } = await manage({ action: 'invite', role: 'viewer', email });
+    const row = members.find(row => row.email === email);
+    await manage({ action: 'link', email, expectedVersion: row.version,
+      expectedRosterVersion: rosterVersion, participantId: trip.participants[i].id });
+  }
+  advance();
+  for (const [i, person] of trip.participants.entries()) {
+    const visitor = visitors[i];
+    assert.equal((await visitor.login(accounts[i])).status, 204);
+    await visitor.json({ action: 'select', tripId });
+    const send = body => visitor.send('/shared/api', body);
+    const result = await (await send({ action: 'load' })).json();
+    assert.deepEqual(result.traveler, { ...person, number: i + 1 });
+    const json = JSON.stringify(result);
+    assert.ok(!json.includes(trip.participants[1 - i].id));
+    assert.ok(!json.includes(trip.participants[1 - i].name));
+    for (const uid of [...accounts, ownerUid]) assert.ok(!json.includes(uid));
+    assert.equal((await send({ action: 'watch', scope: result.scope, input: { revision: trip.revision,
+      role: 'viewer', travelerVersion: result.travelerVersion, uid: accounts[1 - i] } })).status, 422);
+    const wrong = await send({ action: 'load', participantId: trip.participants[1 - i].id });
+    assert.equal(wrong.status, 422);
+  }
+});
+
+for (const name of ['Alex', '', 'Guest']) {
+  test('deleting the first indistinguishable traveler requires an explicit new link for ' + (name || 'blank names'), async t => {
+    const { client, ownerUid, guest, advance } = await setup(t);
+    const owner = client(), visitor = client();
+    await owner.login(ownerUid);
+    const { trip } = await owner.json({ action: 'save', expectedRevision: null,
+      trip: createTrip({ title: 'Duplicate travelers', participants: [name, name] }) });
+    const { tripId } = trip;
+    const email = address(guest);
+    const request = input => ({ action: 'invitations', tripId, input });
+    const manage = input => owner.json(request(input));
+    const initial = await manage({ action: 'invite', email, role: 'viewer' });
+    const link = listing => ({ action: 'link', email, participantId: listing.travelers[0].id,
+      expectedRosterVersion: listing.rosterVersion, expectedVersion: listing.members[0].version });
+    const previous = await manage(link(initial));
+    advance();
+    await visitor.login(guest);
+    await visitor.json({ action: 'select', tripId });
+    const load = async () => (await (await visitor.send('/shared/api', { action: 'load' })).json()).traveler;
+    assert.deepEqual(await load(), initial.travelers[0]);
+    const reduced = updateTrip(trip, { participants: [name] });
+    assert.equal(reduced.participants[0].id, trip.participants[0].id);
+    await owner.json({ action: 'save', trip: reduced, expectedRevision: trip.revision });
+    assert.equal(await load(), null);
+    const current = await manage({ action: 'list' });
+    assert.equal(current.members[0].participantId, null);
+    assert.notEqual(current.members[0].version, previous.members[0].version);
+    assert.notEqual(current.rosterVersion, previous.rosterVersion);
+    assert.equal((await owner.api(request({ ...link(current), expectedRosterVersion: previous.rosterVersion }))).status, 409);
+    assert.equal((await owner.api(request(link(previous)))).status, 409);
+    await manage(link(current));
+    assert.deepEqual(await load(), current.travelers[0]);
+  });
+}
+
+test('removing the first duplicate in the planner clears both open views until the owner explicitly relinks', async t => {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const { client, ownerUid, guest, advance } = await setup(t, assets);
+  const owner = client(), visitor = client();
+  await owner.login(ownerUid);
+  const { trip } = await owner.json({ action: 'save', expectedRevision: null,
+    trip: createTrip({ title: 'Duplicate visitors', relativeDays: 1, participants: ['Alex', 'Alex'] }) });
+  const tripId = trip.tripId, email = address(guest);
+  const manage = input => owner.json({ action: 'invitations', tripId, input });
+  const invitation = await manage({ action: 'invite', role: 'viewer', email });
+  await manage({ action: 'link', email, participantId: trip.participants[0].id,
+    expectedVersion: invitation.members[0].version, expectedRosterVersion: invitation.rosterVersion });
+  advance();
+  await visitor.login(guest);
+  await visitor.json({ action: 'select', tripId });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const host = await browser.newPage(), other = await browser.newPage();
+  for (const page of [host, other]) page.setDefaultTimeout(7000);
+  await routeSession(host, owner);
+  await routeSession(other, visitor);
+  await host.goto(origin + '/planner/#trip=' + tripId);
+  await other.goto(origin + '/shared/');
+  const linked = other.getByText('Your traveler · Traveler 1 · Alex', { exact: true });
+  await linked.waitFor();
+  const click = name => host.getByRole('button', { name, exact: true }).click();
+  await click('Edit trip');
+  const field = host.getByLabel('Travelers', { exact: true });
+  assert.equal(await field.inputValue(), 'Alex, Alex');
+  await field.focus();
+  await field.evaluate(node => node.setSelectionRange(0, 6));
+  await host.keyboard.press('Backspace');
+  assert.equal(await field.inputValue(), 'Alex');
+  await click('Save changes');
+  await other.getByText('Your traveler is unresolved.', { exact: true }).waitFor();
+  assert.equal(await linked.count(), 0);
+  await click('Manage access');
+  const row = host.locator('#trip-invitations article');
+  await row.getByText('Traveler unresolved', { exact: true }).waitFor();
+  const select = row.getByRole('combobox', { name: 'Traveler for ' + email });
+  assert.equal(await select.inputValue(), '');
+  await select.selectOption(trip.participants[0].id);
+  assert.equal((await manage({ action: 'list' })).members[0].participantId, null);
+  await click('Save traveler for ' + email);
+  await linked.waitFor();
+});
+
+test('inconsistent guest records cannot change traveler links or end the owner session', async t => {
+  const { client, ownerUid, guest, tripId, registry, advance } = await setup(t);
+  const owner = client(), visitor = client();
+  await owner.login(ownerUid);
+  const email = address(guest);
+  const request = input => ({ action: 'invitations', tripId, input });
+  const listing = await owner.json(request({ action: 'invite', email, role: 'viewer' }));
+  const expectedRosterVersion = listing.rosterVersion;
+  const linked = await owner.json(request({ action: 'link', email, expectedRosterVersion,
+    expectedVersion: listing.members[0].version, participantId: listing.travelers[0].id }));
+  const expectedVersion = linked.members[0].version;
+  const input = { action: 'link', email, expectedRosterVersion, expectedVersion, participantId: null };
+  const entry = registry.collection('googleGuests').doc(guest);
+  const member = registry.collection('members').doc(guest);
+  const pending = (await entry.get()).data();
+  advance();
+  assert.equal((await visitor.login(guest)).status, 204);
+  const active = (await entry.get()).data(), membership = (await member.get()).data();
+  const { scope } = await (await owner.send('/shared/api', { action: 'load' })).json();
+  const invalid = { spending: 1, reservations: false };
+  for (const [row, grant] of [
+    [{ ...active, permissions: invalid }, membership],
+    [active, { ...membership, permissions: invalid }],
+    [active, { ...membership, permissions: { spending: true, reservations: false } }],
+    [active, { ...membership, role: 'editor' }],
+    [active, null],
+    [pending, membership],
+    [{ ...pending, permissions: invalid }, null],
+  ]) {
+    await entry.set(row);
+    if (grant) await member.set(grant);
+    else await member.delete();
+    assert.equal((await owner.api(request(input))).status, 409);
+    assert.equal((await owner.send('/shared/api', { action: 'extension', scope,
+      input: { name: 'invitations', input } })).status, 409);
+    assert.equal((await owner.send('/shared/api', { action: 'load', scope })).status, 200);
+    assert.deepEqual((await entry.get()).data(), row);
+    assert.deepEqual((await member.get()).data(), grant ?? undefined);
+  }
+});
+
+for (const view of ['shared', 'planner']) test('a blocked guest can be repaired after a stale traveler save in ' + view, async t => {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const { client, ownerUid, guest, tripId, registry, advance } = await setup(t, assets);
+  const owner = client(), visitor = client();
+  await owner.login(ownerUid);
+  const email = address(guest);
+  const manage = input => owner.json({ action: 'invitations', tripId, input });
+  const listing = await manage({ action: 'invite', email, role: 'viewer' });
+  advance();
+  assert.equal((await visitor.login(guest)).status, 204);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(7000);
+  await routeSession(page, owner);
+  await page.goto(origin + (view === 'shared' ? '/shared/' : '/planner/#trip=' + tripId));
+  const button = name => page.getByRole('button', { name, exact: true });
+  await button('Manage access').click();
+  const panel = page.locator('#trip-invitations');
+  const row = panel.locator('article');
+  const select = row.getByRole('combobox', { name: 'Traveler for ' + email, exact: true });
+  await select.selectOption(listing.travelers[0].id);
+  await registry.collection('googleGuests').doc(guest).update({ permissions: { spending: 1, reservations: false } });
+  const save = page.waitForResponse(response => {
+    const request = response.request();
+    if (request.method() !== 'POST') return false;
+    const { input } = request.postDataJSON();
+    return input?.action === 'link' || input?.input?.action === 'link';
+  });
+  await button('Save traveler for ' + email).click();
+  assert.equal((await save).status(), 409);
+  await panel.getByText(/traveler list or invitation changed/i).waitFor();
+  await button('Refresh access').click();
+  await row.getByText(/Access blocked/).waitFor();
+  await row.getByText(/repair access/i).waitFor();
+  assert.equal(await select.count(), 0);
+  assert.ok(await button('Remove ' + email).isEnabled());
+  await button('Change access for ' + email).click();
+  await button('Save access').click();
+  await panel.getByText(/Access updated/).waitFor();
+  assert.equal(await select.inputValue(), '');
+  assert.equal((await manage({ action: 'list' })).members[0].participantId, null);
+});
+
+test('an inconsistent guest role blocks a repair without affecting owner access', async t => {
+  const { client, ownerUid, guest, tripId, registry, advance } = await setup(t);
+  const owner = client(), visitor = client();
+  await owner.login(ownerUid);
+  const email = address(guest);
+  const initial = await owner.json({ action: 'invitations', tripId, input: { action: 'invite', email, role: 'viewer' } });
+  advance();
+  await visitor.login(guest);
+  const { scope } = await (await owner.send('/shared/api', { action: 'load' })).json();
+  const member = registry.collection('members').doc(guest);
+  await member.delete();
+  const input = { action: 'update', email, expectedVersion: initial.members[0].version,
+    role: 'editor', permissions: { spending: false, reservations: false } };
+  assert.equal((await owner.send('/shared/api', { action: 'extension', scope,
+    input: { name: 'invitations', input } })).status, 409);
+  assert.equal((await member.get()).exists, false);
+  const result = await owner.json({ action: 'invitations', tripId, input: { action: 'revoke', email } });
+  assert.deepEqual(result.members, []);
+});
+
+test('repairing a divergent membership preserves the explicit traveler and rejects blocked link changes', async t => {
+  const { client, ownerUid, guest, tripId, registry, advance } = await setup(t);
+  const owner = client(), visitor = client();
+  await owner.login(ownerUid);
+  const email = address(guest);
+  const request = input => ({ action: 'invitations', tripId, input });
+  const manage = input => owner.json(request(input));
+  const permissions = { spending: true, reservations: false };
+  const rights = { email, role: 'editor', permissions };
+  const initial = await manage({ action: 'invite', ...rights });
+  const [traveler] = initial.travelers;
+  const link = { action: 'link', email, expectedRosterVersion: initial.rosterVersion };
+  const linked = await manage({ ...link, expectedVersion: initial.members[0].version, participantId: traveler.id });
+  advance();
+  assert.equal((await visitor.login(guest)).status, 204);
+  const load = async () => (await visitor.send('/shared/api', { action: 'load' })).json();
+  assert.deepEqual((await load()).traveler, traveler);
+  await registry.collection('members').doc(guest).update({ role: 'viewer' });
+  const { members: [blocked] } = await manage({ action: 'list' });
+  assert.equal(blocked.blocked, true);
+  assert.equal(blocked.participantId, traveler.id);
+  assert.equal((await owner.api(request({ ...link, expectedVersion: blocked.version, participantId: null }))).status, 409);
+  const preview = expectedVersion => request({ action: 'preview', ...rights, expectedVersion });
+  assert.equal((await owner.api(preview(linked.members[0].version))).status, 409);
+  const review = await owner.json(preview(blocked.version));
+  assert.deepEqual(review.traveler, traveler);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(7000);
+  await routeSession(page, owner);
+  await page.goto(origin + '/shared/');
+  const button = name => page.getByRole('button', { name, exact: true });
+  await button('Manage access').click();
+  const row = page.locator('#trip-invitations article');
+  await row.getByText(/Access blocked/).waitFor();
+  const picker = row.getByRole('combobox', { name: 'Traveler for ' + email, exact: true });
+  assert.equal(await picker.count(), 0);
+  await button('Change access for ' + email).click();
+  await button('Preview guest view').click();
+  await page.getByRole('region', { name: 'Guest preview' }).getByText(/Your traveler · Traveler 1/).waitFor();
+  await button('Save access').click();
+  await row.getByText(/Active/).waitFor();
+  assert.equal(await picker.inputValue(), traveler.id);
+  const [fixed] = (await manage({ action: 'list' })).members;
+  const unchanged = await manage({ action: 'update', ...rights, expectedVersion: fixed.version });
+  assert.deepEqual(unchanged.members[0], fixed);
+  assert.deepEqual(unchanged.travelers, initial.travelers);
+  assert.equal(unchanged.rosterVersion, initial.rosterVersion);
+  assert.equal((await visitor.login(guest)).status, 204);
+  assert.deepEqual((await load()).traveler, traveler);
+});
+
+for (const role of ['viewer', 'editor']) test('guest preview mirrors the read-only controls for an actual ' + role, async t => {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const { client, ownerUid, guest, advance } = await setup(t, assets);
+  const owner = client(), visitor = client();
+  await owner.login(ownerUid);
+  const { trip } = await owner.json({ action: 'save', expectedRevision: null, trip: pilotCases().dinner });
+  const { tripId } = trip;
+  const email = address(guest);
+  const permissions = { spending: true, reservations: true };
+  await owner.json({ action: 'invitations', tripId, input: { action: 'invite', email, role, permissions } });
+  advance();
+  assert.equal((await visitor.login(guest)).status, 204);
+  await visitor.json({ action: 'select', tripId });
+  if (role === 'editor') {
+    const { scope } = await (await visitor.send('/shared/api', { action: 'load' })).json();
+    const operation = { type: 'edit', visitId: trip.days[0].visits[1].visitId, changes: { name: 'Overlook' } };
+    assert.equal((await visitor.send('/shared/api', { action: 'apply', scope, input: {
+      key: 'rename-preview', base: baseOf(trip), operation,
+    } })).status, 200);
+  }
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const host = await browser.newPage({ viewport: { width: 320, height: 760 } });
+  const page = await browser.newPage();
+  for (const tab of [host, page]) tab.setDefaultTimeout(7000);
+  await routeSession(host, owner);
+  await routeSession(page, visitor);
+  await host.goto(origin + '/planner/#trip=' + tripId);
+  await page.goto(origin + '/shared/');
+  await page.getByRole('heading', { name: trip.title, level: 1 }).waitFor();
+  const click = name => host.getByRole('button', { name, exact: true }).click();
+  await click('Manage access');
+  await click('Change access for ' + email);
+  await click('Preview guest view');
+  const preview = host.getByRole('region', { name: 'Guest preview' });
+  await preview.waitFor();
+  const labels = target => target.locator('button').evaluateAll(nodes =>
+    nodes.map(node => node.getAttribute('aria-label') || node.textContent)
+      .filter(text => /^(Rename |Move |Complete |Add activity|Add expense|Compare after a delay|Undo )/.test(text)).sort());
+  const actual = await labels(page);
+  assert.deepEqual(await labels(preview), actual);
+  assert.equal(await preview.locator('button:enabled, input:enabled').count(), 0);
+  assert.equal(await preview.getByLabel('Review proposal file').count(), role === 'editor' ? 1 : 0);
+  if (role === 'editor') {
+    for (const action of ['Undo last edit', 'Compare after a delay on day 1', 'Add expense for day 1', 'Move Overlook']) {
+      assert.ok(actual.includes(action), action);
+    }
+  } else assert.deepEqual(actual, []);
+  assert.ok(await host.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+});
+
 test('the owner can restore a deleted copy after repeating the same choices in another dialog', async t => {
   const { owner, tripId, page, click, bin, open, errors } = await trashPage(t);
   const title = 'Copy of Original trip';
@@ -1259,6 +2156,13 @@ for (const engine of [chromium, webkit]) {
       });
       const install = page.getByRole('button', { name: 'Install app', exact: true });
       assert.ok(await install.isVisible());
+      await page.locator('#language').selectOption('es');
+      await page.getByText('Instalar Travel Planner', { exact: true }).waitFor();
+      const spanish = page.getByRole('button', { name: 'Instalar aplicación', exact: true });
+      assert.ok(await spanish.isVisible());
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await page.locator('#language').selectOption('en');
+      await install.waitFor();
       assert.equal(await summary.evaluate(node => node.parentElement.open), false);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       await install.tap();
@@ -1268,7 +2172,12 @@ for (const engine of [chromium, webkit]) {
       const instructions = await details.innerText();
       assert.match(instructions, /Safari.*Add to Home Screen.*Open as Web App/);
       assert.match(instructions, /Chrome.*Install app/);
+      await page.locator('#language').selectOption('es');
+      const translated = page.locator('details[open]').filter({ hasText: 'Instalar Travel Planner' });
+      assert.match(await translated.innerText(), /Safari.*Compartir.*Chrome.*Instalar aplicación/);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await page.locator('#language').selectOption('en');
+      await summary.waitFor();
     };
     await page.goto(proxy.origin + '/');
     await guide();
@@ -1344,4 +2253,107 @@ test('standalone launch keeps a deep link and rechecks expiry, sign-out and gues
   await signedOut();
   assert.deepEqual(await page.evaluate(() => caches.keys()), []);
   assert.deepEqual(errors, []);
+});
+
+test('a foreground session expiry preserves a manual edit without tab storage and makes one trip read', async t => {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const { client, ownerUid, advance } = await setup(t, assets);
+  const owner = client();
+  await owner.login(ownerUid);
+  const { trip } = await owner.json({ action: 'save', expectedRevision: null,
+    trip: createTrip({ title: 'Private harbor', startDate: '2032-05-02', endDate: '2032-05-03' }) });
+  const url = origin + '/planner/#trip=' + trip.tripId;
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 720 } });
+  page.setDefaultTimeout(7500);
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'sessionStorage', {
+      get() { throw new DOMException('Storage blocked', 'SecurityError'); },
+    });
+  });
+  const button = name => page.getByRole('button', { name, exact: true });
+  const calls = [];
+  await routeSession(page, owner, (body, response) => {
+    if (body) calls.push([body.action, response.status]);
+  });
+  await page.goto(url);
+  await button('Edit trip').click();
+  await page.getByText(/Draft recovery unavailable/).waitFor();
+  await page.getByLabel('Notes', { exact: true }).fill('Bring the spare jacket');
+  await page.getByLabel('Start date', { exact: true }).fill('2032-05-01');
+  await button('Save changes').click();
+  await button('Apply dates').waitFor();
+  calls.length = 0;
+  advance(31 * 60000);
+  await page.evaluate(() => {
+    document.dispatchEvent(new Event('visibilitychange'));
+    window.dispatchEvent(new Event('focus'));
+  });
+  const copy = page.getByRole('textbox', { name: 'Your unsaved input' });
+  await copy.waitFor();
+  assert.match(await copy.inputValue(), /Bring the spare jacket/);
+  assert.equal(page.url(), url);
+  assert.equal(await button('Apply dates').count(), 0);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Private harbor|2032-05-02/);
+  assert.deepEqual(calls, [['load', 401]]);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await button('Sign in again').click();
+  await page.waitForURL(origin + '/#trip=' + trip.tripId);
+  await owner.login(ownerUid);
+  const { trip: latest } = await owner.json({ action: 'load', tripId: trip.tripId });
+  assert.deepEqual(latest, trip);
+});
+
+test('expiry after a lost payment reply keeps a manual copy and one committed expense', async t => {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const { client, ownerUid, advance } = await setup(t, assets);
+  const owner = client();
+  await owner.login(ownerUid);
+  const { trip } = await owner.json({ action: 'save', expectedRevision: null,
+    trip: createTrip({ title: 'Private pier', currency: 'EUR', startDate: '2032-04-03', endDate: '2032-04-04' }) });
+  const url = origin + '/planner/#trip=' + trip.tripId;
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 720 } });
+  page.setDefaultTimeout(7500);
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'sessionStorage', {
+      get() { throw new DOMException('Storage blocked', 'SecurityError'); },
+    });
+  });
+  const button = name => page.getByRole('button', { name, exact: true });
+  const calls = [];
+  let id;
+  await routeSession(page, owner, (body, response) => {
+    if (body) calls.push([body.action, response.status]);
+    if (body?.action === 'save' && response.status === 200) {
+      id = body.trip.expenses[0].expenseId;
+      advance(31 * 60000);
+      return true;
+    }
+  });
+  await page.goto(url);
+  await button('Add expense').click();
+  await page.getByText(/Draft recovery unavailable/).waitFor();
+  await page.getByLabel('Description').fill('Harbor shuttle');
+  await page.getByLabel('Amount', { exact: true }).fill('7.25');
+  calls.length = 0;
+  await button('Save expense').click();
+  const copy = page.getByRole('textbox', { name: 'Your unsaved input' });
+  await copy.waitFor();
+  assert.equal(page.url(), url);
+  assert.match(await copy.inputValue(), /Harbor shuttle/);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Private pier|2032-04-03/);
+  assert.ok(await button('Cancel').isDisabled());
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  assert.deepEqual(calls, [['save', 200], ['load', 401]]);
+  await button('Sign in again').click();
+  await page.waitForURL(origin + '/#trip=' + trip.tripId);
+  await owner.login(ownerUid);
+  await page.goto(url);
+  await page.locator('#workspace').getByText('Harbor shuttle', { exact: true }).first().waitFor();
+  const { trip: latest } = await owner.json({ action: 'load', tripId: trip.tripId });
+  assert.deepEqual(latest.expenses.map(item => [item.expenseId, item.amountMinor]), [[id, 725]]);
+  assert.equal(calls.filter(([action]) => action === 'save').length, 1);
 });

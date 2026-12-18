@@ -1,3 +1,4 @@
+import { calendarDate, t } from '../i18n/language.mjs';
 import { site } from './site.mjs';
 import { reconciliationTools } from './reconciliation.mjs';
 import { addExpense, expenseCategories, parseAmount } from '../domain/trips.mjs';
@@ -6,10 +7,10 @@ import {
 } from '../domain/ledger.mjs';
 import { button, decimal, editor, el, field, money, select } from './controls.mjs';
 
-const travelers = trip => trip.participants.map(({ id, name }, i) => [id, name || 'Traveler ' + (i + 1)]);
+const travelers = trip => trip.participants.map(({ id, name }, i) => [id, name || t('Traveler ') + (i + 1)]);
 const plannedItems = trip => [
-  ...trip.days.flatMap(day => day.visits.map(visit => [visit.visitId, 'Day ' + (day.offset + 1) + ' · ' + visit.name])),
-  ...(trip.pendingVisits ?? []).map(visit => [visit.visitId, 'Pending · ' + visit.name]),
+  ...trip.days.flatMap(day => day.visits.map(visit => [visit.visitId, t('Day ') + (day.offset + 1) + ' · ' + visit.name])),
+  ...(trip.pendingVisits ?? []).map(visit => [visit.visitId, t('Pending · ') + visit.name]),
 ];
 
 function choice(label, name, checked) {
@@ -23,9 +24,9 @@ function choice(label, name, checked) {
 function budgetsForm(trip, day, save) {
   const names = new Map(travelers(trip));
   const fields = trip.participants.map(({ id, budgetMinor }) =>
-    field('Budget for ' + names.get(id), id, decimal(budgetMinor, trip.currency), { inputMode: 'decimal' }));
-  editor('Personal budgets · ' + trip.currency, 'Save budgets', [
-    el('p', 'Leave a field blank for no limit. These budgets are separate from the trip limit.', 'wide'),
+    field(t('Budget for ') + names.get(id), id, decimal(budgetMinor, trip.currency), { inputMode: 'decimal' }));
+  editor(t('Personal budgets · ') + trip.currency, t('Save budgets'), [
+    el('p', t('Leave a field blank for no limit. These budgets are separate from the trip limit.'), 'wide'),
     ...fields,
   ], data => {
     const amounts = Object.entries(data).map(([id, text]) => [id, text.trim() ? parseAmount(text, trip.currency) : null]);
@@ -34,20 +35,20 @@ function budgetsForm(trip, day, save) {
 }
 
 function splitFields(trip, expense, people, owner, onChange) {
-  const split = select('Split', 'split', [
-    ['one', 'One budget'], ['equal', 'Equal shares'], ['exact', 'Exact amounts'],
+  const split = select(t('Split'), 'split', [
+    ['one', t('One budget')], ['equal', t('Equal shares')], ['exact', t('Exact amounts')],
   ], expense?.allocations ? 'exact' : 'one');
   const shares = new Map(expense?.allocations?.map(a => [a.budgetOwnerId, a.amountMinor]));
-  const equal = people.map(([id, name]) => choice('Share with ' + name, 'equal-' + id, true));
+  const equal = people.map(([id, name]) => choice(t('Share with ') + name, 'equal-' + id, true));
   const exact = people.map(([id, name]) =>
-    field('Share for ' + name, 'exact-' + id, decimal(shares.get(id), trip.currency), { inputMode: 'decimal' }));
+    field(t('Share for ') + name, 'exact-' + id, decimal(shares.get(id), trip.currency), { inputMode: 'decimal' }));
   const box = el('div', null, 'wide');
   const update = () => {
     const mode = split.querySelector('select').value;
     box.replaceChildren();
     if (mode === 'one') box.append(owner);
     if (mode === 'equal') {
-      box.append(el('small', 'Extra minor units go to the first selected travelers in order.'), ...equal);
+      box.append(el('small', t('Extra minor units go to the first selected travelers in order.')), ...equal);
     }
     if (mode === 'exact') box.append(...exact);
     onChange();
@@ -71,18 +72,18 @@ function allocations(data, people, amount, currency) {
 export function expenseFields(trip, day, expense) {
   const { currency } = trip;
   const people = travelers(trip);
-  const payers = [...people, [sharedFund, 'Shared fund']];
-  const payer = select('Paid by', 'payerId', payers, expense?.payerId);
-  const owner = select('Budget owner', 'budgetOwnerId', payers, expense?.budgetOwnerId);
-  const reimburse = choice('Track repayments to the payer', 'reimburse', !!expense?.reimburse);
+  const payers = [...people, [sharedFund, t('Shared fund')]];
+  const payer = select(t('Paid by'), 'payerId', payers, expense?.payerId);
+  const owner = select(t('Budget owner'), 'budgetOwnerId', payers, expense?.budgetOwnerId);
+  const reimburse = choice(t('Track repayments to the payer'), 'reimburse', !!expense?.reimburse);
   const reconciled = !!expense && !!trip.reconciliation?.some(item => item.expenseId === expense.expenseId);
   const fields = [
-    field('Description', 'description', expense?.description, { required: true, maxLength: 300 }),
-    field('Amount', 'amount', decimal(expense?.amountMinor, currency), { required: true, inputMode: 'decimal', readOnly: reconciled }),
-    payer, field('Payment date', 'date', expense?.date ?? day.date, { type: 'date', required: true, readOnly: reconciled }),
+    field(t('Description'), 'description', expense?.description, { required: true, maxLength: 300 }),
+    field(t('Amount'), 'amount', decimal(expense?.amountMinor, currency), { required: true, inputMode: 'decimal', readOnly: reconciled }),
+    payer, field(t('Payment date'), 'date', expense?.date ?? day.date, { type: 'date', required: true, readOnly: reconciled }),
   ];
   if (reconciled) {
-    fields.push(el('p', 'Use Reconcile charge to change the recorded amount or date.', 'wide'));
+    fields.push(el('p', t('Use Reconcile charge to change the recorded amount or date.'), 'wide'));
   }
   const updateDebt = () => {
     const input = reimburse.querySelector('input');
@@ -95,29 +96,29 @@ export function expenseFields(trip, day, expense) {
   else fields.push(owner);
 
   const benefits = el('details', null, 'wide');
-  benefits.append(el('summary', 'Who benefits?'),
-    el('small', 'Leave unchecked to use the travelers whose budgets cover this expense.'));
+  benefits.append(el('summary', t('Who benefits?')),
+    el('small', t('Leave unchecked to use the travelers whose budgets cover this expense.')));
   for (const [id, name] of people) {
     benefits.append(choice(name, 'benefit-' + id, expense?.beneficiaryIds?.includes(id) ?? false));
   }
   if (people.length > 1) fields.push(benefits, reimburse);
 
-  fields.push(select('Expense category', 'category',
-    [['', 'Automatic'], ...expenseCategories.map(value => [value, value])], expense?.category));
+  fields.push(select(t('Expense category'), 'category',
+    [['', t('Automatic')], ...expenseCategories.map(value => [value, t(value)])], expense?.category));
   const items = plannedItems(trip);
-  const planned = select('Planned item', 'plannedItemId', [['', 'Unlinked'], ...items], expense?.plannedItemId);
+  const planned = select(t('Planned item'), 'plannedItemId', [['', t('Unlinked')], ...items], expense?.plannedItemId);
   if (items.length) fields.push(planned);
 
-  const type = select('Payment type', 'type', [['purchase', 'Purchase'], ['deposit', 'Deposit']],
+  const type = select(t('Payment type'), 'type', [['purchase', t('Purchase')], ['deposit', t('Deposit')]],
     expense?.isDeposit ? 'deposit' : 'purchase');
   fields.push(type);
   const used = new Set(trip.expenses.filter(e => e.expenseId !== expense?.expenseId).map(e => e.depositId));
   const deposits = trip.expenses.filter(e => e.isDeposit && e.expenseId !== expense?.expenseId && !used.has(e.expenseId));
   if (deposits.length) {
-    const apply = select('Apply deposit', 'depositId', [['', 'None'], ...deposits.map(e =>
-      [e.expenseId, [e.description, money(e.amountMinor, currency), e.date].join(' · ')])], expense?.depositId);
+    const apply = select(t('Apply deposit'), 'depositId', [['', t('None')], ...deposits.map(e =>
+      [e.expenseId, [e.description, money(e.amountMinor, currency), calendarDate(e.date)].join(' · ')])], expense?.depositId);
     const input = apply.querySelector('select');
-    const note = el('p', 'Enter only the remaining payment in Amount. The deposit already counts toward spending.', 'wide');
+    const note = el('p', t('Enter only the remaining payment in Amount. The deposit already counts toward spending.'), 'wide');
     const update = () => {
       input.disabled = type.querySelector('select').value === 'deposit';
       note.hidden = input.disabled || !input.value;
@@ -137,7 +138,7 @@ export function expenseForm(trip, day, save, expense, recovered) {
   const people = travelers(trip);
   const fields = expenseFields(trip, day, expense);
   const expenseId = expense?.expenseId ?? recovered?.expenseId ?? crypto.randomUUID();
-  editor((expense ? 'Edit' : 'Add') + ' expense · ' + currency, 'Save expense', fields, data => {
+  editor((expense ? t('Edit') : t('Add')) + t(' expense · ') + currency, t('Save expense'), fields, data => {
     const amountMinor = parseAmount(data.amount, currency);
     const beneficiaries = people.filter(([id]) => data['benefit-' + id]).map(([id]) => id);
     const values = {
@@ -155,62 +156,62 @@ export function expenseForm(trip, day, save, expense, recovered) {
 export function renderLedger(trip, day, save) {
   const ledger = el('div');
   if (!trip.currency) {
-    ledger.append(el('p', 'Choose a currency in Edit trip to record expenses.'));
+    ledger.append(el('p', t('Choose a currency in Edit trip to record expenses.')));
     return ledger;
   }
   const { currency } = trip;
-  const names = new Map([...travelers(trip), [sharedFund, 'Shared fund']]);
+  const names = new Map([...travelers(trip), [sharedFund, t('Shared fund')]]);
   const items = new Map(plannedItems(trip));
   const payments = new Map(trip.expenses.map(e => [e.expenseId, e.description]));
   const totals = ledgerSummary(trip);
   const refunds = (trip.reservations ?? []).flatMap(record => record.refunds);
   if (refunds.length) {
     const credited = refunds.reduce((total, refund) => total + refund.amountMinor, 0);
-    ledger.append(el('small', 'Net spending includes refunds of ' + money(credited, currency) + '. Original charges appear below.'));
+    ledger.append(el('small', t('Net spending includes refunds of ') + money(credited, currency) + t('. Original charges appear below.')));
   }
-  const remaining = value => value == null ? 'No limit' :
-    money(Math.abs(value), currency) + (value < 0 ? ' over budget' : ' remaining');
-  ledger.append(el('p', 'Spent · ' + money(totals.spentMinor, currency)), el('small', remaining(totals.remainingMinor)));
+  const remaining = value => value == null ? t('No limit') :
+    money(Math.abs(value), currency) + (value < 0 ? t(' over budget') : t(' remaining'));
+  ledger.append(el('p', t('Spent · ') + money(totals.spentMinor, currency)), el('small', remaining(totals.remainingMinor)));
   const receipts = reconciliationTools(trip, day, save, names);
   const charges = el('ul');
   for (const expense of trip.expenses.filter(item => item.dayId === day.dayId)) {
     const row = el('li', null, 'row');
     const description = el('div');
     const shares = allocationsOf(expense).map(a => names.get(a.budgetOwnerId) + ' ' + money(a.amountMinor, currency));
-    description.append(el('strong', expense.description), el('small', expense.date + ' · Paid by ' + names.get(expense.payerId)),
-      el('small', 'Budgets · ' + shares.join(', ')));
-    if (expense.beneficiaryIds) description.append(el('small', 'For ' + expense.beneficiaryIds.map(id => names.get(id)).join(', ')));
+    description.append(el('strong', expense.description), el('small', calendarDate(expense.date) + t(' · Paid by ') + names.get(expense.payerId)),
+      el('small', t('Budgets · ') + shares.join(', ')));
+    if (expense.beneficiaryIds) description.append(el('small', t('For ') + expense.beneficiaryIds.map(id => names.get(id)).join(', ')));
     if (expense.plannedItemId) description.append(el('small', items.get(expense.plannedItemId)));
     for (const refund of refunds.filter(r => r.expenseId === expense.expenseId)) {
-      description.append(el('small', 'Refund · ' + refund.date + ' · ' + money(refund.amountMinor, currency)));
+      description.append(el('small', t('Refund · ') + calendarDate(refund.date) + ' · ' + money(refund.amountMinor, currency)));
     }
-    if (expense.isDeposit) description.append(el('small', 'Deposit'));
-    if (expense.depositId) description.append(el('small', 'Applied deposit · ' + payments.get(expense.depositId)));
+    if (expense.isDeposit) description.append(el('small', t('Deposit')));
+    if (expense.depositId) description.append(el('small', t('Applied deposit · ') + payments.get(expense.depositId)));
     row.append(description, el('span', money(expense.amountMinor, currency)),
-      button('Edit expense', () => expenseForm(trip, day, save, expense), 'quiet'));
+      button(t('Edit expense'), () => expenseForm(trip, day, save, expense), 'quiet'));
     receipts.attach(expense, description, row);
     const name = description.querySelector('strong');
     name.id = 'charge-' + expense.expenseId;
     for (const action of row.querySelectorAll('button')) action.setAttribute('aria-describedby', name.id);
     charges.append(row);
   }
-  ledger.append(charges.children.length ? charges : el('p', 'No expenses for this day.'));
+  ledger.append(charges.children.length ? charges : el('p', t('No expenses for this day.')));
   ledger.append(receipts.panel);
   const balances = el('ul');
   for (const person of totals.participants) {
     const row = el('li', null, 'row');
     row.append(el('strong', names.get(person.id)), el('span', money(person.spentMinor, currency)),
-      el('small', remaining(person.remainingMinor) + ' · Paid ' + money(person.paidMinor, currency)));
+      el('small', remaining(person.remainingMinor) + t(' · Paid ') + money(person.paidMinor, currency)));
     balances.append(row);
   }
-  ledger.append(el('h3', 'Budget use across the trip'), balances);
+  ledger.append(el('h3', t('Budget use across the trip')), balances);
   if (totals.sharedSpentMinor || totals.sharedPaidMinor) {
-    ledger.append(el('small', 'Shared fund · Paid ' + money(totals.sharedPaidMinor, currency)
-      + ' · Allocated ' + money(totals.sharedSpentMinor, currency)));
+    ledger.append(el('small', t('Shared fund · Paid ') + money(totals.sharedPaidMinor, currency)
+      + t(' · Allocated ') + money(totals.sharedSpentMinor, currency)));
   }
   for (const debt of totals.debts) {
-    ledger.append(el('p', names.get(debt.fromId) + ' owes ' + names.get(debt.toId) + ' ' + money(debt.amountMinor, currency)));
+    ledger.append(el('p', names.get(debt.fromId) + t(' owes ') + names.get(debt.toId) + ' ' + money(debt.amountMinor, currency)));
   }
-  ledger.append(button('Personal budgets', () => budgetsForm(trip, day, save), 'quiet'));
+  ledger.append(button(t('Personal budgets'), () => budgetsForm(trip, day, save), 'quiet'));
   return ledger;
 }

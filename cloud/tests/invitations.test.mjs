@@ -23,6 +23,9 @@ async function fixture(t) {
     const url = route.request().url();
     if (url === origin + '/shared/') return route.fulfill({ contentType: 'text/html',
       body: '<style>' + css + '</style><main id="extensions"></main>' });
+    if (url === origin + '/shared/i18n/language.mjs') return route.fulfill({
+      contentType: 'text/javascript', body: readFileSync(new URL('../../src/i18n/language.mjs', import.meta.url)),
+    });
     if (url === origin + '/shared/invitations.mjs') return route.fulfill({
       contentType: 'text/javascript', body: script,
     });
@@ -76,7 +79,8 @@ test('owner chooses guest permission and confirms removal without sending or exp
   await role.selectOption('editor');
   await button('Invite').click();
   assert.ok(await button('Invite').isDisabled());
-  assert.deepEqual((await calls())[1], ['invitations', { action: 'invite', email, role: 'editor' }]);
+  assert.deepEqual((await calls())[1], ['invitations', { action: 'invite', email, role: 'editor',
+    permissions: { spending: false, reservations: false } }]);
   const pending = { email, role: 'editor', status: 'pending' };
   await reply([pending]);
   const row = page.getByRole('article');
@@ -119,4 +123,111 @@ test('a failed update never claims success or displays upstream details, and ret
   assert.deepEqual((await calls()).at(-1), ['invitations', { action: 'list' }]);
   await reply([{ email, role: 'viewer', status: 'pending' }]);
   assert.match(await page.getByRole('article').innerText(), /Can view/);
+});
+
+test('a blocked membership shows the intended rights for explicit repair', async t => {
+  const { page, button, mount, reply, calls } = await fixture(t);
+  await mount(owner);
+  await button('Manage access').click();
+  const permissions = { spending: true, reservations: false };
+  const guest = { email, role: 'editor', status: 'active', permissions, version: 'blocked' };
+  await reply([{ ...guest, blocked: true }]);
+  const row = page.getByRole('article');
+  assert.match(await row.innerText(), /Access blocked/);
+  assert.doesNotMatch(await row.innerText(), /Active/);
+  assert.match(await row.innerText(), /Repair access/);
+  await button('Change access for ' + email).click();
+  assert.ok(await page.getByLabel('Share spending').isChecked());
+  assert.ok(!(await page.getByLabel('Share reservations').isChecked()));
+  await button('Save access').click();
+  assert.deepEqual((await calls()).at(-1), ['invitations', { action: 'update', email, role: 'editor',
+    permissions, expectedVersion: guest.version }]);
+  await reply([{ ...guest, version: 'repaired' }]);
+  assert.match(await row.innerText(), /Active/);
+  assert.match(await page.getByRole('status').innerText(), /guest should sign in again/i);
+  await button('Manage access').click();
+  await button('Manage access').click();
+  await reply([{ ...guest, blocked: true, reinvite: true }]);
+  assert.match(await row.innerText(), /Remove this guest and invite them again/);
+  assert.equal(await button('Change access for ' + email).count(), 0);
+  assert.ok(await button('Remove ' + email).isEnabled());
+});
+
+test('the guest preview keeps a legacy receipt with an unknown amount or currency', async t => {
+  const { page, button, mount, reply } = await fixture(t);
+  await mount(owner);
+  await button('Manage access').click();
+  await reply([]);
+  await page.getByLabel('Share spending').check();
+  for (const [currency, amountMinor] of [['', 2300], ['USD', null]]) {
+    await button('Preview guest view').click();
+    await page.evaluate(({ currency, amountMinor }) => window.reply({ role: 'viewer', trip: {
+      title: 'Harbor', currency, visitFacts: [], pendingVisits: [],
+      days: [{ offset: 0, dayId: 'day', visits: [] }],
+      expenses: [{ dayId: 'day', description: 'Admission', amountMinor }],
+    } }), { currency, amountMinor });
+    const panel = page.locator('#trip-invitations');
+    assert.match(await panel.innerText(), /Admission\s*(?:·\s*)?Unknown/);
+    assert.doesNotMatch(await panel.innerText(), /Could not preview/);
+  }
+});
+
+test('a duplicate invite keeps proposed rights for review in Change access without an extra write', async t => {
+  const { page, button, mount, reply, calls } = await fixture(t);
+  await mount(owner);
+  await button('Manage access').click();
+  const guest = { email, role: 'viewer', status: 'active', version: 'original',
+    permissions: { spending: false, reservations: false } };
+  await reply([guest]);
+  await page.getByLabel('Google account email').fill(email.toUpperCase());
+  await page.getByRole('combobox', { name: 'Permission', exact: true }).selectOption('editor');
+  await page.getByLabel('Share spending').check();
+  await button('Invite').click();
+  assert.deepEqual(await calls(), [['invitations', { action: 'list' }]]);
+  assert.match(await page.getByRole('status').innerText(), /already invited.*Change access/i);
+  assert.equal(await page.getByLabel('Google account email').inputValue(), email);
+  assert.ok(await page.getByLabel('Share spending').isChecked());
+  assert.equal(await page.getByRole('combobox', { name: 'Permission', exact: true }).inputValue(), 'editor');
+  await button('Save access').click();
+  assert.deepEqual((await calls()).at(-1), ['invitations', { action: 'update', email, role: 'editor',
+    permissions: { spending: true, reservations: false }, expectedVersion: guest.version }]);
+});
+
+test('switching languages keeps pending permissions and the open guest preview without translating user labels', async t => {
+  const { shared } = await import('../../src/i18n/shared.mjs');
+  const { page, button, mount, reply, calls } = await fixture(t);
+  await page.evaluate(async messages => {
+    document.body.prepend(document.createElement('header'));
+    const { installLanguage } = await import('/shared/i18n/language.mjs');
+    installLanguage(messages, () => {});
+  }, shared);
+  await mount(owner);
+  await button('Manage access').click();
+  await reply([{ email, role: 'editor', status: 'active', version: 'initial',
+    permissions: { reservations: true, spending: false } }]);
+  await button('Change access for ' + email).click();
+  await page.getByLabel('Share spending').check();
+  await button('Preview guest view').click();
+  await page.evaluate(() => window.reply({ role: 'editor', trip: {
+    title: 'Spending', currency: 'EUR', visitFacts: [], pendingVisits: [],
+    revision: 8, routeRevision: 7, factsRevision: 0, currentVersionId: 'current',
+    days: [{ offset: 0, dayId: 'day', date: '2030-03-19',
+      visits: [{ visitId: 'one', name: 'Share spending' }, { visitId: 'two', name: 'Gardens' }] }],
+    expenses: [{ dayId: 'day', description: 'Admission', amountMinor: 1209 }],
+    reservations: [{ dayId: 'day', name: 'Gardens', status: 'confirmed', date: '2030-03-19', time: '09:30', timeZone: 'UTC' }],
+  } }));
+  const languages = page.locator('#language');
+  await languages.selectOption('es');
+  const preview = page.getByRole('region', { name: shared['Guest preview'] });
+  assert.ok(await preview.getByRole('heading', { name: 'Spending', exact: true }).isVisible());
+  assert.ok(await page.getByLabel(shared['Share spending'], { exact: true }).isChecked());
+  assert.ok(await page.getByLabel(shared['Share reservations'], { exact: true }).isChecked());
+  assert.match(await preview.innerText(), /Admission.*12,09/);
+  assert.match(await preview.innerText(), /Gardens · confirmada · 19\/03\/2030/);
+  assert.ok(await button(shared['Move '] + 'Share spending').isDisabled());
+  assert.ok(await button(shared['Save access']).isEnabled());
+  await languages.selectOption('en');
+  assert.equal(await page.getByLabel('Google account email').inputValue(), email);
+  assert.ok(await button('Move Share spending').isDisabled());
+  assert.equal((await calls()).length, 2);
 });
