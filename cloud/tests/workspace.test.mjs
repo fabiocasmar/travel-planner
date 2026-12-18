@@ -2385,7 +2385,7 @@ test('expiry after a lost payment reply keeps a manual copy and one committed ex
 async function deviceCase(t, proxy) {
   if (proxy) proxy.loginPage = {
     html: '<!doctype html><html lang="en"><head><title>Sign in</title></head><body><main><h1>Sign in</h1></main></body></html>',
-    csp: "default-src 'none'; script-src 'self'",
+    csp: "default-src 'none'; script-src 'self'; connect-src 'self'",
   };
   const root = fileURLToPath(new URL('../../', import.meta.url));
   const { client, ownerUid, guest, outsider, advance } = await setup(t, await buildClient(root, { hosted: true }), proxy);
@@ -2826,4 +2826,64 @@ test('saved access distinguishes expiration of a sent batch on the installed hom
   await page.getByText('Saved days expired. Sent visits may already be saved. Check the live trip.').waitFor();
   assert.equal(await read(), null);
   assert.equal((await load()).visitFacts.length, 1);
+});
+
+for (const place of ['reader', 'planner']) test('offline edge warns after a committed visit and revocation on ' + place, async t => {
+  const { page, proxy, read, load, revoke } = await queuedDevice(t);
+  proxy.dropFirstApply = true;
+  await page.getByRole('button', { name: 'Sync now' }).click();
+  await page.getByText(/could not confirm/).waitFor();
+  assert.equal((await read()).sealed, true);
+  await revoke();
+  proxy.disconnected = false;
+  if (place === 'reader') await page.getByRole('button', { name: 'Sync now' }).click();
+  else await page.goto(proxy.origin + '/planner/');
+  await page.getByText('Access ended. Sent visits may already be saved on the trip.').waitFor();
+  assert.equal(await read(), null);
+  assert.equal((await load()).visitFacts.length, 1);
+  await page.waitForFunction(async () => !await caches.has('travel-planner-reader-v2'));
+  proxy.disconnected = true;
+  await page.goto(proxy.origin + '/');
+  await page.getByRole('heading', { name: 'You are offline' }).waitFor();
+});
+
+for (const reason of ['switch', 'missing']) test('offline edge signs out the actual session after ' + reason, async t => {
+  const { page, proxy, editor, owner, read, guest, advance, load } = await queuedDevice(t);
+  if (reason === 'switch') {
+    const other = await guestTrip(owner, 'Other coast');
+    await owner.json({ action: 'invitations', tripId: other.tripId, input: { action: 'invite', role: 'editor', email: address(guest) } });
+    advance();
+    await editor.json({ action: 'select', tripId: other.tripId });
+    await page.getByRole('button', { name: 'Sync now' }).click();
+    await page.getByRole('button', { name: 'Return to saved trip' }).waitFor();
+  } else await page.getByRole('button', { name: 'Remove saved days' }).click();
+  assert.equal((await editor.send('/shared/api', { action: 'load' })).status, 200);
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await page.getByText('Signed out', { exact: true }).waitFor();
+  assert.equal(await read(), null);
+  assert.equal((await editor.send('/shared/api', { action: 'load' })).status, 401);
+  assert.deepEqual((await load()).visitFacts ?? [], []);
+});
+
+test('offline edge expires the reader cache at login and reconnects the installed fallback', async t => {
+  const { page, proxy, read, advance } = await queuedDevice(t);
+  await page.goto('about:blank');
+  advance(31 * 60000);
+  await page.addInitScript(key => {
+    const raw = localStorage.getItem(key);
+    if (!raw) return;
+    const copy = JSON.parse(raw);
+    copy.savedAt -= 86400000;
+    localStorage.setItem(key, JSON.stringify(copy));
+  }, daysKey);
+  await page.goto(proxy.origin + '/');
+  await page.getByText('Unsent visits expired. Check the live trip before recording them again.').waitFor();
+  assert.equal(await read(), null);
+  await page.waitForFunction(async () => !await caches.has('travel-planner-reader-v2'));
+  proxy.disconnected = true;
+  await page.goto(proxy.origin + '/');
+  await page.getByRole('heading', { name: 'You are offline' }).waitFor();
+  proxy.disconnected = false;
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+  await page.getByRole('heading', { name: 'Sign in' }).waitFor();
 });

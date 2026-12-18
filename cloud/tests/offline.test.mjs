@@ -508,3 +508,111 @@ test('routine login expiry keeps device reading and queuing available until the 
     assert.equal(store.expiry(), sent ? 'expired-sealed' : 'expired-pending');
   }
 });
+
+test('a committed batch settles even when the latest selected day no longer fits the reader', async () => {
+  const { store, snapshot } = personalDays();
+  store.save(snapshot, ['day0', 'day1']);
+  store.confirm('visit0', '2038-03-20');
+  const calls = [];
+  const result = await reconcileDays(store, async (action, { input }) => {
+    calls.push(action);
+    if (action === 'apply') {
+      snapshot.trip.visitFacts.push(...input.operation.completions);
+      snapshot.trip.revision++;
+      snapshot.trip.days[1].visits[0].name = 'x'.repeat(301);
+    }
+    return snapshot;
+  });
+  assert.equal(result, 'confirmed-unavailable');
+  assert.equal(store.read(), null);
+  assert.deepEqual(calls, ['load', 'apply']);
+});
+
+test('an unsupported latest title removes an old copy but never loses or silently sends pending visits', async () => {
+  for (const pending of [false, true]) {
+    const { store, snapshot } = personalDays();
+    store.save(snapshot, ['day0']);
+    if (pending) store.confirm('visit0', '2038-03-20');
+    const previous = store.read();
+    snapshot.trip.revision++;
+    snapshot.trip.title = 'x'.repeat(301);
+    if (pending) {
+      const review = {};
+      assert.equal(await reconcileDays(store, async action => {
+        assert.equal(action, 'load');
+        return snapshot;
+      }, false, false, review), 'conflict');
+      assert.deepEqual(store.read().pending, previous.pending);
+      assert.equal(review.offer, undefined);
+    } else {
+      assert.equal(store.refresh(snapshot), 'unavailable');
+      assert.equal(store.read(), null);
+    }
+  }
+});
+
+test('a lost reply followed by revocation warns that the sent visits may already be recorded', async () => {
+  const { store, snapshot } = personalDays();
+  store.save(snapshot, ['day0']);
+  store.confirm('visit0', '2038-03-20');
+  assert.equal(await reconcileDays(store, async action => {
+    if (action === 'load') return snapshot;
+    throw new Error('Interrupted');
+  }), 'waiting');
+  assert.equal(store.read().sealed, true);
+  assert.equal(await reconcileDays(store, async () => { throw { status: 403 }; }), 'denied-sealed');
+  assert.equal(store.read(), null);
+});
+
+test('expiry, revocation and automatic removal all drop the multi-day fallback cache', async t => {
+  const removed = [];
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'caches');
+  Object.defineProperty(globalThis, 'caches', { configurable: true, value: {
+    delete: async name => { removed.push(name); },
+  } });
+  t.after(() => { if (previous) Object.defineProperty(globalThis, 'caches', previous); else delete globalThis.caches; });
+  for (const reason of ['expire', 'revoke', 'dates', 'invalid']) {
+    const { store, snapshot, advance, values } = personalDays();
+    store.save(snapshot, ['day0']);
+    if (reason === 'expire') advance(86400000);
+    if (reason === 'invalid') values.set(daysKey, 'broken');
+    if (reason === 'revoke') await reconcileDays(store, async () => { throw { status: 403 }; });
+    if (reason === 'dates') {
+      snapshot.trip.revision++;
+      snapshot.trip.days[0].date = '2038-05-20';
+      store.refresh(snapshot);
+    }
+    assert.equal(store.read(), null);
+    assert.deepEqual(removed.splice(0), ['travel-planner-reader-v2'], reason);
+  }
+});
+
+test('sealing waits for a concurrent append and never sends a partial batch under the same key', async t => {
+  // Node 22 predates native Web Locks. Use a serialized stand-in there.
+  if (!navigator.locks) {
+    let last = Promise.resolve();
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: {
+      request(name, run) { assert.equal(name, daysKey); return last = last.then(run); },
+    } });
+    t.after(() => { delete navigator.locks; });
+  }
+  const { store, snapshot, reopen } = personalDays();
+  store.save(snapshot, ['day0', 'day1']);
+  store.confirm('visit0', '2038-03-20');
+  const key = store.read().pending.key;
+  let result;
+  const calls = [];
+  await navigator.locks.request(daysKey, async () => {
+    result = reconcileDays(store, async action => {
+      calls.push(action);
+      return snapshot;
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(calls, ['load']);
+    reopen().confirm('visit1', '2038-03-21');
+  });
+  assert.equal(await result, 'changed');
+  assert.equal(store.read().sealed, false);
+  assert.equal(store.read().pending.key, key);
+  assert.deepEqual(store.read().pending.operation.completions.map(row => row.visitId), ['visit0', 'visit1']);
+});

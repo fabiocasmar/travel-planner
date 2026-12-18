@@ -47,9 +47,14 @@ Clearing site data also removes any unsent changes.
    A request that already reached the server may still have committed.
    If a retry confirms the visits after the dates changed, the message
    reports both confirmation and removal of the outdated local copy.
+   The same applies when a name or location in the latest version is
+   too long to keep offline. If access ends before the response arrives,
+   sent visits may already be saved. Ask someone with access to check
+   the live trip before trying to record them again.
 7. After **Visits confirmed**, check the live trip and choose **Remove
    saved days**. Signing out also removes the copy. If disconnected, sign
-   out again when connected to end the host session.
+   out again when connected to end the host session. The reader still
+   offers **Sign out** if the saved trip changed or the copy expired.
 
 ## What stays on the device
 
@@ -65,7 +70,8 @@ and planner are closed.
 
 The expiry window starts with explicit saving. Opening the copy or
 reconciling visits cannot extend it. The browser purges expired records
-when the reader next checks them. A device with a closed browser can
+and the reader cache when it next checks them. The self-hosted one-day
+option can then be used again. A device with a closed browser can
 retain stored bytes beyond expiry. Remove the copy or clear site data
 before lending the device to someone else.
 

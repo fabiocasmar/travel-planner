@@ -27,15 +27,41 @@
       if (location.pathname === '/') {
         // A login screen alone cannot establish loss of membership.
         // Keep the exact batch hidden until this scope is verified again.
-        const record = JSON.parse(raw);
-        if (!Number.isSafeInteger(record?.savedAt) || Date.now() - record.savedAt >= 86400000) {
-          localStorage.removeItem(key);
-          return report(!record.pending ? 'expired' : record.sealed ? 'expired-sealed' : 'expired-pending', false);
+        // A just-revoked membership redirects to the same screen. The
+        // protected probe can still distinguish that case from expiry.
+        const saved = JSON.parse(raw);
+        const { scope, role, trip } = saved.snapshot ?? {};
+        let revoked = false;
+        if (typeof scope === 'string' && /^[a-f0-9]{64}$/.test(scope) && typeof trip?.tripId === 'string'
+            && /^[a-zA-Z0-9_-]{1,100}$/.test(trip.tripId) && ['owner', 'editor', 'viewer'].includes(role)
+            && Number.isSafeInteger(saved.savedAt) && Date.now() - saved.savedAt < 86400000) {
+          try {
+            const response = await fetch('/planner/api', {
+              method: 'POST', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
+              headers: { 'Content-Type': 'application/json', 'X-Planner-Access': 'saved-days' },
+              body: JSON.stringify({ action: 'savedAccess', tripId: trip.tripId, scope, role }),
+              signal: AbortSignal.timeout(8000),
+            });
+            revoked = response.status === 403;
+          } catch { /* No proof of revocation. Keep the selection hidden. */ }
         }
-        if (record.paused !== 'signin' && localStorage.getItem(key) === raw) {
-          localStorage.setItem(key, JSON.stringify({ ...record, paused: 'signin' }));
-        }
-        return report('signin', false);
+        const pause = () => {
+          const record = JSON.parse(localStorage.getItem(key));
+          if (!record || record.selection !== saved.selection) return;
+          if (revoked || !Number.isSafeInteger(record.savedAt) || Date.now() - record.savedAt >= 86400000) {
+            localStorage.removeItem(key);
+            if (window.caches) void caches.delete('travel-planner-reader-v2').catch(() => {});
+            if (revoked) return report(record.sealed ? 'denied-sealed' : 'denied', false);
+            return report(!record.pending ? 'expired' : record.sealed ? 'expired-sealed' : 'expired-pending', false);
+          }
+          if (record.paused !== 'signin' && navigator.locks) {
+            localStorage.setItem(key, JSON.stringify({ ...record, paused: 'signin' }));
+          }
+          return report('signin', false);
+        };
+        if (navigator.locks) await navigator.locks.request(key, pause);
+        else pause();
+        return;
       }
       if (location.pathname !== '/planner/') return;
       const [{ deviceDays, reconcileDays }, { syncRequest }] = await Promise.all([
@@ -77,6 +103,15 @@
     else if (outcome === 'different') result.textContent = spanish
       ? 'Hay otro viaje seleccionado. Abre los días guardados para continuar.'
       : 'Another trip is selected. Open saved days to resume.';
+    else if (outcome === 'denied-sealed') result.textContent = spanish
+      ? 'El acceso terminó. Es posible que las visitas enviadas ya estén guardadas en el viaje.'
+      : 'Access ended. Sent visits may already be saved on the trip.';
+    else if (outcome === 'unavailable') result.textContent = spanish
+      ? 'No se puede guardar el viaje actualizado sin conexión. Se eliminó la copia local.'
+      : 'The updated trip cannot be saved offline. The local copy was removed.';
+    else if (outcome === 'confirmed-unavailable') result.textContent = spanish
+      ? 'Visitas confirmadas. No se puede guardar el viaje actualizado sin conexión. Se eliminó la copia local.'
+      : 'Visits confirmed. The updated trip cannot be saved offline. The local copy was removed.';
     else if (outcome === 'denied') result.textContent = spanish
       ? 'El acceso terminó. Se eliminaron los días guardados y las visitas sin enviar.'
       : 'Access ended. Saved days and unsent visits were removed.';
