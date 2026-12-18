@@ -4,7 +4,7 @@ import {
   disableReservationReminders, planCancellation, readConfirmation, reviewConfirmation, setDeadlineReminder,
 } from '../domain/provider-review.mjs';
 import { paymentTargets } from '../domain/forecast.mjs';
-import { readFields, button, editor, el, field, money, select } from './controls.mjs';
+import { readFields, button, editor, el, field, money, select, tripAlert } from './controls.mjs';
 
 function toggle(label, name, checked = false) {
   const row = field(label, name, 'yes', { type: 'checkbox', checked });
@@ -133,24 +133,25 @@ export function pasteConfirmation(trip, day, visits, save) {
   form.closest('dialog').addEventListener('close', () => { area.value = ''; });
 }
 
-function localAction(label, change, save) {
+function localAction(trip, key, label, change, save) {
+  const error = tripAlert(trip, key);
   const control = button(label, async () => {
     control.disabled = true;
     try {
       await save(change());
     } catch {
       control.disabled = false;
-      const error = el('p', t('Not saved. Reopen this trip and check the latest reservation.'), 'error');
-      error.role = 'alert';
-      control.after(error);
+      error.show(() => t('Not saved. Reopen this trip and check the latest reservation.'));
     }
   }, 'quiet');
-  return control;
+  const group = document.createDocumentFragment();
+  group.append(control, error.node);
+  return group;
 }
 
 export function reminderControls(trip, details, save) {
   if (trip.checklist?.some(t => t.reservationId && t.remind)) {
-    details.append(localAction(t('Turn off all reservation reminders'), () => disableReservationReminders(trip), save));
+    details.append(localAction(trip, 'reminders', t('Turn off all reservation reminders'), () => disableReservationReminders(trip), save));
   }
 }
 
@@ -160,12 +161,12 @@ export function providerTools(trip, record, tools, save) {
   if (record.deadline) {
     const task = trip.checklist?.find(t => t.reservationId === id);
     const active = task?.remind && task.status === 'open';
-    tools.append(localAction(active ? t('Turn off deadline reminder') : t('Enable deadline reminder'),
+    tools.append(localAction(trip, 'deadline-' + id, active ? t('Turn off deadline reminder') : t('Enable deadline reminder'),
       () => setDeadlineReminder(trip, id, !active), save));
   }
   if (record.cancellationPlanned) {
     tools.append(el('p', site.cancellation + t(' The reservation and its costs remain active. Contact the provider and verify the result before changing its status.'), 'notice'),
-      localAction(t('Clear cancellation intention'), () => planCancellation(trip, id, false), save));
+      localAction(trip, 'cancel-' + id, t('Clear cancellation intention'), () => planCancellation(trip, id, false), save));
   } else {
     tools.append(button(t('Plan to cancel'), () => editor(t('Plan to cancel?'), t('Save cancellation intention'), [
       el('p', t('This note stays ') + site.privateLocation + t('. The reservation stays confirmed. You must contact the provider yourself.'), 'wide'),

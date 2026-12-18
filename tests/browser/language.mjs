@@ -79,6 +79,44 @@ test('offline language switch keeps accented input, day, dates and exact minor u
   assert.deepEqual(errors, []);
 });
 
+test('default English explains required, step and range constraints in a Spanish browser', async t => {
+  const { root, dist } = workspace(t);
+  await buildClient(root);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ locale: 'es-ES', offline: true, viewport: { width: 320, height: 680 } });
+  page.setDefaultTimeout(4000);
+  await page.goto(pathToFileURL(join(dist, 'index.html')).href);
+  assert.equal(await page.locator('#language').inputValue(), 'en');
+  assert.equal(await page.evaluate(() => navigator.language), 'es-ES');
+  await page.locator('#idea').click();
+  await page.locator('dialog [type=submit]').click();
+  const title = page.locator('dialog [name=title]');
+  assert.equal(await title.evaluate(node => node.validationMessage), 'Please complete this field.');
+  await title.fill('Café');
+  assert.ok(await title.evaluate(node => node.validity.valid));
+  await page.keyboard.press('Escape');
+  await page.locator('#create').click();
+  await title.fill('Harbor');
+  await page.locator('dialog [name=startDate]').fill('2030-08-01');
+  await page.locator('dialog [name=endDate]').fill('2030-08-02');
+  await page.locator('dialog [type=submit]').click();
+  await page.getByText('Prepare for departure', { exact: true }).click();
+  await page.getByRole('button', { name: 'Add task' }).click();
+  const days = page.getByLabel('Days before departure');
+  for (const [value, expected] of [
+    ['1.5', 'Enter a whole number.'], ['-1', 'Enter a value of at least 0.'],
+    ['3651', 'Enter a value of at most 3650.'], ['2', ''],
+  ]) {
+    await days.fill(value);
+    assert.equal(await days.evaluate(node => {
+      node.checkValidity();
+      return node.validationMessage;
+    }), expected);
+    assert.equal(await days.inputValue(), value);
+  }
+});
+
 test('invalid stored choice defaults to English and restricted storage keeps the language usable', async t => {
   const { root, dist } = workspace(t);
   await buildClient(root);

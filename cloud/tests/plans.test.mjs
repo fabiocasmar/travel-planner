@@ -213,3 +213,62 @@ test('equal totals cannot mask an undo that swaps estimates between two activiti
   assert.deepEqual((await plans.load('owner', tripId)).trip, updated);
   assert.deepEqual((await plans.apply('owner', tripId, undo)).trip.days, trip.days);
 });
+
+test('two simultaneous moves on one host use distinct transactions in revision order', async () => {
+  const { trip } = await plans.migrate('owner', outline());
+  const [first, second] = trip.days;
+  const request = { key: 'transfer', base: baseOf(trip),
+    operation: { type: 'move', visitId: first.visits[0].visitId, dayId: second.dayId, index: 0 } };
+  const started = Promise.withResolvers(), release = Promise.withResolvers();
+  let active = 0, maximum = 0, count = 0;
+  const host = createCloudTrips({ async withTrip(...args) {
+    active++;
+    maximum = Math.max(active, maximum);
+    try {
+      if (++count === 1) {
+        started.resolve();
+        await release.promise;
+      }
+      return await access.withTrip(...args);
+    } finally { active--; }
+  } });
+  const submit = () => host.apply('owner', trip.tripId, request);
+  const result = submit();
+  await started.promise;
+  const replay = submit();
+  await new Promise(resolve => setImmediate(resolve));
+  release.resolve();
+  const [saved, duplicate] = await Promise.all([result, replay]);
+  assert.equal(maximum, 1);
+  assert.equal(count, 2);
+  assert.equal(saved.replayed, false);
+  assert.equal(duplicate.replayed, true);
+  assert.deepEqual(saved.trip, duplicate.trip);
+  assert.equal(saved.trip.revision, trip.revision + 1);
+});
+
+test('an aborted move only reports success after another host commits the identical receipt', async () => {
+  const { trip } = await plans.migrate('owner', outline());
+  const [first, second] = trip.days;
+  const request = { key: 'transfer', base: baseOf(trip),
+    operation: { type: 'move', visitId: first.visits[0].visitId, dayId: second.dayId, index: 0 } };
+  const abort = Object.assign(new Error('Transaction aborted'), { code: 10 });
+  const attempts = [];
+  const other = createCloudTrips({ async withTrip(token, id, mode, work) {
+    attempts.push(mode);
+    if (mode === 'edit') throw abort;
+    return access.withTrip(token, id, mode, work);
+  } });
+  const submit = (input = request) => other.apply('owner', trip.tripId, input);
+  await assert.rejects(submit(), error => error === abort);
+  assert.deepEqual(attempts.splice(0), ['edit', 'read']);
+  const saved = await plans.apply('owner', trip.tripId, request);
+  assert.equal(saved.replayed, false);
+  const replay = await submit();
+  assert.equal(replay.replayed, true);
+  assert.deepEqual(replay.trip, saved.trip);
+  assert.deepEqual(attempts.splice(0), ['edit', 'read']);
+  await assert.rejects(submit({ ...request, operation: { ...request.operation, dayId: trip.days[2].dayId } }),
+    /Request key already used/);
+  assert.deepEqual(attempts, ['edit', 'read']);
+});

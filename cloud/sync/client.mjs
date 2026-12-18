@@ -18,11 +18,19 @@ export async function syncRequest(action, { input, scope } = {}, signal) {
   return response.json();
 }
 
+export const changeMessages = Object.freeze({
+  route: 'Route changed',
+  visit: 'Visit record changed',
+  records: 'Shared records changed',
+  viewer: 'You now have view-only access. Your queued change was not retried. Check the latest plan.',
+  expired: 'Offline copy expired or removed. Review the latest trip.',
+});
+
 function change(before, after) {
   if (!before) return '';
-  if (after.routeRevision !== before.routeRevision) return 'Route changed';
-  if (after.factsRevision !== before.factsRevision) return 'Visit record changed';
-  return after.revision !== before.revision ? 'Shared records changed' : '';
+  if (after.routeRevision !== before.routeRevision) return changeMessages.route;
+  if (after.factsRevision !== before.factsRevision) return changeMessages.visit;
+  return after.revision !== before.revision ? changeMessages.records : '';
 }
 
 const denied = error => [401, 403].includes(error?.status);
@@ -89,12 +97,12 @@ export function createSyncClient({
     const keepPending = state.refreshing && Boolean(pending) && !discarded;
     if (keepPending && role === 'viewer') {
       update({ ...snapshot, refreshing: false, showSavedDay: false, phase: 'confirmed', skippedEdit: true, pending: null,
-        change: 'You now have view-only access. Your queued change was not retried. Check the latest plan.' });
+        change: changeMessages.viewer });
       onPending(null, scope, pending.key);
       onConfirmed(snapshot);
       return;
     }
-    const changeLabel = discarded ? 'Offline copy expired or removed. Review the latest trip.'
+    const changeLabel = discarded ? changeMessages.expired
       : change(state.trip, trip) || state.change;
     update({ ...snapshot, refreshing: false, showSavedDay: false, change: changeLabel, skippedEdit: false,
       phase: keepPending ? 'pending' : 'confirmed', pending: keepPending ? pending : null });

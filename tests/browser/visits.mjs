@@ -49,6 +49,24 @@ test('phone editor previews fixed moves, completion and undo without dropping vi
   await page.getByLabel('Fixed time').check();
   await fits();
   await click('Save activity');
+  await click('Edit activity');
+  const warning = page.locator('#activity-warning');
+  await warning.evaluate(node => {
+    window.warningUpdates = [];
+    new MutationObserver(changes => {
+      for (const change of changes) window.warningUpdates.push(change.type);
+    }).observe(node.parentNode, { attributes: true, attributeFilter: ['hidden'], childList: true, subtree: true });
+  });
+  await fill('Local time', '10:30');
+  await warning.waitFor();
+  assert.deepEqual(await page.evaluate(() => window.warningUpdates), ['attributes', 'childList']);
+  await page.getByLabel('Confirm change').check();
+  await page.getByLabel('Note', { exact: true }).pressSequentially(' by train');
+  assert.deepEqual(await page.evaluate(() => window.warningUpdates), ['attributes', 'childList']);
+  assert.ok(!await page.getByLabel('Confirm change').isChecked());
+  await fill('Local time', '10:00');
+  assert.ok(await warning.isHidden());
+  await click('Cancel');
   await click('Move');
   await page.getByLabel('Move to day').selectOption({ index: 1 });
   await page.getByText(/fixed activity/i).first().waitFor();
