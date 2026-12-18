@@ -109,12 +109,26 @@ function navigate(title, inTrip) {
   heading.focus({ preventScroll: true });
 }
 
-let navigation = 0;
+let navigation = 0, arriving = 0;
 function beginNavigation() {
   // Keep late failures separate from the destination's status and errors.
   // A pending load can finish without erasing the warning it just received.
   byId('earlier-save').hidden = true;
-  return ++navigation;
+  arriving = ++navigation;
+  return arriving;
+}
+
+const copyNotices = [];
+function afterNavigation(notify) {
+  if (arriving) copyNotices.push(notify);
+  else notify();
+}
+function arrived(current) {
+  if (current !== arriving) return;
+  arriving = 0;
+  // Publishing an outcome earlier would let navigate clear it or render a
+  // list captured before the write while private settings were loading.
+  for (const notify of copyNotices.splice(0)) notify();
 }
 
 function renderLibrary(trips) {
@@ -179,6 +193,8 @@ async function home(requested) {
     retry.onclick = () => home(requested);
     byId('error').after(retry);
     retry.focus({ preventScroll: true });
+  } finally {
+    arrived(current);
   }
 }
 
@@ -202,6 +218,8 @@ async function openTrip(id, prepare = false) {
     if (current !== navigation) return;
     storageStatus();
     reportError(() => t('Could not open this trip. Reload to try again.'));
+  } finally {
+    arrived(current);
   }
 }
 
@@ -277,12 +295,14 @@ function display(trip, index = 0, redraw = false) {
         copy = await storage.duplicateTrip(trip, options);
       } catch (error) {
         if (isOpen()) throw error;
-        reportError(() => t('Could not confirm the copy. Check My trips before trying again.'));
+        afterNavigation(() => reportError(() => t('Could not confirm the copy. Check My trips before trying again.')));
         return;
       }
       if (!onSource() || !isOpen()) {
-        storageStatus(() => t('Copy saved. Open My trips to find it.'));
-        return refreshVisibleLibrary(() => t('Copy saved. Reload My trips to see it.'));
+        return afterNavigation(() => {
+          storageStatus(() => t('Copy saved. Open My trips to find it.'));
+          void refreshVisibleLibrary(() => t('Copy saved. Reload My trips to see it.'));
+        });
       }
       display(copy);
       storageStatus(() => site.saved);

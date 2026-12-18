@@ -385,7 +385,9 @@ for (const action of ['My trips', 'Delete trip']) {
   });
 }
 
-async function holdCopy(t, reject = false, spanish) {
+async function holdCopy(t, reject = false, pausePrivate = false, spanish) {
+  const resume = Promise.withResolvers();
+  t.after(() => resume.resolve());
   const text = key => spanish ? spanish[key] : key;
   const files = await buildClient(root, { hosted: true });
   const browser = await chromium.launch();
@@ -414,7 +416,10 @@ async function holdCopy(t, reject = false, spanish) {
       return route.fulfill({ contentType: types[name.split('.').at(-1)], body: files.get(name) });
     }
     const { action, tripId, options } = req.postDataJSON();
-    if (action === 'private') return route.fulfill({ json: { entries: [] } });
+    if (action === 'private') {
+      if (pausePrivate && attempts) await resume.promise;
+      return route.fulfill({ json: { entries: [] } });
+    }
     if (action === 'list') return route.fulfill({ json: { pilotTripId: source.tripId,
       trips: (await trips.listTrips()).map(tripSummary) } });
     if (action === 'load') return route.fulfill({ json: { trip: await trips.loadTrip(tripId) } });
@@ -446,7 +451,7 @@ async function holdCopy(t, reject = false, spanish) {
     assert.equal(attempts, 1);
     assert.equal((await trips.listTrips()).length, reject ? 2 : 3);
   }
-  return { page, dialog, button, finish, neighbor };
+  return { page, dialog, button, finish, neighbor, resume };
 }
 
 test('a delayed copy blocks Cancel, Escape, repeat Enter and duplicate submit events', async t => {
@@ -526,7 +531,7 @@ for (const reject of [false, true]) {
     const result = reject ? 'failure' : 'success';
     test('Spanish pending copy preserves the lock and translates ' + result + ' on ' + current, async t => {
       const { planner } = await import('../../src/i18n/planner.mjs');
-      const { page, dialog, button, finish } = await holdCopy(t, reject, planner);
+      const { page, dialog, button, finish } = await holdCopy(t, reject, false, planner);
       const menu = page.locator('#language');
       const duplicate = button(planner['Duplicate trip']);
       assert.ok(await dialog.getByRole('status').filter({ hasText: planner['Creating private copy…'] }).isVisible());
@@ -596,4 +601,45 @@ test('finishing the first pending copy does not unlock the second trip', async t
   await page.locator('#error').waitFor();
   assert.ok(await page.locator('[data-duplicate-trip]').isEnabled());
   assert.equal(await page.locator('h1').innerText(), neighbor.title);
+});
+
+for (const reject of [false, true]) test('copy outcome survives a library still awaiting preferences · ' + reject, async t => {
+  const { page, dialog, button, finish, resume } = await holdCopy(t, reject, true);
+  await dialog.evaluate(node => node.close());
+  const library = page.waitForResponse(response => response.request().method() === 'POST'
+    && response.request().postDataJSON().action === 'list');
+  await button('My trips').click();
+  await (await library).finished();
+  await finish();
+  resume.resolve();
+  await button('Original route').waitFor();
+  const message = page.locator(reject ? '#error' : '#storage-status');
+  await message.filter({ hasText: reject ? /could not confirm.*my trips/i : /copy saved.*my trips/i }).waitFor({ timeout: 1500 });
+  if (!reject) await button('New route').waitFor();
+  assert.equal(await button('New route').count(), reject ? 0 : 1);
+});
+
+for (const reject of [false, true]) test('a delayed library reports a translated copy outcome · ' + reject, async t => {
+  const { planner } = await import('../../src/i18n/planner.mjs');
+  const { page, dialog, button, finish, resume } = await holdCopy(t, reject, true, planner);
+  const menu = page.locator('#language');
+  await dialog.evaluate(node => node.close());
+  const library = page.waitForResponse(response => response.request().method() === 'POST'
+    && response.request().postDataJSON().action === 'list');
+  await button(planner['My trips']).click();
+  await (await library).finished();
+  await finish();
+  await menu.selectOption('en');
+  resume.resolve();
+  await button('Original route').waitFor();
+  const message = page.locator(reject ? '#error' : '#storage-status');
+  const key = reject ? 'Could not confirm the copy. Check My trips before trying again.'
+    : 'Copy saved. Open My trips to find it.';
+  assert.equal(await message.innerText(), key);
+  await menu.selectOption('es');
+  assert.ok(await message.isVisible());
+  assert.equal(await message.innerText(), planner[key]);
+  if (!reject) await button('New route').waitFor();
+  assert.equal(await button('New route').count(), reject ? 0 : 1);
+  assert.equal(await page.locator('h1').innerText(), planner['My trips']);
 });
