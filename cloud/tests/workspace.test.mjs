@@ -6465,3 +6465,59 @@ test('an unconfirmed delivery needs a separate removal decision and keeps its wa
   assert.deepEqual(await read(), sealed);
   assert.equal((await load()).visitFacts.length, 1);
 });
+
+for (const [engine, language, reason] of [[chromium, 'en', 'delay'], [webkit, 'es', 'rain']]) {
+  test('disrupted day reports completion immediately when the visit supplied the time zone · ' + language, async t => {
+    const { planner } = await import('../../src/i18n/planner.mjs');
+    const label = text => language === 'en' ? text : planner[text];
+    const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+    const { client, ownerUid } = await setup(t, assets);
+    const owner = client(), other = client();
+    await owner.login(ownerUid);
+    await other.login(ownerUid);
+    const { trip, dayId, book } = gallery();
+    const draft = configureRoute(trip, { days: [{ dayId, timeZone: null }] });
+    const initial = (await owner.json({ action: 'save', trip: draft, expectedRevision: null })).trip;
+    const { tripId } = initial;
+    const browser = await engine.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 320, height: 720 }, hasTouch: true, serviceWorkers: 'block' });
+    page.setDefaultTimeout(5500);
+    await page.clock.install({ time: new Date(evening) });
+    await routeSession(page, owner);
+    await page.goto(origin + '/planner/#trip=' + tripId);
+    if (language === 'es') await page.locator('#language').selectOption('es');
+    const tap = name => page.getByRole('button', { name: label(name), exact: true }).tap();
+    await tap('Replan this day');
+    const panel = page.getByRole('dialog', { name: label('Replan this day') });
+    const observed = panel.getByLabel(label('I see rain at this stop'));
+    if (reason === 'rain') {
+      await panel.locator('[name=reason]').selectOption(reason);
+      await panel.locator('[name=target]').selectOption(book);
+      await observed.check();
+    }
+    await panel.locator('[name=delay]').fill('50');
+    await tap('Compare options');
+    const options = panel.locator('section.panel');
+    await options.first().waitFor();
+    let done = initial;
+    for (const visit of initial.days[0].visits) {
+      if (initial.visitFacts.some(row => row.visitId === visit.visitId)) continue;
+      done = confirmVisit(done, visit.visitId, { actualDate: initial.startDate });
+    }
+    const latest = (await other.json({ action: 'save', trip: done, expectedRevision: initial.revision })).trip;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await tap('Compare options');
+      const alert = panel.getByRole('alert').filter({ hasText: /\S/ });
+      await alert.waitFor();
+      assert.equal(await alert.innerText(), label('This day has no unfinished stops.'));
+      assert.equal(await options.count(), 0);
+      assert.equal(await panel.locator('[name=delay]').inputValue(), '50');
+    }
+    if (reason === 'rain') {
+      assert.equal(await observed.isChecked(), false);
+      assert.equal(await panel.locator('[name=target] option').count(), 0);
+    }
+    assert.deepEqual((await owner.json({ action: 'load', tripId })).trip, latest);
+  });
+}
