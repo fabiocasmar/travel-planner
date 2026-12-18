@@ -94,7 +94,7 @@ export const shared = Object.fromEntries([
   ["Filter changes","Filtrar cambios"],
   ["Latest changes","Cambios más recientes"],
   ["Older changes","Cambios anteriores"],
-  ["Newest first. Positions refer to the time of each change. Up to 50 changes are kept per trip.","Los cambios más recientes aparecen primero. Las posiciones corresponden al momento del cambio. Se guardan hasta 50 cambios por viaje."],
+  ["Newest first. Positions refer to the time of each change. Each filter shows up to 50 entries. Older details can expire separately.","Los cambios más recientes aparecen primero. Las posiciones corresponden al momento del cambio. Cada filtro muestra hasta 50 registros. Los detalles anteriores pueden caducar por separado."],
   ["No changes to show for this filter.","No hay cambios para este filtro."],
   ["History unavailable. Reload the latest changes.","El historial no está disponible. Vuelve a cargar los cambios más recientes."],
   ["History unavailable. Reload to try again.","El historial no está disponible. Recarga la página para volver a intentarlo."],

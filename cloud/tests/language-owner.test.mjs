@@ -1520,3 +1520,37 @@ test('a conflicting poll draft cannot replace a different decision and loses its
   assert.equal(opens.length, 1);
   assert.equal(opens[0].expectedRevision, trip.revision + 1);
 });
+
+test('a poll outcome review uses the displayed revision after a late same-trip save keeps sharing controls', async t => {
+  const { page, url, click, trip, button, errors } = await setup(t);
+  const waiting = Promise.withResolvers(), resume = Promise.withResolvers();
+  t.after(() => resume.resolve());
+  const poll = { status: 'closed', id: 'first', kind: 'activity', labels: ['Island', 'Coast'], counts: [1, 0], leaders: [0] };
+  const reviews = [];
+  await page.route('**/planner/api', async route => {
+    const { action, input } = route.request().postDataJSON();
+    if (action === 'save') {
+      waiting.resolve();
+      await resume.promise;
+    }
+    if (action !== 'poll') return route.fallback();
+    if (input.op === 'load') return route.fulfill({ json: { poll, tripRevision: trip.revision + 1 } });
+    reviews.push(input);
+    return route.fulfill({ json: { kind: 'activity', label: 'Island', day: 2, review: 'review' } });
+  });
+  await page.goto(url);
+  await click('Archive');
+  await waiting.promise;
+  await click('My trips');
+  await click(trip.title);
+  await page.locator('select[name=day]').selectOption('1');
+  resume.resolve();
+  await button('Unarchive').waitFor();
+  await click('Group poll');
+  await page.getByRole('combobox', { name: 'Add to day' }).selectOption(trip.days[1].dayId);
+  await click('Review outcome');
+  await button('Apply to trip').waitFor();
+  assert.deepEqual(reviews, [{ op: 'preview', id: poll.id, dayId: trip.days[1].dayId, expectedRevision: trip.revision + 1 }]);
+  await click('Cancel');
+  assert.deepEqual(errors, []);
+});

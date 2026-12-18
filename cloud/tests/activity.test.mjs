@@ -293,7 +293,11 @@ test('activity history keeps every retained entry and cursor for no-op revisions
   next.days[0].visits[0].note = 'Private direction';
   const edited = revisionActivity({ ...owner, activity }, next, trip, 'planner');
   assert.deepEqual(page(edited, owner, 'private').entries.map(entry => entry.revision), [51]);
-  assert.equal(JSON.parse(edited).length, 50);
+  // All 50 itinerary changes survive the new owner-only note. The
+  // owner's combined filter still returns at most 50 matching entries.
+  assert.equal(JSON.parse(edited).length, 51);
+  assert.equal(historyPages(edited, owner).flatMap(row => row.entries).length, 50);
+  assert.deepEqual(historyPages(edited, guest(false, false)), historyPages(activity, guest(false, false)));
 });
 
 test('changing day ordinals leaves retained stops in place and still identifies real moves and reorders', () => {
@@ -329,4 +333,106 @@ test('changing day ordinals leaves retained stops in place and still identifies 
   swapped.days.reverse();
   swapped.days.forEach((day, index) => Object.assign(day, { offset: index, date: trip.days[index].date }));
   assert.deepEqual(changes(trip, swapped), [edit]);
+});
+
+function historyPages(activity, scope, topic = 'all') {
+  const result = [];
+  let cursor = null;
+  do {
+    const batch = page(activity, scope, topic, cursor);
+    assert.ok(batch.entries.length <= 8);
+    result.push(batch);
+    cursor = batch.next;
+  } while (cursor);
+  return result;
+}
+
+// These legacy rows have the original shape and all four visibility
+// classes. Pagination must retain the keys as well as the visible details.
+function fullHistory(changes) {
+  return JSON.stringify(Array.from({ length: 50 }, (_, i) => ({
+    key: crypto.randomUUID(), revision: 50 - i, at: Date.UTC(2030, 3, 10), author: 'owner', changes,
+  })));
+}
+
+const sampleBooking = (reservationId, status) => ({ reservationId, status });
+const mixedHistory = () => fullHistory([
+  { item: 'trip', operation: 'edited' },
+  { item: 'payment', operation: 'added', number: 1 },
+  { item: 'reservationRecord', operation: 'edited', number: 1 },
+  { item: 'settlement', operation: 'reversed', number: 1 },
+  { item: 'details', operation: 'edited' },
+]);
+
+for (const [label, edit, viewer, topic] of [
+  ['settlements', { settlements: [{ settlementId: 'paid' }] }, guest(true, true), 'all'],
+  ['private notes', { wrapUp: { reflection: 'Private' } }, guest(false, false), 'all'],
+  ['spending', { expenses: [{ expenseId: 'paid' }] }, guest(false, true), 'all'],
+  ['reservations', { reservations: [sampleBooking('held', 'pending')] }, guest(true, false), 'all'],
+  ['itinerary', { title: 'A new title' }, guest(true, true), 'spending'],
+  ['multiple hidden changes', { expenses: [{ expenseId: 'paid' }], reservations: [sampleBooking('held', 'pending')],
+    wrapUp: { reflection: 'Private' } }, guest(false, false), 'all'],
+]) test('activity history retains every unaffected page of mixed revisions through repeated ' + label, () => {
+  let activity = mixedHistory();
+  const original = historyPages(activity, viewer, topic);
+  const before = { days: [] };
+  for (let revision = 51; revision <= 110; revision++) {
+    activity = revisionActivity({ ...owner, activity }, { ...before, ...edit, revision }, before, 'planner');
+    assert.ok(Buffer.byteLength(activity) <= 32768);
+  }
+  assert.deepEqual(historyPages(activity, viewer, topic), original);
+  const latest = historyPages(activity, owner).flatMap(batch => batch.entries);
+  assert.equal(latest[0].revision, 110);
+  assert.ok(latest.length <= 50);
+});
+
+test('activity history isolates byte pressure from hidden parts of the same revision', () => {
+  const before = { days: [], expenses: [{ expenseId: 'old' }, { expenseId: 'kept' }],
+    reservations: [sampleBooking('old', 'pending'), sampleBooking('kept', 'pending')],
+    settlements: [{ settlementId: 'old' }, { settlementId: 'kept' }] };
+  const after = { days: [], title: 'Visit', expenses: [{ expenseId: 'new' }, { expenseId: 'kept', amountMinor: 7 }],
+    reservations: [sampleBooking('new', 'pending'), sampleBooking('kept', 'confirmed')],
+    settlements: [{ settlementId: 'new' }, { settlementId: 'kept', reversed: true }], wrapUp: { reflection: 'Private' } };
+  let activity = fullHistory([{ item: 'trip', operation: 'edited' }]);
+  for (let revision = 51; revision <= 135; revision++) {
+    activity = revisionActivity({ ...owner, activity }, { ...after, revision }, before, 'planner');
+    assert.ok(Buffer.byteLength(activity) <= 32768);
+  }
+  const guestPages = historyPages(activity, guest(false, false));
+  assert.deepEqual(guestPages.flatMap(batch => batch.entries.map(entry => entry.revision)),
+    Array.from({ length: 50 }, (_, i) => 135 - i));
+  assert.ok(guestPages.every(batch => items(batch).every(item => item === 'trip')));
+  assert.deepEqual([...new Set(items(page(activity, owner)))],
+    ['trip', 'payment', 'reservationRecord', 'settlement', 'details']);
+});
+
+test('activity history keeps all visibility classes bounded under alternating writes and expires old page keys', () => {
+  const before = { days: [] };
+  const edits = [
+    { title: 'A walk' },
+    { expenses: [{ expenseId: 'meal' }] },
+    { reservations: [sampleBooking('dinner', 'pending')] },
+    { wrapUp: { reflection: 'Private' } },
+  ];
+  let activity;
+  const now = () => Date.UTC(2030, 2, 1);
+  for (let revision = 1; revision <= 240; revision++) {
+    const next = { ...before, ...edits[(revision - 1) % edits.length], revision };
+    activity = revisionActivity({ ...owner, now, activity }, next, before, 'planner');
+    assert.ok(Buffer.byteLength(activity) <= 32768);
+  }
+  const stored = JSON.parse(activity);
+  assert.ok(stored.length <= 200);
+  assert.equal(new Set(stored.map(row => row.key)).size, stored.length);
+  for (const [index, topic] of ['itinerary', 'spending', 'reservations', 'private'].entries()) {
+    const entries = historyPages(activity, owner, topic).flatMap(batch => batch.entries);
+    assert.ok(entries.length > 8 && entries.length <= 50);
+    assert.deepEqual(entries.map(entry => entry.revision), entries.map((_, i) => 237 + index - 4 * i));
+  }
+  const all = historyPages(activity, owner).flatMap(batch => batch.entries);
+  assert.deepEqual(all.map(entry => entry.revision), Array.from({ length: 50 }, (_, i) => 240 - i));
+  const older = stored.find(row => row.revision === 185);
+  assert.throws(() => page(activity, owner, 'all', older.key), /changed/);
+  assert.ok(page(activity, owner, 'itinerary', older.key).entries.length);
+  assert.throws(() => page(activity, guest(false, false), 'all', stored[0].key), /changed/);
 });
