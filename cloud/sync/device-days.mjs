@@ -50,7 +50,7 @@ export function hostedDays(language) {
 export function dayControls({ t, locale, calendarDate, bindText }, planner = false, changed = () => {}) {
   const label = (tag, read) => bindText(document.createElement(tag), read);
   const panel = document.createElement('div');
-  let state, client, loading = false, closed = false, timer;
+  let state, client, notice, loading = false, closed = false, timer;
   let store;
   try { store = deviceDays(localStorage); }
   catch { /* The online planner remains usable when storage is blocked. */ }
@@ -58,7 +58,6 @@ export function dayControls({ t, locale, calendarDate, bindText }, planner = fal
   function forget() {
     clearInterval(timer);
     store?.clear();
-    if (window.caches) void caches.delete(daysCache).catch(() => {});
   }
 
   function render() {
@@ -69,16 +68,34 @@ export function dayControls({ t, locale, calendarDate, bindText }, planner = fal
     try {
       if (!store || !navigator.serviceWorker || !window.caches || !navigator.locks) throw new Error();
       saved = store.read();
-      if (saved && (saved.snapshot.scope !== state.scope || saved.snapshot.role !== state.role
-        || saved.snapshot.trip.tripId !== state.trip.tripId)) {
+      if (saved && saved.snapshot.trip.tripId !== state.trip.tripId) {
+        const link = label('a', () => t('Open saved days'));
+        link.href = '/shared/saved.html';
+        panel.append(label('p', () => t('Another trip is selected. Open saved days to resume.')), link);
+        return;
+      }
+      if (saved && (saved.snapshot.scope !== state.scope || saved.snapshot.role !== state.role)) {
         forget();
+        notice = saved.sealed ? 'Access ended. Sent visits may already be saved on the trip.'
+          : 'Access ended. Saved days and unsent visits were removed.';
         saved = null;
       }
     } catch {
       panel.append(label('small', () => t('Offline storage is unavailable on this device.')));
       return;
     }
+    if (!saved) {
+      const expired = store.expiry();
+      if (expired === 'expired-sealed') notice = 'Saved days expired. Sent visits may already be saved. Check the live trip.';
+      if (expired === 'expired-pending') notice = 'Unsent visits expired. Check the live trip before recording them again.';
+      if (notice) {
+        const message = label('p', () => t(notice));
+        message.role = 'status';
+        panel.append(message);
+      }
+    }
     if (saved) {
+      notice = undefined;
       const count = saved.snapshot.trip.days.length;
       const age = () => t('{0} saved days · {1} min ago · Expires {2}', count,
         Math.floor((Date.now() - saved.savedAt) / 60000), new Date(saved.savedAt + lifetime).toLocaleString(locale()));
@@ -142,13 +159,18 @@ export function dayControls({ t, locale, calendarDate, bindText }, planner = fal
         if (closed || current !== state || !panel.isConnected || fresh.scope !== current.scope
             || fresh.role !== current.role || fresh.trip.revision !== current.trip.revision
             || fresh.trip.tripId !== current.trip.tripId) throw new Error();
-        if (store.read()?.selection !== saved?.selection) throw new Error();
-        store.save(fresh, ids);
+        await navigator.locks.request(daysKey, () => {
+          if (closed || current !== state || store.read()?.selection !== saved?.selection) throw new Error();
+          store.save(fresh, ids);
+        });
         render();
         changed();
         panel.querySelector('a')?.focus();
       } catch (error) {
-        if ([401, 403].includes(error.status)) forget();
+        if ([401, 403].includes(error.status)) void reconcileDays(store, syncRequest, planner, true).then(checked, render);
+        try {
+          if (!store.read()) await caches.delete(daysCache);
+        } catch { /* Show the same visible failure if cleanup is blocked. */ }
         bindText(status, () => t('Could not save these days. Check storage and reconnect to the latest trip.'));
         status.focus();
       } finally {
@@ -157,6 +179,15 @@ export function dayControls({ t, locale, calendarDate, bindText }, planner = fal
     };
     details.append(label('summary', () => t('Keep days on this device')), note, group, save, status);
     panel.append(details);
+  }
+
+  function checked(outcome) {
+    if (outcome === 'denied-sealed') notice = 'Access ended. Sent visits may already be saved on the trip.';
+    if (outcome === 'denied') notice = 'Access ended. Saved days and unsent visits were removed.';
+    if (outcome === 'removed') notice = 'The saved dates changed. The local copy was removed.';
+    if (outcome === 'unavailable') notice = 'The updated trip cannot be saved offline. The local copy was removed.';
+    if (outcome === 'confirmed-unavailable') notice = 'Visits confirmed. The updated trip cannot be saved offline. The local copy was removed.';
+    render();
   }
 
   panel.className = 'device-days';
@@ -177,17 +208,26 @@ export function dayControls({ t, locale, calendarDate, bindText }, planner = fal
     onConfirmed(snapshot) {
       let saved;
       try { saved = store?.read(); } catch { return; }
-      if (!saved || saved.snapshot.scope !== snapshot.scope) return;
+      if (!saved) return;
+      if (saved.snapshot.scope !== snapshot.scope) {
+        void reconcileDays(store, syncRequest, planner, true).then(checked, render);
+        return;
+      }
       // Use the application's scoped read only as a trigger. A queued
       // confirmation obtains fresh authorization immediately before replay.
-      if (saved.pending && !saved.conflict) {
-        void reconcileDays(store, syncRequest).then(render, render);
+      if (saved.paused || (saved.pending && !saved.conflict)) {
+        void reconcileDays(store, syncRequest, planner).then(checked, render);
+      } else if (!saved.pending && navigator.locks) {
+        void navigator.locks.request(daysKey, () => {
+          if (!closed && store.read()?.selection === saved.selection) return store.refresh(snapshot);
+        }).then(outcome => { if (outcome) checked(outcome); }, render);
       }
     },
     onExit(reason) {
       closed = true;
       clearInterval(timer);
-      if (reason === 'signedOut' || reason === 'denied') forget();
+      if (reason === 'signedOut') forget();
+      else if (reason === 'denied' && store) void reconcileDays(store, syncRequest, planner, true).catch(() => {});
     },
   };
 }

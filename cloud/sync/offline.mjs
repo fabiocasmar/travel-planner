@@ -124,7 +124,11 @@ function batch(snapshot, key, entries) {
 
 export function deviceDays(storage, clock = Date.now) {
   const write = value => storage.setItem(daysKey, JSON.stringify(value));
-  const clear = () => storage.removeItem(daysKey);
+  function clear() {
+    try { storage.removeItem(daysKey); }
+    finally { dropReader(); }
+  }
+  let expiry;
   function read() {
     const raw = storage.getItem(daysKey);
     if (raw == null) return null;
@@ -132,11 +136,15 @@ export function deviceDays(storage, clock = Date.now) {
       const data = JSON.parse(raw);
       const { selection, savedAt, sealed, conflict } = data;
       const elapsed = clock() - savedAt;
+      if (counter(savedAt) && elapsed >= dayMs) {
+        expiry = !data.pending ? 'expired' : sealed ? 'expired-sealed' : 'expired-pending';
+      }
       check(id(selection) && counter(savedAt) && elapsed >= 0 && elapsed < dayMs);
       const snapshot = selected(data.snapshot, data.snapshot.trip.days.map(day => day.dayId));
       const pending = data.pending ? batch(snapshot, data.pending.key, data.pending.operation.completions) : null;
       check(typeof sealed === 'boolean' && typeof conflict === 'boolean' && (pending || (!sealed && !conflict)));
       const value = { selection, savedAt, snapshot, pending, sealed, conflict };
+      if (['signin', 'different'].includes(data.paused)) value.paused = data.paused;
       check(JSON.stringify(value) === raw);
       return value;
     } catch {
@@ -145,15 +153,27 @@ export function deviceDays(storage, clock = Date.now) {
     }
   }
   return {
-    read, clear,
+    read, clear, expiry: () => expiry,
+    refresh(input) {
+      const current = read();
+      if (!current || current.pending || current.paused || !sameMember(current, input)
+          || input.trip.revision <= current.snapshot.trip.revision) return;
+      const snapshot = refreshed(current.snapshot.trip, input);
+      if (!this.replace(current, snapshot ? { ...current, snapshot } : null)) return 'changed';
+      return snapshot ? 'ready' : snapshot === null ? 'removed' : 'unavailable';
+    },
+    discard(current) {
+      check(current?.pending && this.replace(current, { ...current, pending: null, sealed: false, conflict: false }));
+    },
     save(input, ids) {
       check(!storage.getItem(storageKey) && !read()?.pending);
       const snapshot = selected(input, ids);
+      expiry = undefined;
       write({ selection: crypto.randomUUID(), savedAt: clock(), snapshot, pending: null, sealed: false, conflict: false });
     },
     confirm(visitId, actualDate, selection) {
       const current = read();
-      check(current && !current.sealed && !current.conflict && (!selection || current.selection === selection));
+      check(current && current.paused !== 'different' && !current.sealed && !current.conflict && (!selection || current.selection === selection));
       const entries = current.pending?.operation.completions ?? [];
       const pending = batch(current.snapshot, current.pending?.key ?? crypto.randomUUID(), [...entries, { visitId, actualDate }]);
       write({ ...current, pending });
@@ -174,30 +194,102 @@ function sameMember({ snapshot }, result) {
     && result.trip?.tripId === snapshot.trip.tripId;
 }
 
+function refreshed(trip, live) {
+  if (trip.days.some(day => !live.trip.days.some(next => day.dayId === next.dayId && day.date === next.date))) return null;
+  // A real server value can exceed the device projection's bounds. Keep
+  // unconfirmed operations for review, but settle a verified receipt.
+  try { return selected(live, trip.days.map(day => day.dayId)); }
+  catch { return undefined; }
+}
+
+// An overlapping edit needs manual correction. Compare each queued
+// activity's saved day, slot and visible fields, not just its identifier.
+// An uncertain server receipt must always retain its original key.
+function reviewable(current, snapshot) {
+  if (!snapshot || current.sealed) return false;
+  const recorded = new Set(snapshot.trip.visitFacts.map(row => row.visitId));
+  return current.pending.operation.completions.every(({ visitId }) => {
+    if (recorded.has(visitId)) return false;
+    const day = current.snapshot.trip.days.find(day => day.visits.some(row => row.visitId === visitId));
+    const index = day.visits.findIndex(row => row.visitId === visitId);
+    const latest = snapshot.trip.days.find(row => row.dayId === day.dayId);
+    return JSON.stringify(day.visits[index]) === JSON.stringify(latest?.visits[index]);
+  });
+}
+
+// Serialize each local read/compare/write with appends in other tabs.
+// Network requests never hold the lock. Node 22 has no browser lock API.
+function locked(action) {
+  if (typeof window === 'undefined' && !globalThis.navigator?.locks) return Promise.resolve().then(action);
+  return navigator.locks.request(daysKey, action);
+}
+
 // The load checks live scope before any write. Replaying a sealed request
 // after a lost reply is safe because the server checks its receipt before
 // comparing the base. Never retry a different payload under the same key.
-export async function reconcileDays(store, request) {
+export async function reconcileDays(store, request, hosted = false, inspectOnly = false, review = {}) {
   let current = store.read();
   if (!current) return 'removed';
   const { scope, trip } = current.snapshot;
-  const revoke = () => {
+  const replace = next => locked(() => store.replace(current, next));
+  const revoke = () => locked(() => {
     const latest = store.read();
-    if (latest?.selection === current.selection) store.clear();
-    return 'denied';
-  };
-  const conflict = () => {
-    store.replace(current, { ...current, conflict: true });
-    return 'conflict';
-  };
+    if (latest?.selection !== current.selection) return 'changed';
+    store.clear();
+    return latest.sealed ? 'denied-sealed' : 'denied';
+  });
+  async function pause(reason) {
+    if (hosted) {
+      // A 401 can mean cookie expiry or a revoked active membership.
+      // Probe only the saved scope, without switching the user's trip.
+      try {
+        const response = await fetch('/planner/api', {
+          method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
+          headers: { 'Content-Type': 'application/json', 'X-Planner-Access': 'saved-days' },
+          body: JSON.stringify({ action: 'savedAccess', tripId: trip.tripId, scope, role: current.snapshot.role }),
+          signal: AbortSignal.timeout(8000),
+        });
+        if (response.status === 403) return revoke();
+        if (response.ok && (await response.json()).selected === false) reason = 'different';
+        else reason = 'signin';
+      } catch { reason = 'signin'; }
+    }
+    return locked(() => {
+      const latest = store.read();
+      if (latest?.selection !== current.selection) return 'changed';
+      return store.replace(latest, { ...latest, paused: reason }) ? reason : 'changed';
+    });
+  }
+  const conflict = async () => await replace({ ...current, conflict: true }) ? 'conflict' : 'changed';
   try {
-    let result = await request('load', { scope }, AbortSignal.timeout(8000));
+    let result = await request('load', {}, AbortSignal.timeout(8000));
+    if (result.trip?.tripId !== trip.tripId) return pause('different');
     if (!sameMember(current, result)) return revoke();
-    if (current.conflict) return 'conflict';
+    if (current.paused) {
+      const resumed = { ...current };
+      delete resumed.paused;
+      if (!await replace(resumed)) return 'changed';
+      current = resumed;
+    }
+    if (inspectOnly) return 'ready';
+    if (review.approved && !current.conflict) return 'changed';
     if (current.pending) {
-      if (!current.sealed && JSON.stringify(version(trip)) !== JSON.stringify(version(result.trip))) return conflict();
-      const sealed = { ...current, sealed: true };
-      if (!store.replace(current, sealed)) return 'changed';
+      let sealed = { ...current, sealed: true };
+      if (current.conflict || (!current.sealed && JSON.stringify(version(trip)) !== JSON.stringify(version(result.trip)))) {
+        const snapshot = refreshed(trip, result);
+        if (!reviewable(current, snapshot)) return conflict();
+        const offer = { selection: current.selection, key: current.pending.key, ...version(result.trip),
+          completions: current.pending.operation.completions };
+        if (!current.conflict || JSON.stringify(review.approved) !== JSON.stringify(offer)) {
+          review.offer = offer;
+          return conflict();
+        }
+        // Only a second, explicit confirmation matching this fresh read
+        // can create a new immutable batch on the reviewed revision.
+        const pending = batch(snapshot, crypto.randomUUID(), offer.completions);
+        sealed = { ...sealed, snapshot, pending, conflict: false };
+      }
+      if (!await replace(sealed)) return 'changed';
       current = sealed;
       result = await request('apply', { scope, input: current.pending }, AbortSignal.timeout(20000));
       if (!sameMember(current, result)) return revoke();
@@ -205,21 +297,28 @@ export async function reconcileDays(store, request) {
         f.visitId === entry.visitId && f.actualDate === entry.actualDate))) return conflict();
     }
     if (result.trip.revision < trip.revision) return 'waiting';
-    if (trip.days.some(day => !result.trip.days.some(next => day.dayId === next.dayId && day.date === next.date))) {
-      store.replace(current, null);
-      return 'removed';
+    const snapshot = refreshed(trip, result);
+    if (!snapshot) {
+      if (!await replace(null)) return 'changed';
+      if (snapshot === undefined) return current.pending ? 'confirmed-unavailable' : 'unavailable';
+      return current.pending ? 'confirmed-removed' : 'removed';
     }
-    const snapshot = selected(result, trip.days.map(day => day.dayId));
-    if (!store.replace(current, { ...current, snapshot, pending: null, sealed: false })) return 'changed';
+    if (!await replace({ ...current, snapshot, pending: null, sealed: false })) return 'changed';
     return current.pending ? 'confirmed' : 'ready';
   } catch (error) {
-    if ([401, 403].includes(error?.status)) return revoke();
+    if (error?.status === 401) return pause('signin');
+    if (error?.status === 403) return hosted ? pause('signin') : revoke();
     if (current.pending && [400, 409, 422].includes(error?.status)) return conflict();
-    return 'waiting';
+    return current.paused ?? 'waiting';
   }
+}
+
+function dropReader() {
+  try { void globalThis.caches?.delete(daysCache).catch(() => {}); }
+  catch { /* The reader contains only public code and no trip data. */ }
 }
 
 export function forgetDeviceDays() {
   try { localStorage.removeItem(daysKey); } catch { /* Sign-out still needs to reach the host. */ }
-  if (globalThis.caches) void caches.delete(daysCache).catch(() => {});
+  dropReader();
 }

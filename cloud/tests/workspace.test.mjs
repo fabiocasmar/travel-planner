@@ -77,7 +77,16 @@ async function setup(t, assets = new Map([['index.html', 'Owner planner'], ['app
       }
       if (req.headers.origin && req.headers.origin !== browser.origin) return res.writeHead(403).end();
       if (req.headers.origin) req.headers.origin = origin;
-      req.headers.cookie = [...browser.identity.cookies.values()].join('; ');
+      const jar = browser.identity.cookies;
+      req.headers.cookie = [...jar.values()].join('; ');
+      if (browser.forwardSelection && req.url === '/planner/api') res.on('finish', () => {
+        // The loopback bridge also needs the rotated HTTPS cookie after
+        // an explicit trip switch. Never bring credentials into the page.
+        for (const item of [res.getHeader('set-cookie')].flat()) {
+          if (typeof item !== 'string' || !item.startsWith('__Host-pilot=')) continue;
+          jar.set('__Host-pilot', item.split(';')[0]);
+        }
+      });
     }
     return site.handler(req, res);
   });
@@ -2375,6 +2384,10 @@ test('expiry after a lost payment reply keeps a manual copy and one committed ex
 });
 
 async function deviceCase(t, proxy) {
+  if (proxy) proxy.loginPage = {
+    html: '<!doctype html><html lang="en"><head><title>Sign in</title></head><body><main><h1>Sign in</h1></main></body></html>',
+    csp: "default-src 'none'; script-src 'self'; connect-src 'self'",
+  };
   const root = fileURLToPath(new URL('../../', import.meta.url));
   const { client, ownerUid, guest, outsider, advance } = await setup(t, await buildClient(root, { hosted: true }), proxy);
   const owner = client(), editor = client(), viewer = client();
@@ -2396,7 +2409,7 @@ async function deviceCase(t, proxy) {
     await session.json({ action: 'select', tripId });
   }
   if (proxy) proxy.identity = editor;
-  return { owner, ownerUid, editor, viewer, trip, advance, member,
+  return { owner, ownerUid, guest, editor, viewer, trip, advance, member,
     revoke: () => member({ action: 'revoke', email: address(guest) }),
     load: async () => (await owner.json({ action: 'load', tripId })).trip };
 }
@@ -2514,7 +2527,7 @@ for (const engine of [chromium, webkit]) test(engine.name() + ' device days reop
 for (const outcome of ['conflict', 'revoked', 'expired', 'sign out', 'removed', 'viewer']) {
   test('device days recheck limits after ' + outcome, async t => {
     const proxy = {};
-    const { owner, ownerUid, viewer, trip, load, revoke, advance } = await deviceCase(t, proxy);
+    const { owner, ownerUid, guest, editor, viewer, trip, load, revoke, advance } = await deviceCase(t, proxy);
     if (outcome === 'viewer') proxy.identity = viewer;
     const browser = await chromium.launch();
     t.after(() => browser.close());
@@ -2543,7 +2556,7 @@ for (const outcome of ['conflict', 'revoked', 'expired', 'sign out', 'removed', 
         copy.savedAt -= 86400000;
         localStorage.setItem(key, JSON.stringify(copy));
       }, daysKey);
-      await page.getByText('No unexpired saved days on this device.').waitFor();
+      await page.getByText('Unsent visits expired. Check the live trip before recording them again.').waitFor();
       assert.doesNotMatch(await page.locator('body').innerText(), /Seaside|Pier/);
       assert.equal(await read(), null);
       return;
@@ -2560,12 +2573,26 @@ for (const outcome of ['conflict', 'revoked', 'expired', 'sign out', 'removed', 
       assert.ok((await read()).conflict);
       assert.equal(await page.getByRole('button', { name: 'Sync now' }).count(), 0);
       assert.equal((await load()).expenses.length, 2);
+    } else if (outcome === 'expired') {
+      await page.getByText('Sign in again to sync saved days. Your queued visits are still on this device.').waitFor();
+      const pending = (await read()).pending;
+      assert.ok(pending);
+      await page.getByRole('heading', { name: 'Seaside' }).waitFor();
+      await page.reload();
+      await page.getByText('Sign in again to sync saved days. Your queued visits are still on this device.').waitFor();
+      assert.deepEqual((await read()).pending, pending);
+      await editor.login(guest);
+      await owner.login(ownerUid);
+      await page.goto(proxy.origin + '/');
+      await page.getByText('Visits confirmed', { exact: true }).waitFor();
+      assert.equal((await read()).pending, null);
+      assert.equal((await load()).visitFacts.length, 1);
+      return;
     } else {
-      await page.getByText('Access ended. Saved days removed.').waitFor();
+      await page.getByText('Access ended. Saved days and unsent visits were removed.').waitFor();
       assert.equal(await read(), null);
       assert.doesNotMatch(await page.locator('body').innerText(), /Seaside|Pier/);
     }
-    if (outcome === 'expired') await owner.login(ownerUid);
     assert.deepEqual((await load()).visitFacts ?? [], []);
   });
 }
@@ -2615,6 +2642,251 @@ test('reader logout closes the other shared tab even if disconnected without a b
   assert.equal(await reader.evaluate(key => localStorage.getItem(key), daysKey), null);
   await live.getByText('Closed', { exact: true }).waitFor();
   assert.doesNotMatch(await live.locator('body').innerText(), /Coast|Seaside|Pier|Third day secret/);
+});
+
+async function queuedDevice(t) {
+  const proxy = {};
+  const fixture = await deviceCase(t, proxy);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 700 } });
+  await keepTwo(page, proxy);
+  proxy.disconnected = true;
+  await page.goto(proxy.origin + '/shared/saved.html');
+  await page.getByRole('button', { name: 'Complete Pier' }).click();
+  await page.getByText('Waiting to sync', { exact: true }).waitFor();
+  const read = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)), daysKey);
+  const saved = await read();
+  proxy.disconnected = false;
+  return { ...fixture, proxy, page, read, saved };
+}
+
+test('saved access retains a queued trip across another selection and returns by explicit action only', async t => {
+  const { page, proxy, load, read, saved, editor, owner, guest, advance } = await queuedDevice(t);
+  proxy.forwardSelection = true;
+  const other = await guestTrip(owner, 'Other coast');
+  await owner.json({ action: 'invitations', tripId: other.tripId, input: { action: 'invite', role: 'editor', email: address(guest) } });
+  advance();
+  await editor.json({ action: 'select', tripId: other.tripId });
+  await page.goto(proxy.origin + '/shared/');
+  await page.getByRole('heading', { name: 'Other coast' }).waitFor();
+  assert.deepEqual((await read()).pending, saved.pending);
+  await page.goto(proxy.origin + '/planner/');
+  await page.getByText('Another trip is selected. Open saved days to resume.').waitFor();
+  assert.deepEqual((await read()).pending, saved.pending);
+  // A hard refresh can bypass the controlling worker. Host mode must
+  // still come from the protected page.
+  await page.addInitScript(() => Object.defineProperty(navigator.serviceWorker, 'controller', { value: null }));
+  await page.getByRole('link', { name: 'Open saved days' }).click();
+  await page.getByRole('button', { name: 'Return to saved trip' }).waitFor();
+  assert.doesNotMatch(await page.locator('body').innerText(), /Seaside|Pier|Other coast/);
+  assert.deepEqual((await read()).pending, saved.pending);
+  assert.deepEqual((await load()).visitFacts ?? [], []);
+  await page.getByRole('button', { name: 'Return to saved trip' }).click();
+  await page.getByText('Visits confirmed', { exact: true }).waitFor();
+  assert.equal((await read()).pending, null);
+  assert.equal((await load()).visitFacts.length, 1);
+});
+
+test('saved access visibly removes a previous account on the planner home without transferring its visits', async t => {
+  const { page, proxy, read, owner, load } = await queuedDevice(t);
+  proxy.identity = owner;
+  await page.goto(proxy.origin + '/planner/');
+  await page.getByText('Access ended. Saved days and unsent visits were removed.').waitFor();
+  assert.equal(await read(), null);
+  assert.deepEqual((await load()).visitFacts ?? [], []);
+});
+
+for (const committed of [false, true]) test('saved access reports a changed day on home after receipt · ' + committed, async t => {
+  const { page, proxy, read, owner, load, editor, saved } = await queuedDevice(t);
+  if (committed) {
+    const response = await editor.send('/shared/api', { action: 'apply', scope: saved.snapshot.scope, input: saved.pending });
+    assert.equal(response.status, 200);
+  }
+  await page.evaluate(({ key, committed }) => {
+    const saved = JSON.parse(localStorage.getItem(key));
+    if (committed) saved.sealed = true;
+    else saved.pending = null;
+    localStorage.setItem(key, JSON.stringify(saved));
+  }, { key: daysKey, committed });
+  const current = await load();
+  const next = updateTrip(current, { startDate: '2039-02-10', endDate: '2039-02-12' });
+  await owner.json({ action: 'save', trip: next, expectedRevision: current.revision });
+  await page.goto(proxy.origin + '/planner/');
+  const result = committed ? 'Visits confirmed. The saved dates changed, so the local copy was removed.'
+    : 'The saved dates changed. The local copy was removed.';
+  await page.getByText(result, { exact: true }).waitFor();
+  assert.equal(await read(), null);
+  assert.equal((await load()).visitFacts?.length ?? 0, Number(committed));
+});
+
+test('saved access reconnects an owner through the login page without exposing or replacing the saved queue', async t => {
+  const proxy = { forwardSelection: true };
+  const { owner, ownerUid, trip, advance, load } = await deviceCase(t, proxy);
+  proxy.identity = owner;
+  await owner.json({ action: 'select', tripId: trip.tripId });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 700 } });
+  await keepTwo(page, proxy);
+  proxy.disconnected = true;
+  await page.goto(proxy.origin + '/shared/saved.html');
+  await page.getByRole('button', { name: 'Complete Seaside' }).click();
+  await page.getByText('Waiting to sync', { exact: true }).waitFor();
+  const read = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)), daysKey);
+  const original = await read();
+  advance(31 * 60000);
+  proxy.disconnected = false;
+  await page.goto(proxy.origin + '/');
+  await page.getByText(/Sign in again to sync/).waitFor();
+  assert.deepEqual((await read()).pending, original.pending);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Coast|Seaside|Pier/);
+  proxy.disconnected = true;
+  await page.reload();
+  await page.getByText(/Sign in again to sync/).waitFor();
+  await page.getByRole('heading', { name: 'Pier' }).waitFor();
+  await page.getByRole('button', { name: 'Complete Pier' }).click();
+  await page.getByText('Visit queued on this device').waitFor();
+  assert.equal((await read()).pending.operation.completions.length, 2);
+  proxy.disconnected = false;
+  await owner.login(ownerUid);
+  await page.goto(proxy.origin + '/');
+  await page.getByText(/Another trip is selected/).waitFor();
+  await page.getByRole('link', { name: 'Open saved days' }).click();
+  await page.getByRole('button', { name: 'Return to saved trip' }).click();
+  await page.getByText('Visits confirmed', { exact: true }).waitFor();
+  assert.equal((await read()).pending, null);
+  assert.equal((await load()).revision, trip.revision + 1);
+  assert.deepEqual((await load()).visitFacts.map(row => row.visitId).sort(),
+    trip.days.slice(0, 2).map(day => day.visits[0].visitId).sort());
+});
+
+test('device refresh keeps selected days current without extending the age or retaining another day', async t => {
+  const proxy = {};
+  const { owner, trip } = await deviceCase(t, proxy);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 700 } });
+  await keepTwo(page, proxy);
+  const original = await page.evaluate(key => JSON.parse(localStorage.getItem(key)), daysKey);
+  const updated = addExpense(trip, trip.days[0].dayId, { description: 'Later meal', amountMinor: 350 });
+  await owner.json({ action: 'save', trip: updated, expectedRevision: trip.revision });
+  await page.getByText('Revision 2', { exact: true }).waitFor();
+  await page.waitForFunction(key => JSON.parse(localStorage.getItem(key)).snapshot.trip.revision === 2, daysKey);
+  await page.getByRole('button', { name: 'Complete Seaside' }).click();
+  await page.getByRole('button', { name: 'Confirm visit' }).click();
+  await page.waitForFunction(key => JSON.parse(localStorage.getItem(key)).snapshot.trip.visitFacts.length === 1, daysKey);
+  const refreshed = await page.evaluate(key => JSON.parse(localStorage.getItem(key)), daysKey);
+  assert.equal(refreshed.savedAt, original.savedAt);
+  assert.equal(refreshed.snapshot.trip.days.length, 2);
+  assert.doesNotMatch(JSON.stringify(refreshed), /Third day|Later meal/);
+  proxy.disconnected = true;
+  await page.goto(proxy.origin + '/shared/saved.html');
+  await page.getByText(/Completed on/).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Complete Seaside' }).count(), 0);
+});
+
+for (const confirm of [true, false]) test('review stale device visits explicitly before keeping the copy · ' + confirm, async t => {
+  const { owner, trip, page, load, read } = await queuedDevice(t);
+  const updated = addExpense(trip, trip.days[0].dayId, { description: 'Meal', amountMinor: 320 });
+  await owner.json({ action: 'save', trip: updated, expectedRevision: trip.revision });
+  await page.getByRole('button', { name: 'Sync now' }).click();
+  await page.getByText('Needs review', { exact: true }).waitFor();
+  assert.equal((await load()).revision, 2);
+  if (confirm) {
+    await page.getByRole('button', { name: 'Confirm visits on revision 2' }).click();
+    await page.getByText('Visits confirmed', { exact: true }).waitFor();
+  } else {
+    await page.getByRole('button', { name: 'Discard queued visits' }).click();
+    await page.getByRole('button', { name: 'Confirm discard' }).click();
+    await page.getByText('Saved days checked', { exact: true }).waitFor();
+  }
+  const saved = await read();
+  assert.equal(saved.pending, null);
+  assert.equal(saved.snapshot.trip.days.length, 2);
+  assert.equal((await load()).expenses.length, 2);
+  assert.equal((await load()).visitFacts?.length ?? 0, Number(confirm));
+});
+
+test('saved access distinguishes expiration of a sent batch on the installed home screen', async t => {
+  const { page, proxy, read, load } = await queuedDevice(t);
+  proxy.dropFirstApply = true;
+  await page.getByRole('button', { name: 'Sync now' }).click();
+  await page.getByText(/could not confirm/).waitFor();
+  assert.equal((await read()).sealed, true);
+  await page.goto('about:blank');
+  await page.addInitScript(key => {
+    const raw = localStorage.getItem(key);
+    if (!raw) return;
+    const saved = JSON.parse(raw);
+    saved.savedAt -= 86400000;
+    localStorage.setItem(key, JSON.stringify(saved));
+  }, daysKey);
+  proxy.disconnected = false;
+  await page.goto(proxy.origin + '/');
+  await page.getByText('Saved days expired. Sent visits may already be saved. Check the live trip.').waitFor();
+  assert.equal(await read(), null);
+  assert.equal((await load()).visitFacts.length, 1);
+});
+
+for (const place of ['reader', 'planner']) test('offline edge warns after a committed visit and revocation on ' + place, async t => {
+  const { page, proxy, read, load, revoke } = await queuedDevice(t);
+  proxy.dropFirstApply = true;
+  await page.getByRole('button', { name: 'Sync now' }).click();
+  await page.getByText(/could not confirm/).waitFor();
+  assert.equal((await read()).sealed, true);
+  await revoke();
+  proxy.disconnected = false;
+  if (place === 'reader') await page.getByRole('button', { name: 'Sync now' }).click();
+  else await page.goto(proxy.origin + '/planner/');
+  await page.getByText('Access ended. Sent visits may already be saved on the trip.').waitFor();
+  assert.equal(await read(), null);
+  assert.equal((await load()).visitFacts.length, 1);
+  await page.waitForFunction(async () => !await caches.has('travel-planner-reader-v2'));
+  proxy.disconnected = true;
+  await page.goto(proxy.origin + '/');
+  await page.getByRole('heading', { name: 'You are offline' }).waitFor();
+});
+
+for (const reason of ['switch', 'missing']) test('offline edge signs out the actual session after ' + reason, async t => {
+  const { page, proxy, editor, owner, read, guest, advance, load } = await queuedDevice(t);
+  if (reason === 'switch') {
+    const other = await guestTrip(owner, 'Other coast');
+    await owner.json({ action: 'invitations', tripId: other.tripId, input: { action: 'invite', role: 'editor', email: address(guest) } });
+    advance();
+    await editor.json({ action: 'select', tripId: other.tripId });
+    await page.getByRole('button', { name: 'Sync now' }).click();
+    await page.getByRole('button', { name: 'Return to saved trip' }).waitFor();
+  } else await page.getByRole('button', { name: 'Remove saved days' }).click();
+  assert.equal((await editor.send('/shared/api', { action: 'load' })).status, 200);
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await page.getByText('Signed out', { exact: true }).waitFor();
+  assert.equal(await read(), null);
+  assert.equal((await editor.send('/shared/api', { action: 'load' })).status, 401);
+  assert.deepEqual((await load()).visitFacts ?? [], []);
+});
+
+test('offline edge expires the reader cache at login and reconnects the installed fallback', async t => {
+  const { page, proxy, read, advance } = await queuedDevice(t);
+  await page.goto('about:blank');
+  advance(31 * 60000);
+  await page.addInitScript(key => {
+    const raw = localStorage.getItem(key);
+    if (!raw) return;
+    const copy = JSON.parse(raw);
+    copy.savedAt -= 86400000;
+    localStorage.setItem(key, JSON.stringify(copy));
+  }, daysKey);
+  await page.goto(proxy.origin + '/');
+  await page.getByText('Unsent visits expired. Check the live trip before recording them again.').waitFor();
+  assert.equal(await read(), null);
+  await page.waitForFunction(async () => !await caches.has('travel-planner-reader-v2'));
+  proxy.disconnected = true;
+  await page.goto(proxy.origin + '/');
+  await page.getByRole('heading', { name: 'You are offline' }).waitFor();
+  proxy.disconnected = false;
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+  await page.getByRole('heading', { name: 'Sign in' }).waitFor();
 });
 
 async function todayCase(t, proxy) {

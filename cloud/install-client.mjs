@@ -13,13 +13,54 @@
   link.href = '/shared/saved.html';
   days.append(result, link);
   let outcome;
+  function report(checked, available) {
+    outcome = checked;
+    link.hidden = !available;
+    if (!days.isConnected) main.prepend(days);
+    render();
+  }
   async function resumeSavedDays() {
     try {
       const key = 'travel-planner:selected-days:v2';
-      if (!localStorage.getItem(key)) return;
+      const raw = localStorage.getItem(key);
+      if (!raw) return;
       if (location.pathname === '/') {
-        localStorage.removeItem(key);
-        if (window.caches) await caches.delete('travel-planner-reader-v2');
+        // A login screen alone cannot establish loss of membership.
+        // Keep the exact batch hidden until this scope is verified again.
+        // A just-revoked membership redirects to the same screen. The
+        // protected probe can still distinguish that case from expiry.
+        const saved = JSON.parse(raw);
+        const { scope, role, trip } = saved.snapshot ?? {};
+        let revoked = false;
+        if (typeof scope === 'string' && /^[a-f0-9]{64}$/.test(scope) && typeof trip?.tripId === 'string'
+            && /^[a-zA-Z0-9_-]{1,100}$/.test(trip.tripId) && ['owner', 'editor', 'viewer'].includes(role)
+            && Number.isSafeInteger(saved.savedAt) && Date.now() - saved.savedAt < 86400000) {
+          try {
+            const response = await fetch('/planner/api', {
+              method: 'POST', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
+              headers: { 'Content-Type': 'application/json', 'X-Planner-Access': 'saved-days' },
+              body: JSON.stringify({ action: 'savedAccess', tripId: trip.tripId, scope, role }),
+              signal: AbortSignal.timeout(8000),
+            });
+            revoked = response.status === 403;
+          } catch { /* No proof of revocation. Keep the selection hidden. */ }
+        }
+        const pause = () => {
+          const record = JSON.parse(localStorage.getItem(key));
+          if (!record || record.selection !== saved.selection) return;
+          if (revoked || !Number.isSafeInteger(record.savedAt) || Date.now() - record.savedAt >= 86400000) {
+            localStorage.removeItem(key);
+            if (window.caches) void caches.delete('travel-planner-reader-v2').catch(() => {});
+            if (revoked) return report(record.sealed ? 'denied-sealed' : 'denied', false);
+            return report(!record.pending ? 'expired' : record.sealed ? 'expired-sealed' : 'expired-pending', false);
+          }
+          if (record.paused !== 'signin' && navigator.locks) {
+            localStorage.setItem(key, JSON.stringify({ ...record, paused: 'signin' }));
+          }
+          return report('signin', false);
+        };
+        if (navigator.locks) await navigator.locks.request(key, pause);
+        else pause();
         return;
       }
       if (location.pathname !== '/planner/') return;
@@ -28,12 +69,13 @@
       ]);
       const store = deviceDays(localStorage);
       const current = store.read();
-      if (!current || (location.hash.startsWith('#trip=') && location.hash.slice(6) !== current.snapshot.trip.tripId)) return;
-      const checked = await reconcileDays(store, syncRequest);
-      if (store.read()?.selection !== current.selection) return days.remove();
-      outcome = checked;
-      if (!days.isConnected) main.prepend(days);
-      render();
+      if (!current) return report(store.expiry() ?? 'expired', false);
+      const foreign = location.hash.startsWith('#trip=') && location.hash.slice(6) !== current.snapshot.trip.tripId;
+      const checked = await reconcileDays(store, syncRequest, true, foreign);
+      const latest = store.read();
+      if (!latest) return report(checked, false);
+      if (latest.selection !== current.selection || foreign) return days.remove();
+      report(checked, true);
     } catch { /* A disconnected launch can still use the saved reader. */ }
   }
   window.addEventListener('online', resumeSavedDays);
@@ -55,7 +97,39 @@
   function render() {
     const spanish = /^es(-|$)/i.test(document.documentElement.lang || navigator.language);
     link.textContent = spanish ? 'Abrir días guardados' : 'Open saved days';
-    if (outcome === 'confirmed') result.textContent = spanish ? 'Visitas confirmadas' : 'Visits confirmed';
+    if (outcome === 'signin') result.textContent = spanish
+      ? 'Vuelve a iniciar sesión para sincronizar. Las visitas pendientes siguen en este dispositivo.'
+      : 'Sign in again to sync saved days. Your queued visits are still on this device.';
+    else if (outcome === 'different') result.textContent = spanish
+      ? 'Hay otro viaje seleccionado. Abre los días guardados para continuar.'
+      : 'Another trip is selected. Open saved days to resume.';
+    else if (outcome === 'denied-sealed') result.textContent = spanish
+      ? 'El acceso terminó. Es posible que las visitas enviadas ya estén guardadas en el viaje.'
+      : 'Access ended. Sent visits may already be saved on the trip.';
+    else if (outcome === 'unavailable') result.textContent = spanish
+      ? 'No se puede guardar el viaje actualizado sin conexión. Se eliminó la copia local.'
+      : 'The updated trip cannot be saved offline. The local copy was removed.';
+    else if (outcome === 'confirmed-unavailable') result.textContent = spanish
+      ? 'Visitas confirmadas. No se puede guardar el viaje actualizado sin conexión. Se eliminó la copia local.'
+      : 'Visits confirmed. The updated trip cannot be saved offline. The local copy was removed.';
+    else if (outcome === 'denied') result.textContent = spanish
+      ? 'El acceso terminó. Se eliminaron los días guardados y las visitas sin enviar.'
+      : 'Access ended. Saved days and unsent visits were removed.';
+    else if (outcome === 'removed') result.textContent = spanish
+      ? 'Las fechas guardadas cambiaron. Se eliminó la copia local.'
+      : 'The saved dates changed. The local copy was removed.';
+    else if (outcome === 'confirmed-removed') result.textContent = spanish
+      ? 'Visitas confirmadas. Se eliminó la copia local porque cambiaron las fechas guardadas.'
+      : 'Visits confirmed. The saved dates changed, so the local copy was removed.';
+    else if (outcome === 'expired-pending') result.textContent = spanish
+      ? 'Las visitas sin enviar vencieron. Revisa el viaje antes de registrarlas de nuevo.'
+      : 'Unsent visits expired. Check the live trip before recording them again.';
+    else if (outcome === 'expired-sealed') result.textContent = spanish
+      ? 'Los días guardados vencieron. Es posible que las visitas enviadas ya estén guardadas. Revisa el viaje.'
+      : 'Saved days expired. Sent visits may already be saved. Check the live trip.';
+    else if (outcome === 'expired') result.textContent = spanish
+      ? 'Ya no hay días guardados vigentes en este dispositivo.' : 'No unexpired saved days on this device.';
+    else if (outcome === 'confirmed') result.textContent = spanish ? 'Visitas confirmadas' : 'Visits confirmed';
     else if (outcome === 'conflict') result.textContent = spanish
       ? 'El viaje cambió. Revisa las visitas pendientes.' : 'The trip changed. Check your queued visits.';
     else if (outcome === 'waiting') result.textContent = spanish

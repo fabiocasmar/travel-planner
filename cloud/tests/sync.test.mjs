@@ -2180,3 +2180,31 @@ test('self-hosted device days preserve the old opt-in and isolate an explicitly 
   await reader.getByText('Signed out', { exact: true }).waitFor();
   assert.equal(await reader.evaluate(() => localStorage.getItem('travel-planner:selected-days:v2')), null);
 });
+
+test('offline edge returns to the self-hosted one-day fallback after multi-day expiry', async t => {
+  const { phone, origin } = await fixture(t);
+  const device = await phone('partner');
+  await device.page.getByText('Keep days on this device', { exact: true }).click();
+  await device.page.getByRole('checkbox', { name: /^Day 1 ·/ }).check();
+  await device.tap('Save selected days');
+  await device.page.getByRole('link', { name: 'Open saved days' }).waitFor();
+  await device.page.evaluate(() => {
+    const key = 'travel-planner:selected-days:v2';
+    const copy = JSON.parse(localStorage.getItem(key));
+    copy.savedAt -= 86400000;
+    localStorage.setItem(key, JSON.stringify(copy));
+  });
+  await device.page.reload();
+  await device.page.getByText('Offline access', { exact: true }).click();
+  await device.tap('Save day offline');
+  await device.page.getByText(/Saved day · Revision 1.*min ago/).waitFor();
+  assert.equal(await device.page.evaluate(() => caches.has('travel-planner-reader-v2')), false);
+  await device.context.setOffline(true);
+  await device.page.close();
+  const reader = await device.context.newPage();
+  reader.setDefaultTimeout(7500);
+  await reader.goto(origin + '/shared/');
+  await reader.getByText(/Saved day · Revision 1.*min ago/).waitFor();
+  await reader.getByRole('button', { name: 'Complete Lookout' }).waitFor();
+  assert.equal(await reader.getByRole('heading', { name: /Day 2/ }).count(), 0);
+});

@@ -2,6 +2,7 @@
 // Browsers may request a switch. Only a fresh server check can bind a session.
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { requireFields, validateId } from '../src/domain/validation.mjs';
+import { digest } from './records.mjs';
 import { installPage, installAsset } from './install.mjs';
 import { createPrivateHost } from './private-host.mjs';
 
@@ -128,7 +129,7 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
   }) } : access;
   const planner = createPrivateHost({
     enabled: true, origin, access: scoped, session, signOut, trustedTlsEdge: true,
-    invitations: google?.extension, ownerChatOnly: Boolean(workspace),
+    invitations: google?.extension, ownerChatOnly: Boolean(workspace), hostedReader: Boolean(workspace),
     remote: remote && { enabled: true, issuer: remote.issuer, jwks: remote.jwks,
       bindingKey: remote.bindingKey, clients: ['claude-pilot'] },
   });
@@ -174,10 +175,36 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
     } else res.setHeader('Set-Cookie', login);
   }
 
+  // A saved trip can differ from the current selection. A still-valid
+  // cookie whose selected membership ended can only check an opaque
+  // saved scope here. This never reads a plan or rebinds the session.
+  async function savedAccess(identity, input) {
+    requireFields(input, ['action', 'tripId', 'scope', 'role']);
+    if (!identity?.membershipVersion || identity.expiresAt <= now()) throw new Rejected(401);
+    const { token, uid } = identity;
+    let claims;
+    try { claims = await verify(token); } catch { throw new Rejected(401); }
+    if (claims?.uid !== uid || claims.email_verified !== true) throw new Rejected(401);
+    const id = validateId(input.tripId);
+    if (!await google.isMember(uid, id)) throw new Rejected(403);
+    return access.withTrip(token, id, 'read', scope => {
+      if (scope.uid !== uid || input.role !== scope.role
+          || input.scope !== digest([uid, id, scope.membershipVersion])) throw new Rejected(403);
+      return { selected: identity.tripId === id && identity.membershipVersion === scope.membershipVersion };
+    });
+  }
+
   async function api(req, res) {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     try {
       if (req.headers.origin !== origin) throw new Rejected(403);
+      if (req.headers['x-planner-access'] === 'saved-days') {
+        const id = sid(req);
+        if (!id) throw new Rejected(401);
+        const input = await readBody(req, 1024);
+        if (input?.action !== 'savedAccess') throw new Rejected(400);
+        return res.end(JSON.stringify(await savedAccess(await sessions.read(id), input)));
+      }
       const identity = await session(req);
       if (!identity) throw new Rejected(401);
       const input = await readBody(req, 3 * 1024 * 1024);

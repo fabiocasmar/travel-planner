@@ -1,5 +1,5 @@
 import { syncRequest } from './client.mjs';
-import { daysCache, daysKey, deviceDays, lifetime, reconcileDays } from './offline.mjs';
+import { daysKey, deviceDays, lifetime, reconcileDays } from './offline.mjs';
 import { todayCard } from './ui/today.mjs';
 import { shared } from './i18n/shared.mjs';
 import { calendarDate, installLanguage, locale, t } from './i18n/language.mjs';
@@ -7,6 +7,8 @@ import { calendarDate, installLanguage, locale, t } from './i18n/language.mjs';
 const reader = document.getElementById('reader');
 const message = document.getElementById('message');
 let store, active, syncing = false, status = 'Checking access…';
+const hosted = document.documentElement.dataset.readerHost === 'planner';
+let offer;
 const dates = new Map();
 const foreign = saved => location.hash.startsWith('#trip=') && location.hash.slice(6) !== saved.snapshot.trip.tripId;
 try { store = deviceDays(localStorage); } catch { /* Access can be disabled after saving. */ }
@@ -35,7 +37,6 @@ function forget(reason) {
     removed = Boolean(store && !store.read());
   } catch { /* Keep any inaccessible data out of the page. */ }
   if (!removed) status = 'Clear this browser’s site data to finish removal.';
-  if (window.caches) void caches.delete(daysCache).catch(() => {});
   render();
   message.focus();
   return removed;
@@ -55,13 +56,22 @@ function signalExit(name) {
   }
 }
 async function signOut() {
-  const { scope, role } = read()?.snapshot ?? {};
   const removed = forget('Saved days removed');
   signalExit('travel-planner:shared-session');
   try {
-    const result = await syncRequest('signOut', { scope }, AbortSignal.timeout(8000));
-    if (result.ended !== true) throw new Error();
-    if (role === 'owner') signalExit('planner-owner-sign-out');
+    if (hosted) {
+      // Sign out the current browser session, even when its selected trip
+      // has changed or the original saved record is no longer available.
+      const response = await fetch('/logout', {
+        method: 'POST', credentials: 'same-origin', redirect: 'error', signal: AbortSignal.timeout(8000),
+      });
+      if (response.status !== 204) throw new Error();
+      signalExit('planner-owner-sign-out');
+    } else {
+      const { scope } = await syncRequest('load', {}, AbortSignal.timeout(8000));
+      const result = await syncRequest('signOut', { scope }, AbortSignal.timeout(8000));
+      if (result.ended !== true) throw new Error();
+    }
     if (removed) status = 'Signed out';
   } catch {
     status = removed ? 'Local copy removed. Sign out of the host again when connected.'
@@ -70,19 +80,49 @@ async function signOut() {
   render();
 }
 
+async function returnToSavedTrip(selection) {
+  const saved = read();
+  if (saved?.selection !== selection || syncing) return;
+  try {
+    const response = await fetch('/planner/api', {
+      method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'select', tripId: saved.snapshot.trip.tripId }),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!response.ok) throw new Error();
+    await check(true);
+  } catch {
+    status = 'Reopen the planner and sign in to the saved trip.';
+    render();
+  }
+}
+
 function render() {
   reader.replaceChildren();
   message.textContent = t(status);
   if (document.hidden) return;
   const saved = active && read();
+  const exit = button(t('Sign out'), signOut);
+  if (saved && active === saved.selection && !foreign(saved) && saved.paused === 'different') {
+    dates.clear();
+    if (saved.paused === 'different' && hosted) {
+      reader.append(button(t('Return to saved trip'), () => returnToSavedTrip(saved.selection)));
+    }
+    const signIn = element('a', t('Reopen the planner'));
+    signIn.href = hosted ? '/' : '/shared/';
+    reader.append(signIn, button(t('Remove saved days'), () => forget('Saved days removed')), exit);
+    return;
+  }
   if (!saved || active !== saved.selection || foreign(saved)) {
     if (location.hash.startsWith('#trip=')) {
-      reader.append(button(t('Try again'), () => location.reload()));
+      reader.append(button(t('Try again'), () => location.reload()), exit);
       return;
     }
     const back = element('a', t('Reopen the planner'));
-    back.href = '/shared/';
+    back.href = hosted ? '/' : '/shared/';
     reader.append(back);
+    if (status !== 'Signed out') reader.append(exit);
     return;
   }
   const { snapshot: { trip, role }, pending, sealed, conflict } = saved;
@@ -91,7 +131,7 @@ function render() {
   reader.append(element('h2', trip.title), age,
     element('p', t('This copy can stay visible until it expires or reconnects, even if access changes.')));
   updateAge(saved);
-  const queuedVisits = pending?.operation.completions ?? [];
+  const queuedVisits = conflict ? [] : pending?.operation.completions ?? [];
   reader.append(todayCard({ ...trip, offlineDay: true, visitFacts: [...trip.visitFacts, ...queuedVisits] }, {
     offline: true,
     queued: Boolean(queuedVisits.length),
@@ -101,13 +141,17 @@ function render() {
       render();
     } : undefined,
   }));
+  if (saved.paused === 'signin') {
+    const login = element('a', t('Sign in to sync'));
+    login.href = hosted ? '/' : '/shared/';
+    reader.append(login);
+  }
   if (!conflict) {
     const sync = button(t('Sync now'), () => check(true));
     sync.disabled = syncing;
     reader.append(sync);
   }
   const remove = button(t('Remove saved days'), () => forget('Saved days removed'));
-  const exit = button(t('Sign out'), signOut);
   const actions = element('div');
   actions.className = 'line';
   actions.append(remove, exit);
@@ -148,15 +192,48 @@ function render() {
     }
     reader.append(section);
   }
+  if (conflict) {
+    const review = element('section');
+    review.append(element('h2', t('Review queued visits')));
+    if (offer && offer.selection === saved.selection && offer.key === pending.key && !saved.paused) {
+      const approved = offer;
+      review.append(element('p', t('The queued stops and dates still match. Confirm them against the latest revision.')),
+        button(t('Confirm visits on revision {0}', approved.revision), () => check(true, approved)));
+    } else {
+      review.append(element('p', t('Check the live trip. This batch cannot be resubmitted automatically.')),
+        button(t('Check latest trip'), () => check(true)));
+    }
+    const discard = button(t('Discard queued visits'), () => {
+      const confirm = button(t('Confirm discard'), async () => {
+        confirm.disabled = true;
+        try {
+          await navigator.locks.request(daysKey, () => store.discard(saved));
+          offer = undefined;
+          void check(true);
+        } catch { void check(true); }
+      });
+      discard.replaceWith(confirm);
+      confirm.focus();
+    });
+    review.append(discard);
+    reader.append(review);
+  }
   const link = element('a', t('Open shared trip'));
   link.href = '/shared/';
   reader.append(link);
 }
 
-async function check(focus = false) {
+function expired() {
+  const reason = store?.expiry();
+  if (reason === 'expired-pending') return 'Unsent visits expired. Check the live trip before recording them again.';
+  if (reason === 'expired-sealed') return 'Saved days expired. Sent visits may already be saved. Check the live trip.';
+  return 'No unexpired saved days on this device.';
+}
+
+async function check(focus = false, approved) {
   if (syncing || document.hidden) return;
   const saved = read();
-  if (!saved) return forget('No unexpired saved days on this device.');
+  if (!saved) return forget(expired());
   if (foreign(saved)) {
     active = null;
     dates.clear();
@@ -166,15 +243,25 @@ async function check(focus = false) {
   const selection = saved.selection;
   syncing = true;
   const current = saved.pending;
+  const review = { approved };
   let result;
-  try { result = await reconcileDays(store, syncRequest); }
+  try { result = await reconcileDays(store, syncRequest, hosted, false, review); }
   catch { result = 'waiting'; }
+  offer = review.offer;
   syncing = false;
   const latest = read();
-  if (!latest) return forget(result === 'denied' ? 'Access ended. Saved days removed.' : 'Saved days removed');
+  if (!latest && store?.expiry()) return forget(expired());
+  if (!latest) return forget(result === 'denied-sealed' ? 'Access ended. Sent visits may already be saved on the trip.'
+    : result === 'unavailable' ? 'The updated trip cannot be saved offline. The local copy was removed.'
+    : result === 'confirmed-unavailable' ? 'Visits confirmed. The updated trip cannot be saved offline. The local copy was removed.'
+    : result === 'denied' ? 'Access ended. Saved days and unsent visits were removed.'
+    : result === 'confirmed-removed' ? 'Visits confirmed. The saved dates changed, so the local copy was removed.'
+    : result === 'removed' ? 'The saved dates changed. The local copy was removed.' : 'Saved days removed');
   if (selection !== latest.selection || foreign(latest)) return check();
   active = selection;
-  status = latest.conflict ? 'The trip changed. Nothing was resubmitted. Check the live trip before recording these visits again.'
+  status = latest.paused === 'signin' ? 'Sign in again to sync saved days. Your queued visits are still on this device.'
+    : latest.paused === 'different' ? 'Another trip is selected. Open saved days to resume.'
+    : latest.conflict ? 'The trip changed. Nothing was resubmitted. Check the live trip before recording these visits again.'
     : result === 'confirmed' ? 'Visits confirmed'
     : result === 'ready' ? 'Saved days checked'
     : current ? 'We could not confirm the queued visits. Retry when connected.'
@@ -192,7 +279,10 @@ function updateAge(saved) {
 }
 
 installLanguage(shared, render);
-window.addEventListener('online', () => check());
+window.addEventListener('online', () => {
+  if (!read()) return location.reload();
+  void check();
+});
 window.addEventListener('hashchange', () => {
   active = null;
   render();
@@ -217,7 +307,7 @@ window.addEventListener('pageshow', event => { if (event.persisted) location.rel
 setInterval(() => {
   if (!active) return;
   const saved = read();
-  if (!saved) return forget('No unexpired saved days on this device.');
+  if (!saved) return forget(expired());
   updateAge(saved);
 }, 1000);
 void check();
