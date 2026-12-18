@@ -104,7 +104,7 @@ function privateChange(before, after, classified) {
 
 const tripFields = ['title', 'startDate', 'endDate'];
 const visitFields = ['name', 'location', 'city', 'timeZone', 'time', 'durationMinutes', 'mode', 'fixed'];
-const classifiedVisit = [...visitFields, 'day', 'number', 'visitId', 'estimateMinor'];
+const classifiedVisit = [...visitFields, 'dayId', 'day', 'number', 'visitId', 'estimateMinor'];
 const classifiedTrip = [...tripFields, 'days', 'pendingVisits', 'visitFacts', 'expenses', 'reservations', 'settlements',
   'tripId', 'revision', 'routeRevision', 'factsRevision', 'currentVersionId', 'routeUndo', 'proposalUndo', 'proposalReceipts'];
 
@@ -112,7 +112,7 @@ function visits(trip) {
   const rows = [];
   for (const day of trip.days) {
     for (const [index, visit] of day.visits.entries()) {
-      rows.push({ ...visit, day: day.offset + 1, number: index + 1 });
+      rows.push({ ...visit, dayId: day.dayId, day: day.offset + 1, number: index + 1 });
     }
   }
   for (const [index, visit] of (trip.pendingVisits ?? []).entries()) {
@@ -133,7 +133,8 @@ function differences(before, next, operation, reviewedVisitId) {
   }
   const routeAction = { approve: 'approved', approveDelay: 'approved', undo: 'undone',
     reschedule: 'rescheduled', restoreItinerary: 'restored' }[operation];
-  if (changed(before, next, tripFields) || before.days.length !== next.days.length) {
+  if (changed(before, next, tripFields) || before.days.length !== next.days.length
+      || before.days.some((day, index) => day.dayId !== next.days[index].dayId)) {
     add('trip', 'edited');
   }
   let privateEdit = privateChange(before, next, classifiedTrip);
@@ -158,7 +159,7 @@ function differences(before, next, operation, reviewedVisitId) {
       if (row.estimateMinor != null) add('estimate', routeAction ?? 'added', row.number, row.day);
       continue;
     }
-    if (old.day !== row.day) add('visit', routeAction ?? 'moved', row.number, row.day);
+    if (old.dayId !== row.dayId) add('visit', routeAction ?? 'moved', row.number, row.day);
     else {
       retained.set(row.visitId, row);
       if (changed(old, row, visitFields)) {
@@ -173,11 +174,16 @@ function differences(before, next, operation, reviewedVisitId) {
     add('visit', routeAction ?? 'removed', row.number, row.day);
     if (row.estimateMinor != null) add('estimate', routeAction ?? 'removed', row.number, row.day);
   }
-  // Compare the relative order of stops that stayed on their day.
-  // Removing insertions, removals and transfers from both lists prevents
-  // ordinal shifts from hiding or inventing a simultaneous reorder.
-  const previousOrder = original.filter(row => retained.has(row.visitId));
-  const sameDay = [...retained.values()].filter((row, i) => previousOrder[i].visitId !== row.visitId);
+  // Compare relative order within each retained day. A calendar edit
+  // can shift the day number without moving any of its stops.
+  const previousOrder = Map.groupBy(original.filter(row => retained.has(row.visitId)), row => row.dayId);
+  const sameDay = [];
+  for (const [dayId, rows] of Map.groupBy(retained.values(), row => row.dayId)) {
+    const previous = previousOrder.get(dayId);
+    for (const [i, row] of rows.entries()) {
+      if (previous[i].visitId !== row.visitId) sameDay.push(row);
+    }
+  }
   if (sameDay.length) {
     // An old inverse can outlive unrelated planner edits. Only the
     // operation that created or consumed it identifies a single stop.
@@ -217,6 +223,9 @@ function differences(before, next, operation, reviewedVisitId) {
 export function revisionActivity(scope, next, previous, operation) {
   const initial = operation === 'migration' ? 'shared' : operation === 'restore' ? 'restored' : 'created';
   const changes = previous ? differences(previous, next, operation, scope.reviewedVisitId) : [{ item: 'trip', operation: initial }];
+  if (scope.clearedLinks) {
+    changes.push({ item: 'access', operation: 'unlinked', ...(scope.clearedLinks > 1 && { count: scope.clearedLinks }) });
+  }
   // An unchanged save can still advance the revision or replace undo
   // metadata. Preserve the exact log, including cursors and old entries.
   return changes.length ? append(scope, next.revision, changes) : scope.activity;

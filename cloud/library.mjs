@@ -301,8 +301,8 @@ export function createLibrary({ db, access, ownerUid, pilotTripId, now = Date.no
           sameRevision(current.value.revision, expectedRevision);
           checkSettlementEdit(current.value, next);
           next.revision = expectedRevision + 1;
-          await clearChangedLinks(scope, current.value.participants, next.participants);
-          writeSharedPlan(scope, next, current, 'planner');
+          const clearedLinks = await clearChangedLinks(scope, current.value.participants, next.participants);
+          writeSharedPlan({ ...scope, clearedLinks }, next, current, 'planner');
           return { trip: next };
         });
         return submitRevision(access, next.tripId, expectedRevision, submit);

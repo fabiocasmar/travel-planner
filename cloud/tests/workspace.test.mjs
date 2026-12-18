@@ -1594,8 +1594,15 @@ test('removing a participant or reusing a position never transfers or resurrects
   const load = async () => (await (await visitor.send('/shared/api', { action: 'load' })).json()).traveler;
   assert.equal((await load()).name, 'First');
   const save = async (current, next) => (await owner.json({ action: 'save', expectedRevision: current.revision, trip: next })).trip;
+  const privateChanges = async () => (await owner.json({ action: 'history', tripId,
+    input: { topic: 'private', before: null } })).entries.filter(row => row.revision !== null);
   const changed = await save(trip, updateTrip(trip, { participants: ['Second'] }));
   assert.equal(changed.participants[0].id, trip.participants[0].id);
+  const firstRemoval = (await privateChanges())[0];
+  assert.equal(firstRemoval.revision, changed.revision);
+  assert.deepEqual(firstRemoval.changes, [
+    { item: 'details', operation: 'edited' }, { item: 'access', operation: 'unlinked' },
+  ]);
   assert.equal(await load(), null);
   const again = await save(changed, { ...trip, revision: changed.revision });
   assert.equal(await load(), null);
@@ -1605,6 +1612,10 @@ test('removing a participant or reusing a position never transfers or resurrects
   assert.equal((await load()).name, 'Second');
   const gone = await save(again, updateTrip(again, { participants: ['First'] }));
   assert.equal(await load(), null);
+  const rows = await privateChanges();
+  assert.deepEqual(rows.map(row => row.revision), [gone.revision, again.revision, changed.revision]);
+  assert.deepEqual(rows[0].changes, firstRemoval.changes);
+  assert.deepEqual(rows[1].changes, [{ item: 'details', operation: 'edited' }]);
   await save(gone, { ...again, revision: gone.revision });
   assert.equal(await load(), null);
 });
@@ -3000,4 +3011,43 @@ test('expiry after a lost payment reply keeps a manual copy and one committed ex
   const { trip: latest } = await owner.json({ action: 'load', tripId: trip.tripId });
   assert.deepEqual(latest.expenses.map(item => [item.expenseId, item.amountMinor]), [[id, 725]]);
   assert.equal(calls.filter(([action]) => action === 'save').length, 1);
+});
+
+test('one planner revision privately groups only the traveler links it actually cleared', async t => {
+  const { client, ownerUid, guest, outsider, advance } = await setup(t);
+  const owner = client(), visitor = client();
+  await owner.login(ownerUid);
+  const { trip } = await owner.json({ action: 'save', expectedRevision: null,
+    trip: createTrip({ title: 'Weekend', participants: ['First', 'Second', 'Third'] }) });
+  const { tripId } = trip;
+  const manage = input => owner.json({ action: 'invitations', tripId, input });
+  for (const [index, identity] of [guest, outsider].entries()) {
+    const email = address(identity);
+    const listing = await manage({ action: 'invite', email, role: 'viewer' });
+    const member = listing.members.find(row => row.email === email);
+    await manage({ action: 'link', email, participantId: trip.participants[index].id,
+      expectedVersion: member.version, expectedRosterVersion: listing.rosterVersion });
+  }
+  advance();
+  await visitor.login(guest);
+  await visitor.json({ action: 'select', tripId });
+  const { scope } = await (await visitor.send('/shared/api', { action: 'load' })).json();
+  const renamed = updateTrip(trip, { title: 'Day trip', participants: ['A', 'B', 'C'] });
+  const request = { action: 'save', trip: renamed, expectedRevision: trip.revision };
+  const saved = (await owner.json(request)).trip;
+  assert.equal((await owner.api(request)).status, 409);
+  const roster = await manage({ action: 'list' });
+  assert.deepEqual(roster.members.map(row => row.participantId), [null, null]);
+  const input = { topic: 'all', before: null };
+  const history = await owner.json({ action: 'history', tripId, input });
+  const rows = history.entries.filter(entry => entry.revision === saved.revision);
+  assert.equal(rows.length, 1);
+  assert.deepEqual(rows[0].changes, [
+    { item: 'trip', operation: 'edited' }, { item: 'details', operation: 'edited' },
+    { item: 'access', operation: 'unlinked', count: 2 },
+  ]);
+  assert.doesNotMatch(JSON.stringify(history), /First|Second|Third|@|participantId|travelerId/);
+  const visible = await (await visitor.send('/shared/api', { action: 'history', scope, input })).json();
+  assert.deepEqual(visible.entries[0].changes, [{ item: 'trip', operation: 'edited' }]);
+  assert.doesNotMatch(JSON.stringify(visible), /access|unlinked|details|private/);
 });

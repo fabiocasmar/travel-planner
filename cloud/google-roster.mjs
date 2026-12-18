@@ -98,11 +98,11 @@ export function changedLinkTargets(before, after) {
 
 export async function clearChangedLinks({ tx, db, trip }, before, after) {
   const removed = changedLinkTargets(before, after);
-  if (!removed.size) return;
+  if (!removed.size) return 0;
   const entries = await tx.get(db.collection('tripAccess').doc(trip.id).collection('googleGuests'));
-  for (const row of entries.docs) {
-    if (removed.has(row.get('participantId'))) tx.update(row.ref, { participantId: null, version: randomUUID() });
-  }
+  const linked = entries.docs.filter(row => removed.has(row.get('participantId')));
+  for (const row of linked) tx.update(row.ref, { participantId: null, version: randomUUID() });
+  return linked.length;
 }
 
 export function createGoogleRoster({ auth, db, access, ownerUid, tripId, now = Date.now }) {
