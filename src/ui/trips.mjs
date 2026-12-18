@@ -76,6 +76,34 @@ function section(heading, action) {
   return panel;
 }
 
+// A system back gesture can dismiss the dialog before the write returns.
+// Keep the lock on the source across day changes and trips opened meanwhile.
+const pendingCopies = new Set();
+
+function copyAction(container, trip, duplicate) {
+  const id = trip.tripId;
+  const action = button('Duplicate trip', () => {
+    if (pendingCopies.has(id)) return;
+    duplicateForm(trip, async (options, isOpen) => {
+      if (pendingCopies.has(id)) return;
+      pendingCopies.add(id);
+      action.disabled = true;
+      try {
+        await duplicate(options, isOpen);
+      } finally {
+        pendingCopies.delete(id);
+        if (container.dataset.active === id) {
+          const current = container.querySelector('button[data-duplicate-trip]');
+          if (current) current.disabled = false;
+        }
+      }
+    });
+  }, 'quiet');
+  action.dataset.duplicateTrip = '';
+  action.disabled = pendingCopies.has(id);
+  return action;
+}
+
 function duplicateForm(trip, duplicate) {
   const choice = (name, text) => {
     const wrapper = el('label', null, 'wide choice');
@@ -192,7 +220,7 @@ export function showTrip(container, trip, index, { home, save, duplicate, remove
   toolbar.append(button('My trips', home, 'quiet back'), button('Edit trip', () => tripForm(trip, false, save)));
   actions.append(
     button('Trip preferences', () => preferences.editTrip(trip.tripId), 'quiet'),
-    button('Duplicate trip', () => duplicateForm(trip, duplicate), 'quiet'),
+    copyAction(container, trip, duplicate),
     calendarButton(trip),
     button('Download backup', () => download('backup'), 'quiet'));
   if (storage.canDelete?.(trip.tripId) !== false) {

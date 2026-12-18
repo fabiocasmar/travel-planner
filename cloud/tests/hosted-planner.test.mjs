@@ -360,3 +360,26 @@ for (const reject of [false, true]) test('a dismissed copy dialog still reports 
   const outcome = page.locator(reject ? '#error' : '#storage-status');
   assert.match(await outcome.innerText(), reject ? /could not confirm.*my trips/i : /copy saved.*my trips/i);
 });
+
+for (const reject of [false, true]) test('a pending copy survives source re-entry and reports off-source · ' + reject, async t => {
+  const { page, dialog, button, finish } = await holdCopy(t, reject);
+  await dialog.evaluate(node => node.close());
+  await dialog.waitFor({ state: 'hidden' });
+  assert.ok(await button('Duplicate trip').isDisabled());
+  await button('My trips').click();
+  await button('Original route').click();
+  await button('Duplicate trip').waitFor();
+  assert.ok(await button('Duplicate trip').isDisabled());
+  await button('My trips').click();
+  await button('Neighbor').click();
+  await page.getByRole('heading', { name: 'Neighbor', level: 1 }).waitFor();
+  assert.ok(await button('Duplicate trip').isEnabled());
+  await finish();
+  const outcome = page.locator(reject ? '#error' : '#storage-status');
+  assert.match(await outcome.innerText(), reject ? /could not confirm.*my trips/i : /copy saved.*my trips/i);
+  assert.equal(await page.getByRole('heading', { level: 1 }).innerText(), 'Neighbor');
+  await button('My trips').click();
+  await button('Original route').click();
+  await button('Duplicate trip').waitFor();
+  assert.ok(await button('Duplicate trip').isEnabled());
+});

@@ -189,11 +189,13 @@ function display(trip, index = 0) {
         copy = await storage.duplicateTrip(trip, options);
       } catch (error) {
         if (isOpen()) throw error;
-        if (onSource()) reportError('Could not confirm the copy. Check My trips before trying again.');
+        reportError('Could not confirm the copy. Check My trips before trying again.');
         return;
       }
-      if (!onSource()) return refreshAfterCopy();
-      if (!isOpen()) return storageStatus('Copy saved. Open My trips to find it.');
+      if (!onSource() || !isOpen()) {
+        storageStatus('Copy saved. Open My trips to find it.');
+        return refreshAfterCopy();
+      }
       display(copy);
       storageStatus(site.saved);
     },
