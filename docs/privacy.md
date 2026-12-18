@@ -44,6 +44,23 @@ private relay address. Untracked source, unreachable objects, remote-only refs, 
 contents, personal names and disguised values need separate review. Pattern matching
 cannot prove absence of private data.
 
+### Original Git objects
+
+Run the audit from the checkout itself, including when using a linked
+worktree. Every audit command disables Git object replacement and ignores
+legacy grafts. The scanner still walks the original commits and checks
+their identities when it reports replacement references or grafts. These
+findings block even a private distribution report. A locally substituted
+view cannot remove the original content from a published branch.
+
+Use an independent full clone with the normal object directory and index.
+A repository, graft, replacement namespace or object directory override
+blocks the audit. A linked or alternate object store makes the inspection
+incomplete. The distribution check repeats these safeguards before and
+after comparing the staged client to the committed source. Use a clean
+checkout to resolve a local overlay. Never modify shared refs or rewrite
+history as part of this check.
+
 ## Reviewed documentation captures
 
 Only `docs/screenshots/start.png` and `docs/screenshots/day-plan.png` have a

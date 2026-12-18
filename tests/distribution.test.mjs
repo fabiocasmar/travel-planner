@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { buildClient } from '../scripts/build.mjs';
-import { inspectDistribution, inventory } from '../scripts/distribution.mjs';
+import { auditDistribution, inspectDistribution, inventory } from '../scripts/distribution.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -80,7 +80,7 @@ test('dependency licenses cover both lockfiles, include the reviewed exception a
   assert.throws(() => inventory(directory));
 });
 
-test('the CLI binds the exact private package to source and tools separately from publishing Git history', async t => {
+async function stagedPackage(t) {
   const cwd = temporary(t);
   const git = (...args) => execFileSync('git', args, { cwd, stdio: 'pipe' }).toString().trim();
   const put = (path, text) => writeFileSync(join(cwd, path), text);
@@ -105,6 +105,11 @@ test('the CLI binds the exact private package to source and tools separately fro
     assert.ok(!((result.stdout + result.stderr).includes(privateEmail)));
     return result;
   };
+  return { cwd, git, put, audit, privateEmail };
+}
+
+test('the CLI binds the exact private package to source and tools separately from publishing Git history', async t => {
+  const { cwd, git, put, audit, privateEmail } = await stagedPackage(t);
   const first = audit('--metadata');
   assert.equal(first.status, 0, first.stderr);
   assert.equal(first.stderr, '');
@@ -152,4 +157,21 @@ test('the CLI binds the exact private package to source and tools separately fro
   put('.nvmrc', '1.2.3');
   git('commit', '-qam', 'Wrong tool version');
   assert.notEqual(audit().status, 0);
+});
+
+test('a harmless Git replacement or graft still blocks a distribution report and standalone source binding', async t => {
+  const { cwd, git, put, audit } = await stagedPackage(t);
+  git('commit', '--allow-empty', '-qm', 'Same package');
+  git('replace', 'HEAD', 'HEAD^');
+  for (const mode of ['replacement', 'graft']) {
+    if (mode === 'graft') {
+      git('replace', '-d', 'HEAD');
+      put('.git/info/grafts', git('rev-parse', 'HEAD') + '\n');
+    }
+    const result = audit();
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, new RegExp(mode, 'i'));
+    assert.doesNotMatch(result.stdout, /"sha256"|"publicationApproved"/);
+    await assert.rejects(auditDistribution(cwd, false));
+  }
 });

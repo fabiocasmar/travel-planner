@@ -167,3 +167,41 @@ test('direct tree and blob refs cannot hide removed generated files', t => {
     assert.doesNotMatch(stderr, /concealed/);
   }
 });
+
+for (const mode of ['replacement', 'graft', 'custom graft']) test('original commits remain auditable with a local ' + mode, t => {
+  const { cwd, git, write } = fixture(t);
+  const base = git('rev-parse', 'HEAD').toString().trim();
+  const author = ['synthetic-author', 'example.invalid'].join('@');
+  const marker = ['accessToken', '"historical-marker"'].join(' = ');
+  write('notes.md', marker);
+  git('commit', '-qam', 'Fictional revision', '--author', 'Other <' + author + '>');
+  const original = git('rev-parse', 'HEAD').toString().trim();
+  write('notes.md', 'Clean');
+  git('commit', '-qam', 'Cleaned copy');
+  const env = { ...process.env };
+  if (mode === 'replacement') git('replace', original, base);
+  else {
+    const file = mode === 'graft' ? '.git/info/grafts' : '.git/fixture-grafts';
+    write(file, git('rev-parse', 'HEAD'));
+    if (mode === 'custom graft') env.GIT_GRAFT_FILE = join(cwd, file);
+  }
+  for (const args of [[], ['--metadata']]) {
+    const { status, stdout, stderr } = spawnSync(process.execPath, [script, ...args], { cwd, env, encoding: 'utf8' });
+    assert.equal(status, 1);
+    assert.match(stderr, mode === 'replacement' ? /replacement/i : /graft/i);
+    assert.match(stderr, /history .*credential/);
+    assert.match(stderr, /1 commits.*identity review/);
+    for (const text of [author, 'historical-marker', cwd]) assert.ok(!(stdout + stderr).includes(text));
+  }
+});
+
+test('object store overrides block a private audit even when pointing at the normal object store', t => {
+  const { cwd } = fixture(t);
+  for (const key of ['GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES']) {
+    const env = { ...process.env, [key]: join(cwd, '.git', 'objects') };
+    const result = spawnSync(process.execPath, [script], { cwd, env, encoding: 'utf8' });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /object directory/i);
+    assert.ok(!(result.stdout + result.stderr).includes(cwd));
+  }
+});
