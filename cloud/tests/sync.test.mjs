@@ -794,6 +794,40 @@ test('two shared delay reviews reject stale choices, commit once, reload and und
   assert.deepEqual(restored.expenses.map(e => e.amountMinor), [1200]);
 });
 
+test('shared drafts normalize surrounding whitespace without accepting ambiguous separators', async t => {
+  const local = museumWeekend();
+  local.currency = 'KWD';
+  const { phone, trip } = await fixture(t, { local });
+  const { page, tap } = await phone('partner');
+  const menu = page.locator('#language');
+  const amount = page.locator('#draft input').last();
+  const description = page.locator('#draft input').first();
+  const writes = [];
+  page.on('request', request => {
+    if (request.method() === 'POST' && request.postDataJSON().action === 'apply') writes.push(request.postDataJSON());
+  });
+  await tap('Add expense for day 1');
+  await description.fill('Café');
+  await amount.fill(' 1,234 ');
+  await menu.selectOption('es');
+  assert.equal(await amount.inputValue(), ' 1,234 ');
+  await page.locator('#draft button.primary').click();
+  assert.equal(writes.length, 0);
+  assert.ok(await page.locator('#draft .notice').isVisible());
+  await amount.fill(' 12,500 ');
+  await menu.selectOption('en');
+  assert.equal(await amount.inputValue(), '12.500');
+  await amount.fill(' 12.50 ');
+  await menu.selectOption('es');
+  assert.equal(await amount.inputValue(), '12,50');
+  assert.equal(await description.inputValue(), 'Café');
+  await page.locator('#draft button.primary').click();
+  await page.getByText('Café', { exact: true }).waitFor();
+  assert.equal(writes.length, 1);
+  const stored = (await plans.load('partner', trip.tripId)).trip;
+  assert.deepEqual(stored.expenses.map(row => row.amountMinor), [12500]);
+});
+
 test('Spanish shared amounts reject ambiguous KWD and mixed separators without sending a payment', async t => {
   const source = museumWeekend();
   source.currency = 'KWD';
@@ -1918,6 +1952,58 @@ test('shared focus resumes the same field after a scoped access check unless the
   await text('Confirmed');
   await focused(menu);
 });
+
+for (const stage of ['installing', 'waiting', 'late update', 'stalled']) {
+  test('saving through a slow legacy shell upgrade · ' + stage, async t => {
+    const { phone, trip } = await fixture(t);
+    const { page, tap } = await phone('partner');
+    const open = () => page.getByText('Offline access', { exact: true }).click();
+    await open();
+    await tap('Save day offline');
+    await page.getByText(/Saved day · Revision 1/).waitFor();
+    const read = () => page.evaluate(() => localStorage.getItem('travel-planner:single-day:v1'));
+    const before = await read();
+    await page.clock.install();
+    // Model an old worker that does not reply. Finish with the real
+    // registered worker so the version and full cache must still match.
+    await page.evaluate(async stage => {
+      const { active, scope } = await navigator.serviceWorker.ready;
+      const old = Object.assign(new EventTarget(), { state: 'activated', postMessage() {} });
+      const next = Object.assign(new EventTarget(), {
+        state: stage === 'waiting' ? 'installed' : 'installing',
+        postMessage: (...args) => active.postMessage(...args),
+      });
+      const registration = { active: old, scope, [stage === 'waiting' ? 'waiting' : 'installing']: next };
+      if (stage === 'late update') {
+        registration.installing = null;
+        old.postMessage = () => { registration.installing = next; };
+      }
+      navigator.serviceWorker.register = async () => registration;
+      window.activateRelease = () => {
+        registration.installing = registration.waiting = null;
+        registration.active = next;
+        next.state = 'activated';
+        next.dispatchEvent(new Event('statechange'));
+      };
+    }, stage);
+    await open();
+    await page.getByLabel('Day to keep offline').selectOption(trip.days[1].dayId);
+    await tap('Save day offline');
+    await page.clock.fastForward(5000);
+    assert.equal(await read(), before);
+    assert.ok(await page.getByRole('button', { name: 'Save day offline' }).isDisabled());
+    if (stage === 'stalled') {
+      await page.clock.fastForward(60000);
+      await page.getByText(/Could not save the day/).waitFor();
+      assert.equal(await read(), before);
+      assert.ok(await page.getByRole('button', { name: 'Save day offline' }).isEnabled());
+    } else {
+      await page.evaluate(() => window.activateRelease());
+      await page.waitForFunction(id => JSON.parse(localStorage.getItem('travel-planner:single-day:v1')).dayId === id, trip.days[1].dayId);
+      assert.equal(await page.getByText(/Could not save the day/).count(), 0);
+    }
+  });
+}
 
 for (const scenario of ['extra release', 'missing shell', 'incomplete shell']) {
   test('a saved day follows the active shared shell · ' + scenario, async t => {

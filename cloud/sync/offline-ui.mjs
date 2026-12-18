@@ -26,29 +26,39 @@ function shellVersion(worker) {
   });
 }
 
+function waitForActivation(worker) {
+  return new Promise(resolve => {
+    const timer = setTimeout(() => finish(false), 30000);
+    function finish(settled) {
+      clearTimeout(timer);
+      worker.removeEventListener('statechange', check);
+      resolve(settled);
+    }
+    function check() {
+      if (worker.state === 'activated' || worker.state === 'redundant') finish(true);
+    }
+    worker.addEventListener('statechange', check);
+    check();
+  });
+}
+
 async function install() {
   const registration = await navigator.serviceWorker.register('./offline-worker.mjs', { scope: './' });
   // A release may activate while the response is in flight. Check the
   // replacement once and keep the prior saved day if readiness is unknown.
   for (let attempt = 0; attempt < 2; attempt++) {
-    const worker = registration.active ?? registration.installing ?? registration.waiting;
-    if (!worker) break;
-    await new Promise(resolve => {
-      function check() {
-        if (worker.state !== 'activated' && worker.state !== 'redundant') return;
-        worker.removeEventListener('statechange', check);
-        resolve();
-      }
-      worker.addEventListener('statechange', check);
-      check();
-    });
+    // A v1 worker cannot answer version requests. Give a pending
+    // replacement time to activate, even on the first save after upgrade.
+    const worker = registration.installing ?? registration.waiting ?? registration.active;
+    if (!worker || !await waitForActivation(worker)) break;
     if (worker !== registration.active) continue;
     const version = await shellVersion(worker);
     const ready = typeof version === 'string' && /^[a-f0-9]{64}$/.test(version)
       && await caches.match(registration.scope, { cacheName: 'travel-planner-shared-shell-' + version });
     if (worker !== registration.active) continue;
     if (worker.state === 'activated' && ready) return;
-    break;
+    // The update may have started while the old worker was unresponsive.
+    if (!registration.installing && !registration.waiting) break;
   }
   throw new Error('Offline support unavailable.');
 }

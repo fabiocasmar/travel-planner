@@ -47,7 +47,7 @@ function operatorSettings({ visitId, city, label, address, save }) {
   const input = element('input');
   input.type = 'url';
   input.placeholder = 'https://';
-  input.value = address;
+  input.defaultValue = address;
   input.setAttribute('aria-label', t('Operator URL for ') + city);
   const error = element('small');
   error.setAttribute('role', 'alert');

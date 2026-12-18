@@ -118,8 +118,8 @@ function constraintMessage(input) {
 }
 
 export function installLanguage(messages, redraw) {
-  // Keep native English and unsupported constraints intact. Clear only
-  // our own translations on input or when changing language.
+  // Keep detailed native English when the browser matches the UI. Other
+  // locales need explicit English prompts too. Only clear our own errors.
   const translated = new WeakSet();
   let serial = 0;
   const errors = new WeakMap();
@@ -139,7 +139,8 @@ export function installLanguage(messages, redraw) {
   document.addEventListener('invalid', event => {
     const input = event.target;
     if (!input.validity) return;
-    if (current === 'es' && !input.validity.customError) {
+    const nativeEnglish = current === 'en' && /^en(?:-|$)/i.test(navigator.language);
+    if (!nativeEnglish && !input.validity.customError) {
       const prompt = constraintMessage(input);
       if (prompt) {
         input.setCustomValidity(prompt);

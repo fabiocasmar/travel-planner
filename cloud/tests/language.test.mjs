@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { explicitKeys, messages } from '../../tests/message-keys.mjs';
+import { changeMessages } from '../sync/client.mjs';
 import { planner } from '../../src/i18n/planner.mjs';
 import { owner } from '../../src/i18n/owner.mjs';
 import { login } from '../../src/i18n/login.mjs';
@@ -19,7 +21,7 @@ test('hosted controls, sign-in and shared modules have translated message keys',
     }
     for (const file of files) {
       const source = readFileSync(new URL('../' + file + '.mjs', import.meta.url), 'utf8');
-      for (const [, key] of source.matchAll(/\b(?:t|show)\('([^']+)'/g)) {
+      for (const key of explicitKeys(source)) {
         assert.ok(Object.hasOwn(catalog, key) && catalog[key].trim(), file + ' lacks ' + key);
       }
     }
@@ -43,5 +45,15 @@ test('private conflict translations stay in the hosted owner catalog', () => {
   ]) {
     assert.ok(owner[key]?.trim() && owner[key] !== key, key);
     assert.ok(!Object.hasOwn(planner, key) && !Object.hasOwn(shared, key), key);
+  }
+});
+
+test('shared changes, draft errors and owner comparisons retain Spanish feedback', () => {
+  for (const key of ['owner', 'viewer', 'editor', ...Object.values(changeMessages)]) {
+    assert.ok(shared[key]?.trim(), key);
+  }
+  for (const [catalog, file] of [[shared, '../sync/app.mjs'], [owner, '../../src/domain/owner-conflicts.mjs']]) {
+    const source = readFileSync(new URL(file, import.meta.url), 'utf8');
+    for (const key of messages(source)) assert.ok(catalog[key]?.trim(), file + ' lacks ' + key);
   }
 });

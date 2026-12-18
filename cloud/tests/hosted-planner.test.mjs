@@ -643,3 +643,56 @@ for (const reject of [false, true]) test('a delayed library reports a translated
   assert.equal(await button('New route').count(), reject ? 0 : 1);
   assert.equal(await page.locator('h1').innerText(), planner['My trips']);
 });
+
+test('a pasted trip link switches the current tab without replacing an unsaved editor', async t => {
+  const files = await buildClient(root, { hosted: true });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 360, height: 810 } });
+  page.setDefaultTimeout(3500);
+  const store = createMemoryTripStorage();
+  const north = await store.saveTrip(createTrip({ title: 'North ridge', relativeDays: 2 }));
+  const south = await store.saveTrip(createTrip({ title: 'South walk', relativeDays: 3 }));
+  const loads = [], faults = [];
+  page.on('pageerror', error => faults.push(error.message));
+  await page.route('**/*', async route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (url.origin !== origin) return route.abort();
+    if (req.method() === 'GET') {
+      const name = url.pathname.slice('/planner/'.length) || 'index.html';
+      const types = { js: 'text/javascript', html: 'text/html', css: 'text/css', svg: 'image/svg+xml' };
+      return route.fulfill({ contentType: types[name.split('.').at(-1)], body: files.get(name) });
+    }
+    const { action, tripId } = req.postDataJSON();
+    if (action === 'list') return route.fulfill({ json: { pilotTripId: north.tripId, trips: (await store.listTrips()).map(tripSummary) } });
+    if (action === 'private') return route.fulfill({ json: { entries: [] } });
+    if (action !== 'load') return route.abort();
+    loads.push(tripId);
+    return route.fulfill({ json: { trip: await store.loadTrip(tripId) } });
+  });
+  const open = trip => page.goto(base + '#trip=' + trip.tripId);
+  const title = name => page.getByRole('heading', { name, level: 1, exact: true }).waitFor();
+  const button = name => page.getByRole('button', { name, exact: true });
+  await open(north);
+  await title(north.title);
+  await page.locator('#language').selectOption('es');
+  await open(south);
+  await title(south.title);
+  assert.equal(await page.locator('#language').inputValue(), 'es');
+  await page.locator('#language').selectOption('en');
+  await button('Edit trip').click();
+  const field = page.getByLabel('Trip name', { exact: true });
+  await field.fill('Not saved yet');
+  await open(north);
+  await page.waitForURL(base + '#trip=' + south.tripId);
+  assert.equal(await field.inputValue(), 'Not saved yet');
+  await button('Cancel').click();
+  await open(north);
+  await title(north.title);
+  await page.goto(base + '#trip=unlisted');
+  await title('My trips');
+  assert.equal(page.url(), base);
+  assert.deepEqual(loads, [north.tripId, south.tripId, north.tripId]);
+  assert.deepEqual(faults, []);
+});
