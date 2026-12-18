@@ -1,4 +1,50 @@
-import { decimalInput, feedback, t, watchValues } from '../i18n/language.mjs';
+import { bindText, decimalInput, feedback, t, watchValues } from '../i18n/language.mjs';
+
+// A language change rebuilds the controls for the same in-memory trip.
+// Keep each alert and pending operation attached to the latest controls.
+// Reloads and saved revisions receive separate trip objects.
+const alerts = new WeakMap();
+export function tripAlert(trip, key, tag = 'p') {
+  if (!alerts.has(trip)) alerts.set(trip, new Map());
+  const nodes = alerts.get(trip);
+  if (!nodes.has(key)) {
+    const node = el(tag, null, 'error');
+    node.role = 'alert';
+    node.hidden = true;
+    nodes.set(key, { node });
+  }
+  const entry = nodes.get(key);
+  const { node } = entry;
+  let update;
+  return {
+    node,
+    bindPending(render) {
+      update = render;
+      if (entry.pending) {
+        entry.pending.update = render;
+        render(true, entry.pending.value);
+      }
+    },
+    async run(work, value) {
+      if (entry.pending) return;
+      entry.pending = { update, value };
+      node.hidden = true;
+      try {
+        update?.(true, value);
+        return await work();
+      } finally {
+        const latest = entry.pending.update;
+        delete entry.pending;
+        latest?.(false);
+      }
+    },
+    show(read) {
+      bindText(node, read);
+      node.hidden = false;
+    },
+  };
+}
+
 // DOM helpers keep labels, file contents and user data out of HTML strings.
 export function el(tag, text, className) {
   const node = document.createElement(tag);
@@ -40,18 +86,22 @@ export function select(label, name, options, value) {
 let descriptionId = 0;
 
 function returnFocus(opener, section) {
-  if (opener?.isConnected && opener !== document.body && opener.getClientRects().length) return opener;
+  // An externally dismissed dialog may still be saving. Its opener
+  // can remain mounted but disabled until that particular write settles.
+  const available = node => node?.isConnected && node !== document.body && node.getClientRects().length
+    && !node.matches(':disabled, [aria-disabled=true]') && !node.closest('[inert]');
+  if (available(opener)) return opener;
   // A successful edit rebuilds the active day. Use the same record and
   // action, never an array index or a possibly repeated, user-entered name.
   const key = opener?.getAttribute('aria-describedby');
   const label = opener?.getAttribute('aria-label');
   if (key && label) {
     const control = [...document.querySelectorAll('#workspace button[aria-describedby]')].find(item =>
-      item.getAttribute('aria-describedby') === key && item.getAttribute('aria-label') === label && !item.hidden);
+      item.getAttribute('aria-describedby') === key && item.getAttribute('aria-label') === label && available(item));
     if (control) return control;
   }
   const replacement = opener?.id ? document.getElementById(opener.id) : null;
-  if (replacement?.getClientRects().length) return replacement;
+  if (available(replacement)) return replacement;
   return (section && document.getElementById(section)) || document.querySelector('main h1');
 }
 

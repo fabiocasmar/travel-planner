@@ -25,6 +25,7 @@
   <main class="wrap">
     <div id="page-heading"><h1 tabindex="-1">My trips</h1></div>
     <p id="error" role="alert" hidden></p>
+    <p id="newer-save" class="notice" role="alert" hidden data-i18n>An earlier edit was saved. Reopen this trip from My trips before making another change.</p>
     <p id="earlier-save" class="error" role="alert" hidden data-i18n>Could not confirm an earlier change. Check the original trip before trying again.</p>
     <noscript>Enable JavaScript to open Travel Planner.</noscript>
     <div id="library" hidden>
@@ -225,7 +226,7 @@
   <dialog id="preview" aria-labelledby="title">
     <form method="dialog">
       <span class="eyebrow" data-i18n>Template preview</span>
-      <button aria-label="Close preview" autofocus data-i18n>×</button>
+      <button aria-label="Close preview" autofocus data-i18n><span aria-hidden="true">×</span></button>
     </form>
     <h2 id="title"></h2>
     <p data-i18n>Fictional estimates. This preview won’t save a trip.</p>
