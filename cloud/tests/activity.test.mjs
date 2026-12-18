@@ -436,3 +436,29 @@ test('activity history keeps all visibility classes bounded under alternating wr
   assert.ok(page(activity, owner, 'itinerary', older.key).entries.length);
   assert.throws(() => page(activity, guest(false, false), 'all', stored[0].key), /changed/);
 });
+
+test('omitted and empty optional values preserve history while real prices and flags produce changes', () => {
+  const { dinner } = pilotCases();
+  const original = structuredClone(dinner);
+  const first = original.days[0].visits[0];
+  delete first.fixed;
+  delete first.estimateMinor;
+  original.expenses = [{ expenseId: 'optional', dayId: original.days[0].dayId, description: 'Coffee', amountMinor: 250 }];
+  const normalized = structuredClone(original);
+  normalized.days[0].visits[0].fixed = false;
+  normalized.days[0].visits[0].estimateMinor = null;
+  normalized.expenses[0].reimburse = false;
+  const existing = revisionActivity(owner, { ...original, revision: 1 }, null, 'planner');
+  const compare = (before, after) => revisionActivity({ ...owner, activity: existing },
+    { ...after, revision: 2 }, { ...before, revision: 1 }, 'planner');
+  assert.equal(compare(original, normalized), existing);
+  assert.equal(compare(normalized, original), existing);
+  const next = structuredClone(normalized);
+  next.days[0].visits[0].fixed = true;
+  next.days[0].visits[0].estimateMinor = 0;
+  next.expenses[0].reimburse = true;
+  const changed = compare(original, next);
+  assert.deepEqual(page(changed, guest(true, false)).entries[0].changes.map(change => change.item).sort(),
+    ['estimate', 'payment', 'visit']);
+  assert.deepEqual(page(changed, guest(false, false)).entries[0].changes.map(change => change.item), ['visit']);
+});
