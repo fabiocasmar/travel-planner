@@ -170,12 +170,15 @@ function differences(before, next, operation, reviewedVisitId) {
   }
   const routeAction = { approve: 'approved', approveDelay: 'approved', undo: 'undone',
     reschedule: 'rescheduled', restoreItinerary: 'restored' }[operation];
-  if (changed(before, next, tripFields) || (operation === 'applyPoll' && changed(before, next, ['destinations']))
+  // An approved destination is already recorded as a trip edit. A
+  // manual change of destinations stays private to the owner.
+  const pollDestination = operation === 'applyPoll' && changed(before, next, ['destinations']);
+  if (changed(before, next, tripFields) || pollDestination
       || before.days.length !== next.days.length
       || before.days.some((day, index) => day.dayId !== next.days[index].dayId)) {
     add('trip', 'edited');
   }
-  let privateEdit = privateChange(before, next, classifiedTrip);
+  let privateEdit = privateChange(before, next, pollDestination ? [...classifiedTrip, 'destinations'] : classifiedTrip);
   const original = visits(before);
   const prior = new Map(original.map(row => [row.visitId, row]));
   const facts = new Map((before.visitFacts ?? []).map(row => [row.visitId, row]));

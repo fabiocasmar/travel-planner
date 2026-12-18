@@ -317,6 +317,7 @@ test('hosted alternatives start a private trip once after review and never repla
   page.on('pageerror', error => errors.push(error.name));
   const origin = 'https://planner.example.test';
   let lose = false, pauseCopy, pauseLoad, removeSource = false;
+  let initial = { sent: Promise.withResolvers(), resume: Promise.withResolvers() };
   await page.route('**/*', async route => {
     const request = route.request();
     const url = new URL(request.url());
@@ -329,6 +330,10 @@ test('hosted alternatives start a private trip once after review and never repla
         return route.fulfill({ status: 409 });
       }
       const json = await dispatch(body);
+      if (initial && body.operation === 'loadAlternative' && body.tripId === a.tripId) {
+        initial.sent.resolve();
+        await initial.resume.promise;
+      }
       if (pauseLoad && body.operation === 'loadAlternative' && body.tripId === b.tripId) {
         const hold = pauseLoad;
         pauseLoad = null;
@@ -361,9 +366,14 @@ test('hosted alternatives start a private trip once after review and never repla
     await dialog.getByLabel('Saved trip').selectOption(b.tripId);
     if (interrupt) {
       await current.sent.promise;
-      await click('Start from Island retreat');
-      await click('Back to comparison');
-      current.resume.resolve();
+      try {
+        assert.equal(await dialog.locator('[role=status]').textContent(), 'Loading saved plans…');
+        await click('Start from Island retreat');
+        assert.equal(await dialog.locator('[role=status]').textContent(), '');
+        await click('Back to comparison');
+      } finally {
+        current.resume.resolve();
+      }
     }
     await dialog.getByLabel('Add a saved plan').selectOption({ label: 'Trip · Mountain trail' });
     await click('Add plan');
@@ -376,6 +386,27 @@ test('hosted alternatives start a private trip once after review and never repla
     await dialog.getByLabel('New trip name').fill(lose ? 'Lost reply' : 'Fresh choice');
     await click('Create private trip');
   };
+  // A slow first response must not let another selection cancel the
+  // request that supplies the original trip's comparison column.
+  await page.goto(origin + '/planner/#trip=' + a.tripId);
+  await page.getByRole('heading', { name: a.title, exact: true }).waitFor();
+  await click('Compare trips');
+  await initial.sent.promise;
+  const source = dialog.getByLabel('Saved trip');
+  try {
+    assert.ok(await source.isDisabled());
+    assert.ok(await dialog.getByRole('button', { name: 'Cancel', exact: true }).isEnabled());
+  } finally {
+    initial.resume.resolve();
+  }
+  await source.selectOption(b.tripId);
+  initial = null;
+  await dialog.getByLabel('Add a saved plan').selectOption({ label: 'Trip · Mountain trail' });
+  await click('Add plan');
+  const columns = await dialog.getByRole('table').innerText();
+  assert.ok(columns.includes(a.title) && columns.indexOf(a.title) < columns.indexOf(b.title));
+  assert.equal(writes.length, 0);
+  await click('Cancel');
   await open();
   await page.getByText('Fresh choice', { exact: true }).first().waitFor();
   assert.equal(writes.length, 1);
