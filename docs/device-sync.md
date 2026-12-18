@@ -215,7 +215,7 @@ for an existing proposal. Reconnecting cannot extend a grant.
 ## Local evidence
 
 With Node from `.nvmrc`, Java 21, both dependency sets and the matching
-Chromium installed, run `npm run test:cloud`. The [integration suite](../cloud/tests/sync.test.mjs)
+Chromium and WebKit installed, run `npm run test:cloud`. The [integration suite](../cloud/tests/sync.test.mjs)
 uses separate 360-pixel Chromium contexts, disposable host sessions and
 Firestore emulator transactions. It checks live changes, viewer restrictions,
 conflicting drafts, concurrent approvals, an obsolete file, lost acknowledgements,

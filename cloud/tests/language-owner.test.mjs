@@ -347,3 +347,107 @@ for (const destination of ['loading library', 'filtered library', 'newly opened 
     }
   });
 }
+
+test('a localized foreground notice keeps the same control through a failure and retry', async t => {
+  const { page, url, db, trip, button, click, control, writes } = await setup(t);
+  await page.setViewportSize({ width: 320, height: 680 });
+  await page.goto(url);
+  await button('Edit trip').waitFor();
+  await db.saveTrip(updateTrip(trip, { title: 'Trip name' }), trip.revision);
+  const refresh = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await refresh();
+  const original = await button('Reload trip').elementHandle();
+  const menu = page.locator('#language');
+  const status = page.locator('.owner-conflict [role=status]');
+  const changed = 'Trip changed. Reload to see the latest edits.';
+  const offline = 'Could not check the latest trip. Check your connection.';
+  await menu.selectOption('es');
+  assert.equal(await status.innerText(), planner[changed]);
+  assert.ok(await button(planner['Reload trip']).isVisible());
+  await original.focus();
+  control.interrupt = true;
+  await refresh();
+  await button(planner['Check again']).waitFor();
+  assert.equal(await status.innerText(), planner[offline]);
+  assert.ok(await original.evaluate(node => node === document.activeElement));
+  await menu.selectOption('en');
+  assert.equal(await status.innerText(), offline);
+  assert.ok(await button('Check again').isVisible());
+  control.interrupt = false;
+  await click('Check again');
+  await button('Reload trip').waitFor();
+  await menu.selectOption('es');
+  assert.equal(await status.innerText(), planner[changed]);
+  assert.ok(await original.evaluate(node => node.isConnected));
+  await click(planner['Reload trip']);
+  await page.getByRole('heading', { level: 1, name: 'Trip name', exact: true }).waitFor();
+  assert.equal(writes().length, 0);
+});
+
+const expired = 'Session expired. Copy your edits before signing in again.';
+const expireLoads = page => page.route('**/planner/api', route => route.request().postDataJSON().action === 'load'
+  ? route.fulfill({ status: 401, body: 'Private response' }) : route.fallback());
+
+test('an expired comparison switches languages without disclosing saved fields or losing edits', async t => {
+  const { page, url, db, trip, button, click, field, saved, writes } = await setup(t);
+  await page.goto(url);
+  await click('Edit trip');
+  await field('Notes').fill('Café · Reload trip');
+  await field('Budget').fill('24.90');
+  await saved();
+  await db.saveTrip(updateTrip(trip, { title: 'Private update' }), trip.revision);
+  await page.reload();
+  await click('Compare changes');
+  await button('Reapply reviewed changes').waitFor();
+  await expireLoads(page);
+  await click('Reapply reviewed changes');
+  await button('Sign in again').waitFor();
+  const extraRequests = [];
+  page.on('request', request => {
+    if (request.url().endsWith('/planner/api')) extraRequests.push(request.postDataJSON().action);
+  });
+  const menu = page.locator('#language');
+  for (const language of ['es', 'en', 'es']) {
+    await menu.selectOption(language);
+    const label = key => language === 'en' ? key : planner[key];
+    assert.equal(await page.locator('.owner-conflict [role=alert]').innerText(), label(expired));
+    const copy = await field(label('Your unsaved input')).inputValue();
+    assert.ok(copy.includes('Café · Reload trip'));
+    assert.ok(copy.includes(label('Budget') + ' · ' + (language === 'es' ? '24,90' : '24.90')));
+    assert.doesNotMatch(await page.locator('body').innerText(), /Harbor|Private update|Private response|One, Two/);
+    assert.ok(await button(label('Sign in again')).isVisible());
+    assert.deepEqual(extraRequests, []);
+    assert.equal(page.url(), url);
+  }
+  await click(planner['Sign in again']);
+  await page.getByText('Sign in', { exact: true }).waitFor();
+  assert.equal(new URL(page.url()).hash, '#trip=' + trip.tripId);
+  assert.equal(writes().length, 0);
+});
+
+test('a Spanish payment confirmation with an expired session preserves one manual copy and one charge', async t => {
+  const { page, url, control, db, trip, field, click, button, writes } = await setup(t);
+  control.draftKey = null;
+  await page.setViewportSize({ width: 320, height: 680 });
+  await page.goto(url);
+  await button('Add expense').waitFor();
+  await page.locator('#language').selectOption('es');
+  await click(planner['Add expense']);
+  await page.locator('[name=description]').fill('Café · Save expense');
+  await page.locator('[name=amount]').fill('7,25');
+  await expireLoads(page);
+  control.lostAck = true;
+  await click(planner['Save expense']);
+  const copy = await field(planner['Your unsaved input']).inputValue();
+  assert.ok(copy.includes('Café · Save expense'));
+  assert.ok(copy.includes(planner.Amount + ' · 7,25'));
+  const dialog = page.getByRole('dialog', { name: planner['Unsaved changes'] });
+  assert.equal(await dialog.locator('.owner-conflict [role=alert]').innerText(), planner[expired]);
+  const warning = 'The save may have completed. Check the trip before entering it again. Reopening may lose unsaved changes.';
+  assert.ok(await dialog.getByText(planner[warning]).isVisible());
+  assert.ok(await button(planner.Cancel).isDisabled());
+  assert.ok(await button(planner['Sign in again']).isVisible());
+  assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth));
+  assert.equal(writes().length, 1);
+  assert.deepEqual((await db.loadTrip(trip.tripId)).expenses.map(item => item.amountMinor), [725]);
+});
