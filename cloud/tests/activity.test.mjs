@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { tripSummary } from '../plans.mjs';
 import { historyPage, revisionActivity } from '../activity.mjs';
-import { addExpense, addVisit, createTrip } from '../../src/domain/trips.mjs';
+import { addExpense, addVisit, createTrip, validateTrip } from '../../src/domain/trips.mjs';
 import { pilotCases } from '../../scripts/pilot-fixtures.mjs';
 import { threePayments } from '../../tests/settlement-fixture.mjs';
 import { groupBalances, recordSettlement, reverseSettlement } from '../../src/domain/ledger.mjs';
@@ -289,4 +289,36 @@ test('activity history keeps every retained entry and cursor for no-op revisions
   const edited = revisionActivity({ ...owner, activity }, next, trip, 'planner');
   assert.deepEqual(page(edited, owner, 'private').entries.map(entry => entry.revision), [51]);
   assert.equal(JSON.parse(edited).length, 50);
+});
+
+test('changing day ordinals leaves retained stops in place and still identifies real moves and reorders', () => {
+  let trip = createTrip({ title: 'Week', startDate: '2032-07-02', endDate: '2032-07-03' });
+  for (const name of ['Walk', 'Lunch', 'Gallery']) trip = addVisit(trip, trip.days[0].dayId, { name });
+  trip = addVisit(trip, trip.days[1].dayId, { name: 'Market' });
+  delete trip.routeUndo;
+  trip.revision = 1;
+  const earlier = structuredClone(trip);
+  earlier.startDate = '2032-07-01';
+  earlier.days.forEach(day => day.offset++);
+  earlier.days.unshift({ dayId: crypto.randomUUID(), date: earlier.startDate, offset: 0, visits: [] });
+  const changes = (before, after) => {
+    const log = revisionActivity(owner, validateTrip({ ...after, revision: 2 }), validateTrip(before), 'planner');
+    assert.doesNotMatch(log, /dayId|visitId|Walk|Lunch|Gallery|Market/);
+    const result = page(log);
+    assert.deepEqual(page(log, guest(false, false)).entries, result.entries);
+    return result.entries[0].changes;
+  };
+  const edit = { item: 'trip', operation: 'edited' };
+  assert.deepEqual(changes(trip, earlier), [edit]);
+  assert.deepEqual(changes(earlier, trip), [edit]);
+  const reordered = structuredClone(earlier);
+  reordered.days[1].visits.reverse();
+  assert.deepEqual(changes(trip, reordered), [edit, { item: 'visit', operation: 'moved', number: 1, day: 2, count: 2 }]);
+  const moved = structuredClone(earlier);
+  moved.days[0].visits.push(moved.days[1].visits.pop());
+  assert.deepEqual(changes(trip, moved), [edit, { item: 'visit', operation: 'moved', number: 1, day: 1 }]);
+  const swapped = structuredClone(trip);
+  swapped.days.reverse();
+  swapped.days.forEach((day, index) => Object.assign(day, { offset: index, date: trip.days[index].date }));
+  assert.deepEqual(changes(trip, swapped), [edit]);
 });
