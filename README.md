@@ -35,8 +35,9 @@ The icon opens the planner home page. Keep individual invitation links
 separately. If the app starts offline, it tries again when the browser
 reports a connection. You can also tap **Try again** to reopen the same
 link. The offline screen uses your saved language choice or the browser
-language if no choice is available. Installing the app does not save trips
-for offline use.
+language if no choice is available. To take selected days with you, open
+the shared trip while connected and choose **Keep days on this device**.
+Installation alone saves no trips.
 
 ### Recover a deleted cloud trip
 
@@ -291,9 +292,10 @@ The host can separately enable [private files](docs/private-files.md). Only
 the uploader with current access can read a saved file. Expired files cannot
 be downloaded. Purge them to remove their stored bytes.
 
-On a personal device, [save one shared day offline](docs/offline-day.md).
-The saved copy shows its age and revision, expires after 24 hours and excludes
-documents and expenses. Sign out to remove it.
+On a personal device, [save selected days offline](docs/offline-day.md).
+The copy expires after 24 hours and excludes documents, notes and expenses.
+Revocation cannot reach a disconnected device. Reconnect to verify queued
+visits before you sign out or remove the copy.
 
 The optional [remote MCP adapter](docs/remote-mcp.md) needs a trusted HTTPS
 host, a separate OAuth issuer and explicit per-trip permission. Browser and

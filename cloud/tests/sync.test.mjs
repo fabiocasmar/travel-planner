@@ -543,7 +543,7 @@ test('opt in to one day, restart without a network, replay one completion and cl
     return (await cache.keys()).map(r => new URL(r.url).pathname);
   });
   assert.deepEqual(shell.sort(), [
-    '/shared/', '/shared/app.mjs', '/shared/client.mjs', '/shared/i18n/domain.mjs', '/shared/i18n/language.mjs',
+    '/shared/', '/shared/app.mjs', '/shared/client.mjs', '/shared/device-days.mjs', '/shared/i18n/domain.mjs', '/shared/i18n/language.mjs',
     '/shared/i18n/shared.mjs', '/shared/itinerary.mjs', '/shared/money.mjs', '/shared/offline-ui.mjs', '/shared/offline.mjs', '/shared/payments.mjs', '/shared/start.mjs', '/shared/style.css', '/shared/transport.mjs',
   ]);
   assert.ok(!shell.some(file => /api|private|files|activity[.]mjs/.test(file)));
@@ -3640,6 +3640,75 @@ test('shared focus resumes the same field after a scoped access check unless the
   await visibility(page, false);
   await text('Confirmed');
   await focused(menu);
+});
+
+test('self-hosted device days preserve the old opt-in and isolate an explicitly selected multi-day reader', async t => {
+  const { phone, origin, trip } = await fixture(t);
+  const device = await phone('partner');
+  await device.page.getByText('Keep days on this device', { exact: true }).click();
+  await device.page.getByRole('checkbox', { name: /^Day 1 ·/ }).check();
+  await device.page.getByRole('checkbox', { name: /^Day 2 ·/ }).check();
+  await device.tap('Save selected days');
+  await device.page.getByText(/2 saved days/).first().waitFor();
+  await device.context.setOffline(true);
+  await device.page.close();
+  const reader = await device.context.newPage();
+  reader.setDefaultTimeout(7500);
+  await reader.goto(origin + '/shared/');
+  await reader.getByRole('button', { name: 'Complete Lookout' }).click();
+  await reader.getByText('Waiting to sync', { exact: true }).waitFor();
+  assert.doesNotMatch(await reader.locator('body').innerText(), /Private traveler|Private diary/);
+  // Chromium can reset navigator.onLine when the worker supplies a new document.
+  const network = await device.context.newCDPSession(reader);
+  const connection = offline => network.send('Network.overrideNetworkState', {
+    offline, latency: 0, uploadThroughput: -1, downloadThroughput: -1,
+  });
+  await connection(true);
+  await device.context.setOffline(false);
+  await connection(false);
+  await reader.getByText('Visits confirmed', { exact: true }).waitFor();
+  await network.detach();
+  assert.equal((await plans.load('host', trip.tripId)).trip.visitFacts.length, 1);
+  await reader.getByRole('button', { name: 'Sign out' }).click();
+  await reader.getByText('Signed out', { exact: true }).waitFor();
+  assert.equal(await reader.evaluate(() => localStorage.getItem('travel-planner:selected-days:v2')), null);
+});
+
+test('offline edge returns to the self-hosted one-day fallback after multi-day expiry', async t => {
+  const { phone, origin } = await fixture(t);
+  const device = await phone('partner');
+  await device.page.getByText('Keep days on this device', { exact: true }).click();
+  await device.page.getByRole('checkbox', { name: /^Day 1 ·/ }).check();
+  await device.tap('Save selected days');
+  await device.page.getByRole('link', { name: 'Open saved days' }).waitFor();
+  await device.page.evaluate(() => {
+    const key = 'travel-planner:selected-days:v2';
+    const copy = JSON.parse(localStorage.getItem(key));
+    copy.savedAt -= 86400000;
+    localStorage.setItem(key, JSON.stringify(copy));
+  });
+  await device.page.reload();
+  await device.page.getByText('Offline access', { exact: true }).click();
+  await device.tap('Save day offline');
+  await device.page.getByText(/Saved day · Revision 1.*min ago/).waitFor();
+  assert.equal(await device.page.evaluate(() => caches.has('travel-planner-reader-v2')), false);
+  await device.context.setOffline(true);
+  await device.page.close();
+  const reader = await device.context.newPage();
+  reader.setDefaultTimeout(7500);
+  await reader.goto(origin + '/shared/');
+  await reader.getByText(/Saved day · Revision 1.*min ago/).waitFor();
+  await reader.getByRole('button', { name: 'Complete Lookout' }).waitFor();
+  assert.equal(await reader.getByRole('heading', { name: /Day 2/ }).count(), 0);
+});
+
+test('reader safeguards distinguish an unverified self-hosted identity from explicit withdrawal', async t => {
+  const { post, sessions, trip } = await fixture(t);
+  sessions.get('partner').token = 'invalid/identity';
+  assert.equal((await post('partner', { action: 'load' })).status, 401);
+  sessions.get('partner').token = 'partner';
+  await access.revoke('host', trip.tripId, 'partner');
+  assert.equal((await post('partner', { action: 'load' })).status, 403);
 });
 
 test('open spending details and keyboard focus survive an incoming edit and a language switch', async t => {

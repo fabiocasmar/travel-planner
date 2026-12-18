@@ -1,7 +1,10 @@
-// The browser retains the worker itself. Do not store requests, responses,
-// fragments or user information. Only handle the three navigation shells.
+// Only the generic reader and its fixed dependencies may be retrieved
+// from the opt-in cache. No session, API, query or private page falls back.
 self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
 self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
+self.addEventListener('message', event => {
+  if (event.data === 'reader-version') event.ports[0]?.postMessage('travel-planner-reader-v2');
+});
 
 // Reload the current navigation, including its fragment. Never read the
 // fragment into this document or try to restore a previous signed-in view.
@@ -55,10 +58,39 @@ function offline() {
   } });
 }
 
+const reader = '/shared/saved.html';
+const prefix = '/shared/offline-reader/';
+const modules = new Set(['saved', 'offline', 'client', 'i18n/language', 'i18n/shared', 'i18n/domain']
+  .map(name => name + '.mjs'));
+const lookup = path => caches.match(path, { cacheName: 'travel-planner-reader-v2' }).catch(() => null);
+
+// Keep an offline document and all of its relative imports together.
+// A live page must never receive a cached module from a different build.
+// Reconstruct the response so the browser resolves imports under prefix.
+async function copy(response, document = false) {
+  const headers = new Headers(response.headers);
+  headers.delete('content-encoding');
+  headers.delete('content-length');
+  const body = document ? (await response.text()).replaceAll('"/shared/', '"' + prefix) : await response.arrayBuffer();
+  return new Response(body, { headers });
+}
+
 self.addEventListener('fetch', event => {
   const { request } = event;
-  if (request.method !== 'GET' || request.mode !== 'navigate') return;
+  if (request.method !== 'GET') return;
   const url = new URL(request.url);
-  if (url.origin !== self.location.origin || url.search || !['/', '/planner/', '/shared/'].includes(url.pathname)) return;
-  event.respondWith(fetch(request).catch(offline));
+  if (url.origin !== self.location.origin || url.search) return;
+  if (request.mode === 'navigate' && ['/', '/planner/', '/shared/', reader].includes(url.pathname)) {
+    event.respondWith(fetch(request).catch(async () => {
+      const cached = await lookup(reader);
+      return cached ? copy(cached, true) : offline();
+    }));
+    return;
+  }
+  if (!url.pathname.startsWith(prefix)) return;
+  const file = url.pathname.slice(prefix.length);
+  const script = request.destination === 'script' && modules.has(file);
+  const style = request.destination === 'style' && file === 'style.css';
+  if (!script && !style) return;
+  event.respondWith(lookup('/shared/' + file).then(cached => cached ? copy(cached) : Response.error()));
 });

@@ -74,7 +74,8 @@ export function buildPrivatePilot(directory, { remote = false, google = false, p
     const inputs = [...files];
     if (remote) inputs.push('cloud/pilot-consent.mjs', 'cloud/sync/remote-chat.mjs');
     if (google) inputs.push('cloud/google-login.mjs', 'cloud/google-roster.mjs', 'cloud/sync/invitations.mjs');
-    if (planner) inputs.push('cloud/guest.html', ...modules('cloud', ['guest', 'workspace', 'library', 'trash', 'options', 'outings']),
+    if (planner) inputs.push('cloud/guest.html', 'cloud/sync/saved.html',
+      ...modules('cloud/sync', ['device-days', 'offline', 'saved']), ...modules('cloud', ['guest', 'workspace', 'library', 'trash', 'options', 'outings']),
       ...modules('src/domain', ['wishlist', 'shortlist', 'scenarios', 'quotes', 'weather', 'ideas', 'copy-template', 'template']));
     for (const name of inputs) {
       const source = join(root, name);
@@ -118,6 +119,8 @@ export function buildPrivatePilot(directory, { remote = false, google = false, p
       config.crons = [{ path: '/planner/expire-trash', schedule: '0 6 * * *' }];
       config.routes.push(
         { src: '^/(?:app[.]webmanifest|app-(?:180|192|512)[.]png|install(?:-worker)?[.]js)$',
+          methods: ['GET'], caseSensitive: true, dest: '/pilot' },
+        { src: '^/shared/(?:(?:device-days|offline|saved)[.]mjs|saved[.]html)$',
           methods: ['GET'], caseSensitive: true, dest: '/pilot' },
         { src: '^/planner/expire-trash$', methods: ['GET'], caseSensitive: true, dest: '/pilot' },
         { src: '^/planner/(?:(?:app|guest)[.]js|styles[.]css|(?:icon|landscape)[.]svg)?$',

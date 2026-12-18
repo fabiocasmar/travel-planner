@@ -507,6 +507,20 @@ async function applyOperation(trip, op, scope) {
       check(!warning || op.confirmed === true, warning);
       return next;
     }
+    case 'completeOffline': {
+      fields(op, ['completions']);
+      check(Array.isArray(op.completions) && op.completions.length > 0 && op.completions.length <= 30);
+      const seen = new Set(trip.visitFacts?.map(fact => fact.visitId));
+      let next = trip;
+      for (const entry of op.completions) {
+        requireFields(entry, ['visitId', 'actualDate']);
+        const { visitId, actualDate } = entry;
+        check(!seen.has(visitId) && trip.days.some(day => day.date && day.visits.some(v => v.visitId === visitId)));
+        seen.add(visitId);
+        next = confirmVisit(next, visitId, { actualDate });
+      }
+      return next;
+    }
     case 'complete':
       fields(op, ['visitId', 'actualDate']);
       return confirmVisit(trip, op.visitId, { actualDate: op.actualDate });
@@ -728,17 +742,27 @@ export async function applySharedRequest(scope, input, contention) {
     check(previous.get('hash') === hash, 'Request key already used.');
     return { trip: visible, role, replayed: true };
   }
-  check(digest(request.base) === digest(baseOf(current.value)), 'Shared trip changed. Review the latest plan.');
-  // Timing depends on the current day. A later booking cannot invalidate
-  // a matching receipt or turn a revision conflict into a lost session.
-  if (type === 'approveDelay') checkDelayAccess(current.value, scope.permissions, request.operation.query);
-  if (!undoable && type === 'undo') {
-    // An expired inverse is a conflict, regardless of which private fields
-    // changed. Only a live inverse can be refused for a protected day.
-    if (source) checkProtectedDetails(undoKeepsSchedule(current.value, scope.permissions), 'Undo is unavailable.');
-    throw new TypeError('Undo is unavailable.');
+  let next;
+  try {
+    check(digest(request.base) === digest(baseOf(current.value)), 'Shared trip changed. Review the latest plan.');
+    // Timing depends on the current day. A later booking cannot invalidate
+    // a matching receipt or turn a revision conflict into a lost session.
+    if (type === 'approveDelay') checkDelayAccess(current.value, scope.permissions, request.operation.query);
+    if (!undoable && type === 'undo') {
+      // An expired inverse is a conflict, regardless of which private fields
+      // changed. Only a live inverse can be refused for a protected day.
+      if (source) checkProtectedDetails(undoKeepsSchedule(current.value, scope.permissions), 'Undo is unavailable.');
+      throw new TypeError('Undo is unavailable.');
+    }
+    next = await applyOperation(current.value, request.operation, scope);
+  } catch (error) {
+    // Only after checking for a receipt and before queuing any writes can
+    // we tell an offline client that this exact batch may be reviewed again.
+    if (type === 'completeOffline' && (error instanceof TypeError || error instanceof RangeError)) {
+      error.code = 'OFFLINE_NOT_COMMITTED';
+    }
+    throw error;
   }
-  const next = await applyOperation(current.value, request.operation, scope);
   if (next === current.value) {
     tx.create(receipt, { hash, revision: next.revision, versionId: next.currentVersionId });
     return { trip: visible, role, replayed: true };

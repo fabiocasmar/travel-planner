@@ -23,9 +23,9 @@ function project({ scope, role, trip }, dayId) {
   check(['owner', 'editor', 'viewer'].includes(role));
   const selected = trip.days.find(day => day.dayId === dayId);
   check(id(dayId) && selected && date(selected.date) && counter(selected.offset));
-  const visits = selected.visits.map(({ visitId, name, location = '', time = '', timeZone = '', fixed = false }) => {
-    check(id(visitId) && [name, location, time, timeZone].every(text) && typeof fixed === 'boolean');
-    return { visitId, name, location, time, timeZone, fixed };
+  const visits = selected.visits.map(({ visitId, name, location = '', time = '', timeZone: zone = '', fixed = false }) => {
+    check(id(visitId) && [name, location, time, zone].every(text) && typeof fixed === 'boolean');
+    return { visitId, name, location, time, timeZone: zone, fixed };
   });
   const day = { dayId, offset: selected.offset, date: selected.date, visits };
   const ids = new Set(visits.map(v => v.visitId));
@@ -91,4 +91,356 @@ export function offlineStore(storage, clock = Date.now) {
       storage.setItem(storageKey, JSON.stringify({ savedAt, dayId, snapshot, pending }));
     },
   };
+}
+
+// The multi-day reader uses a separate schema. A previous release must
+// neither broaden its one-day selection nor reinterpret a queued request.
+export const daysKey = 'travel-planner:selected-days:v2';
+export const daysCache = 'travel-planner-reader-v2';
+export const lifetime = dayMs;
+
+function selected(input, ids) {
+  check(Array.isArray(ids) && ids.length > 0 && ids.length <= 14 && new Set(ids).size === ids.length);
+  const rows = ids.map(dayId => project(input, dayId));
+  const { scope, role, trip } = rows[0];
+  const days = rows.map(row => row.trip.days[0]);
+  const visitFacts = rows.flatMap(row => row.trip.visitFacts);
+  const stops = days.flatMap(day => day.visits.map(v => v.visitId));
+  check(new Set(stops).size === stops.length && new Set(days.map(d => d.date)).size === days.length);
+  const { continuity } = input;
+  if (continuity !== undefined) check(['editor', 'viewer'].includes(role)
+    && typeof continuity === 'string' && /^[a-f0-9]{64}$/.test(continuity));
+  // Read-only snapshots never authorize writes. Keep the original viewer
+  // scope in the existing field so previous v2 readers can still open them.
+  if (role === 'viewer') return { scope: continuity ?? scope, role, trip: { ...trip, days, visitFacts } };
+  return { scope, role, trip: { ...trip, days, visitFacts }, ...(continuity && { continuity }) };
+}
+
+function batch(snapshot, key, entries) {
+  const { role, trip } = snapshot;
+  check(role !== 'viewer' && id(key) && Array.isArray(entries) && entries.length > 0 && entries.length <= 30);
+  const done = new Set(trip.visitFacts.map(f => f.visitId));
+  const completions = entries.map(({ visitId, actualDate }) => {
+    check(date(actualDate) && !done.has(visitId) && trip.days.some(day => day.visits.some(v => v.visitId === visitId)));
+    done.add(visitId);
+    return { visitId, actualDate };
+  });
+  return { key, base: version(trip), operation: { type: 'completeOffline', completions } };
+}
+
+export function deviceDays(storage, clock = Date.now) {
+  const write = value => storage.setItem(daysKey, JSON.stringify(value));
+  // A second pair of timestamps leaves the serialized request and retry
+  // key untouched. Never mark a different selection as recently observed.
+  const checkKey = daysKey + ':clock';
+  let observed;
+  function lastTime(savedAt) {
+    const stamp = JSON.parse(storage.getItem(checkKey) ?? 'null');
+    return Math.max(savedAt, stamp?.[0] === savedAt && counter(stamp[1]) ? stamp[1] : savedAt,
+      observed?.[0] === savedAt ? observed[1] : savedAt);
+  }
+  function clear() {
+    observed = undefined;
+    try {
+      storage.removeItem(daysKey);
+      storage.removeItem(checkKey);
+    }
+    finally { dropReader(); }
+  }
+  let expiry;
+  function read() {
+    const raw = storage.getItem(daysKey);
+    if (raw == null) return null;
+    // A selection written by another tab supersedes any earlier expiry.
+    expiry = undefined;
+    try {
+      const data = JSON.parse(raw);
+      const { selection, savedAt, sealed, conflict } = data;
+      const now = clock();
+      const elapsed = now - savedAt;
+      const last = lastTime(savedAt);
+      if (counter(savedAt) && elapsed >= dayMs) {
+        expiry = !data.pending ? 'expired' : sealed ? 'expired-sealed' : 'expired-pending';
+      }
+      // Allow small clock corrections without moving the original expiry.
+      if (counter(savedAt) && last - now > 300000) expiry = 'clock';
+      check(id(selection) && counter(savedAt) && last - now <= 300000 && elapsed < dayMs);
+      const snapshot = selected(data.snapshot, data.snapshot.trip.days.map(day => day.dayId));
+      const pending = data.pending ? batch(snapshot, data.pending.key, data.pending.operation.completions) : null;
+      check(typeof sealed === 'boolean' && typeof conflict === 'boolean' && (pending || (!sealed && !conflict)));
+      const value = { selection, savedAt, snapshot, pending, sealed, conflict };
+      if (['signin', 'different', 'elsewhere', 'permissions'].includes(data.paused)) value.paused = data.paused;
+      check(JSON.stringify(value) === raw);
+      if (now > last) {
+        observed = [savedAt, now];
+        // A quota error must not discard a pending visit. Keep the
+        // observation in this reader and try to persist on a later read.
+        try { storage.setItem(checkKey, JSON.stringify(observed)); } catch { /* Memory only. */ }
+      }
+      return value;
+    } catch {
+      clear();
+      return null;
+    }
+  }
+  return {
+    read, clear: () => { expiry = undefined; clear(); }, expiry: () => expiry,
+    refresh(input) {
+      const current = read();
+      if (!current || current.pending || current.paused) return;
+      if (!sameMember(current, input) && !(input.role === 'viewer' && sameGrant(current, input))) return;
+      const previous = current.snapshot.trip.revision;
+      // Viewer permissions can change without a new trip revision. Rebuild
+      // even at the same revision to drop lock flags from hidden bookings.
+      if (input.trip.revision < previous || (input.trip.revision === previous && input.role !== 'viewer')) return;
+      const snapshot = refreshed(current.snapshot.trip, input);
+      if (snapshot && JSON.stringify(snapshot) === JSON.stringify(current.snapshot)) return;
+      if (!this.replace(current, snapshot ? { ...current, snapshot } : null)) return 'changed';
+      return snapshot ? 'ready' : snapshot === null ? 'removed' : 'unavailable';
+    },
+    discard(current) {
+      check(current?.pending && this.replace(current, { ...current, pending: null, sealed: false, conflict: false }));
+    },
+    save(input, ids) {
+      check(!storage.getItem(storageKey) && !read()?.pending);
+      const snapshot = selected(input, ids);
+      expiry = undefined;
+      write({ selection: crypto.randomUUID(), savedAt: clock(), snapshot, pending: null, sealed: false, conflict: false });
+    },
+    confirm(visitId, actualDate, selection) {
+      const current = read();
+      check(current && current.paused !== 'different' && !current.sealed && !current.conflict && (!selection || current.selection === selection));
+      const entries = current.pending?.operation.completions ?? [];
+      const pending = batch(current.snapshot, current.pending?.key ?? crypto.randomUUID(), [...entries, { visitId, actualDate }]);
+      write({ ...current, pending });
+    },
+    // Compare the full queue, not just its key. A second tab can append
+    // another visit while the first tab is checking its connection.
+    replace(expected, next) {
+      if (JSON.stringify(read()) !== JSON.stringify(expected)) return false;
+      if (!next) clear();
+      else write(next);
+      return true;
+    },
+  };
+}
+
+function sameMember({ snapshot }, result) {
+  return result.scope === snapshot.scope && result.role === snapshot.role
+    && result.trip?.tripId === snapshot.trip.tripId;
+}
+
+export function sameGrant({ snapshot }, result) {
+  return ['editor', 'viewer'].includes(snapshot.role) && result.role === snapshot.role
+    && snapshot.trip.tripId === result.trip?.tripId
+    && result.continuity === (snapshot.continuity ?? snapshot.scope);
+}
+
+function refreshed(trip, live) {
+  if (trip.days.some(day => !live.trip.days.some(next => day.dayId === next.dayId && day.date === next.date))) return null;
+  // A real server value can exceed the device projection's bounds. Keep
+  // unconfirmed operations for review, but settle a verified receipt.
+  try { return selected(live, trip.days.map(day => day.dayId)); }
+  catch { return undefined; }
+}
+
+// An overlapping edit needs manual correction. Compare each queued
+// activity's saved day, slot and visible fields, not just its identifier.
+// An uncertain server receipt must always retain its original key.
+function reviewable(current, snapshot) {
+  if (!snapshot || current.sealed) return false;
+  const recorded = new Set(snapshot.trip.visitFacts.map(row => row.visitId));
+  return current.pending.operation.completions.every(({ visitId }) => {
+    if (recorded.has(visitId)) return false;
+    const day = current.snapshot.trip.days.find(day => day.visits.some(row => row.visitId === visitId));
+    const index = day.visits.findIndex(row => row.visitId === visitId);
+    const latest = snapshot.trip.days.find(row => row.dayId === day.dayId);
+    return JSON.stringify(day.visits[index]) === JSON.stringify(latest?.visits[index]);
+  });
+}
+
+// Serialize each local read/compare/write with appends in other tabs.
+// Network requests never hold the lock. Node 22 has no browser lock API.
+function locked(action) {
+  if (typeof window === 'undefined' && !globalThis.navigator?.locks) return Promise.resolve().then(action);
+  return navigator.locks.request(daysKey, action);
+}
+
+// The load checks live scope before any write. Replaying a sealed request
+// after a lost reply is safe because the server checks its receipt before
+// comparing the base. Never retry a different payload under the same key.
+export async function reconcileDays(store, request, hosted = false, inspectOnly = false, review = {}) {
+  let current = store.read();
+  if (!current) return 'absent';
+  const { scope, trip } = current.snapshot;
+  const replace = next => locked(() => store.replace(current, next));
+  const revoke = () => locked(() => {
+    const latest = store.read();
+    if (latest?.selection !== current.selection) return 'changed';
+    store.clear();
+    return latest.sealed ? 'denied-sealed' : 'denied';
+  });
+  async function pause(reason) {
+    if (hosted) {
+      // A 401 can mean cookie expiry or a revoked active membership.
+      // Probe only the saved scope, without switching the user's trip.
+      try {
+        const response = await fetch('/planner/api', {
+          method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
+          headers: { 'Content-Type': 'application/json', 'X-Planner-Access': 'saved-days' },
+          body: JSON.stringify({ action: 'savedAccess', tripId: trip.tripId, scope, role: current.snapshot.role,
+            continuity: current.snapshot.continuity }),
+          signal: AbortSignal.timeout(8000),
+        });
+        if (response.status === 403) return revoke();
+        if (response.status === 409) reason = 'permissions';
+        else if (response.ok && (await response.json()).selected === false) reason = 'elsewhere';
+        else if (reason !== 'different') reason = 'signin';
+      } catch { /* Never infer matching accounts from an unreachable probe. */ }
+    }
+    return locked(() => {
+      const latest = store.read();
+      if (latest?.selection !== current.selection) return 'changed';
+      if (['different', 'permissions', 'elsewhere'].includes(latest.paused) && reason === 'signin') reason = latest.paused;
+      return store.replace(latest, { ...latest, paused: reason }) ? reason : 'changed';
+    });
+  }
+  const conflict = async () => await replace({ ...current, conflict: true }) ? 'conflict' : 'changed';
+  let checked = false, applying = false;
+  try {
+    let result = await request('load', {}, AbortSignal.timeout(8000));
+    checked = true;
+    if (result.trip?.tripId !== trip.tripId) return pause('different');
+    const updated = !sameMember(current, result);
+    if (updated && (!hosted || !sameGrant(current, result))) return revoke();
+    if (current.paused) {
+      const resumed = { ...current };
+      delete resumed.paused;
+      if (!await replace(resumed)) return 'changed';
+      current = resumed;
+    }
+    // Normal retries use their original receipt. A grant change or prior
+    // ambiguous rejection can prevent replay. In that case a fresh scoped
+    // read proves the outcome only if every visit and date already match.
+    const recorded = live => current.pending.operation.completions.every(entry =>
+      live.trip.visitFacts.some(f => f.visitId === entry.visitId && f.actualDate === entry.actualDate));
+    const settled = current.sealed && (updated || current.conflict) && recorded(result);
+    if (inspectOnly && !updated && !settled) return 'ready';
+    if (review.approved && !current.conflict) return 'changed';
+    if (current.pending && !settled) {
+      let sealed = { ...current, sealed: true };
+      if (updated || current.conflict || (!current.sealed && JSON.stringify(version(trip)) !== JSON.stringify(version(result.trip)))) {
+        const snapshot = refreshed(trip, result);
+        if (!reviewable(current, snapshot)) return conflict();
+        const offer = { selection: current.selection, scope: result.scope, key: current.pending.key, ...version(result.trip),
+          completions: current.pending.operation.completions };
+        if (!current.conflict || JSON.stringify(review.approved) !== JSON.stringify(offer)) {
+          review.offer = offer;
+          return conflict();
+        }
+        // Only a second, explicit confirmation matching this fresh read
+        // can create a new immutable batch on the reviewed revision.
+        const pending = batch(snapshot, crypto.randomUUID(), offer.completions);
+        sealed = { ...sealed, snapshot, pending, conflict: false };
+      }
+      if (!await replace(sealed)) return 'changed';
+      current = sealed;
+      applying = true;
+      result = await request('apply', { scope: current.snapshot.scope, input: current.pending }, AbortSignal.timeout(20000));
+      applying = false;
+      if (!sameMember(current, result)) return revoke();
+      if (!recorded(result)) return conflict();
+    }
+    if (result.trip.revision < trip.revision) return 'waiting';
+    const snapshot = refreshed(trip, result);
+    if (!snapshot) {
+      if (!await replace(null)) return 'changed';
+      if (snapshot === undefined) return current.pending ? 'confirmed-unavailable' : 'unavailable';
+      return current.pending ? 'confirmed-removed' : 'removed';
+    }
+    if (!await replace({ ...current, snapshot, pending: null, sealed: false, conflict: false })) return 'changed';
+    return current.pending ? 'confirmed' : 'ready';
+  } catch (error) {
+    // Only a verified same-account pause permits a disconnected read.
+    // A different trip with no identity proof remains hidden.
+    if (!checked && !error?.status && hosted && ['elsewhere', 'permissions'].includes(current.paused)) return 'offline-saved';
+    if (error?.status === 401) return pause('signin');
+    if (error?.status === 403) return hosted ? pause('signin') : revoke();
+    if (applying && error?.uncommitted === true && [409, 422].includes(error.status)) {
+      // A status alone is ambiguous. Never unseal a collision, a failed
+      // read or a request that may already have a matching receipt.
+      return await replace({ ...current, sealed: false, conflict: true }) ? 'conflict' : 'changed';
+    }
+    if (current.pending && [400, 409, 422].includes(error?.status)) return conflict();
+    return current.paused ?? (current.pending ? 'waiting' : 'unchecked');
+  }
+}
+
+function dropReader() {
+  try { void globalThis.caches?.delete(daysCache).catch(() => {}); }
+  catch { /* The reader contains only public code and no trip data. */ }
+}
+
+// Prompt only for an explicit exit. A revoked session or a logout in
+// another tab must still clear the browser without a second prompt.
+export function confirmSavedSignOut(t) {
+  let raw, saved;
+  try {
+    raw = localStorage.getItem(daysKey);
+    saved = JSON.parse(raw);
+  } catch { return true; } // Unavailable storage must not prevent sign-out.
+  if (!saved?.pending) return true;
+  const message = saved.sealed
+    ? t('Sign out and remove the saved days? Sent visits may already be saved on the trip. Check before recording them again.')
+    : t('Sign out and remove the saved days? This discards unsent visits.');
+  if (!window.confirm(message)) return false;
+  // Another tab may have added a stop or received a response during the prompt.
+  try { if (raw === localStorage.getItem(daysKey)) return true; }
+  catch { return true; }
+  window.alert(t('Still signed in. Saved visits changed in another tab. Review them and sign out again.'));
+  return false;
+}
+
+export function forgetDeviceDays() {
+  try { localStorage.removeItem(daysKey); localStorage.removeItem(daysKey + ':clock'); } catch { /* Sign-out still needs to reach the host. */ }
+  dropReader();
+}
+
+// A confirmation covers the exact selection and queue shown. An edit in
+// another tab while the prompt is open requires a fresh decision.
+export function removalControl(saved, store, label, done, refresh) {
+  const box = document.createElement('span');
+  const button = key => {
+    const control = label('button', key);
+    control.type = 'button';
+    return control;
+  };
+  const remove = button('Remove saved days');
+  const erase = async control => {
+    control.disabled = true;
+    try {
+      const apply = () => store.replace(saved, null);
+      const removed = navigator.locks ? await navigator.locks.request(daysKey, apply) : apply();
+      if (removed) return done();
+    } catch { /* Show the latest state if removal could not be verified. */ }
+    refresh();
+  };
+  remove.onclick = () => {
+    if (!saved.pending) return erase(remove);
+    const confirm = button('Confirm removal');
+    const cancel = button('Cancel');
+    confirm.onclick = () => {
+      cancel.disabled = true;
+      void erase(confirm);
+    };
+    cancel.onclick = () => {
+      box.replaceChildren(remove);
+      remove.focus();
+    };
+    box.replaceChildren(label('span', 'Removing this copy discards unsent visits. A sent request may already be saved.'),
+      cancel, confirm);
+    confirm.focus();
+  };
+  box.append(remove);
+  return box;
 }

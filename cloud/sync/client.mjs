@@ -10,9 +10,10 @@ export async function syncRequest(action, { input, scope } = {}, signal) {
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, input, scope }),
   });
   if (!response.ok) {
-    const detail = response.status === 422 ? await response.json().catch(() => null) : null;
+    const detail = [409, 422].includes(response.status) ? await response.json().catch(() => null) : null;
     throw Object.assign(new Error('Shared request failed.'), {
       status: response.status, retryAfter: response.headers.get('Retry-After'), protectedDetails: detail?.reason === 'protected',
+      uncommitted: detail?.reason === 'uncommitted',
     });
   }
   return response.json();
@@ -91,6 +92,7 @@ export function createSyncClient({
   function accept(result, discarded = false) {
     const { scope, trip, role } = result;
     const snapshot = { scope, trip, role, features: result.features ?? [],
+      ...(result.continuity && { continuity: result.continuity }),
       traveler: result.traveler, travelerVersion: result.travelerVersion };
     const pending = state.pending;
     // A resume read cannot acknowledge a write. With read-only access even

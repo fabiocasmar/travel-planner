@@ -86,8 +86,11 @@ try {
 
   if (stage === 'upgrade') {
     assert.deepEqual(baseOf(editor.trip), state.baseline);
-    const visit = await apply({ key: 'visit', base: state.baseline,
-      operation: { type: 'complete', visitId, actualDate: date } });
+    const completion = { key: 'visit', base: state.baseline,
+      operation: { type: 'completeOffline', completions: [{ visitId, actualDate: date }] } };
+    const visit = await apply(completion);
+    assert.equal(visit.replayed, false);
+    assert.equal((await apply(completion)).replayed, true);
     const base = baseOf(visit.trip);
     const { operation } = await request('editor', { action: 'reviewExpense', scope: editor.scope,
       input: { base, dayId, travelerVersion: null, expense: {

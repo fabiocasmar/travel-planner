@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { offlineStore } from '../sync/offline.mjs';
+import { deviceDays, daysKey, offlineStore, reconcileDays } from '../sync/offline.mjs';
 
 function setup() {
   let raw = null;
@@ -252,3 +252,677 @@ test('offline visibility checks reject a foreign trip, replaced membership or ch
     assert.equal(savedDay(cache, { ...snapshot, ...patch }), undefined);
   }
 });
+
+function personalDays() {
+  const { snapshot } = setup();
+  snapshot.trip.days.push({ dayId: 'third', offset: 2, date: '2038-03-22',
+    visits: [{ visitId: 'private', name: 'Private day' }] });
+  snapshot.trip.visitFacts.push({ visitId: 'private', actualDate: '2038-04-04' });
+  const values = new Map();
+  const storage = { setItem: (key, value) => values.set(key, value), getItem: key => values.get(key) ?? null,
+    removeItem: key => values.delete(key) };
+  let now = 1000;
+  const reopen = () => deviceDays(storage, () => now);
+  const store = reopen();
+  return { snapshot, values, storage, reopen, store, advance: ms => { now += ms; } };
+}
+
+test('selected days keep only chosen dated visits for 24 hours and reject untrusted or unrelated fields', () => {
+  const { store, reopen, snapshot, values, advance } = personalDays();
+  assert.equal(store.read(), null);
+  for (const ids of [[], ['day0', 'day0'], ['missing']]) assert.throws(() => store.save(snapshot, ids));
+  const floating = structuredClone(snapshot);
+  floating.trip.days[0].date = '';
+  assert.throws(() => store.save(floating, ['day0']));
+  store.save(snapshot, ['day0', 'day1']);
+  assert.equal(values.size, 1);
+  assert.deepEqual(reopen().read().snapshot.trip.days.map(d => d.dayId), ['day0', 'day1']);
+  assert.doesNotMatch(values.get(daysKey), /hidden|Private day|third|2038-04-04|2038-03-22|expenses|participants|traveler|delay|token/);
+  assert.throws(() => store.confirm('private', '2038-03-22'));
+  assert.throws(() => store.confirm('visit0', '2038-02-31'));
+  store.confirm('visit1', '2038-03-21');
+  advance(86400000);
+  assert.equal(reopen().read(), null);
+  assert.equal(values.size, 0);
+  store.save({ ...snapshot, role: 'viewer' }, ['day0']);
+  assert.throws(() => store.confirm('visit0', '2038-03-20'));
+  values.set(daysKey, values.get(daysKey).replace('Tower', 'Tower","note":"secret'));
+  assert.equal(store.read(), null);
+  store.save(snapshot, ['day0']);
+  store.confirm('visit0', '2038-03-20');
+  const pending = store.read();
+  advance(-1);
+  assert.deepEqual(store.read(), pending);
+  advance(-299999);
+  assert.deepEqual(store.read(), pending);
+  advance(-1);
+  assert.equal(store.read(), null);
+  assert.equal(store.expiry(), 'clock');
+  assert.equal(values.size, 0);
+});
+
+test('selected days seal one batch after a fresh scope check and recover the exact receipt after a lost response', async () => {
+  const { store, snapshot, reopen } = personalDays();
+  store.save(snapshot, ['day0', 'day1']);
+  store.confirm('visit0', '2038-03-20');
+  const key = store.read().pending.key;
+  store.confirm('visit1', '2038-03-21');
+  assert.throws(() => store.confirm('visit0', '2038-03-20'));
+  const writes = [], calls = [];
+  const server = structuredClone(snapshot);
+  async function request(action, { scope, input }) {
+    if (action === 'apply') assert.equal(scope, snapshot.scope);
+    calls.push(action);
+    if (action === 'load') return structuredClone(server);
+    writes.push(structuredClone(input));
+    if (writes.length === 1) {
+      server.trip.revision++;
+      server.trip.factsRevision += 2;
+      server.trip.visitFacts.push(...input.operation.completions);
+      throw new Error('Reply lost');
+    }
+    return { ...server, replayed: true };
+  }
+  assert.equal(await reconcileDays(store, request), 'waiting');
+  assert.throws(() => store.save(snapshot, ['day1']));
+  assert.equal(await reconcileDays(reopen(), request), 'confirmed');
+  assert.deepEqual(calls, ['load', 'apply', 'load', 'apply']);
+  assert.equal(writes[0].key, key);
+  assert.deepEqual(writes[1], writes[0]);
+  assert.equal(store.read().pending, null);
+  assert.equal(store.read().snapshot.trip.visitFacts.length, 2);
+  assert.equal(store.read().snapshot.trip.revision, 10);
+  store.clear();
+  assert.equal(reopen().read(), null);
+});
+
+test('selected days cannot replay after access loss, a conflicting revision, expiry, sign-out or replacement', async () => {
+  for (const issue of ['viewer', 'scope', 'trip', 401, 403, 429, 'stale', 'expire', 'logout', 'replace']) {
+    const { store, snapshot, advance, reopen } = personalDays();
+    store.save(snapshot, ['day0', 'day1']);
+    store.confirm('visit0', '2038-03-20');
+    let count = 0;
+    const status = await reconcileDays(store, async action => {
+      count++;
+      if (typeof issue === 'number') throw Object.assign(new Error('Unavailable'), { status: issue });
+      const other = structuredClone(snapshot);
+      if (issue === 'viewer') other.role = 'viewer';
+      if (issue === 'scope') other.scope = 'b'.repeat(64);
+      if (issue === 'trip') other.trip.tripId = 'foreign';
+      if (issue === 'stale') other.trip.revision++;
+      if (issue === 'expire') advance(86400000);
+      if (issue === 'logout') reopen().clear();
+      if (issue === 'replace') {
+        reopen().clear();
+        reopen().save(snapshot, ['day1']);
+      }
+      return other;
+    });
+    assert.equal(count, 1);
+    if (issue === 'replace') assert.deepEqual(store.read().snapshot.trip.days.map(d => d.dayId), ['day1']);
+    else if (issue === 'trip' || issue === 401) {
+      assert.equal(status, issue === 'trip' ? 'different' : 'signin');
+      assert.ok(store.read().pending);
+    } else if (issue === 'stale' || issue === 429) {
+      assert.equal(status, issue === 'stale' ? 'conflict' : 'waiting');
+      assert.ok(store.read().pending);
+    } else assert.equal(store.read(), null);
+  }
+});
+
+test('selected days cannot adopt an old one-day copy or silently discard its queued work on upgrade', () => {
+  const { snapshot, store, storage, values } = personalDays();
+  const original = offlineStore(storage);
+  original.save(snapshot, 'day0');
+  assert.equal(store.read(), null);
+  assert.throws(() => store.save(snapshot, ['day0', 'day1']));
+  assert.equal(original.read().dayId, 'day0');
+  original.clear();
+  store.save(snapshot, ['day1']);
+  assert.equal(original.read(), null);
+  assert.equal(values.size, 1);
+  assert.equal(store.read().snapshot.trip.days[0].dayId, 'day1');
+});
+
+test('an expired session keeps the sealed visit until the original membership returns', async () => {
+  const { store, snapshot, reopen } = personalDays();
+  store.save(snapshot, ['day0', 'day1']);
+  store.confirm('visit0', '2038-03-20');
+  const pending = store.read().pending;
+  const expired = async action => {
+    if (action === 'load') return snapshot;
+    throw Object.assign(new Error('Sign in'), { status: 401 });
+  };
+  assert.equal(await reconcileDays(store, expired), 'signin');
+  assert.deepEqual(reopen().read().pending, pending);
+  assert.equal(reopen().read().paused, 'signin');
+  assert.equal(await reconcileDays(store, async () => { throw new Error('Unreachable'); }), 'signin');
+  const current = structuredClone(snapshot);
+  current.trip.revision++;
+  current.trip.visitFacts.push(...pending.operation.completions);
+  assert.equal(await reconcileDays(store, async (action, { input }) => {
+    if (action === 'load') return current;
+    assert.deepEqual(input, pending);
+    return { ...current, replayed: true };
+  }), 'confirmed');
+  assert.equal(store.read().pending, null);
+  assert.equal(store.read().paused, undefined);
+});
+
+test('after a lost reply, a confirmed completion survives a subsequent day change with a distinct result', async () => {
+  const { store, snapshot } = personalDays();
+  store.save(snapshot, ['day0', 'day1']);
+  store.confirm('visit0', '2038-03-20');
+  const current = structuredClone(snapshot);
+  assert.equal(await reconcileDays(store, async (action, { input }) => {
+    if (action === 'load') return snapshot;
+    current.trip.visitFacts.push(...input.operation.completions);
+    current.trip.revision += 2;
+    current.trip.days.splice(1, 1);
+    throw new Error('Reply lost');
+  }), 'waiting');
+  assert.equal(await reconcileDays(store, async action => action === 'load' ? current : { ...current, replayed: true }), 'confirmed-removed');
+  assert.equal(store.read(), null);
+});
+
+test('live device refresh advances only the opted-in days and keeps the original expiry and subsequent queue', () => {
+  const { snapshot, store, advance } = personalDays();
+  store.save(snapshot, ['day0', 'day1']);
+  const first = store.read();
+  advance(300000);
+  const newer = structuredClone(snapshot);
+  newer.trip.revision++;
+  newer.trip.factsRevision++;
+  newer.trip.visitFacts.push({ visitId: 'visit0', actualDate: '2038-03-20' });
+  store.refresh(newer);
+  assert.equal(store.read().savedAt, first.savedAt);
+  assert.deepEqual(store.read().snapshot.trip.visitFacts.map(row => row.visitId), ['visit0']);
+  assert.deepEqual(store.read().snapshot.trip.days.map(row => row.dayId), ['day0', 'day1']);
+  assert.throws(() => store.confirm('visit0', '2038-03-20'));
+  store.confirm('visit1', '2038-03-21');
+  const current = store.read();
+  assert.equal(current.pending.base.revision, newer.trip.revision);
+  store.refresh(snapshot);
+  assert.deepEqual(store.read(), current);
+  store.discard(current);
+  newer.trip.days[1].date = '2038-03-28';
+  newer.trip.revision++;
+  assert.equal(store.refresh(newer), 'removed');
+  assert.equal(store.read(), null);
+});
+
+test('an unrelated expense needs explicit fresh approval and an immutable new key before resubmission', async () => {
+  const { store, snapshot } = personalDays();
+  store.save(snapshot, ['day0', 'day1']);
+  store.confirm('visit0', '2038-03-20');
+  const first = store.read();
+  const writes = [];
+  const request = async (action, { input }) => {
+    if (action === 'load') return snapshot;
+    writes.push(input);
+    snapshot.trip.visitFacts.push(...input.operation.completions);
+    snapshot.trip.revision++;
+    return snapshot;
+  };
+  snapshot.trip.revision++;
+  const review = {};
+  assert.equal(await reconcileDays(store, request, false, false, review), 'conflict');
+  assert.equal(review.offer.revision, snapshot.trip.revision);
+  assert.deepEqual(store.read().pending, first.pending);
+  snapshot.trip.revision++;
+  const again = { approved: review.offer };
+  assert.equal(await reconcileDays(store, request, false, false, again), 'conflict');
+  assert.deepEqual(writes, []);
+  assert.equal(again.offer.revision, snapshot.trip.revision);
+  assert.equal(await reconcileDays(store, request, false, false, { approved: again.offer }), 'confirmed');
+  assert.equal(writes.length, 1);
+  assert.notEqual(writes[0].key, first.pending.key);
+  assert.deepEqual(writes[0].operation, first.pending.operation);
+  assert.equal(writes[0].base.revision, again.offer.revision);
+});
+
+test('a moved, renamed, completed or already sent visit cannot silently acquire a new base', async () => {
+  for (const issue of ['moved', 'renamed', 'complete', 'sent']) {
+    const { store, snapshot } = personalDays();
+    store.save(snapshot, ['day0', 'day1']);
+    store.confirm('visit0', '2038-03-20');
+    const first = store.read();
+    if (issue === 'sent') store.replace(first, { ...first, sealed: true, conflict: true });
+    if (issue === 'moved') snapshot.trip.days[1].visits.push(snapshot.trip.days[0].visits.pop());
+    if (issue === 'renamed') snapshot.trip.days[0].visits[0].name = 'New venue';
+    if (issue === 'complete') snapshot.trip.visitFacts.push({ visitId: 'visit0', actualDate: '2038-03-20' });
+    snapshot.trip.revision++;
+    const review = {};
+    assert.equal(await reconcileDays(store, async action => {
+      assert.equal(action, 'load');
+      return snapshot;
+    }, false, false, review), 'conflict');
+    assert.equal(review.offer, undefined);
+    assert.deepEqual(store.read().pending, first.pending);
+    store.discard(store.read());
+    assert.equal(store.read().pending, null);
+    assert.equal(store.read().selection, first.selection);
+  }
+});
+
+test('routine login expiry keeps device reading and queuing available until the 24 hour deadline with a loss notice', async () => {
+  for (const sent of [false, true]) {
+    const { store, snapshot, advance } = personalDays();
+    store.save(snapshot, ['day0', 'day1']);
+    const denied = async () => { throw { status: 401 }; };
+    assert.equal(await reconcileDays(store, denied), 'signin');
+    store.confirm('visit0', '2038-03-20');
+    const current = store.read();
+    if (sent) store.replace(current, { ...current, sealed: true });
+    advance(86400000);
+    assert.equal(store.read(), null);
+    assert.equal(store.expiry(), sent ? 'expired-sealed' : 'expired-pending');
+  }
+});
+
+test('a committed batch settles even when the latest selected day no longer fits the reader', async () => {
+  const { store, snapshot } = personalDays();
+  store.save(snapshot, ['day0', 'day1']);
+  store.confirm('visit0', '2038-03-20');
+  const calls = [];
+  const result = await reconcileDays(store, async (action, { input }) => {
+    calls.push(action);
+    if (action === 'apply') {
+      snapshot.trip.visitFacts.push(...input.operation.completions);
+      snapshot.trip.revision++;
+      snapshot.trip.days[1].visits[0].name = 'x'.repeat(301);
+    }
+    return snapshot;
+  });
+  assert.equal(result, 'confirmed-unavailable');
+  assert.equal(store.read(), null);
+  assert.deepEqual(calls, ['load', 'apply']);
+});
+
+test('an unsupported latest title removes an old copy but never loses or silently sends pending visits', async () => {
+  for (const pending of [false, true]) {
+    const { store, snapshot } = personalDays();
+    store.save(snapshot, ['day0']);
+    if (pending) store.confirm('visit0', '2038-03-20');
+    const previous = store.read();
+    snapshot.trip.revision++;
+    snapshot.trip.title = 'x'.repeat(301);
+    if (pending) {
+      const review = {};
+      assert.equal(await reconcileDays(store, async action => {
+        assert.equal(action, 'load');
+        return snapshot;
+      }, false, false, review), 'conflict');
+      assert.deepEqual(store.read().pending, previous.pending);
+      assert.equal(review.offer, undefined);
+    } else {
+      assert.equal(store.refresh(snapshot), 'unavailable');
+      assert.equal(store.read(), null);
+    }
+  }
+});
+
+test('a lost reply followed by revocation warns that the sent visits may already be recorded', async () => {
+  const { store, snapshot } = personalDays();
+  store.save(snapshot, ['day0']);
+  store.confirm('visit0', '2038-03-20');
+  assert.equal(await reconcileDays(store, async action => {
+    if (action === 'load') return snapshot;
+    throw new Error('Interrupted');
+  }), 'waiting');
+  assert.equal(store.read().sealed, true);
+  assert.equal(await reconcileDays(store, async () => { throw { status: 403 }; }), 'denied-sealed');
+  assert.equal(store.read(), null);
+});
+
+test('expiry, revocation and automatic removal all drop the multi-day fallback cache', async t => {
+  const removed = [];
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'caches');
+  Object.defineProperty(globalThis, 'caches', { configurable: true, value: {
+    delete: async name => { removed.push(name); },
+  } });
+  t.after(() => { if (previous) Object.defineProperty(globalThis, 'caches', previous); else delete globalThis.caches; });
+  for (const reason of ['expire', 'revoke', 'dates', 'invalid']) {
+    const { store, snapshot, advance, values } = personalDays();
+    store.save(snapshot, ['day0']);
+    if (reason === 'expire') advance(86400000);
+    if (reason === 'invalid') values.set(daysKey, 'broken');
+    if (reason === 'revoke') await reconcileDays(store, async () => { throw { status: 403 }; });
+    if (reason === 'dates') {
+      snapshot.trip.revision++;
+      snapshot.trip.days[0].date = '2038-05-20';
+      store.refresh(snapshot);
+    }
+    assert.equal(store.read(), null);
+    assert.deepEqual(removed.splice(0), ['travel-planner-reader-v2'], reason);
+  }
+});
+
+test('sealing waits for a concurrent append and never sends a partial batch under the same key', async t => {
+  // Node 22 predates native Web Locks. Use a serialized stand-in there.
+  if (!navigator.locks) {
+    let last = Promise.resolve();
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: {
+      request(name, run) { assert.equal(name, daysKey); return last = last.then(run); },
+    } });
+    t.after(() => { delete navigator.locks; });
+  }
+  const { store, snapshot, reopen } = personalDays();
+  store.save(snapshot, ['day0', 'day1']);
+  store.confirm('visit0', '2038-03-20');
+  const key = store.read().pending.key;
+  let result;
+  const calls = [];
+  await navigator.locks.request(daysKey, async () => {
+    result = reconcileDays(store, async action => {
+      calls.push(action);
+      return snapshot;
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(calls, ['load']);
+    reopen().confirm('visit1', '2038-03-21');
+  });
+  assert.equal(await result, 'changed');
+  assert.equal(store.read().sealed, false);
+  assert.equal(store.read().pending.key, key);
+  assert.deepEqual(store.read().pending.operation.completions.map(row => row.visitId), ['visit0', 'visit1']);
+});
+
+test('changed editor permissions require a reviewed fresh scope, including a second change before approval', async () => {
+  const { store, snapshot } = personalDays();
+  const original = snapshot.scope;
+  store.save(snapshot, ['day0']);
+  store.confirm('visit0', '2038-03-20');
+  const before = store.read();
+  const writes = [];
+  const request = async (action, { scope, input }) => {
+    if (action === 'apply') {
+      writes.push({ scope, input });
+      snapshot.trip.visitFacts.push(...input.operation.completions);
+      snapshot.trip.revision++;
+    }
+    return snapshot;
+  };
+  snapshot.continuity = original;
+  snapshot.scope = 'b'.repeat(64);
+  const first = {};
+  assert.equal(await reconcileDays(store, request, true, false, first), 'conflict');
+  assert.equal(first.offer.scope, snapshot.scope);
+  assert.deepEqual(store.read().pending, before.pending);
+  const second = { approved: first.offer };
+  snapshot.scope = 'c'.repeat(64);
+  assert.equal(await reconcileDays(store, request, true, false, second), 'conflict');
+  assert.equal(second.offer.scope, snapshot.scope);
+  assert.equal(writes.length, 0);
+  assert.equal(await reconcileDays(store, request, true, false, { approved: second.offer }), 'confirmed');
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].scope, snapshot.scope);
+  assert.notEqual(writes[0].input.key, before.pending.key);
+  assert.equal(store.read().snapshot.continuity, original);
+  assert.equal(store.read().savedAt, before.savedAt);
+});
+
+test('a fresh editor grant cannot replay a sealed request or bypass role, account or invitation loss', async () => {
+  for (const reason of ['sealed', 'viewer', 'account', 'reinvite']) {
+    const { store, snapshot } = personalDays();
+    snapshot.continuity = 'c'.repeat(64);
+    store.save(snapshot, ['day0']);
+    store.confirm('visit0', '2038-03-20');
+    const before = store.read();
+    if (reason === 'sealed') store.replace(before, { ...before, sealed: true });
+    if (reason === 'viewer') snapshot.role = 'viewer';
+    if (reason === 'account') snapshot.continuity = 'd'.repeat(64);
+    if (reason === 'reinvite') delete snapshot.continuity;
+    snapshot.scope = 'b'.repeat(64);
+    const review = {};
+    const status = await reconcileDays(store, async action => {
+      assert.equal(action, 'load');
+      return snapshot;
+    }, true, false, review);
+    assert.equal(review.offer, undefined);
+    if (reason === 'sealed') {
+      assert.equal(status, 'conflict');
+      assert.equal(store.read().sealed, true);
+      assert.deepEqual(store.read().pending, before.pending);
+    } else {
+      assert.equal(status, 'denied');
+      assert.equal(store.read(), null);
+    }
+  }
+});
+
+test('a new selection in a different tab clears previous expiry notices before removal or revocation', async () => {
+  for (const revoked of [false, true]) {
+    const { snapshot, store, reopen, advance } = personalDays();
+    store.save(snapshot, ['day0']);
+    store.confirm('visit0', '2038-03-20');
+    advance(86400000);
+    assert.equal(store.read(), null);
+    assert.equal(store.expiry(), 'expired-pending');
+    reopen().save(snapshot, ['day1']);
+    assert.ok(store.read());
+    if (revoked) {
+      const denied = await reconcileDays(store, async () => { throw { status: 403 }; });
+      assert.equal(denied, 'denied');
+    } else store.clear();
+    assert.equal(store.read(), null);
+    assert.equal(store.expiry(), undefined);
+  }
+});
+
+test('receipt review keeps a viewer projection and expiry only with continuous read access', async () => {
+  const { snapshot, store } = personalDays();
+  snapshot.role = 'viewer';
+  store.save(snapshot, ['day0']);
+  const original = store.read();
+  snapshot.continuity = snapshot.scope;
+  for (const token of ['b', 'c']) {
+    snapshot.scope = token.repeat(64);
+    snapshot.trip.revision++;
+    snapshot.trip.days[0].visits[0].name = 'Square ' + token;
+    assert.equal(await reconcileDays(store, async action => {
+      assert.equal(action, 'load');
+      return snapshot;
+    }, true), 'ready');
+    const saved = store.read();
+    assert.equal(saved.savedAt, original.savedAt);
+    assert.equal(saved.selection, original.selection);
+    assert.equal(saved.snapshot.trip.days[0].visits[0].name, 'Square ' + token);
+    assert.equal(saved.snapshot.trip.expenses, undefined);
+    assert.equal(saved.snapshot.continuity, undefined);
+    assert.throws(() => store.confirm('visit0', '2038-03-20'));
+  }
+  delete snapshot.continuity;
+  snapshot.scope = 'd'.repeat(64);
+  assert.equal(await reconcileDays(store, async () => snapshot, true), 'denied');
+  assert.equal(store.read(), null);
+});
+
+test('receipt review reopens only a batch explicitly rejected after a missing receipt', async () => {
+  for (const [where, status, uncommitted, expected] of [
+    ['apply', 409, true, true], ['apply', 422, true, true],
+    ['apply', 409, false, false], ['apply', 422, false, false],
+    ['apply', 503, true, false], ['apply', 408, true, false], ['load', 409, true, false],
+  ]) {
+    const { snapshot, store } = personalDays();
+    store.save(snapshot, ['day0']);
+    store.confirm('visit0', '2038-03-20');
+    const queued = store.read().pending;
+    // A lost response leaves an immutable request, even on the next load.
+    assert.equal(await reconcileDays(store, async action => {
+      if (action === 'load') return snapshot;
+      throw new Error('Lost reply');
+    }), 'waiting');
+    assert.equal(store.read().sealed, true);
+    const request = async action => {
+      if (action === where) throw Object.assign(new Error('Rejected'), { status, uncommitted });
+      return snapshot;
+    };
+    await reconcileDays(store, request);
+    const record = store.read();
+    assert.equal(record.sealed, !expected, where + ' ' + status);
+    assert.deepEqual(record.pending, queued);
+    if (!expected) continue;
+    assert.equal(record.conflict, true);
+    snapshot.trip.revision++;
+    const review = {};
+    assert.equal(await reconcileDays(store, async action => {
+      assert.equal(action, 'load');
+      return snapshot;
+    }, false, false, review), 'conflict');
+    assert.equal(review.offer.revision, snapshot.trip.revision);
+    assert.deepEqual(store.read().pending, queued);
+  }
+});
+
+test('absent selection after another tab removes a copy does not imply the saved dates changed', async () => {
+  const { snapshot, store, reopen } = personalDays();
+  const failed = () => assert.fail('Nothing to authorize');
+  assert.equal(await reconcileDays(store, failed, true, true), 'absent');
+  store.save(snapshot, ['day0']);
+  assert.ok(store.read());
+  reopen().clear();
+  assert.equal(await reconcileDays(store, failed), 'absent');
+  store.save(snapshot, ['day0']);
+  snapshot.trip.days[0].date = '2038-04-01';
+  snapshot.trip.revision++;
+  assert.equal(await reconcileDays(store, async () => snapshot), 'removed');
+  assert.equal(await reconcileDays(store, failed), 'absent');
+});
+
+test('reader keeps an unsent batch editable after a failed check and locks the exact sent batch through a reload', async () => {
+  for (const interrupted of ['load', 'apply']) {
+    const { store, snapshot, reopen } = personalDays();
+    store.save(snapshot, ['day0', 'day1']);
+    store.confirm('visit0', '2038-03-20');
+    const original = store.read().pending;
+    const result = await reconcileDays(store, async action => {
+      if (action === interrupted) throw Object.assign(new Error(), { status: 503 });
+      assert.equal(action, 'load');
+      return structuredClone(snapshot);
+    });
+    assert.equal(result, 'waiting');
+    const next = reopen();
+    assert.deepEqual(next.read().pending, original);
+    if (interrupted === 'load') {
+      assert.equal(next.read().sealed, false);
+      next.confirm('visit1', '2038-03-21');
+      assert.equal(next.read().pending.key, original.key);
+      assert.equal(next.read().pending.operation.completions.length, 2);
+    } else {
+      assert.equal(next.read().sealed, true);
+      assert.throws(() => next.confirm('visit1', '2038-03-21'));
+      assert.deepEqual(next.read().pending, original);
+    }
+  }
+});
+
+test('selected days reject a large backward correction even after the original save time', () => {
+  const { snapshot, store, reopen, advance, values } = personalDays();
+  store.save(snapshot, ['day0']);
+  store.confirm('visit0', '2038-03-20');
+  advance(20 * 3600000);
+  const observed = store.read();
+  advance(-300000);
+  assert.deepEqual(reopen().read(), observed);
+  advance(-1);
+  const reader = reopen();
+  assert.equal(reader.read(), null);
+  assert.equal(reader.expiry(), 'clock');
+  assert.equal(values.size, 0);
+  reader.save(snapshot, ['day0']);
+  advance(10000);
+  assert.ok(reopen().read());
+  reader.clear();
+  assert.equal(values.size, 0);
+});
+
+test('replacing a saved selection preserves the new queue when an older removal is confirmed', () => {
+  const { snapshot, store, reopen } = personalDays();
+  store.save(snapshot, ['day0', 'day1']);
+  store.confirm('visit0', '2038-03-20');
+  const old = store.read();
+  reopen().confirm('visit1', '2038-03-21');
+  assert.equal(store.replace(old, null), false);
+  assert.equal(store.read().pending.operation.completions.length, 2);
+});
+
+test('reader isolation refreshes a changed viewer grant without a trip revision', () => {
+  const { snapshot, store, advance } = personalDays();
+  snapshot.role = 'viewer';
+  snapshot.trip.days[0].visits[0].fixed = true;
+  store.save(snapshot, ['day0']);
+  const original = store.read();
+  advance(15000);
+  snapshot.continuity = snapshot.scope;
+  snapshot.scope = 'b'.repeat(64);
+  snapshot.trip.days[0].visits[0].fixed = false;
+  store.refresh(snapshot);
+  const saved = store.read();
+  assert.equal(saved.snapshot.trip.days[0].visits[0].fixed, false);
+  assert.equal(saved.savedAt, original.savedAt);
+  assert.equal(saved.selection, original.selection);
+  assert.equal(saved.snapshot.trip.revision, original.snapshot.trip.revision);
+  snapshot.trip.revision--;
+  snapshot.trip.days[0].visits[0].fixed = true;
+  store.refresh(snapshot);
+  assert.deepEqual(store.read(), saved);
+});
+
+test('an interrupted access check distinguishes an empty selection from a waiting confirmation', async () => {
+  const { store, snapshot } = personalDays();
+  store.save(snapshot, ['day0']);
+  const original = store.read();
+  for (const status of [429, 503, undefined]) {
+    const fail = async () => { throw Object.assign(new Error(), { status }); };
+    assert.equal(await reconcileDays(store, fail), 'unchecked');
+    assert.deepEqual(store.read(), original);
+  }
+});
+
+for (const condition of ['changed permissions', 'uncertain rejection', 'partial', 'different date', 'removed member']) {
+  test('sealed receipt fallback checks all dates without a write after ' + condition, async () => {
+    const { store, snapshot, reopen } = personalDays();
+    store.save(snapshot, ['day0', 'day1']);
+    store.confirm('visit0', '2038-03-20');
+    store.confirm('visit1', '2038-03-21');
+    const original = store.read();
+    const result = structuredClone(snapshot);
+    const uncertain = condition === 'uncertain rejection';
+    const status = await reconcileDays(store, async action => {
+      if (action === 'load') return snapshot;
+      result.trip.revision++;
+      result.trip.factsRevision += 2;
+      result.trip.visitFacts.push(...structuredClone(original.pending.operation.completions));
+      if (uncertain) throw Object.assign(new Error(), { status: 422 });
+      throw new Error('Lost response');
+    }, true);
+    assert.equal(status, uncertain ? 'conflict' : 'waiting');
+    if (!uncertain) {
+      result.scope = 'b'.repeat(64);
+      if (condition !== 'removed member') result.continuity = snapshot.scope;
+    }
+    if (condition === 'different date') result.trip.visitFacts.at(-1).actualDate = '2038-03-22';
+    if (condition === 'partial') result.trip.visitFacts.pop();
+    const calls = [];
+    const outcome = await reconcileDays(reopen(), async action => { calls.push(action); return result; }, true);
+    assert.deepEqual(calls, ['load']);
+    if (condition === 'removed member') {
+      assert.equal(outcome, 'denied-sealed');
+      assert.equal(store.read(), null);
+    } else if (['partial', 'different date'].includes(condition)) {
+      assert.equal(outcome, 'conflict');
+      assert.deepEqual(store.read().pending, original.pending);
+      assert.equal(store.read().sealed, true);
+    } else {
+      assert.equal(outcome, 'confirmed');
+      const current = store.read();
+      assert.equal(current.snapshot.scope, result.scope);
+      assert.equal(current.pending, null);
+      assert.equal(current.sealed, false);
+      assert.equal(current.conflict, false);
+      assert.equal(current.savedAt, original.savedAt);
+      assert.equal(current.snapshot.trip.visitFacts.length, 2);
+    }
+  });
+}

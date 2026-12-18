@@ -4,7 +4,18 @@ import { createUsage } from './cloud-usage.mjs';
 
 export const plannerUsage = createUsage();
 
+// The independent planner can test cloud storage without shipping the
+// shared reader. Only its versioned storage keys cross this boundary.
+function forgetDeviceDays() {
+  try {
+    localStorage.removeItem('travel-planner:selected-days:v2');
+    localStorage.removeItem('travel-planner:selected-days:v2:clock');
+  } catch { /* Continue server sign-out. */ }
+  if (globalThis.caches) void caches.delete('travel-planner-reader-v2').catch(() => {});
+}
+
 export async function signOut() {
+  forgetDeviceDays();
   const result = await fetch('/logout', { method: 'POST', credentials: 'same-origin', redirect: 'error' });
   if (!result.ok) throw new Error('Could not sign out.');
   clearCollections();

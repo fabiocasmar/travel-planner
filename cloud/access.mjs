@@ -65,23 +65,28 @@ function digest(tripId, recipientUid, code) {
   return createHash('sha256').update([tripId, recipientUid, code].join('\0')).digest();
 }
 
+// Disabled or deleted accounts cannot return with a fresh token. Token
+// revocation alone (e.g. a password reset) does not cancel membership.
+export function accountRevoked(error) {
+  return ['auth/user-disabled', 'auth/user-not-found'].includes(error?.code);
+}
+
 function adapter(app, verifyIdToken, now) {
   const db = getFirestore(app);
   async function identify(token) {
-    requireAccess(typeof token === 'string' && token.trim());
-    let claims;
     try {
-      claims = await verifyIdToken(token, true);
-    } catch {
-      // Do not disclose an Admin exception, ID token or invitation to clients.
-      throw new Error('Trip access denied.');
+      requireAccess(typeof token === 'string' && token.trim());
+      const claims = await verifyIdToken(token, true);
+      const provider = claims?.firebase?.sign_in_provider;
+      requireAccess(validUid(claims?.uid) && claims.email_verified === true
+        && typeof provider === 'string' && provider && provider !== 'anonymous'
+        && !Object.hasOwn(claims.firebase, 'tenant')
+        && (claims.aud === undefined || claims.aud === app.options.projectId));
+      return claims.uid;
+    } catch (error) {
+      const code = accountRevoked(error) ? 'IDENTITY_REVOKED' : 'IDENTITY_UNVERIFIED';
+      throw Object.assign(new Error('Trip access denied.'), { code });
     }
-    const provider = claims?.firebase?.sign_in_provider;
-    requireAccess(validUid(claims?.uid) && claims.email_verified === true
-      && typeof provider === 'string' && provider && provider !== 'anonymous'
-      && !Object.hasOwn(claims.firebase, 'tenant')
-      && (claims.aud === undefined || claims.aud === app.options.projectId));
-    return claims.uid;
   }
 
   function refs(tripId, uid) {
@@ -142,9 +147,11 @@ function adapter(app, verifyIdToken, now) {
       const membershipVersion = version.seconds + ':' + version.nanoseconds;
       const permissions = role === 'owner' ? { spending: true, reservations: true }
         : storedPermissions(membership.get('permissions'));
+      const epoch = membership.get('offlineOrigin');
+      const offlineOrigin = shareable(role) && typeof epoch === 'string' && /^\d+:\d+$/.test(epoch) ? epoch : null;
       return work({ db, tx, trip, uid, role, ownerUid: owner, now, membershipVersion, permissions,
         activity: access.get('activity'), itineraries: access.get('itineraries'),
-        tripRevision: marker.get('revision'), guestUndoRevision: access.get('guestUndoRevision') });
+        offlineOrigin, tripRevision: marker.get('revision'), guestUndoRevision: access.get('guestUndoRevision') });
     }, { readOnly: permission === 'read' });
   }
 

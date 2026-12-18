@@ -23,17 +23,14 @@ const holdActivation = `
   });
 `;
 
-test('a waiting localized worker preserves the previous shell and saved day through offline activation', async t => {
+async function start(t, intercept) {
   const server = createServer();
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const origin = 'http://127.0.0.1:' + server.address().port;
   const handler = createSyncHandler({ origin, access: {}, plans: {}, session: () => null });
-  let mixedRelease = true;
   server.on('request', (req, res) => {
-    if (mixedRelease && req.url === '/shared/style.css') {
-      return res.writeHead(200, { 'Content-Type': 'text/css' }).end('/* stale stylesheet */');
-    }
+    if (intercept(req, res)) return;
     if (req.url === '/shared/seed') return res.writeHead(200, { 'Content-Type': 'text/html' }).end('Seed page');
     if (req.url === '/shared/old.mjs') return res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(oldWorker);
     if (req.url === '/shared/offline-worker.mjs') {
@@ -51,6 +48,16 @@ test('a waiting localized worker preserves the previous shell and saved day thro
   const page = await browser.newPage();
   page.setDefaultTimeout(6500);
   await page.goto(origin + '/shared/seed');
+  return { origin, page };
+}
+
+test('a waiting localized worker preserves the previous shell and saved day through offline activation', async t => {
+  let mixedRelease = true;
+  const { page, origin } = await start(t, (req, res) => {
+    if (mixedRelease && req.url === '/shared/style.css') {
+      return res.writeHead(200, { 'Content-Type': 'text/css' }).end('/* stale stylesheet */');
+    }
+  });
   const stored = await page.evaluate(async legacy => {
     const { offlineStore } = await import('./offline.mjs');
     const day = offlineStore(localStorage);
@@ -98,4 +105,94 @@ test('a waiting localized worker preserves the previous shell and saved day thro
   await page.getByRole('heading', { name: 'Café', exact: true }).waitFor();
   assert.equal(await page.locator('html').getAttribute('lang'), 'es');
   assert.equal(await page.evaluate(() => localStorage.getItem('travel-planner:single-day:v1')), stored);
+});
+
+test('self-hosted saved days and queued visits reopen with their own dependencies after a shell upgrade', async t => {
+  const scripts = ['saved.mjs', 'client.mjs', 'offline.mjs', 'i18n/language.mjs', 'i18n/shared.mjs', 'i18n/domain.mjs'];
+  const files = ['saved.html', 'style.css', ...scripts];
+  let previous = true;
+  const { page, origin } = await start(t, (req, res) => {
+    const file = req.url.slice('/shared/'.length);
+    if (!previous || !files.includes(file)) return;
+    // The previous reader needs an export absent from the new shell. Keep
+    // real response URLs so relative imports exercise the worker's routing.
+    const end = res.end.bind(res);
+    res.end = data => {
+      if (file === 'style.css') return end(data + '\n:root { --reader-release: previous; }');
+      if (file === 'saved.html') return end(data);
+      let source = String(data);
+      if (file === 'offline.mjs') source += '\nexport const previousReader = true;';
+      if (file === 'saved.mjs') source += "\nimport { previousReader } from './offline.mjs';";
+      return end(source + '\n(window.previousScripts ??= []).push(import.meta.url);');
+    };
+  });
+  const stored = await page.evaluate(async files => {
+    const { daysCache, daysKey, deviceDays } = await import('./offline.mjs');
+    const store = deviceDays(localStorage);
+    await (await caches.open(daysCache)).addAll(files);
+    store.save({ scope: 'a'.repeat(64), role: 'editor', trip: {
+      tripId: 'trip', title: 'Seaside', revision: 9, routeRevision: 7, factsRevision: 3, currentVersionId: 'current',
+      visitFacts: [], days: [
+        { dayId: 'day1', date: '2038-03-20', offset: 0, visits: [{ visitId: 'first', name: 'Tower' }] },
+        { dayId: 'day2', date: '2038-03-21', offset: 1, visits: [{ visitId: 'second', name: 'Pier' }] },
+      ],
+    } }, ['day1', 'day2']);
+    store.confirm('first', '2038-03-20');
+    await navigator.serviceWorker.register('./old.mjs');
+    await navigator.serviceWorker.ready;
+    return localStorage.getItem(daysKey);
+  }, files);
+  assert.match(stored, /completeOffline/);
+  await page.waitForFunction(() => navigator.serviceWorker.controller?.scriptURL.endsWith('/old.mjs'));
+  previous = false;
+  await page.evaluate(async () => {
+    window.upgrade = await navigator.serviceWorker.register('./offline-worker.mjs', { updateViaCache: 'none' });
+  });
+  await page.waitForFunction(() => window.upgrade.waiting?.state === 'installed');
+  await page.context().setOffline(true);
+  await page.evaluate(() => window.upgrade.waiting.postMessage('release-install'));
+  await page.waitForFunction(() => navigator.serviceWorker.controller?.scriptURL.endsWith('/offline-worker.mjs')
+    && navigator.serviceWorker.controller.state === 'activated');
+
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  for (const path of ['/shared/', '/shared/saved.html']) {
+    const response = await page.goto(origin + path);
+    assert.match(response.headers()['content-security-policy'], /script-src 'self'/);
+    assert.equal(response.headers()['referrer-policy'], 'no-referrer');
+    assert.deepEqual(errors, [], path);
+    await page.getByText('Waiting to sync', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Complete Pier' }).waitFor();
+    const state = await page.evaluate(() => ({
+      scripts: window.previousScripts?.sort(),
+      css: getComputedStyle(document.documentElement).getPropertyValue('--reader-release').trim(),
+      stored: localStorage.getItem('travel-planner:selected-days:v2'),
+    }));
+    assert.deepEqual(state.scripts, scripts.map(file => origin + '/shared/offline-reader/' + file).sort());
+    assert.equal(state.css, 'previous');
+    assert.equal(state.stored, stored);
+  }
+
+  // Normal shell requests must still see the current release. Queries,
+  // private routes and non-navigation requests cannot read the reader cache.
+  assert.equal(await page.evaluate(async () => 'previousReader' in await import('./offline.mjs')), false);
+  const blocked = ['/shared/api', '/shared/saved.html', '/shared/saved.html?x', '/shared/saved.mjs',
+    '/shared/offline-reader/client.mjs', '/shared/offline-reader/api', '/planner/'];
+  assert.deepEqual(await page.evaluate(paths => Promise.all(paths.map(path =>
+    fetch(path).then(() => false, () => true))), blocked), blocked.map(() => true));
+  const cached = await page.evaluate(async () => {
+    const paths = async name => (await (await caches.open(name)).keys()).map(request => new URL(request.url).pathname);
+    const shell = (await caches.keys()).find(name => name.startsWith('travel-planner-shared-shell-'));
+    return { shell: await paths(shell), reader: await paths('travel-planner-reader-v2') };
+  });
+  assert.deepEqual(cached.reader.sort(), files.map(file => '/shared/' + file).sort());
+  assert.ok(cached.shell.every(path => path.startsWith('/shared/') && !blocked.includes(path)));
+
+  // An evicted dependency must not be silently replaced by the new shell.
+  const failed = [];
+  page.on('requestfailed', request => failed.push(request.url()));
+  assert.ok(await page.evaluate(async () => (await caches.open('travel-planner-reader-v2')).delete('/shared/client.mjs')));
+  await page.reload();
+  assert.ok(failed.includes(origin + '/shared/offline-reader/client.mjs'));
+  assert.equal(await page.evaluate(() => localStorage.getItem('travel-planner:selected-days:v2')), stored);
 });
