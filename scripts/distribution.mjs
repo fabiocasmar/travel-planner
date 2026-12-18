@@ -86,6 +86,19 @@ export function inventory(root, read = name => regular(join(root, name))) {
   return rows.join('\n');
 }
 
+// Bind the first-party toolchain as well as client inputs. Calls from a
+// separate trusted checkout may inspect a staging directory only when
+// the executing sources match the staged commit. Capture them at module
+// initialization and check the files again during both source checks.
+const auditTools = [
+  'scripts/build.mjs', 'scripts/distribution.mjs', 'scripts/audit-git.mjs',
+  'scripts/privacy.mjs', 'scripts/privacy-rules.mjs',
+  'src/domain/template.mjs', 'src/domain/validation.mjs',
+].map(name => {
+  const url = new URL('../' + name, import.meta.url);
+  return { name, url, bytes: regular(url) };
+});
+
 function sourceRevision(root) {
   const { git: run, findings } = auditRepository(root);
   check(!findings.length);
@@ -111,6 +124,10 @@ function sourceRevision(root) {
     const name = entry.slice(split + 1);
     blobs.set(name, oid);
     verifyInput(name, regular(join(root, name)));
+  }
+  for (const { name, url, bytes } of auditTools) {
+    verifyInput(name, bytes);
+    verifyInput(name, regular(url));
   }
   return { revision, verifyInput };
 }

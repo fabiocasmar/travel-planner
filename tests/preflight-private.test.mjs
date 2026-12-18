@@ -611,6 +611,27 @@ for (const [label, change] of [
   expectRedacted(result);
 });
 
+test('checkout instructions install the hosted dependencies beside the checked package and in the test copy', () => {
+  const guide = readFileSync(new URL('../docs/private-installation.md', import.meta.url), 'utf8');
+  const setup = guide.split('## 1. Verify a clean workstation')[1].split('### Rehearse a rollback')[0];
+  const blocks = [...setup.matchAll(/```sh\n([\s\S]*?)\n```/g)].map(match => match[1].split('\n'));
+  const root = 'npm ci --no-audit --no-fund';
+  const cloud = 'npm ci --prefix cloud --ignore-scripts --no-audit --no-fund';
+  assert.equal(blocks.length, 3, 'Use independent offline, primary hosted and disposable test blocks');
+  const [offline, hosted, disposable] = blocks;
+  assert.ok(offline.includes(root) && offline.includes('node scripts/preflight-private.mjs'));
+  assert.ok(!offline.includes(cloud));
+  assert.deepEqual(hosted, ['git rev-parse HEAD', cloud, 'git status --short']);
+  assert.deepEqual(disposable, ['git rev-parse HEAD', 'node --version', 'java --version', root, cloud,
+    'npx --no-install playwright-core install chromium webkit', 'npm run verify', 'npm run test:mobile',
+    'npm run test:cloud', 'git status --short']);
+  assert.match(setup, /primary checkout[\s\S]*?npm ci --prefix cloud[\s\S]*?disposable checkout[\s\S]*?npm ci --prefix cloud/i);
+  const hostedSteps = guide.split('## 3. Check a new or existing installation')[1];
+  assert.match(hostedSteps.split('node scripts/preflight-private.mjs --hosted')[0], /primary checkout/i);
+  const packaging = hostedSteps.split('### Package and verify the authorized candidate')[1];
+  assert.match(packaging.split('node scripts/build-private-pilot.mjs')[0], /primary checkout/i);
+});
+
 test('the documented packaging commands keep both post-build preflights offline', async () => {
   const guide = readFileSync(new URL('../docs/private-installation.md', import.meta.url), 'utf8');
   const section = guide.split('### Package and verify the authorized candidate')[1].split('\n### ')[0];

@@ -38,6 +38,16 @@ function scan(scope, name, data, original = data) {
       && createHash('sha256').update(data).digest('hex') === '79584d62dd63a10979c4903ea574986b9df56c60eaca1837466baac05f36b945') {
     text = text.replace(['// even at the same revision to drop reservation', 'derived lock flags.'].join('-'), '');
   }
+  // Two archived browser tests assigned a Playwright locator to a
+  // variable named confirmation. Only the reviewed declaration in
+  // those exact blobs is code. Scan all other lines and current copies.
+  if (scope.startsWith('history ') && name === 'cloud/tests/workspace.test.mjs' && data && [
+    '65c180c38b6d106fbad20208bd35c2c2d4e4aab06e13ef6445c5b8c0d292bd63',
+    'f6da338428411cf1fb9489c8ebf148bec0391a3dfbf6bb5eaac0e63a39a8b868',
+  ].includes(createHash('sha256').update(data).digest('hex'))) {
+    const declaration = ['const confirmation', "page.getByRole('dialog', { name: 'Delete trip?', exact: true });"];
+    text = text.replace(declaration.join(' = '), '');
+  }
   for (const category of privateCategories(text)) issues.add(category);
   // When the original message is also valid UTF-8, a conflicting legacy
   // declaration must never conceal an existing finding.

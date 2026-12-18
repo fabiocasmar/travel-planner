@@ -248,6 +248,27 @@ test('the generated demo output is excluded from tracked files and historical sn
   assert.match(scan().stderr, /history .*: excluded file/);
 });
 
+test('a browser locator in a different file version never exempts current or archived references', t => {
+  const { cwd, git, write, scan } = fixture(t);
+  const path = 'cloud/tests/workspace.test.mjs';
+  mkdirSync(join(cwd, 'cloud/tests'), { recursive: true });
+  const statement = ['const confirmation', "page.getByRole('dialog', { name: 'Delete trip?', exact: true });"].join(' = ');
+  write(path, statement + '\n');
+  git('add', path);
+  git('commit', '-qm', 'Synthetic browser test');
+  const current = scan();
+  assert.equal(current.status, 1);
+  for (const scope of ['index', 'tracked', 'history .*']) assert.match(current.stderr, new RegExp(scope + ': booking'));
+  write(path, '// ' + ['Reservation number', 'ABC1234'].join(': '));
+  git('commit', '-qam', 'Add a synthetic marker');
+  write(path, '// no markers');
+  git('commit', '-qam', 'Remove the marker');
+  const archived = scan();
+  assert.equal(archived.status, 1);
+  assert.equal(archived.stderr.match(/history .*: booking/g)?.length, 2);
+  assert.doesNotMatch(archived.stderr, /ABC1234|getByRole/);
+});
+
 test('a similar comment never exempts other offline reader versions from booking checks', t => {
   const { cwd, git, write, scan } = fixture(t);
   const path = 'cloud/sync/offline.mjs';
