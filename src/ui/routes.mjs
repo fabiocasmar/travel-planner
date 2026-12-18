@@ -1,3 +1,4 @@
+import { mapButton } from './geographic-map.mjs';
 import { feedback, t, travelMode } from '../i18n/language.mjs';
 import { labelLeg, operatorKey, servicesFor } from './transport.mjs';
 import {
@@ -221,10 +222,11 @@ function previewForm(trip, day, save) {
     () => available && save(applyOrder(trip, day, preview)));
 }
 
-export function renderRoute(trip, day, save) {
+export function renderRoute(trip, day, save, mapOptions) {
   const persist = next => save(next, day.offset);
   const panel = el('section', null, 'panel');
   panel.append(el('h2', t('Route & meals')));
+  if (mapOptions) panel.append(mapButton(trip, day, mapOptions));
   const visits = upcomingVisits(trip, day);
   const pending = pendingVisits(trip);
   if (!visits.length) {

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { oceanRoute } from '../../tests/map-fixture.mjs';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -195,7 +196,7 @@ async function routeSession(page, session, drop, nativeCookies = false) {
         return route.abort();
       }
       const headers = {};
-      for (const key of ['content-type', 'content-security-policy']) {
+      for (const key of ['content-type', 'content-security-policy', 'referrer-policy']) {
         if (response.headers.has(key)) headers[key] = response.headers.get(key);
       }
       if (nativeCookies) {
@@ -873,7 +874,7 @@ test('guest and owner reopen the same localized expense with unchanged dates, mi
       try {
         const response = await session.send(url.pathname, req.method() === 'POST' ? req.postDataJSON() : undefined);
         const headers = {};
-        for (const key of ['content-type', 'content-security-policy']) {
+        for (const key of ['content-type', 'content-security-policy', 'referrer-policy']) {
           if (response.headers.has(key)) headers[key] = response.headers.get(key);
         }
         await route.fulfill({ status: response.status, headers, body: Buffer.from(await response.arrayBuffer()) });
@@ -2169,4 +2170,129 @@ test('expiry after a lost payment reply keeps a manual copy and one committed ex
   const { trip: latest } = await owner.json({ action: 'load', tripId: trip.tripId });
   assert.deepEqual(latest.expenses.map(item => [item.expenseId, item.amountMinor]), [[id, 725]]);
   assert.equal(calls.filter(([action]) => action === 'save').length, 1);
+});
+
+test('the geographic map requests only visible tiles after explicit consent and drops the street layer on error or disconnect', { timeout: 25000 }, async t => {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const { client, ownerUid } = await setup(t, assets);
+  const owner = client();
+  await owner.login(ownerUid);
+  const { trip } = await owner.json({ action: 'save', trip: oceanRoute(), expectedRevision: null });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 360, height: 790 }, hasTouch: true });
+  page.setDefaultTimeout(5200);
+  await routeSession(page, owner);
+  const pageHeaders = await owner.send('/planner/');
+  assert.match(pageHeaders.headers.get('content-security-policy'), /connect-src 'self' https:\/\/tile\.openstreetmap\.org;/);
+  await page.addInitScript(() => {
+    const original = window.fetch;
+    window.policies = [];
+    window.fetch = (url, options) => {
+      if (String(url).startsWith('https://tile.openstreetmap.org/')) {
+        const { credentials, redirect, referrerPolicy, cache } = options;
+        window.policies.push([credentials, redirect, referrerPolicy, cache ?? 'default']);
+      }
+      return original(url, options);
+    };
+  });
+  const errors = [], requests = [];
+  let fail = false, hold;
+  page.on('pageerror', error => errors.push(error.name));
+  await page.context().addCookies([{ url: 'https://tile.openstreetmap.org/', name: 'unrelated', value: 'test',
+    sameSite: 'None', secure: true }]);
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 256;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#e5d7bc';
+    ctx.fillRect(0, 0, 256, 256);
+    return canvas.toDataURL().split(',')[1];
+  });
+  await page.route('https://tile.openstreetmap.org/**', async route => {
+    const req = route.request();
+    requests.push({ url: req.url(), method: req.method(), headers: await req.allHeaders() });
+    if (hold) {
+      hold.started.resolve();
+      await hold.response.promise;
+    }
+    await route.fulfill({ status: fail ? 503 : 200, contentType: 'image/png',
+      headers: { 'Access-Control-Allow-Origin': '*' }, body: Buffer.from(png, 'base64') }).catch(() => {});
+  });
+  await page.goto(origin + '/planner/#trip=' + trip.tripId);
+  const tap = name => page.getByRole('button', { name, exact: true }).tap();
+  await tap('Geographic map');
+  await tap('Zoom in');
+  await tap('Fit route');
+  const dialog = page.getByRole('dialog', { name: 'Route map' });
+  const consent = dialog.getByRole('checkbox', { name: 'Allow street tiles for this map' });
+  const start = dialog.getByRole('button', { name: 'Load street map' });
+  assert.ok(await start.isDisabled());
+  assert.match(await dialog.innerText(), /IP address/);
+  assert.equal(requests.length, 0);
+  await consent.check();
+  assert.equal(requests.length, 0);
+  await start.tap();
+  await dialog.getByText('Street map active.', { exact: true }).waitFor();
+  const credit = dialog.getByRole('link', { name: '© OpenStreetMap contributors' });
+  assert.equal(await credit.getAttribute('href'), 'https://www.openstreetmap.org/copyright');
+  assert.ok(requests.length > 0 && requests.length <= 9);
+  assert.equal(new Set(requests.map(req => req.url)).size, requests.length);
+  for (const req of requests) {
+    assert.match(req.url, /^https:\/\/tile\.openstreetmap\.org\/\d+\/\d+\/\d+\.png$/);
+    assert.equal(req.method, 'GET');
+    assert.equal(req.headers.referer, origin + '/');
+    assert.equal(req.headers.authorization, undefined);
+    assert.equal(req.headers.cookie, undefined);
+    assert.ok(!JSON.stringify(req).includes(trip.tripId));
+    assert.doesNotMatch(JSON.stringify(req), /Private crossing|Market|Pier|Private journal|Private address/);
+  }
+  const policies = await page.evaluate(() => window.policies);
+  assert.equal(policies.length, requests.length);
+  for (const policy of policies) assert.deepEqual(policy, ['omit', 'error', 'origin', 'default']);
+  await tap('Turn off street map');
+  const count = requests.length;
+  await tap('Zoom out');
+  assert.equal(await consent.isChecked(), false);
+  assert.equal(requests.length, count);
+  fail = true;
+  await consent.check();
+  await start.tap();
+  await dialog.getByText(/Street map unavailable/).waitFor();
+  assert.equal(await consent.isChecked(), false);
+  fail = false;
+  await tap('Fit route');
+  await consent.check();
+  await start.tap();
+  await dialog.getByText('Street map active.', { exact: true }).waitFor();
+  await dialog.getByLabel('Map day').selectOption(trip.days[1].dayId);
+  await dialog.getByText('Street map active.', { exact: true }).waitFor();
+  await page.context().setOffline(true);
+  await dialog.getByText(/Street map disconnected/).waitFor();
+  assert.equal(await consent.isChecked(), false);
+  const last = requests.length;
+  await tap('2 stops near marker 1');
+  await tap('Schematic map');
+  await page.context().setOffline(false);
+  await page.locator('#day-map').waitFor();
+  await tap('Geographic map');
+  assert.equal(await consent.isChecked(), false);
+  assert.equal(requests.length, last);
+  await dialog.getByLabel('Map day').selectOption(trip.days[2].dayId);
+  await consent.check();
+  assert.ok(await start.isDisabled());
+  await dialog.getByLabel('Map day').selectOption(trip.days[0].dayId);
+  hold = { started: Promise.withResolvers(), response: Promise.withResolvers() };
+  await start.tap();
+  await hold.started.promise;
+  await page.keyboard.press('Escape');
+  const closed = requests.length;
+  assert.ok(closed <= last + 2);
+  hold.response.resolve();
+  await tap('Geographic map');
+  assert.ok(!(await consent.isChecked()));
+  await tap('Zoom out');
+  await dialog.getByText(/Natural Earth/).waitFor();
+  assert.equal(requests.length, closed);
+  assert.deepEqual(errors, []);
 });

@@ -1,0 +1,106 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import test from 'node:test';
+import { chromium, webkit } from 'playwright-core';
+import { buildClient } from '../../scripts/build.mjs';
+import { planner } from '../../src/i18n/planner.mjs';
+import { toBackup } from '../../src/domain/trips.mjs';
+import { workspace } from '../client-fixture.mjs';
+import { oceanRoute } from '../map-fixture.mjs';
+
+for (const engine of [chromium, webkit]) {
+  test(engine.name() + ' uses the local geographic map, picks clustered stops and returns to the right itinerary offline', async t => {
+    const { root, dist } = workspace(t);
+    await buildClient(root);
+    assert.doesNotMatch(readFileSync(join(dist, 'app.js'), 'utf8'), /tile[.]openstreetmap[.]org/);
+    const browser = await engine.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 320, height: 730 }, isMobile: true, hasTouch: true });
+    page.setDefaultTimeout(5000);
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.name));
+    await page.route('**/*', route => {
+      if (route.request().url().startsWith('file:')) return route.continue();
+      errors.push('Unexpected external request');
+      return route.abort();
+    });
+    await page.goto(pathToFileURL(join(dist, 'index.html')).href);
+    const trip = oceanRoute();
+    await page.locator('#restore-file').setInputFiles({ name: 'route.json', mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(toBackup(trip))) });
+    const tap = name => page.getByRole('button', { name, exact: true }).tap();
+    await tap('Geographic map');
+    const dialog = page.getByRole('dialog', { name: 'Route map' });
+    await dialog.waitFor();
+    await dialog.getByText(/Natural Earth/).waitFor();
+    assert.equal(await dialog.getByText(/OpenStreetMap/).count(), 0);
+    const filter = dialog.getByLabel('Map day', { exact: true });
+    assert.equal(await filter.inputValue(), trip.days[0].dayId);
+    assert.equal(await dialog.locator('.map-marker').count(), 2);
+    await tap('Stop 1 · Pier');
+    await dialog.getByRole('button', { name: 'Show in itinerary · 1. Pier · Day 1' }).waitFor();
+    const canvas = dialog.locator('canvas');
+    const origin = await canvas.evaluate(node => node.toDataURL());
+    await tap('Zoom in');
+    assert.notEqual(await canvas.evaluate(node => node.toDataURL()), origin);
+    await tap('Fit route');
+    await canvas.focus();
+    await page.keyboard.press('ArrowRight');
+    assert.notEqual(await canvas.evaluate(node => node.toDataURL()), origin);
+    await tap('Fit route');
+    const box = await canvas.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + 60, box.y + box.height / 2 + 30);
+    await page.mouse.up();
+    assert.notEqual(await canvas.evaluate(node => node.toDataURL()), origin);
+    await filter.selectOption({ label: 'All days' });
+    await tap('2 stops near marker 4');
+    await page.context().setOffline(true);
+    await tap('Show in itinerary · 5. Market · Day 2');
+    const active = () => page.evaluate(() => document.activeElement.id);
+    assert.equal(await active(), 'activity-' + trip.days[1].visits[1].visitId);
+    assert.equal(await page.locator('select[name=day]').inputValue(), '1');
+    await tap('Geographic map');
+    await filter.selectOption(trip.days[2].dayId);
+    assert.equal(await dialog.locator('.map-marker').count(), 0);
+    await dialog.getByText(/No saved locations can be mapped/).waitFor();
+    await tap('Show in itinerary · 1. North site · Day 3');
+    assert.equal(await active(), 'activity-' + trip.days[2].visits[0].visitId);
+    await page.locator('#language').selectOption('es');
+    await tap(planner['Geographic map']);
+    const es = page.getByRole('dialog', { name: planner['Route map'] });
+    await es.getByLabel(planner['Map day']).selectOption(trip.days[0].dayId);
+    await tap(planner['Stop {0} · {1}'].replace('{0}', '1').replace('{1}', 'Pier'));
+    assert.ok(await es.evaluate(node => node.scrollWidth <= node.clientWidth && document.documentElement.scrollWidth <= innerWidth));
+    await tap(planner['Schematic map']);
+    assert.equal(await active(), 'day-map');
+    assert.equal(await page.locator('select[name=day]').inputValue(), '0');
+    assert.equal(await page.locator('#day-map [data-visit-id]').count(), 3);
+    assert.deepEqual(errors, []);
+  });
+}
+
+test('a failed mapping surface keeps the itinerary links and original schematic available', async t => {
+  const { root, dist } = workspace(t);
+  await buildClient(root);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 360, height: 720 } });
+  const failures = [];
+  page.on('pageerror', error => failures.push(error.name));
+  await page.addInitScript(() => { window.Path2D = undefined; });
+  await page.route('**/*', route => route.request().url().startsWith('file:') ? route.continue() : route.abort());
+  await page.goto(pathToFileURL(join(dist, 'index.html')).href);
+  await page.locator('#restore-file').setInputFiles({ name: 'map.json', mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(toBackup(oceanRoute()))) });
+  await page.getByRole('button', { name: 'Geographic map' }).click();
+  const dialog = page.getByRole('dialog');
+  assert.match(await dialog.innerText(), /Map drawing unavailable/);
+  assert.ok(await dialog.getByRole('button', { name: 'Show in itinerary · 3. No pin · Day 1' }).isVisible());
+  await dialog.getByRole('button', { name: 'Schematic map' }).click();
+  assert.equal(await page.locator('#day-map [data-visit-id]').count(), 3);
+  assert.deepEqual(failures, []);
+});
