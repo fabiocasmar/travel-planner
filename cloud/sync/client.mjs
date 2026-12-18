@@ -218,6 +218,15 @@ export function createSyncClient({
     if (state.phase !== 'refreshFailed') return synchronize();
   }
 
+  function refreshTrip() {
+    // A stale preview has no write to replay. Stop the old watch and
+    // verify this session before offering new consent or payment choices.
+    if (lifetime.signal.aborted || hidden || state.refreshing || state.pending || !state.scope) return;
+    cancel();
+    update({ refreshing: true, showSavedDay: false, phase: 'loading' });
+    return synchronize();
+  }
+
   async function auxiliary(action, input) {
     if (!state.scope || state.refreshing || lifetime.signal.aborted) throw new Error('Reopen this trip.');
     try {
@@ -288,14 +297,8 @@ export function createSyncClient({
     preview: proposal => auxiliary('preview', proposal),
     reviewSchedule: input => auxiliary('reviewSchedule', input),
     reviewExpense: input => auxiliary('reviewExpense', input),
-    refreshExpense() {
-      // A stale review has no write to replay. Stop the old watch and
-      // check this session before offering the current traveler choices.
-      if (lifetime.signal.aborted || hidden || state.refreshing || state.pending || !state.scope) return;
-      cancel();
-      update({ refreshing: true, showSavedDay: false, phase: 'loading' });
-      return synchronize();
-    },
+    refreshTrip,
+    refreshExpense: refreshTrip,
     delay: (base, query) => auxiliary('delay', { base, query }),
     extension: (name, input) => auxiliary('extension', { name, input }),
     close: () => stop('closed'),
