@@ -130,9 +130,26 @@ function begin(fields) {
   else focusDraft();
 }
 
+// File proposals specify an absolute slot. Manual choices instead refer
+// to the stop that should follow the moved visit, or to the current end.
+function moveSlot() {
+  const destination = state.trip.days.find(day => day.dayId === draft.dayId);
+  const others = destination?.visits.filter(visit => visit.visitId !== draft.visitId) ?? [];
+  const completed = new Set(state.trip.visitFacts.map(fact => fact.visitId));
+  let index = draft.index;
+  if (draft.manual) {
+    const anchor = draft.beforeVisitId;
+    if (!destination || completed.has(anchor)) index = -1;
+    else index = anchor == null ? others.length : others.findIndex(visit => visit.visitId === anchor);
+  }
+  return { destination, others, completed, index };
+}
+
 function boundMove() {
   const { revision, currentVersionId, ...revisions } = draft.base;
-  const { visitId, dayId, index } = draft;
+  const { visitId, dayId } = draft;
+  const { index } = moveSlot();
+  if (index < 0) return null;
   return {
     schemaVersion: 1, tripId: state.trip.tripId, parentVersionId: currentVersionId, ...revisions,
     idempotencyKey: crypto.randomUUID(),
@@ -147,6 +164,7 @@ function refreshReview() {
 }
 
 async function preview(proposal = boundMove()) {
+  if (!proposal) return render();
   const current = draft;
   current.loading = true;
   current.error = '';
@@ -154,10 +172,10 @@ async function preview(proposal = boundMove()) {
   try {
     const result = await client.preview(proposal);
     if (draft !== current) return;
-    if (result.replayed) current.error = 'Already applied. Close this draft.';
+    if (result.replayed) reportDraftError(current, 'Already applied. Close this draft.');
     else current.preview = result;
   } catch {
-    current.error = 'Cannot review this version. Check the latest trip and recompute.';
+    reportDraftError(current, 'Cannot review this version. Check the latest trip and recompute.');
     current.conflict = true;
   } finally {
     if (draft === current) {
@@ -198,8 +216,8 @@ async function compareDelay() {
     current.report = await client.delay(current.base, current.query);
   } catch (error) {
     current.conflict = error.status === 409;
-    current.error = current.conflict ? 'The plan changed. Check the latest day before comparing again.'
-      : 'Cannot compare. Check the connection, upcoming departure, delay and saved route settings.';
+    reportDraftError(current, current.conflict ? 'The plan changed. Check the latest day before comparing again.'
+      : 'Cannot compare. Check the connection, upcoming departure, delay and saved route settings.');
   } finally {
     if (draft === current) {
       current.loading = false;
@@ -286,38 +304,65 @@ function renderDelay(stale, waiting) {
   if (!waiting) controls.append(cancel);
 }
 
-function moveFields() {
+function moveFields(stale) {
   const days = state.trip.days;
   const picker = input(t('Move to day'), 'dayId', 'select',
     days.map(day => [day.dayId, t('Day ') + (day.offset + 1)]));
   const position = input(t('Position'), 'index', 'select', []);
   function populate() {
-    const visits = days.find(day => day.dayId === picker.value)?.visits ?? [];
-    const others = visits.filter(visit => visit.visitId !== draft.visitId);
+    const { destination, others, completed, index } = moveSlot();
     position.replaceChildren();
-    for (const [index, visit] of others.entries()) {
-      if (state.trip.visitFacts.some(fact => fact.visitId === visit.visitId)) continue;
-      position.add(new Option(t('Before ') + visit.name, index));
+    if (index < 0) {
+      const control = destination ? position : picker;
+      const prompt = destination ? t('Choose a position') : t('Choose a day from this trip.');
+      control.add(Object.assign(new Option(prompt, ''), { disabled: true }), 0);
+      control.value = '';
+      control.setAttribute('aria-invalid', 'true');
+      control.setAttribute('aria-describedby', 'move-position-error');
+      if (!destination) {
+        position.disabled = true;
+        return;
+      }
+    }
+    for (const [slot, visit] of others.entries()) {
+      if (!completed.has(visit.visitId)) position.add(new Option(t('Before ') + visit.name, slot));
     }
     position.add(new Option(t('Last'), others.length));
-    position.value = String(draft.index ?? others.length);
-    // The domain preserves an omitted index on the same day. Here the
-    // displayed default is Last, including on a one-day itinerary.
-    if (visits.length !== others.length && draft.index === undefined) draft.index = others.length;
+    position.value = index < 0 ? '' : String(index);
+  }
+  function selectAnchor(visitId, dayChanged = false) {
+    draft.beforeVisitId = visitId;
+    if (stale) {
+      // A changed choice needs a new preview. Recompute availability and
+      // keep keyboard focus on the field that initiated the change.
+      draft.preview = null;
+      draft.error = '';
+      render();
+    } else if (dayChanged) populate();
   }
   picker.oninput = () => {
     draft.dayId = picker.value;
-    draft.index = undefined;
-    populate();
+    selectAnchor(null, true);
   };
-  position.oninput = () => { draft.index = Number(position.value); };
+  position.oninput = () => {
+    if (position.value === '') return;
+    selectAnchor(moveSlot().others[Number(position.value)]?.visitId ?? null);
+  };
   populate();
+}
+
+// Only a new error gets a live announcement. Background renders retain
+// the visible text and field relation. Rejected writes use focus instead.
+function reportDraftError(current, message, announce = true) {
+  current.error = message;
+  current.announceError = announce;
 }
 
 function showDraftError() {
   const notice = el('p', feedback(draft.error), 'notice');
   notice.id = 'draft-error';
-  notice.role = 'alert';
+  if (draft.announceError) notice.role = 'alert';
+  draft.announceError = false;
   notice.tabIndex = -1;
   panel.append(notice);
   const invalid = [...panel.querySelectorAll('input')].find(control => control.name === draft.invalidField);
@@ -331,7 +376,7 @@ function renderDraft() {
   queueMicrotask(refreshValues);
   if (!draft) return clearDraft();
   if (state.refreshing && !state.showSavedDay) return hideDraft();
-  const { type, visitId, dayId, base, index } = draft;
+  const { type, visitId, dayId, base } = draft;
   // The resumed read may already contain this tab's unacknowledged write.
   // Only the replay receipt can settle that edit or establish a conflict.
   const stale = draft.conflict || (!state.pending && base.revision !== state.trip.revision);
@@ -354,12 +399,12 @@ function renderDraft() {
   panel.setAttribute('aria-labelledby', heading.id);
   panel.replaceChildren(heading);
   if (type === 'delay') return renderDelay(stale, waiting);
-  const destination = type === 'move' ? state.trip.days.find(day => day.dayId === dayId) : undefined;
+  const { destination, index } = type === 'move' ? moveSlot() : {};
   const position = destination?.visits.findIndex(visit => visit.visitId === visitId) ?? -1;
   const delivered = position >= 0 && (index === undefined || position === index);
   // moveVisit removes the source before inserting at the requested index.
   const unavailable = index !== undefined &&
-    (!destination || index > destination.visits.length - (position >= 0 ? 1 : 0));
+    (!destination || index < 0 || index > destination.visits.length - (position >= 0 ? 1 : 0));
   let save, label;
   switch (type) {
     case 'edit':
@@ -373,17 +418,15 @@ function renderDraft() {
       };
       break;
     case 'move':
-      if (index !== undefined && destination && (!draft.manual || draft.preview)) {
+      if (draft.manual && (!draft.preview || stale)) moveFields(stale);
+      if (index !== undefined && destination && (!draft.manual || (draft.preview && !stale))) {
         panel.append(el('p', t('Day ') + (destination.offset + 1) + t(' · Position ') + (index + 1)));
       }
       if (draft.preview) {
-        comparison(draft.preview);
+        if (!draft.manual || !stale) comparison(draft.preview);
         label = t('Approve move');
         save = () => ({ type: 'approve', preview: draft.preview });
-      } else {
-        if (draft.manual) moveFields();
-        label = t('Review move');
-      }
+      } else label = t('Review move');
       break;
     case 'complete':
       input(t('Actual date'), 'actualDate', 'date');
@@ -423,7 +466,11 @@ function renderDraft() {
       break;
   }
   if (draft.error && !unavailable && !(stale && delivered)) showDraftError();
-  if (unavailable) {
+  if (unavailable && draft.manual) {
+    const notice = el('p', t('The chosen position is unavailable. Choose another position before reviewing.'), 'notice');
+    notice.id = 'move-position-error';
+    panel.append(notice);
+  } else if (unavailable) {
     panel.append(el('p', t('Position ') + (index + 1) + t(' is no longer available. Cancel this draft and review a revised proposal.'), 'notice'));
   }
   if (stale) {
@@ -467,7 +514,7 @@ function renderDraft() {
       if (type === 'move' && !draft.preview) return void preview();
       void client.apply(save(), base);
     } catch (error) {
-      draft.error = error.message;
+      reportDraftError(draft, error.message);
       draft.invalidField = type === 'expense' ? (draft.description.trim() ? 'amount' : 'description')
         : type === 'complete' ? 'actualDate' : 'name';
       renderDraft();
@@ -692,7 +739,7 @@ export function mountSharedTrip({
       }
       if (draft && next.phase === 'conflict') draft.conflict = true;
       if (draft && next.phase === 'rejected') {
-        draft.error = 'The change was rejected. Check your draft.';
+        reportDraftError(draft, 'The change was rejected. Check your draft.', false);
         if (draft.type === 'delay') draft.conflict = true;
       }
       // A rejected edit triggers a scoped re-read. Keep the owner inputs
