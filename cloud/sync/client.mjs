@@ -10,9 +10,12 @@ export async function syncRequest(action, { input, scope } = {}, signal) {
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, input, scope }),
   });
   if (!response.ok) {
-    const detail = response.status === 422 ? await response.json().catch(() => null) : null;
+    const assistant = response.status === 409 && action === 'extension' && input?.name === 'remoteMcp';
+    const detail = response.status === 422 || assistant ? await response.json().catch(() => null) : null;
     throw Object.assign(new Error('Shared request failed.'), {
-      status: response.status, retryAfter: response.headers.get('Retry-After'), protectedDetails: detail?.reason === 'protected',
+      status: response.status, retryAfter: response.headers.get('Retry-After'),
+      protectedDetails: response.status === 422 && detail?.reason === 'protected',
+      ...(assistant && ['consent', 'revision'].includes(detail?.reason) && { assistantConflict: detail.reason }),
     });
   }
   return response.json();

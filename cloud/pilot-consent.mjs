@@ -196,6 +196,9 @@ export function createPilotConsent({ origin, db, session, authorization, exchang
       const status = error instanceof Rejected ? error.status : 503;
       if (internal) return res.writeHead(status).end(JSON.stringify({ error: 'invalid_grant' }));
       res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      if (guided && form && status === 403) return res.writeHead(status).end(spanish
+        ? 'Comprueba que hayas iniciado sesión. Abre el viaje que quieres compartir y elige Configurar asistente. Revisa el código de vinculación y vuelve a empezar desde Claude.'
+        : 'Check that you are signed in. Open the trip you want to share and choose Assistant setup. Check the pairing code and restart the connection from Claude.');
       if (spanish) return res.writeHead(status).end(form && status === 403
         ? 'Inicia sesión y comprueba el acceso al viaje en el planificador. Vuelve a empezar desde Claude.'
         : 'No se pudo conectar Claude. Vuelve a empezar desde Claude.');

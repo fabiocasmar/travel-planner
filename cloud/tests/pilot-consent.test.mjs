@@ -204,3 +204,27 @@ test('guided assistant binds the private form to a planner pairing code without 
   assert.equal(received[0].pairing, 'A8EF002C');
   assert.ok(!JSON.stringify(result).includes('A8EF002C'));
 });
+
+test('guided pairing denials explain how to check the intended trip without revealing which check failed', async () => {
+  const pairing = '12AACDEF';
+  for (const language of ['en-US', 'es-CO']) {
+    const headers = { 'accept-language': language };
+    const mismatch = fixture({ guided: true, authorization: async () => { throw new Error('Wrong pairing'); } });
+    const missing = fixture({ guided: true, session: async () => null });
+    const response = await mismatch.consent({ pairing }, headers);
+    assert.equal(response.status, 403);
+    assert.equal(response.headers.location, undefined);
+    assert.equal(response.body, (await missing.consent({ pairing }, headers)).body);
+    assert.doesNotMatch(response.body, /12AACDEF|fictional|Wrong pairing|opaque|grant access/);
+    if (language.startsWith('es')) {
+      assert.match(response.body, /Configurar asistente/);
+      assert.match(response.body, /código de vinculación/);
+    } else {
+      assert.match(response.body, /Assistant setup/);
+      assert.match(response.body, /pairing code/);
+    }
+  }
+  const legacy = fixture({ session: async () => null });
+  assert.match((await legacy.consent()).body, /Sign in and grant access/);
+  assert.equal((await records.get()).size, 0);
+});

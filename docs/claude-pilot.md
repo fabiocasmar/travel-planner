@@ -19,7 +19,9 @@ and the [planner consent boundaries](remote-mcp.md) before testing.
    estimates each have a separate optional checkbox. Leave all three off
    for this rehearsal. Choose **Preview chat access**. Inspect the exact
    initial context. Only if you agree, choose **Grant chat access** within
-   two minutes. Keep the pairing code on screen.
+   two minutes. If the preview expires or another tab replaces it, choose
+   **Check access** and review the data again. If the trip changed, choose
+   **Reload trip** first. Keep the pairing code on screen after granting access.
 2. On Claude web open **Customize → Connectors** and add a custom connector.
    Use the planner's exact HTTPS origin followed by `/mcp`. Use OAuth and
    **Your own OAuth client**. The public client ID is `claude-pilot`.
@@ -29,7 +31,8 @@ and the [planner consent boundaries](remote-mcp.md) before testing.
    characters from your trip in the planner site's **Connect Claude** form
    in the same browser. This prevents a different selected trip in another
    tab from being connected by mistake. For a failed pairing check, reopen
-   the intended trip and confirm its grant. Restart from Claude. Never
+   the intended trip, choose **Assistant setup**, **Use this trip** and
+   **Claude**. Check the pairing code and restart from Claude. Never
    paste a code, bearer token or planner password into chat.
 4. Use the connector in Claude with a new conversation. Ask it to read the
    fictional itinerary, preview moving the first visit from day one to the
@@ -40,10 +43,13 @@ and the [planner consent boundaries](remote-mcp.md) before testing.
    **Approve chat proposal** to save once and end this grant. Verify the
    next revision appears once in the editor session.
 5. Reconnect for a fresh grant after any revision change. Repeat with the
-   editor changing the itinerary first. The stale proposal must fail. Test
-   a lost reply and retry with the same request, then verify a single
-   approval. Record client name, version, device type, whether the owner's
-   computer was off, and observations without IDs or conversation content.
+   editor changing the itinerary first. The stale proposal must fail.
+   In a separate rehearsal, interrupt the reply after a successful approval.
+   When the planner reports **Approval unconfirmed**, choose **Reload trip**.
+   Check that the revision advanced exactly once and that the moved stop
+   appears once on day two. Record client name, version, device type,
+   whether the owner's computer was off, and observations without IDs
+   or conversation content.
 6. Grant fresh read-only access and reconnect. Choose **Revoke chat access**
    once, then verify the client can no longer read. Closing the dialog
    leaves a grant active. To resume or revoke, open **Assistant setup**,

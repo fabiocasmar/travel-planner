@@ -74,7 +74,7 @@ export function assistantButton(trip, openTrip) {
               return await syncRequest('extension', { scope: state.scope, input: { name, input } }, AbortSignal.timeout(15000));
             } catch (error) {
               // Checking grant status cannot refresh this selection's revision.
-              if (error.status === 409 && ['preview', 'grant'].includes(input.action)) staleSelection();
+              if (error.assistantConflict === 'revision' && ['preview', 'grant'].includes(input.action)) staleSelection();
               throw error;
             }
           },

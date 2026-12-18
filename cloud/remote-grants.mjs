@@ -197,8 +197,8 @@ export function travelerActions(access, clients) {
   async function extension({ token, tripId, input, guide }) {
     const { action, clientId } = input;
     const guided = guide !== undefined;
-    const enforce = (condition, status = 403) => {
-      if (!condition) throw Object.assign(new Error('Assistant access unavailable.'), { status });
+    const enforce = (condition, status = 403, code) => {
+      if (!condition) throw Object.assign(new Error('Assistant access unavailable.'), { status, code });
     };
     const verify = scope => {
       if (guided) enforce(scope.role === 'owner' && guide === digest([scope.uid, tripId, scope.membershipVersion]));
@@ -245,7 +245,7 @@ export function travelerActions(access, clients) {
         fields('fields', ...(guided ? ['personal', 'itinerary', 'tripId', 'revision'] : []));
         if (guided) {
           enforce(input.personal === true && input.itinerary === true && input.tripId === tripId);
-          enforce(input.revision === ctx.value.revision, 409);
+          enforce(input.revision === ctx.value.revision, 409, 'revision');
         }
         requireFields(input.fields, ['dates', 'times', 'costs', 'proposals']);
         check(Object.values(input.fields).every(value => typeof value === 'boolean'));
@@ -261,8 +261,12 @@ export function travelerActions(access, clients) {
       }
       if (action === 'grant') {
         fields('consentId');
-        if (guided) enforce(draft?.personal && valid(ctx, draft) && draft.id === input.consentId, 409);
-        else check(valid(ctx, draft) && draft.id === input.consentId);
+        if (guided) {
+          // Only the currently authorized preview can reveal a revision
+          // conflict. A replaced or expired preview needs fresh consent.
+          enforce(draft?.personal && draft.id === input.consentId && authorized(ctx, draft), 409, 'consent');
+          enforce(samePlan(ctx, draft), 409, 'revision');
+        } else check(valid(ctx, draft) && draft.id === input.consentId);
         const grant = { ...draft, id: randomUUID(), expires: now() + 15 * minute, receipts: [] };
         persist(ctx, { active: grant });
         return { expires: grant.expires };

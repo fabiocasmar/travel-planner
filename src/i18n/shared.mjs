@@ -13,6 +13,7 @@ export const shared = Object.fromEntries([
   ["Enter this code only on this site's Connect Claude form. Never send it in chat.", "Escribe el código solo en el formulario Conectar Claude de este sitio. Nunca lo envíes por chat."],
   ["Revoke the previous grant to set up a new connection.", "Revoca el permiso anterior para configurar una conexión nueva."],
   ["Select additional data", "Elige los datos adicionales"],
+  ["The consent preview expired or was replaced. Check access and choose the data again.", "La vista previa del permiso caducó o fue reemplazada. Comprueba el acceso y vuelve a elegir los datos."],
   ["The consent preview expired. Check access and choose the data again.", "La vista previa del permiso caducó. Comprueba el acceso y vuelve a elegir los datos."],
   ["Confirm this preview within two minutes. The text below is the exact initial context.", "Confirma esta vista previa antes de dos minutos. El texto de abajo contiene el contexto inicial exacto."],
   ["The proposal expired. Check access and request a fresh proposal.", "La propuesta caducó. Comprueba el acceso y pide otra propuesta."],

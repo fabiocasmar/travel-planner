@@ -50,19 +50,20 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
     if (!node.matches('select, button, input')) node.tabIndex = -1;
     node.focus();
   }
+  function expired(messageKey, showRevoke) {
+    if (!panel.isConnected) return;
+    previewClient = undefined;
+    select.disabled = busy;
+    body.replaceChildren(el('p', () => t(messageKey)), button(() => t('Check access'), status));
+    if (showRevoke) body.append(revoke());
+    if (ownerSetup) focusStep(body.firstElementChild);
+  }
   function expiry(result, messageKey, showRevoke) {
     if (!guided) return;
     clearTimeout(timer);
     const remaining = result.expires - result.serverTime;
     if (!Number.isFinite(remaining) || remaining < 0 || remaining > 900000) throw new Error();
-    timer = setTimeout(() => {
-      if (!panel.isConnected) return;
-      previewClient = undefined;
-      select.disabled = busy;
-      body.replaceChildren(el('p', () => t(messageKey)), button(() => t('Check access'), status));
-      if (showRevoke) body.append(revoke());
-      if (ownerSetup) focusStep(body.firstElementChild);
-    }, remaining);
+    timer = setTimeout(() => expired(messageKey, showRevoke), remaining);
   }
   const observer = new MutationObserver(() => {
     if (panel.isConnected) return;
@@ -91,6 +92,9 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
     } catch (error) {
       if (guided) {
         clearTimeout(timer);
+        if (error.assistantConflict === 'consent') {
+          return expired('The consent preview expired or was replaced. Check access and choose the data again.', false);
+        }
         focusAfter = message;
         body.replaceChildren();
         if (select.value) body.append(button(() => t('Check access'), status), revoke());

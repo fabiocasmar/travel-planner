@@ -222,6 +222,9 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
     } catch (error) {
       if (!res.destroyed) {
         res.statusCode = responseStatus(error);
+        if (ownerChatOnly && res.statusCode === 409 && ['consent', 'revision'].includes(error.code)) {
+          return res.end(JSON.stringify({ reason: error.code }));
+        }
         res.end(res.statusCode === 422 && error.code === 'protected' ? JSON.stringify({ reason: 'protected' }) : '{}');
       }
     }

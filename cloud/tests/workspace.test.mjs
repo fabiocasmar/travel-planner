@@ -1997,10 +1997,12 @@ test('guided assistant masks stale owner reviews, declines cleanly and never rep
   await review();
   await tap('Approve chat proposal');
   await dialog.getByText(/Approval unconfirmed/).waitFor();
-  assert.equal(await dialog.getByRole('button', { name: 'Approve chat proposal' }).count(), 0);
+  assert.equal(await dialog.getByRole('button', { name: /Approve chat proposal|Retry|Check for proposals/ }).count(), 0);
   await tap('Reload trip');
   await dialog.waitFor({ state: 'detached' });
-  assert.equal((await load()).revision, trip.revision + 1);
+  const latest = await load();
+  assert.equal(latest.revision, trip.revision + 1);
+  assert.deepEqual(latest.days.map(day => day.visits.map(item => item.visitId)), [[], [trip.days[0].visits[0].visitId]]);
   assert.equal(calls.filter(name => name === 'approve').length, 1);
   assert.equal(page.url(), origin + '/planner/#trip=' + trip.tripId);
 });
@@ -2035,7 +2037,7 @@ test('guided assistant hides expired previews, pending offers and active grants 
 });
 
 test('guided assistant shares only selected dates, time and estimate fields in Spanish', async t => {
-  const { page, tap, assistant, owner, trip } = await guidedPhone(t, chromium);
+  const { page, tap, assistant, owner, trip, advance } = await guidedPhone(t, chromium);
   await page.locator('#language').selectOption('es');
   await tap('Configurar asistente');
   await tap('Usar este viaje');
@@ -2044,9 +2046,19 @@ test('guided assistant shares only selected dates, time and estimate fields in S
   const boxes = dialog.getByRole('checkbox');
   await boxes.first().waitFor();
   assert.equal(await boxes.count(), 7);
-  for (let i = 0; i < 6; i++) await boxes.nth(i).check();
-  await tap('Vista previa del acceso al chat');
-  await dialog.locator('pre').waitFor();
+  const preview = async () => {
+    for (let i = 0; i < 6; i++) await boxes.nth(i).check();
+    await tap('Vista previa del acceso al chat');
+    await dialog.locator('pre').waitFor();
+  };
+  await preview();
+  advance(120001);
+  await tap('Conceder acceso al chat');
+  await dialog.getByText(/La vista previa del permiso caducó o fue reemplazada/).waitFor();
+  await tap('Comprobar acceso');
+  await boxes.first().waitFor();
+  assert.equal(await dialog.getByRole('checkbox', { checked: true }).count(), 0);
+  await preview();
   const text = await dialog.locator('pre').innerText();
   assert.doesNotMatch(text, /Hidden|Harbor|Private|Gift|amountMinor/);
   const outgoing = JSON.parse(text);
@@ -2144,4 +2156,59 @@ for (const step of ['preview', 'grant']) test('guided assistant reloads a trip c
   await dialog.getByText('Chat access revoked.').waitFor();
   assert.equal(await assistant.call(token), 401);
   assert.deepEqual(await load(), latest);
+});
+
+test('guided assistant discloses the revision conflict only for a matching authorized consent', async t => {
+  const { owner, trip, preview, advance } = await guidedTrip(t);
+  const command = await guidedSession(owner, trip.tripId);
+  const grant = consentId => ({ action: 'grant', clientId: preview.clientId, consentId });
+  const rejected = async (input, reason) => {
+    const response = await command(input);
+    assert.equal(response.status, 409);
+    assert.deepEqual(await response.json(), { reason });
+  };
+  const first = await (await command(preview)).json();
+  const current = await (await command(preview)).json();
+  await rejected(grant(first.consentId), 'consent');
+  const denied = await command(grant(current.consentId), 'different-scope');
+  assert.equal(denied.status, 403);
+  assert.deepEqual(await denied.json(), {});
+  await owner.json({ action: 'save', trip: { ...trip, title: 'Revised' }, expectedRevision: trip.revision });
+  await rejected(grant(first.consentId), 'consent');
+  await rejected(grant(current.consentId), 'revision');
+  await rejected(preview, 'revision');
+  advance(120001);
+  await rejected(grant(current.consentId), 'consent');
+  assert.equal((await (await command({ action: 'status', clientId: preview.clientId })).json()).enabled, false);
+});
+
+for (const failure of ['replaced', 'expired']) test('guided assistant recovers without reloading an unchanged trip · ' +
+  failure + ' consent', async t => {
+  const { start, consentPreview, grant, assistant, tap, dialog, trip, owner, load, calls, preview, advance, page } =
+    await guidedPhone(t, chromium);
+  await start();
+  await consentPreview();
+  if (failure === 'expired') {
+    // Only the server clock advances. The button is still available on the phone.
+    advance(120001);
+  } else {
+    const otherTab = await guidedSession(owner, trip.tripId);
+    assert.equal((await otherTab(preview)).status, 200);
+  }
+  await tap('Grant chat access');
+  await dialog.getByRole('button', { name: /Check access|Reload trip/ }).first().waitFor();
+  assert.match(await dialog.innerText(), /consent preview expired/);
+  assert.doesNotMatch(await dialog.innerText(), /selected trip changed|Reload trip|Pairing code|Grant chat access/);
+  assert.equal(await dialog.locator('pre').count(), 0);
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent.includes('consent preview expired')), true);
+  assert.equal(calls.filter(action => action === 'grant').length, 1);
+  await tap('Check access');
+  const context = await consentPreview(false);
+  const token = await grant();
+  assert.deepEqual(await assistant.call(token), context);
+  assert.equal(await assistant.call(token, 'preview_trip_changes'), 403);
+  assert.equal(calls.filter(action => action === 'grant').length, 2);
+  await tap('Revoke chat access');
+  await dialog.getByText('Chat access revoked.').waitFor();
+  assert.deepEqual(await load(), trip);
 });
