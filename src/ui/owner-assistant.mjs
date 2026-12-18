@@ -8,11 +8,14 @@ import { button, el } from './controls.mjs';
 
 const unavailable = 'Assistant setup is unavailable. Continue planning manually or check your connection.';
 
-export function assistantButton(trip, openTrip) {
+export function assistantButton(tripId, readTrip, openTrip) {
   const name = () => t('Assistant setup');
   const opener = bindText(button(name(), start, 'quiet'), name, name);
-  const { tripId } = trip;
   async function start() {
+    // A delayed save can redraw this trip while keeping its sharing panel.
+    // Pin the displayed revision when setup opens for this consent flow.
+    const trip = readTrip();
+    if (!opener.isConnected || requestedTrip() !== tripId || trip?.tripId !== tripId) return;
     const dialog = el('dialog', null, 'owner-assistant');
     const header = el('div', null, 'row');
     const heading = el('h2', name());
@@ -66,7 +69,9 @@ export function assistantButton(trip, openTrip) {
         if (!current()) return;
         const state = await syncRequest('load', {}, AbortSignal.timeout(12000));
         if (!current()) return;
-        if (!selectedAssistantTrip(state, trip)) return staleSelection();
+        const displayed = readTrip();
+        if (displayed?.tripId !== tripId || displayed.revision !== trip.revision
+            || !selectedAssistantTrip(state, trip)) return staleSelection();
         const client = {
           async extension(name, input) {
             if (!current()) throw new Error();

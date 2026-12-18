@@ -51,8 +51,7 @@ function setup({ home, isEditing }) {
   window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
 }
 
-function sharing(container, trip, openTrip) {
-  const { tripId } = trip;
+function sharing(container, tripId, readTrip, openTrip) {
   const controls = el('div', null, 'sharing');
   const shared = button(t('Open shared view'), async () => {
     shared.disabled = true;
@@ -70,7 +69,7 @@ function sharing(container, trip, openTrip) {
     state: { phase: 'confirmed', role: 'owner', features: ['invitations'], trip: { tripId } },
     client: { extension: (_, input) => request({ action: 'invitations', tripId, input }) },
   });
-  controls.append(shared, assistantButton(trip, openTrip));
+  controls.append(shared, assistantButton(tripId, readTrip, openTrip));
   container.append(controls);
 }
 

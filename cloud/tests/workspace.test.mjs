@@ -1745,7 +1745,7 @@ function loopbackAssistant(server, privateKey, remote) {
 
 const ownerFields = { costs: false, proposals: true, dates: false, times: false };
 
-async function guidedTrip(t, { browser = false, disabled = false } = {}) {
+async function guidedTrip(t, { browser = false, disabled = false, secondStop = false } = {}) {
   const assets = browser && await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
   const env = await setup(t, assets || undefined, { disabled, guided: true });
   const { client, ownerUid } = env;
@@ -1755,6 +1755,8 @@ async function guidedTrip(t, { browser = false, disabled = false } = {}) {
   const first = trip.days[0].dayId;
   trip = addVisit(trip, first, { name: 'Harbor museum', location: 'Private shuttle', note: 'Private note',
     time: '11:00', timeZone: 'UTC', durationMinutes: 25, estimateMinor: 4532 });
+  if (secondStop) trip = addVisit(trip, first, { name: 'Harbor lookout', location: 'Pier',
+    time: '12:00', timeZone: 'UTC', durationMinutes: 20 });
   trip = addExpense(trip, first, { amountMinor: 345, description: 'Gift shop' });
   trip = (await owner.json({ action: 'save', trip, expectedRevision: null })).trip;
   const { tripId } = trip;
@@ -1853,7 +1855,7 @@ test('guided assistant rejects stale and revoked approvals and preserves every m
 });
 
 async function guidedPhone(t, engine, options = {}) {
-  const env = await guidedTrip(t, { browser: true, disabled: options.disabled });
+  const env = await guidedTrip(t, { browser: true, disabled: options.disabled, secondStop: options.secondStop });
   const browser = await engine.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({ hasTouch: true, viewport: { width: 320, height: 740 } });
@@ -1877,7 +1879,9 @@ async function guidedPhone(t, engine, options = {}) {
     await dialog.getByText(/Hidden shore/).first().waitFor();
     await tap('Use this trip');
     const provider = dialog.getByRole('combobox', { name: 'Assistant provider' });
-    await provider.waitFor();
+    const stale = dialog.getByText('The selected trip changed. Reload before sharing.', { exact: true });
+    await provider.or(stale).waitFor();
+    assert.equal(await stale.isVisible(), false, 'The displayed revision should still match the selected owner trip');
     await page.waitForFunction(() => document.activeElement?.tagName === 'SELECT' && !document.activeElement.disabled);
     assert.equal(await provider.inputValue(), '');
     await provider.selectOption('claude-pilot');
@@ -2212,3 +2216,73 @@ for (const failure of ['replaced', 'expired']) test('guided assistant recovers w
   await dialog.getByText('Chat access revoked.').waitFor();
   assert.deepEqual(await load(), trip);
 });
+
+for (const engine of [chromium, webkit]) test('guided assistant reads the visible revision after editing without a reload · ' + engine.name(), async t => {
+  const { page, tap, dialog, start, consentPreview, load, trip } = await guidedPhone(t, engine);
+  await page.getByRole('heading', { name: trip.title }).waitFor();
+  const title = 'Hidden shore panorama';
+  await tap('Edit trip');
+  await page.getByRole('textbox', { name: 'Trip name' }).fill(title);
+  await tap('Save changes');
+  await page.getByRole('heading', { name: title, exact: true }).waitFor();
+  assert.equal((await load()).revision, trip.revision + 1);
+  await start();
+  await dialog.getByText(title, { exact: true }).first().waitFor();
+  await consentPreview(false);
+  await tap('Close');
+  assert.equal((await load()).revision, trip.revision + 1);
+});
+
+for (const engine of [chromium, webkit]) for (const dialogOpen of [false, true]) {
+  test('guided assistant checks the displayed revision after a delayed inline save · ' + engine.name()
+    + ' · dialog already open ' + dialogOpen, async t => {
+    const { page, tap, dialog, start, consentPreview, load, trip, calls } = await guidedPhone(t, engine, { secondStop: true });
+    const resume = Promise.withResolvers();
+    t.after(() => resume.resolve());
+    const editing = request => request.url() === origin + '/planner/api' && request.postDataJSON().action === 'save';
+    await page.route('**/planner/api', async route => {
+      if (editing(route.request())) await resume.promise;
+      await route.fallback();
+    });
+    const entered = page.waitForRequest(editing);
+    await page.getByLabel('Travel mode to Harbor lookout').selectOption('walking');
+    await entered;
+    await tap('My trips');
+    await tap(trip.title);
+    const day = page.locator('select[name=day]');
+    await day.selectOption('1');
+    const opener = page.getByRole('button', { name: 'Assistant setup', exact: true });
+    const button = await opener.elementHandle();
+    if (dialogOpen) {
+      await tap('Assistant setup');
+      await dialog.getByRole('button', { name: 'Use this trip' }).waitFor();
+    }
+    resume.resolve();
+    if (dialogOpen) {
+      // The owner's open consent dialog prevents a redraw, leaving its
+      // displayed revision genuinely behind the stored itinerary.
+      await page.locator('#newer-save').waitFor();
+      await tap('Use this trip');
+      await dialog.getByText('The selected trip changed. Reload before sharing.', { exact: true }).waitFor();
+      assert.equal(await dialog.getByRole('combobox').count(), 0);
+      assert.deepEqual(calls, []);
+      await tap('Reload trip');
+      await dialog.waitFor({ state: 'detached' });
+      await page.getByLabel('Travel mode to Harbor lookout').waitFor();
+    } else {
+      await page.getByText('Saved to cloud', { exact: true }).waitFor();
+      assert.equal(await day.inputValue(), '1');
+      assert.ok(await button.evaluate(node => node.isConnected), 'The panel was retained during redraw');
+    }
+    const saved = await load();
+    assert.equal(saved.revision, trip.revision + 1);
+    assert.equal(saved.days[0].visits[1].mode, 'walking');
+    await start();
+    const context = await consentPreview(false);
+    assert.equal(context.days[0].visits.length, 2);
+    assert.equal(calls.filter(action => action === 'preview').length, 1);
+    assert.equal(calls.includes('grant'), false);
+    await tap('Close');
+    assert.deepEqual(await load(), saved);
+  });
+}

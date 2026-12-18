@@ -316,6 +316,7 @@ function display(trip, index = 0, redraw = false) {
   activeTrip = trip;
   showTrip(workspace, trip, index, {
     sharing: redraw && workspace.querySelector('.sharing'),
+    readTrip: () => activeTrip,
     home: () => home(), save, preferences, wishlist, storage, openTrip,
     duplicate: async (options, isOpen) => {
       const current = navigation;
