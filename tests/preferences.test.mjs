@@ -90,3 +90,14 @@ test('cash date formatting cannot turn a valid record into unreadable data on re
   store.setProfile({ cashAvailabilityDates: dates });
   assert.deepEqual(store.getProfile().cashAvailabilityDates.split(/, */), dates.split(','));
 });
+
+test('comparison fields are free text and reject lists, including empty lists', () => {
+  for (const key of ['pace', 'accessibility', 'interests', 'meals', 'transport', 'accommodation']) {
+    const text = { [key]: 'Train' };
+    assert.deepEqual(normalizePreferences(text), text);
+    assert.deepEqual(normalizePreferences({ [key]: '   ' }), {});
+    for (const value of [[], ['art', 'food']]) {
+      assert.throws(() => normalizePreferences({ [key]: value }), TypeError);
+    }
+  }
+});
