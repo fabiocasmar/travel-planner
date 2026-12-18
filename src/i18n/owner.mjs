@@ -32,6 +32,7 @@ export const owner = Object.fromEntries([
   ["No visit time set. The forecast uses local noon.","La visita no tiene hora. El pronóstico usa el mediodía local."],
   ["Open-Meteo reached its request limit. Wait or enter weather manually.","Se alcanzó el límite de consultas de Open-Meteo. Espera o ingresa los datos manualmente."],
   ["The forecast timed out. Try again or enter weather manually.","Se agotó el tiempo de espera. Inténtalo de nuevo o ingresa los datos manualmente."],
+  ["This forecast review is no longer valid. No request was sent.","La revisión de este pronóstico ya no es válida. No se envió ninguna solicitud."],
   ["Forecast unavailable. Try again or enter weather manually.","Pronóstico no disponible. Inténtalo de nuevo o ingresa los datos manualmente."],
   ["Itinerary versions","Versiones del itinerario"],
   ["This version is too large to restore. Choose another version.","Esta versión es demasiado grande para restaurarla. Elige otra versión."],

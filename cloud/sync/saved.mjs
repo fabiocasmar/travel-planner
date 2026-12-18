@@ -1,5 +1,5 @@
 import { syncRequest } from './client.mjs';
-import { daysKey, deviceDays, lifetime, reconcileDays, removalControl } from './offline.mjs';
+import { confirmSavedSignOut, daysKey, deviceDays, lifetime, reconcileDays, removalControl } from './offline.mjs';
 import { todayCard } from './ui/today.mjs';
 import { shared } from './i18n/shared.mjs';
 import { calendarDate, installLanguage, locale, t } from './i18n/language.mjs';
@@ -56,6 +56,7 @@ function signalExit(name) {
   }
 }
 async function signOut() {
+  if (!confirmSavedSignOut(t)) return;
   const removed = forget('Saved days removed');
   signalExit('travel-planner:shared-session');
   try {
@@ -262,7 +263,7 @@ async function check(focus = false, approved, retry = true) {
   const review = { approved };
   let result;
   try { result = await reconcileDays(store, syncRequest, hosted, false, review); }
-  catch { result = 'waiting'; }
+  catch { result = current ? 'waiting' : 'unchecked'; }
   offer = review.offer;
   syncing = false;
   const latest = read();
@@ -287,6 +288,7 @@ async function check(focus = false, approved, retry = true) {
     : latest.conflict ? 'The trip changed. Nothing was resubmitted. Check the live trip before recording these visits again.'
     : result === 'confirmed' ? 'Visits confirmed'
     : result === 'ready' ? 'Saved days checked'
+    : result === 'unchecked' && navigator.onLine ? 'Could not check saved days. Try again when connected.'
     : current ? 'We could not confirm the queued visits. Retry when connected.'
     : 'Offline · showing saved days only';
   render();

@@ -41,6 +41,7 @@ export const domain = Object.fromEntries([
   ["Directions in Google Maps","Indicaciones en Google Maps"],
   ["Add dates to see today’s route.","Añade fechas para ver la ruta de hoy."],
   ["No stops scheduled for today.","No hay paradas programadas para hoy."],
+  ["This copy doesn’t include today. Open the live trip to check for stops.","Esta copia no incluye el día de hoy. Abre el viaje en línea para consultar las paradas."],
   ["No stops planned for today.","No hay paradas previstas para hoy."],
   ["This trip is complete.","El viaje terminó."],
   ["Visits queued. Reconnect to confirm.","Visitas pendientes. Vuelve a conectarte para confirmarlas."],
