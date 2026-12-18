@@ -687,3 +687,18 @@ test('a fresh editor grant cannot replay a sealed request or bypass role, accoun
     }
   }
 });
+
+test('saved days preserve bounded transfer durations without importing route details', () => {
+  for (const lead of [0, 25, 1440, -1, 1441, 2.5, '20', null]) {
+    const { snapshot, cache } = setup();
+    Object.assign(snapshot.trip.days[0].visits[0], { lead, origin: 'private origin', price: 45 });
+    const device = personalDays();
+    cache.save(snapshot, 'day0');
+    device.store.save(snapshot, ['day0']);
+    for (const stored of [cache.read(), device.reopen().read()]) {
+      const stop = stored.snapshot.trip.days[0].visits[0];
+      assert.equal(stop.lead, [0, 25, 1440].includes(lead) ? lead : undefined);
+      assert.doesNotMatch(JSON.stringify(stop), /origin|price/);
+    }
+  }
+});

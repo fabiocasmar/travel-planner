@@ -646,7 +646,9 @@ function renderPage() {
   const scenario = trip.selectedScenario;
   if (scenario) summary.append(el('small', t('Scenario ') + scenario.scenarioId + ' · ' + scenario.revisionId));
   const editable = role !== 'viewer' && !state.pending && !draft;
-  summary.append(todayCard(trip, {
+  // The same caveat applies to every stop without reservation access.
+  // Never identify which stop might have a private booking.
+  summary.append(todayCard({ ...trip, itineraryOnly: !Array.isArray(trip.reservations) }, {
     offline: Boolean(trip.offlineDay || phase === 'offline'),
     complete: editable && (phase === 'confirmed' || trip.offlineDay)
       ? ({ stop, clock }) => client.apply({ type: 'complete', visitId: stop.visitId, actualDate: clock.date })

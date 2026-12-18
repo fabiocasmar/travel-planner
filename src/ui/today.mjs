@@ -23,6 +23,12 @@ function guidance(plan) {
   if (plan.problem === 'clock') return t('Check the schedule. This local time is missing or repeated.');
   if (plan.problem === 'zone') return t('Set a time zone to check the departure.');
   if (plan.problem === 'time') return t('No start time set. Check the schedule before leaving.');
+  if (plan.problem === 'itinerary') {
+    const estimate = plan.departure;
+    if (!estimate) return t('Itinerary time only. Check current bookings before leaving.');
+    const time = estimate.date === plan.clock.date ? estimate.time : calendarDate(estimate.date) + ' · ' + estimate.time;
+    return t('Itinerary departure estimate · {0}. Check current bookings before leaving.', time);
+  }
   if (plan.minutesUntil < 0) return t('{0} min late. Check the next available time.', -plan.minutesUntil);
   const leave = plan.departure;
   if (!leave) return t('{0} min until start. Check travel time before leaving.', plan.minutesUntil);

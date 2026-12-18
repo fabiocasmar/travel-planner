@@ -89,7 +89,8 @@ export function todayPlan(trip, now = Date.now()) {
   };
   let inactive, early;
   let unknown = false;
-  const considered = new Set();
+  const considered = new Set(), unresolved = new Set();
+  const itineraryOnly = trip.itineraryOnly || trip.offlineDay;
   if (trip.planning?.stage === 'Completed') return { state: 'completed' };
   for (const day of trip.days) {
     if (!day.date) continue;
@@ -108,10 +109,18 @@ export function todayPlan(trip, now = Date.now()) {
       const zone = appointment?.timeZone || visit.timeZone || visit.zone || fallback;
       const clock = nowHere(zone);
       if (!clock) {
-        if (!done.has(visit.visitId)) unknown = true;
+        if (!done.has(visit.visitId)) {
+          unknown = true;
+          unresolved.add(date);
+        }
         continue;
       }
       const tomorrow = date !== clock.date;
+      // Do not skip an unresolved earlier visit on this local date.
+      if (unresolved.has(date)) {
+        if (!tomorrow) return { state: 'unknown' };
+        continue;
+      }
       if (tomorrow && (early || considered.has(date) || Date.parse(date) - Date.parse(clock.date) !== 86400000)) continue;
       const scheduled = day.date === clock.date ? day : trip.days.find(d => d.date === clock.date);
       const common = { clock, zone, ...(scheduled && spending(trip, scheduled)) };
@@ -131,15 +140,18 @@ export function todayPlan(trip, now = Date.now()) {
         return { ...active, problem: !zone ? 'zone' : !time ? 'time' : 'clock' };
       }
       const instant = Date.parse(date + 'T00:00:00Z') + start * 60000;
-      active.minutesUntil = Math.floor(instant / 60000) - Math.floor(now / 60000);
+      if (itineraryOnly) active.problem = 'itinerary';
+      else active.minutesUntil = Math.floor(instant / 60000) - Math.floor(now / 60000);
       const lead = visit.lead ?? approach(trip, day, index).lead;
       if (Number.isSafeInteger(lead) && lead >= 0 && date === day.date) {
-        active.departure = { ...localClock(instant - lead * 60000, zone), remaining: active.minutesUntil - lead };
+        active.departure = localClock(instant - lead * 60000, zone);
+        if (!itineraryOnly) active.departure.remaining = active.minutesUntil - lead;
       }
       if (!tomorrow) return active;
       if (active.departure?.date === clock.date) early = { ...active, upcomingDate: date };
     }
   }
+  if (inactive && unresolved.has(inactive.clock.date)) return { state: 'unknown' };
   return early ?? inactive ?? { state: unknown ? 'unknown' : trip.days.some(day => day.date) ? 'outside' : 'undated' };
 }
 

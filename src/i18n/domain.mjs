@@ -1,5 +1,7 @@
 export const domain = Object.fromEntries([
   ["Today","Hoy"],
+  ["Itinerary time only. Check current bookings before leaving.","Solo se muestra el horario del itinerario. Confirma las reservas antes de salir."],
+  ["Itinerary departure estimate · {0}. Check current bookings before leaving.","Salida estimada según el itinerario · {0}. Confirma las reservas antes de salir."],
   ["Tomorrow · {0}","Mañana · {0}"],
   ["Next stop","Próxima parada"],
   ["Device time","Hora del dispositivo"],

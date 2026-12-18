@@ -169,3 +169,27 @@ test('an overnight departure uses today’s paid amount and never takes the plac
   trip.routeData.legs[0].minutes = 0;
   assert.equal(todayPlan(trip, now).state, 'finished');
 });
+
+test('an unresolvable unfinished stop on this date cannot be bypassed or counted as complete', () => {
+  const trip = tour();
+  const now = Date.parse('2030-03-01T10:15Z');
+  trip.days[0].visits[0].timeZone = 'Unsupported/Place';
+  assert.equal(todayPlan(trip, now).state, 'unknown');
+  trip.visitFacts = [{ visitId: 'v1' }, { visitId: 'v2' }];
+  assert.equal(todayPlan(trip, now).state, 'unknown');
+  trip.days[0].visits.reverse();
+  assert.equal(todayPlan(trip, now).state, 'unknown');
+  trip.visitFacts = [{ visitId: 'v0' }];
+  assert.equal(todayPlan(trip, now).stop.visitId, 'v2');
+});
+
+test('itinerary-only timing carries no late or leave countdown when current bookings cannot be verified', () => {
+  const trip = tour();
+  for (const visibility of [{ offlineDay: true }, { itineraryOnly: true }]) {
+    const plan = todayPlan({ ...trip, ...visibility }, Date.parse('2030-03-01T06:40Z'));
+    assert.equal(plan.problem, 'itinerary');
+    assert.equal(plan.minutesUntil, undefined);
+    assert.equal(plan.departure.remaining, undefined);
+    assert.equal(plan.departure.time, '06:50');
+  }
+});

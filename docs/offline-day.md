@@ -70,6 +70,7 @@ Clearing site data also removes any unsent changes.
 
 The copy is unencrypted. It includes the trip title, day positions and
 dates, activity names, locations, times, zones, fixed status, visit dates,
+a saved approach duration of up to one day when available,
 record identifiers, the revision, opaque trip membership identifiers, local age
 and any pending completion request. It excludes unselected days, notes,
 participant details, payment and booking records, attachments, chat,
@@ -77,6 +78,10 @@ account credentials and access tokens. The worker keeps a fixed set of
 reader interface files after opt-in. It never caches an API response or
 a personalized page. No background service sends visits while the reader
 and planner are closed.
+
+Today uses saved times and the permitted travel and entry duration to
+show an itinerary estimate. Check live booking times before leaving.
+The copy contains no departure origin, fare or reservation record.
 
 The expiry window starts with explicit saving. Opening the copy or
 reconciling visits cannot extend it. The browser purges expired records

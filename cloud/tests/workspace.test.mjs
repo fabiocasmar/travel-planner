@@ -3084,7 +3084,11 @@ test('Today respects booking and spending grants while the owner, viewer and edi
   assert.doesNotMatch(await full.card.innerText(), /9\.09|Private code|Private origin/);
   assert.match(await readOnly.card.innerText(), /7\.15/);
   assert.doesNotMatch(await guest.card.innerText(), /EUR|Day payments|07:15/);
-  assert.match(await guest.card.innerText(), /40 min late/);
+  assert.match(await guest.card.innerText(), /Itinerary time only/);
+  assert.doesNotMatch(await guest.card.innerText(), /min late|Leave now|Leave by/);
+  assert.doesNotMatch(await readOnly.card.innerText(), /min late|Leave now|Leave by/);
+  const firstStop = JSON.parse(limited).trip.days[0].visits[0];
+  assert.doesNotMatch(JSON.stringify(firstStop), /booking|reserved|timing|protected|appointment/i);
   assert.equal(await readOnly.card.getByRole('button', { name: 'Mark visited' }).count(), 0);
   const first = Promise.withResolvers(), release = Promise.withResolvers();
   await guest.page.route('**/shared/api', async route => {
@@ -3105,7 +3109,10 @@ test('Today respects booking and spending grants while the owner, viewer and edi
     } else await done.tap();
     for (const panel of [guest.card, readOnly.card]) await panel.getByRole('heading', { name: next }).waitFor();
     assert.ok(await focused(), 'Keep focus on Today after completion');
-    if (next === 'Quay') assert.match(await guest.card.innerText(), /07:35/);
+    if (next === 'Quay') {
+      assert.match(await guest.card.innerText(), /Itinerary departure estimate · 07:35/);
+      assert.doesNotMatch(await guest.card.innerText(), /Leave now|Leave by|late/);
+    }
     else assert.equal(await guest.card.getByRole('button', { name: /Maps/ }).count(), 0);
   }
   await guest.page.locator('#language').selectOption('es');
@@ -3138,6 +3145,8 @@ test('Today advances an opted-in offline copy and reconnects once without exposi
   assert.doesNotMatch(await card.innerText(), /EUR|Google Maps|Day payments|Private origin|07:15/);
   await card.getByRole('button', { name: 'Mark visited' }).tap();
   await card.getByRole('heading', { name: 'Quay' }).waitFor();
+  assert.match(await card.innerText(), /Itinerary departure estimate · 07:35/);
+  assert.doesNotMatch(await card.innerText(), /Leave now|Leave by|min late/);
   assert.equal((await load()).revision, 1);
   proxy.disconnected = false;
   await page.getByRole('button', { name: 'Sync now' }).tap();
