@@ -28,7 +28,12 @@ function el(tag, text, className) {
 function action(label, click, name) {
   const button = el('button', label);
   if (name) button.setAttribute('aria-label', name);
-  button.onclick = click;
+  // WebKit may activate a button without focusing it. Establish focus at
+  // activation so a later body focus means the guest has moved on.
+  button.onclick = event => {
+    if (panel.contains(button)) button.focus({ preventScroll: true });
+    return click(event);
+  };
   return button;
 }
 
@@ -158,10 +163,31 @@ function boundMove() {
   };
 }
 
+// A reply can resize the draft above the itinerary or rebuild the plan.
+// Keep a visible reading position by record identity, without moving focus.
+const readingTargets = new Map();
+function readingTarget(id, node) {
+  readingTargets.set(id, node);
+  return node;
+}
+
+function readingPosition() {
+  const id = draft?.reading;
+  if (!id || document.activeElement !== document.body) return;
+  const before = readingTargets.get(id)?.getBoundingClientRect();
+  if (!before || before.bottom <= 0 || before.top >= innerHeight) return;
+  return () => {
+    const after = readingTargets.get(id)?.getBoundingClientRect();
+    if (after && document.activeElement === document.body) window.scrollBy(0, after.top - before.top);
+  };
+}
+
 function refreshReview() {
-  const here = panel.contains(document.activeElement) || document.activeElement === document.body;
+  const here = panel.contains(document.activeElement);
+  const resume = readingPosition();
   renderDraft();
   if (here) focusDraft();
+  else resume?.();
 }
 
 async function preview(proposal = boundMove()) {
@@ -305,6 +331,8 @@ function renderDelay(stale, waiting) {
   if (!waiting) controls.append(cancel);
 }
 
+const moveErrorId = destination => destination ? 'move-position-error' : 'move-day-error';
+
 function moveFields(stale) {
   const days = state.trip.days;
   const picker = input(t('Move to day'), 'dayId', 'select',
@@ -319,7 +347,7 @@ function moveFields(stale) {
       control.add(Object.assign(new Option(prompt, ''), { disabled: true }), 0);
       control.value = '';
       control.setAttribute('aria-invalid', 'true');
-      control.setAttribute('aria-describedby', 'move-position-error');
+      control.setAttribute('aria-describedby', moveErrorId(destination));
       if (!destination) {
         position.disabled = true;
         return;
@@ -468,8 +496,10 @@ function renderDraft() {
   }
   if (draft.error && !unavailable && !(stale && delivered)) showDraftError();
   if (unavailable && draft.manual) {
-    const notice = el('p', t('The chosen position is unavailable. Choose another position before reviewing.'), 'notice');
-    notice.id = 'move-position-error';
+    const notice = el('p', destination
+      ? t('The chosen position is unavailable. Choose another position before reviewing.')
+      : t('The chosen day is no longer in this trip. Choose another day.'), 'notice');
+    notice.id = moveErrorId(destination);
     panel.append(notice);
   } else if (unavailable) {
     panel.append(el('p', t('Position ') + (index + 1) + t(' is no longer available. Cancel this draft and review a revised proposal.'), 'notice'));
@@ -563,7 +593,8 @@ function itinerary(day, editable) {
   const completed = new Set(trip.visitFacts.map(fact => fact.visitId));
   const reorder = visits.filter(visit => !completed.has(visit.visitId)).length > 1;
   const section = el('section');
-  section.append(el('h2', [t('Day ') + number, calendarDate(date)].filter(Boolean).join(' · ')));
+  const heading = el('h2', [t('Day ') + number, calendarDate(date)].filter(Boolean).join(' · '));
+  section.append(readingTarget('day:' + dayId, heading));
   for (const { visitId, name, time, location, fixed } of visits) {
     const row = el('article');
     const fact = trip.visitFacts.find(v => v.visitId === visitId);
@@ -584,14 +615,14 @@ function itinerary(day, editable) {
         row.append(tools);
       }
     }
-    section.append(row);
+    section.append(readingTarget('visit:' + visitId, row));
   }
   const payments = trip.expenses.filter(e => e.dayId === dayId);
-  if (payments.length) section.append(el('h2', t('Paid')));
+  if (payments.length) section.append(readingTarget('paid:' + dayId, el('h2', t('Paid'))));
   for (const item of payments) {
     const line = el('p', null, 'line');
     line.append(el('span', item.description), el('strong', amount(item.amountMinor)));
-    section.append(line);
+    section.append(readingTarget('expense:' + item.expenseId, line));
   }
   if (editable && !trip.offlineDay) {
     const tools = el('div', null, 'line');
@@ -628,6 +659,7 @@ function render() {
   };
   suspendedFocus = undefined;
   openers.clear();
+  readingTargets.clear();
   renderPage();
   if (focused.isConnected && !resume) return;
   const { key, id, field, start, end, direction } = target;
@@ -692,7 +724,7 @@ function renderPage() {
     const pending = el('section');
     pending.append(el('h2', t('Pending visits')));
     for (const name of trip.pendingVisits) pending.append(el('p', name));
-    plan.append(pending);
+    plan.append(readingTarget('pending-visits', pending));
   }
   renderDraft();
 }
@@ -727,7 +759,8 @@ export function mountSharedTrip({
     onChange(next) {
       const submitted = state?.pending && next.phase === 'confirmed' && draft;
       const reviewed = ['conflict', 'rejected'].includes(state?.phase) && next.phase === 'confirmed';
-      const here = panel.contains(document.activeElement) || document.activeElement === document.body;
+      const here = panel.contains(document.activeElement);
+      const resume = readingPosition();
       if (submitted) clearDraft();
       if (!draft && state?.pending?.operation.type === 'complete' && ['conflict', 'rejected'].includes(next.phase)) {
         rejectedCompletion = state.pending;
@@ -768,7 +801,7 @@ export function mountSharedTrip({
         const error = byId('draft-error');
         if (error) error.focus();
         else focusDraft();
-      }
+      } else resume?.();
     },
   });
   signOut.onclick = () => client.signOut().catch(() => {
@@ -779,6 +812,14 @@ export function mountSharedTrip({
   });
   const visibility = () => client.setHidden(document.hidden);
   const { signal } = events;
+  document.addEventListener('pointerup', event => {
+    if (!draft) return;
+    draft.reading = undefined;
+    if ((!draft.loading && !state.pending) || panel.contains(event.target)) return;
+    // WebKit can leave the waiting heading focused after tapping plain text.
+    if (panel.contains(document.activeElement)) document.activeElement.blur();
+    draft.reading = [...readingTargets].find(([, node]) => node.contains(event.target))?.[0];
+  }, { signal });
   window.addEventListener('online', client.connected, { signal });
   window.addEventListener('offline', client.disconnected, { signal });
   window.addEventListener('pagehide', client.close, { signal });

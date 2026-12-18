@@ -5,6 +5,7 @@ export const shared = Object.fromEntries([
   ["Before ", "Antes de "],
   ["Last", "Última"],
   ["Position", "Posición"],
+  ["The chosen day is no longer in this trip. Choose another day.", "El día elegido ya no forma parte de este viaje. Elige otro día."],
   ["Choose a position", "Elige una posición"],
   ["The chosen position is unavailable. Choose another position before reviewing.", "La posición elegida ya no está disponible. Elige otra posición antes de revisar la propuesta."],
   [" Latest name · ", " Nombre actual · "],
