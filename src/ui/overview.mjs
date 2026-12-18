@@ -114,7 +114,8 @@ export function renderOverview(trip, summary, { save, index, editBudget }) {
     if (!nextDeadline) updateBooking(t('No active bookings'), '', false);
     else {
       const label = nextDeadline.problem ? t('Check deadline') : pastBookings === bookingCount ? t('Deadline passed') : t('Cancel by');
-      const more = bookingCount > 1 && unknownBookings ? '\n' + t('Unknown · ') + unknownBookings : '';
+      const otherUnknown = unknownBookings - (nextDeadline.problem ? 1 : 0);
+      const more = otherUnknown > 0 ? '\n' + t('Unknown · ') + otherUnknown : '';
       updateBooking(label + ' · ' + nextDeadline.name, when(nextDeadline) + more);
     }
     const message = overdue ? t('{0} overdue', overdue) : unknownTasks ? t('Check deadlines') : t('No overdue tasks');

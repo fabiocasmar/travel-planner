@@ -147,18 +147,29 @@ test('a cached v3 summary with missing task counts is refreshed even at the same
 });
 
 test('a legacy summary never acquires destinations from an inconsistent core', async () => {
-  const { send, save } = await setup();
+  const { send, save, count } = await setup();
   const a = await save(createTrip({ title: 'Legacy', destinations: ['Private place'] }));
   const registry = db.doc('tripAccess/' + a.tripId);
   await registry.update({ 'summary.destinations': FieldValue.delete() });
   const core = db.doc('trips/' + a.tripId + '/parts/core');
   for (const change of [{ 'trip.revision': 5 }, { 'trip.revision': a.revision, 'trip.tripId': 'another' }]) {
+    // Exercise each independent mismatch, including a first read with
+    // no previous decision for this summary revision.
+    await registry.update({ summaryRepairRevision: FieldValue.delete() });
     await core.update(change);
     const list = await send({ action: 'list' });
     assert.equal(list.trips.find(row => row.tripId === a.tripId).destinations, undefined);
-    assert.equal(list.stamp, null);
+    assert.equal(typeof list.stamp, 'string');
     assert.equal((await registry.get()).get('summary.destinations'), undefined);
+    assert.equal((await registry.get()).get('summaryRepairRevision'), a.revision);
+    const before = count();
+    assert.deepEqual((await send({ action: 'list', manifest: known(list) })).trips, []);
+    assert.equal(count() - before, 1);
   }
+  await core.update({ 'trip.tripId': a.tripId, 'trip.revision': a.revision + 1 });
+  await registry.update({ 'summary.revision': a.revision + 1 });
+  const latest = await send({ action: 'list' });
+  assert.deepEqual(latest.trips.find(row => row.tripId === a.tripId).destinations, a.destinations);
 });
 
 test('unchanged manifests avoid loading the library and never bypass real authorization', async () => {
@@ -297,5 +308,34 @@ test('large legacy libraries repair a bounded share per visit and then become ca
   assert.ok(manifest.stamp);
   const before = count();
   assert.deepEqual((await send({ action: 'list', manifest })).trips, []);
+  assert.equal(count() - before, 1);
+});
+
+test('bad destination metadata cannot block independently verified tasks or disable the warm path', async () => {
+  const { uid, send, count } = await setup();
+  const writes = db.batch();
+  for (let i = 0; i < 26; i++) {
+    const tripId = 'legacy-' + i;
+    const summary = { tripId, revision: 1, title: 'Legacy ' + i };
+    if (i === 25) summary.destinations = ['Verified'];
+    writes.set(db.doc('tripAccess/' + tripId), { ownerUid: uid, summary });
+    writes.set(db.doc('trips/' + tripId + '/parts/core'), {
+      trip: { ...summary, destinations: ['x'.repeat(151)], checklist: [{ status: 'open' }] },
+    });
+  }
+  await writes.commit();
+  const first = await send({ action: 'list' });
+  assert.equal(first.stamp, null);
+  const final = await send({ action: 'list', manifest: known(first) });
+  assert.equal(typeof final.stamp, 'string');
+  const rows = final.trips.filter(row => row.tripId.startsWith('legacy-'));
+  assert.equal(rows.length, 26);
+  assert.ok(rows.every(row => row.openTasks === 1));
+  for (const row of rows) {
+    assert.deepEqual(row.destinations, row.tripId === 'legacy-25' ? ['Verified'] : undefined);
+    assert.equal(Object.hasOwn(row, 'summaryRepairRevision'), false);
+  }
+  const before = count();
+  assert.deepEqual((await send({ action: 'list', manifest: known(final) })).trips, []);
   assert.equal(count() - before, 1);
 });
