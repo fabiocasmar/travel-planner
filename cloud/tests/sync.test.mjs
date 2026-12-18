@@ -1295,10 +1295,17 @@ test('restricted delay reports require reservation visibility and redact cost di
   const operation = { type: 'approveDelay', candidateId: report.options[0].candidateId, query };
   assert.equal((await post('partner', { action: 'apply', scope: no.scope, input: { base, operation, key: 'delay' } })).status, 422);
   const add = { type: 'add', dayId: trip.days[0].dayId, visit: { name: 'Overlook' } };
+  assert.equal(no.trip.days[0].scheduleEditable, false);
+  const blocked = await post('partner', { action: 'apply', scope: no.scope,
+    input: { base, operation: add, key: 'restricted-add' } });
+  assert.equal(blocked.status, 422);
+  assert.deepEqual(await blocked.json(), { reason: 'protected' });
   const saved = await post('partner', { action: 'apply', scope: no.scope,
-    input: { base, operation: add, key: 'continue-planning' } });
+    input: { base, operation: { ...add, dayId: trip.days[1].dayId }, key: 'continue-planning' } });
   assert.equal(saved.status, 200);
-  assert.equal((await saved.json()).trip.days[0].visits.at(-1).name, 'Overlook');
+  const { trip: updated } = await saved.json();
+  assert.deepEqual(updated.days[0].visits, no.trip.days[0].visits);
+  assert.equal(updated.days[1].visits.at(-1).name, 'Overlook');
 });
 
 test('an itinerary-only editor can review a delay around an ordinary fixed stop without cost access', async t => {
