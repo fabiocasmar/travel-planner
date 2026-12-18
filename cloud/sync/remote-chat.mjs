@@ -213,6 +213,9 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
     if (guided) body.append(el('small', () => t('Review expires by {0}. Approval ends this grant.',
       new Date(impact.expires).toLocaleTimeString(locale()))));
     body.append(button(() => t('Approve chat proposal'), async () => {
+      // After submission only the server can tell us whether it committed.
+      // A local timeout must never replace recovery after a lost response.
+      clearTimeout(timer);
       const finish = beginApproval();
       ownerSetup?.lock(true);
       try {
@@ -230,6 +233,7 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
       finish('accepted');
       if (panel.isConnected) await client.retry();
     }), button(() => t('Decline chat proposal'), async () => {
+      clearTimeout(timer);
       await command('decline', { clientId, pendingId });
       onStatus({ enabled: true, pending: false });
       await status();

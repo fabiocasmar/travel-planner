@@ -235,3 +235,19 @@ test('signature display cannot contaminate the Git metadata and message inputs',
   assert.equal(result.stderr, baseline.stderr);
   assert.equal(result.stdout, baseline.stdout);
 });
+
+test('a similar comment never exempts other offline reader versions from booking checks', t => {
+  const { cwd, git, write, scan } = fixture(t);
+  const path = 'cloud/sync/offline.mjs';
+  mkdirSync(join(cwd, 'cloud/sync'), { recursive: true });
+  const comment = ['// even at the same revision to drop reservation', 'derived lock flags.'].join('-');
+  write(path, comment + '\n');
+  git('add', path);
+  git('commit', '-qm', 'Synthetic reader');
+  write(path, '// current');
+  git('commit', '-qam', 'Update reader');
+  const result = scan();
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /history .*: booking/);
+  assert.doesNotMatch(result.stderr, /derived lock/);
+});
