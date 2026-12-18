@@ -3,7 +3,7 @@ import { copyTemplateForm } from './copy-template.mjs';
 import { planningOf } from '../domain/trips.mjs';
 import { openTaskCount } from '../domain/checklist.mjs';
 import { departures, visibleTrips } from '../domain/library.mjs';
-import { button, el, money } from './controls.mjs';
+import { button, el, money, select } from './controls.mjs';
 
 const byId = id => document.getElementById(id);
 
@@ -172,24 +172,55 @@ export function showTrips(trips, { onFile, onExample, onOpen }) {
   refreshDate();
 }
 
-export function showPreview(template, save) {
-  const { title, currency, days } = template;
+export function showPreview(content, save) {
   const preview = byId('preview');
-  byId('title').textContent = title;
   const itinerary = byId('itinerary');
-  const actions = el('div', null, 'actions');
-  actions.append(button(t('Use this template'), () => copyTemplateForm(template, save, preview), ''));
-  itinerary.replaceChildren(el('p', t('Check current opening hours and prices before visiting.')), actions);
-  for (const { offset, area, stops } of days) {
-    itinerary.append(el('h3', t('Day {0}', offset + 1) + (area ? ' · ' + area : '')));
-    const list = document.createElement('ol');
-    for (const stop of stops) {
-      const row = document.createElement('li');
-      const label = stop.kind === 'meal' ? t('Meal · ') + stop.name : stop.name;
-      row.append(el('span', label), el('span', currency ? money(stop.estimateMinor, currency) : stop.city));
-      list.append(row);
-    }
-    itinerary.append(list);
+  const examples = Array.isArray(content) ? content : [content];
+  const chooser = examples.length > 1 && select(t('Fictional templates'), 'exampleChoice',
+    examples.map(({ title }, i) => [i, title]), 0);
+  const details = el('div');
+  itinerary.replaceChildren();
+  if (chooser) {
+    bindText(chooser, () => t('Fictional templates'));
+    chooser.onchange = event => render(examples[Number(event.target.value)]);
+    itinerary.append(chooser);
   }
+  itinerary.append(details);
+  function render(template) {
+    const { title, currency, days, attribution, schemaVersion } = template;
+    byId('title').textContent = title;
+    bindText(byId('preview-info'), () => schemaVersion === 1 ? t('Fictional estimates. This preview won’t save a trip.')
+      : t('This preview saves nothing. Create a private copy to use these places.'));
+    const actions = el('div', null, 'actions');
+    const label = () => t('Use this template');
+    actions.append(bindText(button(label(), () => copyTemplateForm(template, save, preview), ''), label, label));
+    // Leave the chooser mounted so native keyboard selection keeps focus.
+    details.replaceChildren();
+    const credit = () => attribution || (Array.isArray(content) ? t('Travel Planner examples') : t('Not provided'));
+    details.append(bindText(el('p'), () => t('Template version {0} · Credit · {1}', schemaVersion, credit())),
+      bindText(el('p'), () => currency
+        ? t('Includes the title, day order, areas, activities, meals and fictional estimates in {0}.', currency)
+        : t('Only the title, day order, places, cities and meal labels are copied. Credit stays in the template.')),
+      bindText(el('p'), () => t('You choose the dates and travelers. No access, payments or private notes are imported.')),
+      bindText(el('p'), () => t('Check current opening hours and prices before visiting.')), actions);
+    for (const { offset, area, stops } of days) {
+      details.append(bindText(el('h3'), () => t('Day {0}', offset + 1) + (area ? ' · ' + area : '')));
+      if (!stops.length) details.append(bindText(el('small'), () => t('Empty day')));
+      const list = document.createElement('ol');
+      for (const stop of stops) {
+        const row = document.createElement('li');
+        row.append(bindText(el('span'), () => stop.kind === 'meal' ? t('Meal · ') + stop.name : stop.name),
+          bindText(el('span'), () => currency ? money(stop.estimateMinor, currency) : stop.city));
+        list.append(row);
+      }
+      details.append(list);
+    }
+  }
+  render(examples[0]);
+  preview.onclose = () => {
+    itinerary.replaceChildren();
+    byId('title').textContent = '';
+    byId('preview-info').textContent = '';
+  };
   preview.showModal();
 }

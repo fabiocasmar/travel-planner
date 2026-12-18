@@ -81,8 +81,8 @@ export async function privatePackages(root, create = false) {
     const stage = mkdtempSync(join(tmpdir(), 'private-client-'));
     try {
       for (const name of names) writeFileSync(join(stage, name), files.get(name), { flag: 'wx', mode: 0o600 });
-      // A separate build, the pinned MIT notice and the reviewed template
-      // digest are all checked before writing the first archive.
+      // A separate build, the pinned MIT notice and all reviewed template
+      // digests are checked before writing the first archive.
       const report = await auditDistribution(root, withExample, revision, stage);
       const name = stem + (withExample ? '-example' : '') + '.zip';
       const zip = archive(new Map(names.map(key => [key, files.get(key)])));

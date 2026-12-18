@@ -29,7 +29,9 @@ async function audit(hosted) {
     const lock = manifest('package-lock.json');
     for (const name of ['firebase-admin', 'firebase', 'jose']) {
       const pkg = 'node_modules/' + name;
-      if (manifest(pkg + '/package.json').version !== lock.packages[pkg].version) throw new Error();
+      const installed = manifest(pkg + '/package.json');
+      const pinned = lock.packages[pkg]?.version;
+      if (typeof pinned !== 'string' || installed.name !== name || installed.version !== pinned) throw new Error();
     }
   }
 }
@@ -54,6 +56,11 @@ export async function preflight(args, adapters = {}) {
     const offline = 'Offline distribution matches the clean checkout.';
     if (!flags.hosted) return { ok: true, report: offline + ' Hosted services not checked.' };
 
+    // Native Windows CLI wrappers require shell execution. Keep direct
+    // process invocation and stop before reading any private settings.
+    if ((adapters.platform ?? process.platform) === 'win32') {
+      return { ok: false, report: 'STOP. Run hosted checks on macOS, Linux or WSL using native tools in that environment.' };
+    }
     checking('Supply the private expectation document on standard input. Check all identifiers, origins and chat settings.');
     const expected = JSON.parse(await (adapters.read ?? read)());
     const { verifyProviders } = await import('./installation-providers.mjs');

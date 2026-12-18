@@ -22,8 +22,18 @@ const library = byId('library');
 
 let activeTrip;
 
+// The print command can run before a trip is opened or after access is restricted.
+function printHint() {
+  const control = workspace.querySelector('#print-itinerary');
+  const available = activeTrip && control && !control.closest('[hidden], [inert], .access-restricted');
+  document.body.dataset.printHint = !available ? t('Open a trip with at least one day to print an itinerary.')
+    : control.disabled ? t('Printing requires at least one trip day.')
+    : t('Use Print itinerary to choose what to include.');
+}
+
 // Keep private trip names in the workspace, outside tab titles and history.
 function tabTitle() {
+  printHint();
   document.title = activeTrip ? t('Trip · Travel Planner') : t('My trips · Travel Planner');
 }
 
@@ -52,6 +62,7 @@ function redrawTrip() {
 }
 
 function start(config) {
+  window.addEventListener('beforeprint', printHint);
   installLanguage({ ...planner, ...site.messages }, () => {
     tabTitle();
     if (activeTrip) redrawTrip();
@@ -226,13 +237,32 @@ async function openTrip(id, prepare = false) {
   }
 }
 
-function isEditing() {
+function isEditing(completedPanel) {
+  const poll = document.querySelector('#group-poll:not([hidden])');
   return Boolean(document.querySelector('dialog[open], .owner-conflict, #draft-recovery')
+    || (poll && poll !== completedPanel)
     || workspace.querySelector('.sharing input[type=email]')?.value
     || [...workspace.querySelectorAll('.leg input[type=url]')].some(input => input.value !== input.defaultValue));
 }
 
-function savedAfterNavigation(saved) {
+// A poll receipt confirms the revision, but only a fresh authorized load
+// can supply the resulting trip. Never navigate back to a departed trip.
+async function pollApplied(tripId, revision, panel) {
+  if (activeTrip?.tripId !== tripId) {
+    afterNavigation(() => void refreshVisibleLibrary(() => site.readError));
+    return;
+  }
+  if (activeTrip.revision >= revision) return;
+  try {
+    const saved = await storage.loadTrip(tripId);
+    if (saved && saved.revision >= revision) return savedAfterNavigation(saved, panel);
+  } catch { /* The write succeeded even when checking it failed. */ }
+  afterNavigation(() => {
+    if (activeTrip?.tripId === tripId && activeTrip.revision < revision) byId('newer-save').hidden = false;
+  });
+}
+
+function savedAfterNavigation(saved, completedPanel) {
   afterNavigation(() => {
     if (activeTrip?.tripId !== saved.tripId) {
       void refreshVisibleLibrary(() => site.readError);
@@ -242,14 +272,20 @@ function savedAfterNavigation(saved) {
     // A slow response can race a return to the same trip. Never replace
     // an active editor, draft recovery panel or focused workspace control.
     const choosingDay = document.activeElement.matches('select[name=day]');
-    if (isEditing() || (!choosingDay && workspace.contains(document.activeElement))) {
+    if (isEditing(completedPanel) || (!choosingDay && workspace.contains(document.activeElement)
+        && !completedPanel?.contains(document.activeElement))) {
       byId('newer-save').hidden = false;
       return;
     }
-    activeTrip = saved;
-    redrawTrip();
-    document.querySelector('h1').textContent = saved.title;
-    offerDraft(saved);
+    if (completedPanel) {
+      const index = Number(workspace.querySelector('select[name=day]')?.value ?? 0);
+      display(saved, index);
+    } else {
+      activeTrip = saved;
+      redrawTrip();
+      document.querySelector('h1').textContent = saved.title;
+      offerDraft(saved);
+    }
     if (choosingDay) workspace.querySelector('select[name=day]')?.focus({ preventScroll: true });
     storageStatus(() => site.saved);
   });
@@ -312,12 +348,20 @@ async function downloadTrip(id, kind) {
   }
 }
 
+function reportCopy(failure) {
+  afterNavigation(() => {
+    if (failure) return reportError(failure);
+    storageStatus(() => t('Copy saved. Open My trips to find it.'));
+    void refreshVisibleLibrary(() => t('Copy saved. Reload My trips to see it.'));
+  });
+}
+
 function display(trip, index = 0, redraw = false) {
   activeTrip = trip;
   showTrip(workspace, trip, index, {
     sharing: redraw && workspace.querySelector('.trip-sharing'),
-    readRevision: () => activeTrip?.revision,
-    home: () => home(), save, preferences, wishlist, storage, openTrip,
+    readTrip: () => activeTrip,
+    home: () => home(), save, preferences, wishlist, storage, openTrip, reportCopy, pollApplied,
     duplicate: async (options, isOpen) => {
       const current = navigation;
       const onSource = () => current === navigation && !workspace.hidden && workspace.dataset.active === trip.tripId;
@@ -326,15 +370,9 @@ function display(trip, index = 0, redraw = false) {
         copy = await storage.duplicateTrip(trip, options);
       } catch (error) {
         if (isOpen()) throw error;
-        afterNavigation(() => reportError(() => t('Could not confirm the copy. Check My trips before trying again.')));
-        return;
+        return reportCopy(() => t('Could not confirm the copy. Check My trips before trying again.'));
       }
-      if (!onSource() || !isOpen()) {
-        return afterNavigation(() => {
-          storageStatus(() => t('Copy saved. Open My trips to find it.'));
-          void refreshVisibleLibrary(() => t('Copy saved. Reload My trips to see it.'));
-        });
-      }
+      if (!onSource() || !isOpen()) return reportCopy();
       display(copy);
       storageStatus(() => site.saved);
     },
@@ -364,8 +402,8 @@ function display(trip, index = 0, redraw = false) {
   });
   if (redraw) return;
   byId('newer-save').hidden = true;
-  tabTitle();
   navigate(trip.title, true);
+  tabTitle();
   site.setTrip?.(trip.tripId);
   offerDraft(trip);
   if (workspace.dataset.active !== trip.tripId) window.scrollTo(0, 0);
@@ -379,12 +417,20 @@ function offerDraft(trip) {
   site.drafts?.offer({ trip, save, display, preferences, currentDay, storageStatus });
 }
 
+let latestPreview = 0;
 async function preview(load) {
+  const current = ++latestPreview, view = navigation;
+  const active = () => current === latestPreview && view === navigation && !library.hidden;
   reportError('');
   try {
-    showPreview(await load(), save);
+    const template = await load();
+    // A fast file read can finish before the return to My trips settles.
+    // Wait for that navigation, then discard any superseded selection.
+    if (arriving) await new Promise(resolve => afterNavigation(resolve));
+    if (active()) showPreview(template, save);
   } catch {
-    reportError(() => t('Could not open this template. Choose a priced example or a saved places template.'));
+    if (arriving) await new Promise(resolve => afterNavigation(resolve));
+    if (active()) reportError(() => t('Could not open this template. Check the format, file size and public labels.'));
   }
 }
 

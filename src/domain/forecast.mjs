@@ -123,7 +123,7 @@ function totals(row) {
 
 export function forecast(trip, options = {}) {
   const settings = forecastSettings(trip);
-  const { cutoffDate = settings.cutoffDate, legs = [] } = options;
+  const { cutoffDate = settings.cutoffDate, legs = [], missingLabel = key => key } = options;
   check(validDate(cutoffDate));
   const closed = new Set(settings.closedDayIds);
   const rows = new Map(trip.days.map(day => [day.dayId, {
@@ -177,7 +177,7 @@ export function forecast(trip, options = {}) {
       if (!completed.has(visit.visitId)) include(day.dayId, visit.visitId, visit.estimateMinor, visit.name);
     }
   }
-  for (const leg of legs) include(leg.dayId, leg.legId, leg.estimateMinor, 'Transport fare');
+  for (const leg of legs) include(leg.dayId, leg.legId, leg.estimateMinor, missingLabel('Transport fare'));
   for (const item of settings.items) {
     if (item.kind === 'manual') {
       const planned = item.estimateMinor ?? (item.minimumMinor || null);
@@ -188,12 +188,12 @@ export function forecast(trip, options = {}) {
   // A blank outline has no prices yet. A known free activity, a paid item
   // or a dated rest day can still produce a genuine zero.
   const blankDraft = !trip.startDate && !counted.size && !settings.items.length && !trip.expenses.length;
-  if (blankDraft) for (const row of rows.values()) row.missing.push('Itinerary');
+  if (blankDraft) for (const row of rows.values()) row.missing.push(missingLabel('Itinerary'));
   const days = [...rows.values()].map(totals);
   const total = key => days.reduce((n, day) => sum(n, day[key]), 0);
   const missing = blankDraft ? [] : days.flatMap(day => day.missing);
-  if (!trip.currency) missing.push('Currency');
-  if (!days.length || blankDraft) missing.push('Itinerary');
+  if (!trip.currency) missing.push(missingLabel('Currency'));
+  if (!days.length || blankDraft) missing.push(missingLabel('Itinerary'));
   const result = totals({ paidMinor: total('paidMinor'), committedMinor: total('committedMinor'),
     estimatedMinor: total('estimatedMinor'), missing });
   const { bufferMinor, cashAvailableMinor } = settings;

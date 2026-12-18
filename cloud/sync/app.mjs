@@ -1,4 +1,6 @@
 import { calendarDate, decimalInput, decimalText, feedback, money, t, watchValues } from './i18n/language.mjs';
+import { createSharedPrinter } from './ui/print.mjs';
+import { todayCard } from './ui/today.mjs';
 import { baseOf, createSyncClient } from './client.mjs';
 import { parseAmount, sharedPayment } from './money.mjs';
 import { renderSchedule, scheduleDraft, travelDetails } from './itinerary.mjs';
@@ -8,10 +10,11 @@ const byId = name => document.getElementById(name);
 const panel = byId('draft');
 const refreshValues = watchValues(panel);
 const signOut = byId('sign-out');
+const sharedPrinter = createSharedPrinter();
 let state, draft, client;
 
 export function refreshLanguage() {
-  if (!state) return;
+  if (!state) return sharedPrinter();
   if (draft?.type === 'expense' || draft?.type === 'settlement') refreshAmounts(draft);
   // Extension labels update in place. Only the sync client should decide
   // whether suspended owner panels can resume after an access check.
@@ -812,6 +815,7 @@ function render() {
 }
 
 function renderPage() {
+  const print = sharedPrinter(state);
   const { phase, trip, role, change } = state;
   const status = byId('status'), summary = byId('summary'), plan = byId('plan');
   const labels = { refreshFailed: state.pending
@@ -853,12 +857,28 @@ function renderPage() {
     summary.append(el('small', person ? t('Your traveler · ') + t('Traveler ') + person.number
       + (person.name ? ' · ' + person.name : '') : t('Your traveler is unresolved.')));
   }
+  if (print) summary.append(print);
   if (trip.spending && trip.currency) summary.append(spendingSummary(trip, {
     owner: role === 'owner', trigger: phase === 'confirmed' && !state.pending && !draft ? trigger : null,
   }));
   const scenario = trip.selectedScenario;
   if (scenario) summary.append(el('small', t('Scenario ') + scenario.scenarioId + ' · ' + scenario.revisionId));
   const editable = role !== 'viewer' && !state.pending && !draft;
+  // The same caveat applies to every stop without reservation access.
+  // Never identify which stop might have a private booking.
+  const pending = state.pending?.operation;
+  const queued = pending?.type === 'complete' && !['conflict', 'rejected'].includes(phase)
+    ? [{ visitId: pending.visitId, actualDate: pending.actualDate }] : [];
+  // Only Today can advance a saved stop optimistically. Keep the trip,
+  // full itinerary and confirmed facts unchanged until the host replies.
+  const facts = trip.offlineDay ? [...trip.visitFacts, ...queued] : trip.visitFacts;
+  summary.append(todayCard({ ...trip, visitFacts: facts, itineraryOnly: !Array.isArray(trip.reservations) }, {
+    offline: Boolean(trip.offlineDay || phase === 'offline'), queued,
+    queueState: 'automatic',
+    complete: editable && (phase === 'confirmed' || trip.offlineDay)
+      ? ({ stop, clock }) => client.apply({ type: 'complete', visitId: stop.visitId, actualDate: clock.date })
+      : undefined,
+  }));
   if (editable && !trip.offlineDay) {
     summary.append(reviewFile());
     if (trip.undo) {

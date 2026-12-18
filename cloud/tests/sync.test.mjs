@@ -13,7 +13,7 @@ import { createCloudTrips, baseOf, previewGuest } from '../plans.mjs';
 import { createLibrary } from '../library.mjs';
 import { createPrivateFileHandler } from '../files.mjs';
 import { createSyncHandler } from '../sync-handler.mjs';
-import { addVisit, createTrip, endDateFor, updateTrip } from '../../src/domain/trips.mjs';
+import { addExpense, addVisit, createTrip, endDateFor, updateTrip } from '../../src/domain/trips.mjs';
 import { configureRoute } from '../../src/domain/routes.mjs';
 import { saveReservation } from '../../src/domain/reservations.mjs';
 import { moveVisit } from '../../src/domain/visits.mjs';
@@ -543,10 +543,10 @@ test('opt in to one day, restart without a network, replay one completion and cl
     return (await cache.keys()).map(r => new URL(r.url).pathname);
   });
   assert.deepEqual(shell.sort(), [
-    '/shared/', '/shared/app.mjs', '/shared/client.mjs', '/shared/i18n/domain.mjs', '/shared/i18n/language.mjs',
-    '/shared/i18n/shared.mjs', '/shared/itinerary.mjs', '/shared/money.mjs', '/shared/offline-ui.mjs', '/shared/offline.mjs', '/shared/payments.mjs', '/shared/start.mjs', '/shared/style.css', '/shared/transport.mjs',
+    '/shared/', '/shared/app.mjs', '/shared/client.mjs', '/shared/device-days.mjs', '/shared/domain/today.mjs', '/shared/i18n/domain.mjs', '/shared/i18n/language.mjs',
+    '/shared/i18n/shared.mjs', '/shared/itinerary.mjs', '/shared/money.mjs', '/shared/offline-ui.mjs', '/shared/offline.mjs', '/shared/payments.mjs', '/shared/start.mjs', '/shared/style.css', '/shared/transport.mjs', '/shared/ui/print.mjs', '/shared/ui/today.mjs',
   ]);
-  assert.ok(!shell.some(file => /api|private|files|activity[.]mjs/.test(file)));
+  assert.ok(!shell.some(file => /api|private|files|activity[.]mjs|polls[.]mjs/.test(file)));
   await a.context.setOffline(true);
   await a.page.close();
   const reopen = async () => {
@@ -557,6 +557,8 @@ test('opt in to one day, restart without a network, replay one completion and cl
     return page;
   };
   let page = await reopen();
+  assert.equal(await page.locator('body').getAttribute('data-print-hint'),
+    'Printing is unavailable until trip access is confirmed.');
   await visibility(page, true);
   await visibility(page, false);
   await page.getByText(/Saved day · Revision 1.*min ago/).waitFor();
@@ -3642,6 +3644,344 @@ test('shared focus resumes the same field after a scoped access check unless the
   await focused(menu);
 });
 
+test('shared print preview follows current permissions and closes during revocation', async t => {
+  const base = dinnerTrip();
+  const local = addExpense(base, base.days[0].dayId, { description: 'Private purchase', amountMinor: 895 });
+  const { phone, trip } = await fixture(t, { local });
+  await access.revoke('host', trip.tripId, 'reader');
+  const grant = await access.issueInvitation('host', trip.tripId, { recipientUid: 'reader', role: 'viewer' });
+  await access.redeemInvitation('reader', trip.tripId, grant.code);
+  const restricted = await phone('reader');
+  await restricted.tap('Print itinerary');
+  const preview = restricted.page.getByRole('dialog', { name: 'Print preview' });
+  assert.equal(await preview.getByLabel('Reservation status and times').count(), 0);
+  assert.equal(await preview.getByLabel('Payments in trip currency').count(), 0);
+  assert.doesNotMatch(await preview.innerText(), /Private|shared reference|8\.95/);
+  await restricted.page.keyboard.press('Escape');
+
+  const { page, tap } = await phone('partner');
+  await tap('Print itinerary');
+  const dialog = page.getByRole('dialog', { name: 'Print preview' });
+  const paper = dialog.locator('.itinerary-paper');
+  assert.doesNotMatch(await paper.innerText(), /Private|shared reference|8\.95/);
+  await dialog.getByLabel('Reservation status and times').check();
+  await dialog.getByLabel('Payments in trip currency').check();
+  assert.match(await paper.innerText(), /8\.95/);
+  assert.ok(await paper.getByText(/booking/).count() > 0);
+  assert.doesNotMatch(await paper.innerText(), /Private|shared reference/);
+  await page.evaluate(() => {
+    const open = window.open;
+    window.open = (...args) => {
+      const child = open(...args);
+      child.print = () => {};
+      return child;
+    };
+  });
+  const [output] = await Promise.all([page.waitForEvent('popup'), tap('Print or save PDF')]);
+  assert.match(await output.locator('body').innerText(), /8\.95/);
+  assert.doesNotMatch(await output.content(), /Private|shared reference/);
+  const closed = output.waitForEvent('close');
+  await access.revoke('host', trip.tripId, 'partner');
+  await visibility(page, true);
+  await visibility(page, false);
+  await page.getByText('Access ended', { exact: true }).waitFor();
+  await dialog.waitFor({ state: 'detached' });
+  await closed;
+  assert.doesNotMatch(await page.locator('body').innerText(), /Private|Print itinerary|8\.95/);
+});
+
+test('shared print survives a tab return, unrelated edits and cancellation without exposing a stale preview', async t => {
+  const base = museumWeekend();
+  const local = addExpense(base, base.days[0].dayId, { description: 'Hidden purchase', amountMinor: 950 });
+  const { phone, trip } = await fixture(t, { local });
+  const { page, tap, text } = await phone('partner');
+  await tap('Print itinerary');
+  await page.getByLabel('Payments in trip currency').check();
+  const dialog = page.getByRole('dialog', { name: 'Print preview' });
+  await dialog.getByLabel('Trip title').check();
+  await dialog.getByLabel('Addresses and time zones').check();
+  await page.evaluate(() => {
+    const open = window.open;
+    window.open = (...args) => {
+      const child = open(...args);
+      child.print = () => {};
+      return child;
+    };
+  });
+  const [child] = await Promise.all([page.waitForEvent('popup'), tap('Print or save PDF')]);
+  const held = Promise.withResolvers();
+  await page.route('**/shared/api', async route => {
+    if (sharedAction(route.request()) === 'load') await held.promise;
+    await route.continue();
+  });
+  await visibility(page, true);
+  const read = page.waitForRequest(request => sharedAction(request) === 'load');
+  await visibility(page, false);
+  await read;
+  assert.equal(await dialog.count(), 0);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Museum weekend|Lookout/);
+  held.resolve();
+  await text('Confirmed');
+  assert.ok(!child.isClosed());
+  assert.ok(await dialog.getByLabel('Trip title').isChecked());
+  assert.ok(await dialog.getByLabel('Addresses and time zones').isChecked());
+  const { trip: latest } = await plans.apply('host', trip.tripId, {
+    key: 'second-day', base: baseOf(trip),
+    operation: { type: 'add', dayId: trip.days[1].dayId, visit: { name: 'Outside selection' } },
+  });
+  await text('Revision 2');
+  assert.ok(!child.isClosed());
+  assert.doesNotMatch(await child.locator('body').innerText(), /Outside selection/);
+  assert.ok(await dialog.getByLabel('Trip title').isChecked());
+  const closed = child.waitForEvent('close');
+  await visibility(page, true);
+  await child.evaluate(() => { setTimeout(() => dispatchEvent(new Event('afterprint'))); });
+  await closed;
+  await visibility(page, false);
+  await text('Confirmed');
+  assert.ok(await dialog.getByLabel('Trip title').isChecked());
+  assert.deepEqual(await dialog.locator('.print-days input').evaluateAll(rows => rows.map(r => r.checked)), [true, false]);
+  await plans.apply('host', trip.tripId, {
+    key: 'rename-printed', base: baseOf(latest),
+    operation: { type: 'edit', visitId: trip.days[0].visits[0].visitId, changes: { name: 'Updated lookout' } },
+  });
+  await text('Revision 3');
+  assert.ok(await dialog.getByLabel('Trip title').isChecked());
+  assert.ok(await dialog.getByLabel('Payments in trip currency').isChecked());
+  assert.match(await dialog.locator('.itinerary-paper').innerText(), /Updated lookout/);
+  assert.match(await dialog.getByRole('alert').innerText(), /Review/);
+});
+
+test('direct shared printing explains unavailable access in both languages without revealing trip data', async t => {
+  const { phone } = await fixture(t);
+  const { page, tap } = await phone('partner');
+  const hint = () => page.locator('body').getAttribute('data-print-hint');
+  assert.match(await hint(), /Use Print itinerary/);
+  await visibility(page, true);
+  assert.match(await hint(), /unavailable/);
+  await page.locator('#language').selectOption('es');
+  const unavailable = 'Printing is unavailable until trip access is confirmed.';
+  assert.ok(shared[unavailable]);
+  assert.equal(await hint(), shared[unavailable]);
+  await page.emulateMedia({ media: 'print' });
+  const rendered = await page.evaluate(() => getComputedStyle(document.body, '::before').content);
+  assert.ok(rendered.includes(shared[unavailable]));
+  assert.doesNotMatch(await page.locator('body').innerText(), /Lookout|Museum weekend/);
+  await page.emulateMedia({ media: 'screen' });
+  await visibility(page, false);
+  await page.getByRole('button', { name: shared['Print itinerary'] }).waitFor();
+  await tap(shared['Sign out']);
+  await page.getByText(shared['Signed out'], { exact: true }).waitFor();
+  assert.equal(await hint(), shared[unavailable]);
+});
+
+for (const change of ['role', 'permissions']) {
+  test('shared print retires after a change to ' + change + ' within the same scope', async t => {
+    const { phone, post } = await fixture(t, { local: dinnerTrip() });
+    const { page, tap, text } = await phone('partner');
+    await tap('Print itinerary');
+    await page.getByLabel('Reservation status and times').check();
+    await visibility(page, true);
+    const body = await (await post('partner', { action: 'load' })).json();
+    if (change === 'role') body.role = 'viewer';
+    else delete body.trip.reservations;
+    await page.route('**/shared/api', route => sharedAction(route.request()) === 'load'
+      ? route.fulfill({ json: body }) : route.continue());
+    await visibility(page, false);
+    await text('Confirmed');
+    assert.equal(await page.getByRole('dialog').count(), 0);
+    await tap('Print itinerary');
+    if (change === 'role') assert.ok(!await page.getByLabel('Reservation status and times').isChecked());
+    else assert.equal(await page.getByLabel('Reservation status and times').count(), 0);
+  });
+}
+
+test('shared print hint uses the stored language during initial saved-day verification', async t => {
+  const { phone } = await fixture(t);
+  const { page, tap } = await phone('partner');
+  await page.getByText('Offline access', { exact: true }).click();
+  await tap('Save day offline');
+  await page.getByText(/Saved day · Revision 1/).waitFor();
+  await page.locator('#language').selectOption('es');
+  const held = Promise.withResolvers();
+  await page.route('**/shared/api', async route => {
+    if (sharedAction(route.request()) === 'load') await held.promise;
+    await route.continue();
+  });
+  const read = page.waitForRequest(request => sharedAction(request) === 'load');
+  await page.reload({ waitUntil: 'commit' });
+  await read;
+  const hint = await page.locator('body').getAttribute('data-print-hint');
+  held.resolve();
+  await page.getByRole('button', { name: shared['Print itinerary'] }).waitFor();
+  assert.equal(hint, shared['Printing is unavailable until trip access is confirmed.']);
+});
+
+test('switching language during a shared print check keeps an unchanged payment and booking window open', async t => {
+  const base = dinnerTrip();
+  const local = addExpense(base, base.days[0].dayId, { description: 'Private purchase', amountMinor: 895 });
+  const { phone } = await fixture(t, { local });
+  const { page, tap } = await phone('partner');
+  const dialog = page.getByRole('dialog');
+  await tap('Print itinerary');
+  await dialog.getByLabel('Reservation status and times').check();
+  await dialog.getByLabel('Payments in trip currency').check();
+  await page.evaluate(() => {
+    const open = window.open;
+    window.open = (...args) => {
+      const child = open(...args);
+      child.print = () => {};
+      return child;
+    };
+  });
+  const [output] = await Promise.all([page.waitForEvent('popup'), tap('Print or save PDF')]);
+  await visibility(page, true);
+  const held = Promise.withResolvers();
+  await page.route('**/shared/api', async route => {
+    if (sharedAction(route.request()) === 'load') await held.promise;
+    await route.continue();
+  });
+  const read = page.waitForRequest(request => sharedAction(request) === 'load');
+  await visibility(page, false);
+  await read;
+  await page.locator('#language').selectOption('es');
+  held.resolve();
+  const paper = dialog.locator('.itinerary-paper');
+  await paper.waitFor();
+  assert.ok(!output.isClosed());
+  assert.equal(await dialog.locator('[role=alert]').textContent(), '');
+  assert.match(await paper.innerText(), /8,95/);
+  assert.ok((await paper.innerText()).includes(shared['Confirmed booking']));
+  assert.match(await output.locator('body').innerText(), /8\.95/);
+  const closed = output.waitForEvent('close');
+  await dialog.getByRole('button', { name: shared['Close preview'] }).click();
+  await closed;
+});
+
+test('self-hosted device days preserve the old opt-in and isolate an explicitly selected multi-day reader', async t => {
+  const { phone, origin, trip } = await fixture(t);
+  const device = await phone('partner');
+  await device.page.getByText('Keep days on this device', { exact: true }).click();
+  await device.page.getByRole('checkbox', { name: /^Day 1 ·/ }).check();
+  await device.page.getByRole('checkbox', { name: /^Day 2 ·/ }).check();
+  await device.tap('Save selected days');
+  await device.page.getByText(/2 saved days/).first().waitFor();
+  await device.context.setOffline(true);
+  await device.page.close();
+  const reader = await device.context.newPage();
+  reader.setDefaultTimeout(7500);
+  await reader.goto(origin + '/shared/');
+  await reader.getByRole('button', { name: 'Complete Lookout' }).click();
+  await reader.getByText('Waiting to sync', { exact: true }).waitFor();
+  assert.doesNotMatch(await reader.locator('body').innerText(), /Private traveler|Private diary/);
+  // Chromium can reset navigator.onLine when the worker supplies a new document.
+  const network = await device.context.newCDPSession(reader);
+  const connection = offline => network.send('Network.overrideNetworkState', {
+    offline, latency: 0, uploadThroughput: -1, downloadThroughput: -1,
+  });
+  await connection(true);
+  await device.context.setOffline(false);
+  await connection(false);
+  await reader.getByText('Visits confirmed', { exact: true }).waitFor();
+  await network.detach();
+  assert.equal((await plans.load('host', trip.tripId)).trip.visitFacts.length, 1);
+  await reader.getByRole('button', { name: 'Sign out' }).click();
+  await reader.getByText('Signed out', { exact: true }).waitFor();
+  assert.equal(await reader.evaluate(() => localStorage.getItem('travel-planner:selected-days:v2')), null);
+});
+
+test('offline edge returns to the self-hosted one-day fallback after multi-day expiry', async t => {
+  const { phone, origin } = await fixture(t);
+  const device = await phone('partner');
+  await device.page.getByText('Keep days on this device', { exact: true }).click();
+  await device.page.getByRole('checkbox', { name: /^Day 1 ·/ }).check();
+  await device.tap('Save selected days');
+  await device.page.getByRole('link', { name: 'Open saved days' }).waitFor();
+  await device.page.evaluate(() => {
+    const key = 'travel-planner:selected-days:v2';
+    const copy = JSON.parse(localStorage.getItem(key));
+    copy.savedAt -= 86400000;
+    localStorage.setItem(key, JSON.stringify(copy));
+  });
+  await device.page.reload();
+  await device.page.getByText('Offline access', { exact: true }).click();
+  await device.tap('Save day offline');
+  await device.page.getByText(/Saved day · Revision 1.*min ago/).waitFor();
+  assert.equal(await device.page.evaluate(() => caches.has('travel-planner-reader-v2')), false);
+  await device.context.setOffline(true);
+  await device.page.close();
+  const reader = await device.context.newPage();
+  reader.setDefaultTimeout(7500);
+  await reader.goto(origin + '/shared/');
+  await reader.getByText(/Saved day · Revision 1.*min ago/).waitFor();
+  await reader.getByRole('button', { name: 'Complete Lookout' }).waitFor();
+  assert.equal(await reader.getByRole('heading', { name: /Day 2/ }).count(), 0);
+});
+
+test('reader safeguards distinguish an unverified self-hosted identity from explicit withdrawal', async t => {
+  const { post, sessions, trip } = await fixture(t);
+  sessions.get('partner').token = 'invalid/identity';
+  assert.equal((await post('partner', { action: 'load' })).status, 401);
+  sessions.get('partner').token = 'partner';
+  await access.revoke('host', trip.tripId, 'partner');
+  assert.equal((await post('partner', { action: 'load' })).status, 403);
+});
+
+test('Today advances one self-hosted saved day during a queued visit and confirms it after another restart', async t => {
+  const { phone, origin, trip } = await fixture(t);
+  const device = await phone('host');
+  const moment = new Date('2038-04-01T14:00:00Z');
+  // Retry deadlines must advance while the local calendar stays on the trip.
+  await device.page.clock.install({ time: moment });
+  await device.page.reload();
+  await device.page.getByText('Offline access', { exact: true }).click();
+  await device.tap('Save day offline');
+  await device.page.getByText(/Saved day · Revision 1/).waitFor();
+  await device.context.setOffline(true);
+  await device.page.close();
+  let network;
+  const connection = offline => network.send('Network.overrideNetworkState', {
+    offline, latency: 0, uploadThroughput: -1, downloadThroughput: -1,
+  });
+  async function launch() {
+    const page = await device.context.newPage();
+    page.setDefaultTimeout(6000);
+    await page.goto(origin + '/shared/');
+    await page.getByText(/Saved day · Revision 1/).waitFor();
+    // Keep navigator.onLine consistent with the blocked network when
+    // Chromium loads a fresh document from the service worker.
+    network = await device.context.newCDPSession(page);
+    await connection(true);
+    await page.waitForFunction(() => !navigator.onLine);
+    return page;
+  }
+  let page = await launch();
+  const card = () => page.locator('#mobile-today');
+  await card().getByRole('heading', { name: 'Lookout' }).waitFor();
+  await card().getByRole('button', { name: 'Mark visited' }).tap();
+  await page.getByText('Pending · waiting for confirmation', { exact: true }).waitFor();
+  for (const reopen of [false, true]) {
+    if (reopen) {
+      await page.close();
+      page = await launch();
+    }
+    await card().getByRole('heading', { name: 'Gallery' }).waitFor();
+    assert.match(await card().innerText(), /Next stop · visit queued for Lookout/);
+    assert.doesNotMatch(await card().innerText(), /queued for Gallery/);
+    assert.match(await card().innerText(), /Visits queued. Reconnect to confirm/);
+    assert.equal(await card().getByRole('button', { name: 'Mark visited' }).count(), 0);
+    assert.deepEqual((await plans.load('host', trip.tripId)).trip.visitFacts ?? [], []);
+  }
+  await device.context.setOffline(false);
+  await connection(false);
+  await page.getByText(/Saved day · Revision 2/).waitFor();
+  await network.detach();
+  await card().getByRole('heading', { name: 'Gallery' }).waitFor();
+  await card().getByRole('button', { name: 'Mark visited' }).waitFor();
+  assert.doesNotMatch(await card().innerText(), /visit queued/);
+  assert.equal((await plans.load('host', trip.tripId)).trip.visitFacts.length, 1);
+});
+
 test('open spending details and keyboard focus survive an incoming edit and a language switch', async t => {
   const { phone } = await fixture(t);
   const reader = await phone('partner'), owner = await phone('host');
@@ -4253,6 +4593,34 @@ test('integrated schedule announces a new error once and keeps it translated thr
   await focused(page.getByRole('button', { name: 'Edit schedule Lookout', exact: true }));
 });
 
+test('a shared poll rechecks viewer scope, denies hidden selectors and never sends another member’s ballot', async t => {
+  const { trip, post } = await fixture(t);
+  const actor = async uid => {
+    const { scope } = await (await post(uid, { action: 'load' })).json();
+    return input => post(uid, { action: 'poll', scope, input });
+  };
+  const owner = await actor('host'), viewer = await actor('reader'), editor = await actor('partner');
+  const open = { op: 'open', previous: null, key: crypto.randomUUID(), expectedRevision: trip.revision, kind: 'accommodation',
+    labels: ['The Lodge', 'The Cottage'], confirmed: true };
+  assert.equal((await viewer(open)).status, 403);
+  const started = await owner(open);
+  assert.equal(started.status, 200);
+  const { poll: { id } } = await started.json();
+  assert.equal((await viewer({ op: 'load', tripId: trip.tripId })).status, 422);
+  assert.equal((await post('reader', { action: 'poll', input: { op: 'load' } })).status, 403);
+  const input = { op: 'vote', id, choice: 0, version: 0 };
+  assert.equal((await viewer(input)).status, 200);
+  const visible = await (await editor({ op: 'load' })).json();
+  assert.deepEqual(visible.poll.counts, [1, 0]);
+  assert.equal(visible.poll.mine, null);
+  assert.doesNotMatch(JSON.stringify(visible), /reader|partner|host|Private|traveler|ballot|membership/);
+  assert.equal((await editor({ op: 'close', id })).status, 403);
+  await access.revoke('host', trip.tripId, 'reader');
+  assert.equal((await viewer(input)).status, 403);
+  assert.deepEqual((await (await owner({ op: 'close', id })).json()).poll.counts, [0, 0]);
+  assert.equal((await editor(input)).status, 409);
+});
+
 for (const scenario of ['background rename', 'stale review', 'rejected write']) {
   test('an expense preserves choices and requires fresh review after ' + scenario, async t => {
     const local = updateTrip(museumWeekend(), { participants: ['Sky', 'River'] });
@@ -4400,4 +4768,69 @@ test('canceling an approved schedule preview leaves both histories, revisions an
   await tap('Cancel draft');
   await page.getByRole('button', { name: 'Edit schedule Lookout' }).waitFor();
   assert.deepEqual(await snapshot(), before);
+});
+
+test('shared poll publication follows the latest watched trip revision without losing the draft', async t => {
+  const { phone, trip, post } = await fixture(t);
+  const { page, tap, fill, text } = await phone('host');
+  const opens = [];
+  page.on('request', req => {
+    if (req.method() === 'POST' && req.url().endsWith('/shared/api')) {
+      const { action, input } = req.postDataJSON();
+      if (action === 'poll' && input.op === 'open') opens.push(input);
+    }
+  });
+  await tap('Group poll');
+  await tap('New poll');
+  await fill('Option 1', 'Bay');
+  await fill('Option 2', 'Garden');
+  const { scope } = await (await post('partner', { action: 'load' })).json();
+  const edit = { key: 'watch', base: baseOf(trip), operation: { type: 'add', dayId: trip.days[0].dayId, visit: { name: 'Museum' } } };
+  assert.equal((await post('partner', { action: 'apply', scope, input: edit })).status, 200);
+  await text('Revision ' + (trip.revision + 1));
+  await page.getByRole('checkbox', { name: /choices are safe/ }).check();
+  await tap('Open poll');
+  const panel = page.locator('#group-poll');
+  await panel.locator('[role=alert]:visible, input[type=radio]').first().waitFor();
+  assert.deepEqual(opens.map(input => input.expectedRevision), [trip.revision + 1]);
+  await panel.getByRole('radio', { name: 'Garden' }).waitFor();
+});
+
+test('a shared owner can open another poll after applying before the trip watch catches up', async t => {
+  const { trip, phone, post } = await fixture(t);
+  const { scope } = await (await post('host', { action: 'load' })).json();
+  const act = async input => {
+    const result = await post('host', { action: 'poll', scope, input });
+    assert.equal(result.status, 200);
+    return (await result.json()).poll;
+  };
+  const { id } = await act({ op: 'open', kind: 'activity', previous: null, key: 'first', expectedRevision: trip.revision,
+    labels: ['Café', 'Pool'], confirmed: true });
+  await act({ op: 'vote', id, choice: 0, version: 0 });
+  await act({ op: 'close', id });
+  const { page, tap, fill, text } = await phone('host');
+  const resume = Promise.withResolvers();
+  t.after(() => resume.resolve());
+  const sent = [];
+  await page.route('**/shared/api', async route => {
+    const { action, input } = route.request().postDataJSON();
+    if (action === 'load') await resume.promise;
+    if (action === 'poll' && input.op === 'open') sent.push(input);
+    return route.fallback();
+  });
+  await tap('Group poll');
+  await tap('Review outcome');
+  await tap('Apply to trip');
+  await text('Applied in revision ' + (trip.revision + 1) + '.');
+  await tap('New poll');
+  await fill('Option 1', 'Coast');
+  await fill('Option 2', 'Forest');
+  await page.getByRole('checkbox', { name: /choices are safe/ }).check();
+  await tap('Open poll');
+  const panel = page.locator('#group-poll');
+  await panel.locator('[role=alert]:visible, input[type=radio]').first().waitFor();
+  resume.resolve();
+  assert.deepEqual(sent.map(input => input.expectedRevision), [trip.revision + 1]);
+  await panel.getByRole('radio', { name: 'Forest' }).waitFor();
+  await text('Revision ' + (trip.revision + 1));
 });

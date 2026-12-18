@@ -34,15 +34,18 @@ npm run check:package
 | File | Private contents |
 | --- | --- |
 | `travel-planner-1.0.0-rc.1.zip` | Empty standalone client and MIT notice |
-| `travel-planner-1.0.0-rc.1-example.zip` | Same client with the reviewed optional example enabled |
+| `travel-planner-1.0.0-rc.1-example.zip` | Same client plus the three reviewed itinerary templates in one `example.js` |
 | `manifest.json` | Commit, Git tree, private version, two archive hashes and byte counts, and the audit of every client file, tool version and license inventory |
 
 4. Record the three SHA-256 digests separately. Inspect both ZIPs with
    `unzip -t`. Extract each into a separate empty directory. Keep the files
    together, disconnect the network and open each `index.html`. The
    [walkthroughs](../README.md#try-the-walkthroughs) work in both languages.
-   The standard client must start empty without examples. Opening a preview
-   in the other client must not create a trip without confirmation.
+   The standard client must start empty without examples. Check the three
+   source paths and digests in the optional package's `distribution.examples`
+   against the [reviewed catalog](community-templates.md). Opening a preview
+   must not create a trip without confirmation. The isolated demo lives
+   outside both ZIPs.
 5. Install the locked build tools in a second full checkout at the same
    commit. Copy only the two ZIPs and manifest into its corresponding
    ignored candidate directory. Run `npm run check:package` there. Compare

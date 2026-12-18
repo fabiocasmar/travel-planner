@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 3,
+  "kind": "itinerary-template",
+  "title": "Two mornings in Juniper Vale",
+  "attribution": "Travel Planner · Fictional walks",
+  "days": [
+    {
+      "offset": 0,
+      "stops": [
+        { "kind": "visit", "name": "Cloudberry path", "city": "Juniper Vale" },
+        { "kind": "meal", "name": "Orchard picnic", "city": "Juniper Vale" }
+      ]
+    },
+    {
+      "offset": 1,
+      "stops": [
+        { "kind": "visit", "name": "Fern canopy gardens", "city": "Juniper Vale" },
+        { "kind": "visit", "name": "Sundial ridge lookout", "city": "Juniper Vale" }
+      ]
+    }
+  ]
+}

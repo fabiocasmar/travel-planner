@@ -1,4 +1,4 @@
-import { publicLabel, validateCopy } from './copy-template.mjs';
+import { templateDraft, validateCopy } from './copy-template.mjs';
 import { forecastSettings, paymentTargets } from './forecast.mjs';
 import { netExpenses } from './reserved-stops.mjs';
 import { tripLegs } from './routes.mjs';
@@ -15,15 +15,11 @@ function mealIds(trip) {
 // A template deliberately has no ledger, timestamps, names of travelers,
 // locations, free-form trip title, history, planned prices or provider records.
 export function placeTemplate(trip) {
-  const meals = mealIds(trip);
-  return validateCopy({
-    schemaVersion: 2, kind: 'itinerary-template', title: 'Saved itinerary',
-    days: trip.days.map(({ offset, visits }) => ({
-      offset, stops: visits.map(v => ({
-        kind: meals.has(v.visitId) ? 'meal' : 'visit', name: publicLabel(v.name), city: publicLabel(v.city),
-      })),
-    })),
-  });
+  // Existing public labels are shown in full in Review places. Still
+  // reject known traveler names, references and unsafe label patterns.
+  const { days, redacted } = templateDraft(trip, { preclear: false });
+  if (redacted) throw new TypeError('Remove private details or use Export template to review each place.');
+  return validateCopy({ schemaVersion: 2, kind: 'itinerary-template', title: 'Saved itinerary', days });
 }
 
 // Reconstruct the scheduled plan before filtering out completed stops. Compare

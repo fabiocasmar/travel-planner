@@ -22,7 +22,9 @@ export function auditRepository(root) {
   env.GIT_NO_LAZY_FETCH = '1';
   function git(...args) {
     try {
-      return execFileSync('git', ['--no-replace-objects', ...args], {
+      // Local log settings must not launch a verifier or decorate the
+      // NUL-delimited records and raw commit messages used by the audit.
+      return execFileSync('git', ['--no-replace-objects', '-c', 'log.showSignature=false', ...args], {
         cwd: root, env, stdio: 'pipe', maxBuffer: 32 * 1024 * 1024,
       });
     } catch {

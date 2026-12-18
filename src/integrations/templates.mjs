@@ -1,9 +1,9 @@
-import { validateCopy } from '../domain/copy-template.mjs';
-import { validateTemplate } from '../domain/template.mjs';
+import { parseTemplate, validateTemplate } from '../domain/template.mjs';
 
 export async function readTemplate(file) {
   if (file.size > 1024 * 1024) throw new RangeError('Template is too large.');
-  return validateCopy(JSON.parse(await file.text()));
+  const bytes = await file.arrayBuffer();
+  return parseTemplate(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
 }
 
 export async function loadExample() {
@@ -15,7 +15,8 @@ export async function loadExample() {
       script.onerror = reject;
       document.head.append(script);
     });
-    return validateTemplate(script.template);
+    const templates = script.templates ?? [script.template];
+    return templates.map(validateTemplate);
   } finally {
     script.remove();
   }

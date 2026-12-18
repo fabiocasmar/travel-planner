@@ -8,7 +8,8 @@ import test from 'node:test';
 import { crc32 } from 'node:zlib';
 import { privatePackages } from '../../scripts/release-packages.mjs';
 import { sourceCheck } from '../../scripts/release-evidence.mjs';
-import { buildClient } from '../../scripts/build.mjs';
+import { buildClient, examplePaths } from '../../scripts/build.mjs';
+import { auditDistribution } from '../../scripts/distribution.mjs';
 import { decision, fixture } from '../release-fixture.mjs';
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -46,6 +47,9 @@ test('two immutable private archives exactly match a clean build and contain the
   for (const [index, pkg] of manifest.packages.entries()) {
     assert.equal(pkg.name, 'travel-planner-1.0.0-rc.1' + (index ? '-example' : '') + '.zip');
     const zip = readFileSync(join(directory, pkg.name));
+    assert.equal(pkg.distribution.revision, manifest.revision);
+    assert.deepEqual(pkg.distribution.examples.map(item => item.path), index ? examplePaths : []);
+    for (const entry of pkg.distribution.examples) assert.equal(entry.sha256, digest(readFileSync(join(root, entry.path))));
     assert.equal(digest(zip), pkg.sha256);
     assert.equal(zip.length, pkg.bytes);
     const raw = await buildClient(root, { withExample: index === 1, write: false });
@@ -73,6 +77,26 @@ test('two immutable private archives exactly match a clean build and contain the
   await assert.rejects(privatePackages(root, true));
   assert.equal(git('status', '--porcelain'), '');
   assert.equal(git('tag'), '');
+});
+
+test('both release variants bind the separate staging directory and the scanned revision', async t => {
+  const { root, git, before } = checkout(t);
+  const revision = git('rev-parse', 'HEAD');
+  for (const withExample of [false, true]) {
+    const stage = mkdtempSync(join(tmpdir(), 'release-stage-'));
+    t.after(() => rmSync(stage, { recursive: true, force: true }));
+    await buildClient(root, { withExample: !withExample });
+    const raw = await buildClient(root, { withExample, write: false });
+    for (const [name, bytes] of raw) writeFileSync(join(stage, name), bytes);
+    const report = await auditDistribution(root, withExample, revision, stage);
+    assert.equal(report.revision, revision);
+    assert.equal(report.examples.length, withExample ? 3 : 0);
+    await assert.rejects(auditDistribution(root, withExample, before, stage));
+    await buildClient(root, { withExample });
+    writeFileSync(join(stage, 'app.js'), 'Damaged staging file');
+    await assert.rejects(auditDistribution(root, withExample, revision, stage));
+    assert.equal(readFileSync(join(stage, 'app.js'), 'utf8'), 'Damaged staging file');
+  }
 });
 
 test('private verification rejects tampered files, forged digests, extra material and links without repairing anything', async t => {

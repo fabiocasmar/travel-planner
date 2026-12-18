@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildClient } from '../scripts/build.mjs';
+import { inventory } from '../scripts/distribution.mjs';
 import { preflight } from '../scripts/preflight-private.mjs';
 
 const account = ['personal', 'example.invalid'].join('@');
@@ -72,7 +74,7 @@ function fixtures(remote = false) {
       ] },
     };
   }
-  const state = { metadata, calls: [], settings, target: config(remote) };
+  const state = { metadata, calls: [], settings, target: structuredClone(config(remote)) };
   const env = { HOME: '/private/home', PATH: '/opt/testing', CLOUDSDK_CONFIG: privatePath,
     VERCEL_TOKEN: hidden, GOOGLE_APPLICATION_CREDENTIALS: hidden, NODE_OPTIONS: hidden };
   const spawn = (file, args, options) => {
@@ -97,7 +99,10 @@ function fixtures(remote = false) {
         return success(data.aliases);
       }
       if (pathname === '/v7/deployments' && searchParams.get('projectId') === site.projectId
-        && searchParams.get('target') === 'production') return success(data.deployments);
+        && searchParams.get('target') === 'production') {
+        if (state.deploymentFailure) return { status: 1, stderr: hidden };
+        return success(data.deployments);
+      }
       if (pathname === '/v13/deployments/' + site.rollbackId) return success(data.deployment);
       if (pathname === '/v10/projects/' + site.projectId + '/env') return success(data.env);
     }
@@ -124,7 +129,7 @@ function fixtures(remote = false) {
     return Response.json(metadata[paths[pathname]]);
   };
   state.run = (args = [...command, ...(remote ? ['--with-remote'] : [])], options = {}) =>
-    preflight(args, { env, spawn, request, audit: async () => {}, read: () => JSON.stringify(state.target), ...options });
+    preflight(args, { platform: 'linux', env, spawn, request, audit: async () => {}, read: () => JSON.stringify(state.target), ...options });
   return state;
 }
 
@@ -153,6 +158,77 @@ test('the command reports an empty checkout without printing the path, tracing e
     assert.equal(result.stdout, '');
     expectRedacted(result.stderr);
   }
+});
+
+test('a real hosted checkout requires all three locked packages before it reads private settings', async t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'planner-checkout-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', args, { cwd, stdio: 'pipe' });
+  const put = (path, text) => writeFileSync(join(cwd, path), text);
+  git('init', '-q');
+  git('config', 'user.name', 'Fixture');
+  git('config', 'user.email', ['fixture', 'users.noreply.github.com'].join('@'));
+  git('config', 'commit.gpgsign', 'false');
+  for (const path of ['LICENSE', 'src', 'package-lock.json', 'cloud/package-lock.json', 'docs/dependencies.md',
+    'scripts/preflight-private.mjs', 'scripts/distribution.mjs', 'scripts/audit-git.mjs', 'scripts/build.mjs', 'scripts/privacy-rules.mjs']) {
+    cpSync(new URL('../' + path, import.meta.url), join(cwd, path), { recursive: true });
+  }
+  // Reuse only the local build tool. No provider adapter or live settings enter the checkout.
+  mkdirSync(join(cwd, 'node_modules'));
+  const esbuild = dirname(fileURLToPath(import.meta.resolve('esbuild/package.json')));
+  symlinkSync(esbuild, join(cwd, 'node_modules/esbuild'), 'junction');
+  put('.gitignore', 'dist/\nnode_modules/\n');
+  put('.nvmrc', process.versions.node);
+  git('add', '.');
+  git('commit', '-qm', 'Synthetic checkout');
+  await buildClient(cwd);
+
+  function run(...args) {
+    const result = spawnSync(process.execPath, ['scripts/preflight-private.mjs', ...args], {
+      cwd, input: hidden, encoding: 'utf8', env: { PATH: process.env.PATH },
+    });
+    expectRedacted([result.stdout, result.stderr]);
+    assert.doesNotMatch(result.stderr, /Error:|stack|planner-checkout-/);
+    return result;
+  }
+  function stopped(label) {
+    const result = run('--hosted');
+    assert.equal(result.status, 1, label);
+    assert.equal(result.stdout, '', label);
+    assert.match(result.stderr, /^STOP\. Check the clean checkout, .*offline package in dist\.\s*$/, label);
+  }
+  const lock = JSON.parse(readFileSync(join(cwd, 'cloud/package-lock.json')));
+  function install(name, fields = {}) {
+    const path = 'cloud/node_modules/' + name;
+    mkdirSync(join(cwd, path), { recursive: true });
+    const version = lock.packages['node_modules/' + name].version;
+    put(path + '/package.json', JSON.stringify({ name, version, ...fields }));
+  }
+  assert.equal(run().status, 0);
+  stopped('missing cloud install');
+  const names = ['firebase-admin', 'firebase', 'jose'];
+  for (const name of names) install(name);
+  // Malformed input must only be considered after the checkout has passed.
+  const nextStep = process.platform === 'win32' ? /^STOP\. Run hosted checks on macOS, Linux or WSL/
+    : /^STOP\. Supply the private expectation document/;
+  assert.match(run('--hosted', '--initial').stderr, nextStep);
+  for (const name of names) {
+    install(name, { version: hidden });
+    stopped('version drift for ' + name);
+    install(name);
+  }
+  put('cloud/node_modules/jose/package.json', hidden);
+  stopped('malformed manifest');
+  install('jose');
+  install('firebase', { name: hidden });
+  stopped('wrong package at the expected version');
+  install('firebase');
+  delete lock.packages['node_modules/jose'];
+  put('cloud/package-lock.json', JSON.stringify(lock));
+  put('docs/dependencies.md', inventory(cwd));
+  git('commit', '-qam', 'Remove one host lock entry');
+  assert.equal(run().status, 0);
+  stopped('missing lock entry with a current license inventory');
 });
 
 for (const remote of [false, true]) test('private preflight checks only the selected services with redacted, read-only adapters · chat ' + remote, async () => {
@@ -196,8 +272,63 @@ for (const remote of [false, true]) test('private preflight checks only the sele
   assert.equal(state.calls.some(call => call.args?.join(' ').includes(issuer.projectId)), remote);
 });
 
+async function expectSettingsStop(state, args) {
+  const result = await state.run(args);
+  assert.equal(result.ok, false);
+  assert.match(result.report, /^STOP\./);
+  expectRedacted(result);
+  assert.deepEqual(state.calls, []);
+  return result.report;
+}
+
+test('any issuer section requires chat scope, including falsy values and a new site', async () => {
+  for (const initial of [false, true]) {
+    const args = [...command, ...(initial ? ['--initial'] : [])];
+    for (const entry of [issuer, { projectId: issuer.projectId, origin: issuer.origin }, null, false, 0, '', [], {}]) {
+      const state = initial ? initialFixture(true) : fixtures(true);
+      state.target.vercel.issuer = entry;
+      await expectSettingsStop(state, args);
+    }
+    const missing = initial ? initialFixture() : fixtures();
+    await expectSettingsStop(missing, [...args, '--with-remote']);
+  }
+});
+
+test('a malformed issuer is rejected even with explicit chat scope and initial mode', async () => {
+  for (const initial of [false, true]) {
+    const args = [...command, '--with-remote', ...(initial ? ['--initial'] : [])];
+    for (const entry of [null, false, 0, '', [], {}, hidden,
+      { ...issuer, projectId: issuer.projectId + '/extra' }, { ...issuer, origin: 'http://issuer.example.invalid' },
+      { ...issuer, rollbackId: 'dpl_invalid/path' }, { ...issuer, token: hidden }]) {
+      const state = initial ? initialFixture(true) : fixtures(true);
+      state.target.vercel.issuer = entry;
+      await expectSettingsStop(state, args);
+    }
+  }
+});
+
+test('an issuer without its own rollback target cannot use a first-install check implicitly', async () => {
+  const state = initialFixture(true, ['issuer']);
+  await expectSettingsStop(state, command);
+  await expectSettingsStop(state, [...command, '--with-remote']);
+  assert.equal((await state.initial()).ok, true);
+});
+
+test('an issuer section and --with-remote must be selected together, with explicit recovery guidance', async () => {
+  for (const [state, args] of [[fixtures(true), command], [fixtures(), [...command, '--with-remote']]]) {
+    const report = await expectSettingsStop(state, args);
+    assert.match(report, /--with-remote/);
+    assert.match(report, /issuer/);
+  }
+});
+
 test('malformed or cross-project expectations stop before any provider call', async () => {
   for (const change of [
+    target => { target.vercel = null; },
+    target => { target.vercel = []; },
+    target => { target.vercel.role = hidden; },
+    target => { target.vercel.issuer.rollbackId = false; },
+    target => { target.vercel.issuer.rollbackId = ''; },
     target => delete target.google.ownerUid,
     target => { target.google.token = hidden; },
     target => { target.vercel.planner = { ...planner, origin: planner.origin + '/' }; },
@@ -315,6 +446,45 @@ test('visible configuration must match the approved origin, owner, Google mode a
   }
 });
 
+for (const [mode, remote, site] of [
+  ['planner', false, planner], ['chat planner', true, planner], ['issuer', true, issuer],
+]) test('only the exact variable set can pass for the ' + mode, async () => {
+  for (const [key, target, type] of [
+    ['NODE_TLS_REJECT_UNAUTHORIZED', 'production', 'plain'],
+    ['HTTPS_PROXY', 'production', 'encrypted'],
+    ['NODE_EXTRA_CA_CERTS', 'production', 'plain'],
+    ['SSL_CERT_FILE', 'production', 'plain'],
+    ['API_TOKEN', 'preview', 'sensitive'],
+    ['UNRELATED', 'development', 'encrypted'],
+    [hidden, 'production', 'sensitive'],
+    ...(site === issuer ? [['NODE_OPTIONS', 'production', 'plain']] : []),
+  ]) {
+    const state = fixtures(remote);
+    const value = key === 'NODE_TLS_REJECT_UNAUTHORIZED' ? '0' : hidden;
+    state.metadata[site.projectId].env.envs.push({ key, target: [target], type, value });
+    const result = await state.run();
+    assert.equal(result.ok, false, mode + ' accepted an extra project variable');
+    assert.match(result.report, /variable/);
+    assert.ok(!result.report.includes(key));
+    expectRedacted(result);
+    assert.ok(state.calls.every(call => !call.url || !/accounts:lookup|documents\//.test(call.url)));
+  }
+});
+
+test('malformed project variable scopes cannot stand in for absent branch or custom targets', async () => {
+  const valid = fixtures(true);
+  Object.assign(valid.settings[0], { gitBranch: null, customEnvironmentIds: [] });
+  assert.equal((await valid.run()).ok, true);
+  for (const options of [{ gitBranch: false }, { customEnvironmentIds: {} }, { customEnvironmentIds: '' }]) {
+    const state = initialFixture(true);
+    Object.assign(state.metadata[issuer.projectId].env.envs[0], options);
+    const result = await state.initial();
+    assert.equal(result.ok, false);
+    assert.match(result.report, /issuer variable/);
+    expectRedacted(result);
+  }
+});
+
 test('ambiguous variables, inherited credentials and custom environment targets fail closed', async () => {
   for (const change of [
     state => state.settings.push(state.settings[0]),
@@ -382,6 +552,40 @@ for (const [label, change] of [
   expectRedacted(result);
 });
 
+test('the documented packaging commands keep both post-build preflights offline', async () => {
+  const guide = readFileSync(new URL('../docs/private-installation.md', import.meta.url), 'utf8');
+  const section = guide.split('### Package and verify the authorized candidate')[1].split('\n### ')[0];
+  const commands = section.split('\n').filter(line => /^node scripts\/(build-private-pilot|check-private-pilot|preflight-private)\.mjs\b/.test(line));
+  const build = 'node scripts/build-private-pilot.mjs --with-google --with-planner';
+  const check = 'node scripts/check-private-pilot.mjs "${pilot_origin:?}" --with-google --with-planner';
+  const offline = 'node scripts/preflight-private.mjs';
+  assert.deepEqual(commands, [build, offline, build + ' --with-remote', offline, check, check + ' --with-remote']);
+  const state = fixtures(true);
+  const invalid = await state.run(['--with-remote']);
+  assert.equal(invalid.ok, false);
+  assert.match(invalid.report, /offline mode with no options/);
+  for (const line of commands.filter(line => line.startsWith(offline))) {
+    const result = await state.run(line.split(' ').slice(2), { read: () => assert.fail('Offline settings read') });
+    assert.equal(result.ok, true);
+    assert.match(result.report, /Hosted services not checked/);
+  }
+  assert.deepEqual(state.calls, []);
+});
+
+// Vercel's List aliases and List deployments REST references specify
+// separate versions. Check the exact GET queries, including repeated keys.
+function assertInitialQueries(state, sites) {
+  const lists = state.calls.filter(call => call.args?.[0] === 'api')
+    .map(({ args }) => ({ url: new URL(args[1], 'https://api.vercel.com'), args }))
+    .filter(({ url }) => /^\/v\d+\/(aliases|deployments)$/.test(url.pathname));
+  const actual = lists.map(({ url, args }) => [args[args.indexOf('--method') + 1], url.pathname, [...url.searchParams].sort()]);
+  const expected = sites.flatMap(site => [
+    ['GET', '/v4/aliases', [['domain', new URL(site.origin).hostname], ['limit', '2'], ['teamId', teamId]]],
+    ['GET', '/v7/deployments', [['limit', '1'], ['projectId', site.projectId], ['target', 'production'], ['teamId', teamId]]],
+  ]);
+  assert.deepEqual(actual, expected);
+}
+
 function initialFixture(remote = false, firstSites = remote ? ['planner', 'issuer'] : ['planner']) {
   const state = fixtures(remote);
   for (const name of firstSites) {
@@ -405,14 +609,8 @@ for (const remote of [false, true]) test('initial mode checks every selected sit
   const calls = state.calls.filter(call => call.args?.[0] === 'api').map(call => new URL(call.args[1], 'https://api.vercel.com'));
   const sites = remote ? [planner, issuer] : [planner];
   assert.ok(!calls.some(url => url.pathname.startsWith('/v13/deployments/')));
-  const lists = calls.filter(url => ['/v4/aliases', '/v7/deployments'].includes(url.pathname));
-  assert.equal(lists.length, 2 * sites.length);
-  assert.ok(lists.every(url => url.searchParams.get('teamId') === teamId && Number(url.searchParams.get('limit')) > 0));
-  for (const site of sites) {
-    assert.ok(calls.some(url => url.pathname === '/v10/projects/' + site.projectId + '/env'));
-    assert.ok(lists.some(url => url.searchParams.get('domain') === new URL(site.origin).hostname));
-    assert.ok(lists.some(url => url.searchParams.get('projectId') === site.projectId && url.searchParams.get('target') === 'production'));
-  }
+  assertInitialQueries(state, sites);
+  for (const site of sites) assert.ok(calls.some(url => url.pathname === '/v10/projects/' + site.projectId + '/env'));
   assert.equal(state.calls.filter(call => call.url).length, 9);
 });
 
@@ -423,9 +621,43 @@ test('adding a fresh issuer keeps full rollback checks for an existing planner',
   const result = await state.initial();
   assert.equal(result.ok, true, result.report);
   assert.ok(state.calls.some(call => call.args?.[1]?.startsWith('/v13/deployments/' + planner.rollbackId)));
+  assertInitialQueries(state, [issuer]);
   state.metadata[planner.projectId].deployment.readyState = 'ERROR';
   assert.equal((await state.initial()).ok, false);
 });
+
+for (const status of ['ERROR', 'CANCELED']) {
+  test('a failed first deployment requires private recovery and cannot become a rollback target · ' + status, async () => {
+    for (const site of [planner, issuer]) {
+      const remote = site === issuer;
+      const state = initialFixture(remote, [remote ? 'issuer' : 'planner']);
+      const history = state.metadata[site.projectId];
+      const failed = { ...history.deployment, state: status, readyState: status, errorMessage: hidden };
+      history.deployments.deployments.push(failed);
+      const attempt = await state.initial();
+      assert.equal(attempt.ok, false);
+      assertInitialQueries(state, [site]);
+      expectRedacted(attempt);
+      assert.ok(state.calls.every(call => !call.url || !/accounts:lookup|documents\//.test(call.url)));
+
+      history.deployments.deployments.length = 0;
+      history.project.targets = { production: failed };
+      const target = await state.initial();
+      assert.equal(target.ok, false);
+      expectRedacted(target);
+      const established = fixtures(remote);
+      established.metadata[site.projectId].deployment = failed;
+      const rollback = await established.run();
+      assert.equal(rollback.ok, false);
+      assert.match(rollback.report, /rollback/);
+      expectRedacted(rollback);
+      for (const { report } of [attempt, target]) {
+        assert.match(report, /failed first installation/i);
+        assert.match(report, /docs\/private-installation\.md/);
+      }
+    }
+  });
+}
 
 test('initial mode is explicit and never substitutes for an established baseline', async () => {
   const state = initialFixture(false, []);
@@ -447,6 +679,9 @@ for (const [label, change, reason] of [
   ['foreign alias', site => site.aliases.aliases.push({ ...site.alias, deploymentId: null, projectId: hidden }), /alias/],
   ['existing production deployment', site => site.deployments.deployments.push(site.deployment), /production/],
   ['prior production target', site => { site.project.targets = { production: site.deployment }; }, /production/],
+  ['deployment lookup error', (_, state) => { state.deploymentFailure = true; }, /production/],
+  ['incomplete deployment list', site => { site.deployments.pagination.next = 123; }, /production/],
+  ['unknown deployment pagination', site => delete site.deployments.pagination, /production/],
   ['unknown deployment history', site => delete site.deployments.deployments, /production/],
   ['paid hosting team', (_, state) => { state.metadata.team.billing.plan = 'pro'; }, /Hobby/],
   ['billing enabled', (_, state) => { state.metadata.billing.billingEnabled = true; }, /billing/],
@@ -479,4 +714,17 @@ test('a disabled API gets a fixed quota-project hint with no provider message or
     assert.doesNotMatch(unauthorized.report, /\.googleapis\.com/);
     expectRedacted(unauthorized);
   }
+});
+
+test('native Windows gets hosted setup guidance before any private input or commands', async () => {
+  const state = fixtures();
+  let calls = 0;
+  const adapters = { platform: 'win32', read: () => { calls++; } };
+  const result = await state.run(['--hosted'], adapters);
+  assert.equal(result.ok, false);
+  assert.match(result.report, /macOS, Linux or WSL/);
+  assert.equal(calls, 0);
+  assert.equal((await state.run([], adapters)).ok, true);
+  assert.equal(calls, 0);
+  assert.deepEqual(state.calls, []);
 });

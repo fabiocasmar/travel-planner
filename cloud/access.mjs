@@ -68,20 +68,20 @@ function digest(tripId, recipientUid, code) {
 function adapter(app, verifyIdToken, now) {
   const db = getFirestore(app);
   async function identify(token) {
-    requireAccess(typeof token === 'string' && token.trim());
-    let claims;
     try {
-      claims = await verifyIdToken(token, true);
+      requireAccess(typeof token === 'string' && token.trim());
+      const claims = await verifyIdToken(token, true);
+      const provider = claims?.firebase?.sign_in_provider;
+      requireAccess(validUid(claims?.uid) && claims.email_verified === true
+        && typeof provider === 'string' && provider && provider !== 'anonymous'
+        && !Object.hasOwn(claims.firebase, 'tenant')
+        && (claims.aud === undefined || claims.aud === app.options.projectId));
+      return claims.uid;
     } catch {
-      // Do not disclose an Admin exception, ID token or invitation to clients.
-      throw new Error('Trip access denied.');
+      // An authentication challenge cannot establish that trip access was
+      // withdrawn. Keep the cause private and distinguish it at the edge.
+      throw Object.assign(new Error('Trip access denied.'), { code: 'IDENTITY_UNVERIFIED' });
     }
-    const provider = claims?.firebase?.sign_in_provider;
-    requireAccess(validUid(claims?.uid) && claims.email_verified === true
-      && typeof provider === 'string' && provider && provider !== 'anonymous'
-      && !Object.hasOwn(claims.firebase, 'tenant')
-      && (claims.aud === undefined || claims.aud === app.options.projectId));
-    return claims.uid;
   }
 
   function refs(tripId, uid) {
@@ -135,16 +135,18 @@ function adapter(app, verifyIdToken, now) {
       const owner = access.get('ownerUid');
       const role = membership.get('role');
       requireAccess(validUid(owner) && (owner === uid ? role === 'owner' : shareable(role)));
-      requireAccess(permission === 'read' || permission === 'consent' || (permission === 'edit' && role !== 'viewer')
+      requireAccess(permission === 'read' || permission === 'vote' || permission === 'consent' || (permission === 'edit' && role !== 'viewer')
         || (permission === 'owner' && role === 'owner'));
       // A new invitation or a role change must invalidate older assistant grants.
       const version = membership.updateTime;
       const membershipVersion = version.seconds + ':' + version.nanoseconds;
       const permissions = role === 'owner' ? { spending: true, reservations: true }
         : storedPermissions(membership.get('permissions'));
+      const epoch = membership.get('offlineOrigin');
+      const offlineOrigin = shareable(role) && typeof epoch === 'string' && /^\d+:\d+$/.test(epoch) ? epoch : null;
       return work({ db, tx, trip, uid, role, ownerUid: owner, now, membershipVersion, permissions,
-        activity: access.get('activity'), itineraries: access.get('itineraries'),
-        tripRevision: marker.get('revision'), guestUndoRevision: access.get('guestUndoRevision') });
+        groupPoll: access.get('groupPoll'), activity: access.get('activity'), itineraries: access.get('itineraries'),
+        offlineOrigin, tripRevision: marker.get('revision'), guestUndoRevision: access.get('guestUndoRevision') });
     }, { readOnly: permission === 'read' });
   }
 
