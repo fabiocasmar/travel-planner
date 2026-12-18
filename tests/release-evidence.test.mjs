@@ -15,6 +15,15 @@ test('the release checklist keeps the issue locator independent of private repos
   assert.equal(/github\.com[/:][^/\s]+\/[^/\s]+\/(?:issues|pull)\//i.test(checklist), false);
 });
 
+test('the release checklist requires independent evidence for both backup readers', () => {
+  const checklist = readFileSync(new URL('../docs/release-checklist.md', import.meta.url), 'utf8');
+  const rollback = checklist.split('**Rollback**')[1].split('### Input contract')[0].replace(/\s+/g, ' ');
+  for (const item of ['distinct runtime SHA-256 fingerprints', 'changed runtime modules',
+    'both backup readers', 'unsupported and corrupt', 'private deployment']) {
+    assert.ok(rollback.includes(item), item);
+  }
+});
+
 test('a synthetic complete private record requires all predecessors and the exact candidate, never publication', () => {
   const checked = [];
   const result = verifyEvidence(fixture(), manifest, decision, record => { checked.push(record.id); return true; });
