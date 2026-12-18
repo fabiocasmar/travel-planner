@@ -9,7 +9,7 @@ import { planner } from '../../src/i18n/planner.mjs';
 import { workspace } from '../client-fixture.mjs';
 import { createTrip, addVisit, toBackup } from '../../src/domain/trips.mjs';
 
-async function fileFixture(t, engine) {
+async function fileFixture(t, engine, schedule = [[0, 'Ridge', '11:00', 'UTC'], [1, 'Harbor', '11:00', 'UTC']]) {
   const { root, dist } = workspace(t);
   await buildClient(root);
   const browser = await engine.launch();
@@ -23,8 +23,8 @@ async function fileFixture(t, engine) {
   await page.goto(pathToFileURL(join(dist, 'index.html')).href);
   let trip = createTrip({ title: 'Summit', startDate: '2031-04-18', endDate: '2031-04-19',
     participants: ['River'], currency: 'USD' });
-  for (const [offset, name] of ['Ridge', 'Harbor'].entries()) {
-    trip = addVisit(trip, trip.days[offset].dayId, { name, time: '11:00', timeZone: 'UTC' });
+  for (const [offset, name, time, timeZone] of schedule) {
+    trip = addVisit(trip, trip.days[offset].dayId, { name, time, timeZone });
   }
   const button = name => page.getByRole('button', { name, exact: true });
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), button('Restore backup').click()]);
@@ -268,3 +268,46 @@ test('Spanish file errors identify empty entries, large entries and hidden cance
   }
   assert.deepEqual(errors, []);
 });
+
+for (const [engine, language] of [[chromium, 'es'], [webkit, 'en']]) {
+  test(engine.name() + ' previews a named-zone calendar and UTC text on the activities’ local days · ' + language, async t => {
+    const text = key => language === 'es' ? planner[key] : key;
+    const { page, button, dialog, errors } = await fileFixture(t, engine, [
+      [0, 'Morning', '09:00', 'America/New_York'], [0, 'Night', '22:45', ''], [1, 'Show', '00:30', 'Europe/Madrid'],
+    ]);
+    await page.locator('#language').selectOption(language);
+    await page.getByText(text('Reservations'), { exact: true }).click();
+    const calendar = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VEVENT', 'SUMMARY:Show',
+      'DTSTART;TZID=America/New_York:20310418T183000',
+      'DESCRIPTION:Guests: River\\nTotal: USD 5\\nDeposit: USD 0\\nPenalty: USD 0\\nCancel by: 2031-04-17 18:15',
+      'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+    const plain = ['Activity: Night', 'Date: 2031-04-19', 'Time: 02:45', 'Time zone: UTC', 'Guests: River',
+      'Total: USD 8', 'Deposit: USD 0', 'Penalty: USD 0', 'Cancel by: 2031-04-19 01:45'].join('\n');
+    const date = day => language === 'es' ? day + '/04/2031' : '2031-04-' + day;
+    for (const [name, value, activity, day, time, zone, deadline] of [
+      ['show.ics', calendar, 'Show', 19, '00:30', 'Europe/Madrid', '00:15'],
+      ['night.txt', plain, 'Night', 18, '22:45', 'America/New_York', '21:45'],
+    ]) {
+      await button(text('Import reservations')).click();
+      await dialog.getByLabel(text('Booking file')).setInputFiles({ name, buffer: Buffer.from(value),
+        mimeType: name.endsWith('.ics') ? 'text/calendar' : 'text/plain' });
+      await button(text('Read file')).click();
+      await dialog.locator('[name=entry-0-selected]').check();
+      const options = dialog.locator('[name=entry-0-visit]');
+      assert.equal(await options.locator('option:checked').innerText(), activity);
+      assert.equal(await options.locator('option').count(), 2);
+      await button(text('Review selection')).click();
+      const status = await dialog.getByRole('status').innerText();
+      assert.ok(status.includes([activity, date(day), time, zone].join(' · ')));
+      assert.ok(status.includes([date(18), deadline, zone].join(' ')));
+      assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth));
+      await dialog.locator('[name=verified]').check();
+      await button(text('Save selected reservations')).click();
+      await focused(page.locator('#trip-bookings summary'));
+      await page.getByText(text('Reservations'), { exact: true }).click();
+      assert.ok((await page.locator('#trip-bookings').innerText()).includes([date(day), time, zone].join(' · ')));
+    }
+    assert.equal(await button(text('Edit reservation')).count(), 2);
+    assert.deepEqual(errors, []);
+  });
+}

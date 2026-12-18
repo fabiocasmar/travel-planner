@@ -52,10 +52,10 @@ function entry(trip, row, index) {
         + ' ' + value.timeZone : t('No cancellation deadline supplied.')));
   }
   showTime(row);
-  const options = row.choices && new Map(row.choices.map(slot => [slot.visitId, slot]));
+  const options = new Map(row.choices.map(slot => [slot.visitId, slot]));
   const reserved = new Set(trip.reservations?.map(r => r.visitId));
   const available = trip.days.flatMap(day => day.visits.filter(visit =>
-    (options ? options.has(visit.visitId) : day.dayId === row.dayId) && !reserved.has(visit.visitId)));
+    options.has(visit.visitId) && !reserved.has(visit.visitId)));
   if (row.duplicate || !available.length) {
     include.lastChild.disabled = true;
     group.append(el('p', row.duplicate ? t('Already reserved or repeated in this file.')
@@ -68,8 +68,8 @@ function entry(trip, row, index) {
   const names = new Map();
   for (const { name } of available) names.set(name, (names.get(name) ?? 0) + 1);
   const labels = available.map((visit, index) => {
-    const slot = options?.get(visit.visitId);
-    const detail = slot && available.length > 1 ? ' · ' + when({ ...slot, time: visit.time || slot.time }) : '';
+    const slot = options.get(visit.visitId);
+    const detail = available.length > 1 ? ' · ' + when({ ...slot, time: visit.time || slot.time }) : '';
     const number = names.get(visit.name) > 1 ? (index + 1) + ' · ' : '';
     return [visit.visitId, number + visit.name + detail];
   });
@@ -85,7 +85,7 @@ function entry(trip, row, index) {
   group.append(inputs);
   function refresh() {
     inputs.disabled = !include.lastChild.checked;
-    if (options) showTime(options.get(visit.lastChild.value) ?? row);
+    showTime(options.get(visit.lastChild.value) ?? row);
     if (!inputs.disabled) payments.selectVisit(visit.lastChild.value);
   }
   include.lastChild.oninput = visit.lastChild.oninput = refresh;

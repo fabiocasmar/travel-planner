@@ -266,7 +266,8 @@ test('a saved UTC booking blocks another named zone and text entry at the same i
   const [other, concert] = plan.days[1].visits;
   const saved = reviewBookings(plan, imported(plan, utc), [pick(plan, newYork.visitId)]).approve(true);
   for (const [current, stale] of [[imported(saved, madrid), imported(plan, madrid)], [read(local, saved), read(local, plan)]]) {
-    assert.equal(current[0].visitId, other.visitId);
+    assert.equal(current[0].visitId, '');
+    assert.deepEqual(current[0].choices.map(v => v.visitId), [newYork.visitId, other.visitId]);
     assert.equal(current[0].duplicate, true);
     assert.throws(() => reviewBookings(saved, stale, [pick(saved, other.visitId)]), /already has a reservation/);
     assert.throws(() => reviewBookings(saved, stale, [pick(saved, concert.visitId)]), /already has a reservation/);
@@ -305,4 +306,92 @@ test('empty and oversized entries use file instructions and reject the entire ba
   assert.equal(read(other + '\n---\n' + limit).length, 2);
   assert.throws(() => read(limit + 'x'), /each reservation in the file/);
   assert.throws(() => ics(calendar(event.replace('Guests: Alex', 'Details: ' + 'x'.repeat(16384)))), /each reservation in the file/);
+});
+
+const localEntry = (label, stamp, zone, cancel = '') => {
+  const [date, time] = stamp.split(' ');
+  const fields = ['Activity: ' + label, 'Date: ' + date, 'Time: ' + time, 'Time zone: ' + zone,
+    'Guests: Alex', 'Total: EUR 32.10', 'Deposit: EUR 10', 'Penalty: EUR 5'];
+  if (cancel) fields.push('Cancel by: ' + cancel);
+  return fields.join('\n');
+};
+
+const showSources = plan => [
+  read(localEntry('Show', '2031-04-18 22:30', 'UTC', '2031-04-17 22:15'), plan),
+  read(localEntry('Show', '2031-04-18 18:30', 'America/New_York', '2031-04-17 18:15'), plan),
+  imported(plan, timedEvent('Show', ';TZID=America/New_York:20310418T183000', '2031-04-17 18:15')),
+  imported(plan, timedEvent('Show')),
+];
+
+test('text in UTC or a named zone and TZID events match the same local activity across midnight', () => {
+  const plan = scheduled([[0, 'Dinner', '22:30', 'UTC'], [1, 'Show', '00:30', 'Europe/Madrid']]);
+  const [dinner, show] = plan.days.map(day => day.visits[0].visitId);
+  const expected = imported(plan, timedEvent('Show'));
+  for (const rows of showSources(plan)) {
+    assert.equal(rows[0].visitId, show);
+    assert.deepEqual(rows, expected);
+    assert.throws(() => reviewBookings(plan, rows, [pick(plan, dinner)]), /matching dated activity/);
+    const reviewed = reviewBookings(plan, rows, [pick(plan, show)]);
+    assert.equal(reviewed.summaries[0].warning, '');
+    const saved = reviewed.approve(true);
+    const record = saved.reservations[0];
+    assert.deepEqual([record.visitId, record.date, record.time, record.timeZone, record.deadline, record.amountMinor],
+      [show, '2031-04-19', '00:30', 'Europe/Madrid', '2031-04-18T00:15', 3210]);
+    assert.ok(showSources(saved).every(([row]) => row.duplicate));
+  }
+});
+
+test('even a source zone that matches one of two same-name visits requires an explicit choice', () => {
+  const plan = scheduled([[0, 'Show', '18:30', 'America/New_York'], [1, 'Show', '00:30', 'Europe/Madrid']]);
+  for (const rows of showSources(plan)) {
+    const [row] = rows;
+    assert.equal(row.visitId, '');
+    assert.equal(row.dayId, '');
+    assert.equal(row.choices.length, 2);
+    assert.throws(() => reviewBookings(plan, rows, [pick(plan, '')]));
+    for (const day of plan.days) {
+      const [visit] = day.visits;
+      const [record] = reviewBookings(plan, rows, [pick(plan, visit.visitId)]).approve(true).reservations;
+      const deadline = day.offset ? '2031-04-18T00:15' : '2031-04-17T18:15';
+      assert.deepEqual([record.dayId, record.date, record.time, record.timeZone, record.deadline],
+        [day.dayId, day.date, visit.time, visit.timeZone, deadline]);
+    }
+  }
+});
+
+test('named-zone starts and deadlines use independent source offsets, rejecting ambiguous source or target times', () => {
+  const plan = scheduled([[0, 'Lunch', '18:00', 'Europe/Madrid']], '2030-03-10', '2030-03-10');
+  const source = localEntry('Lunch', '2030-03-10 13:00', 'America/New_York', '2030-03-09 17:00');
+  const rows = read(source, plan);
+  assert.deepEqual([rows[0].time, rows[0].deadline], ['18:00', '2030-03-09T23:00']);
+  assert.deepEqual(rows, imported(plan, timedEvent('Lunch', ';TZID=America/New_York:20300310T130000', '2030-03-09 17:00')));
+  assert.throws(() => read(source.replace('2030-03-09 17:00', '2030-03-10 02:00'), plan), /Ambiguous/);
+  const fall = scheduled([[0, 'Lunch', '14:00', 'America/New_York']], '2030-11-03', '2030-11-03');
+  for (const source of [localEntry('Lunch', '2030-11-03 05:30', 'UTC'),
+    localEntry('Lunch', '2030-11-03 19:00', 'UTC', '2030-11-03 06:30')]) {
+    assert.throws(() => read(source, fall), /Ambiguous/);
+  }
+  assert.throws(() => imported(fall,
+    timedEvent('Lunch', ';TZID=Europe/Madrid:20301103T200000', '2030-11-03 06:30')), /Ambiguous/);
+});
+
+test('a zoneless activity follows the first stop unless the day or activity has an explicit zone', () => {
+  const plan = scheduled([[0, 'Morning', '09:00', 'America/New_York'], [0, 'Night', '22:45', ''],
+    [0, 'Walk', '19:45', 'America/Los_Angeles']]);
+  const [morning, night, walk] = plan.days[0].visits;
+  const configured = configureRoute(plan, { days: [{ dayId: plan.days[0].dayId, timeZone: 'America/Chicago' }] });
+  for (const [source, visit, time, timeZone, cancel] of [
+    [plan, night, '22:45', 'America/New_York', '21:45'],
+    [configured, night, '21:45', 'America/Chicago', '20:45'],
+    [configured, walk, '19:45', 'America/Los_Angeles', '18:45'],
+  ]) {
+    const calendar = imported(source, timedEvent(visit.name, ':20310419T024500Z', '2031-04-19 01:45'));
+    const plain = read(localEntry(visit.name, '2031-04-19 04:45', 'Europe/Madrid', '2031-04-19 03:45'), source);
+    assert.equal(calendar[0].visitId, visit.visitId);
+    assert.deepEqual(plain, calendar);
+    const [record] = reviewBookings(source, plain, [pick(source, visit.visitId)]).approve(true).reservations;
+    assert.deepEqual([record.date, record.time, record.timeZone, record.deadline],
+      ['2031-04-18', time, timeZone, '2031-04-18T' + cancel]);
+    assert.equal(read(localEntry(morning.name, '2031-04-18 13:00', 'UTC'), source)[0].timeZone, morning.timeZone);
+  }
 });

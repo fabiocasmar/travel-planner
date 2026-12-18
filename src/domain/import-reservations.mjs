@@ -73,7 +73,7 @@ function events(text) {
         body = body.replace(/^([ \t]*(?:cancel by|cancellation deadline)[ \t]*:[ \t]*\d{4}-\d\d-\d\d[T ]\d\d:\d\d)Z[ \t]*$/gim, '$1');
       }
       const block = ['Activity: ' + label, 'Date: ' + date, 'Time: ' + time, 'Time zone: ' + timeZone, body].join('\n');
-      rows.push({ block, utc: timeZone === 'UTC' ? instant : undefined });
+      rows.push(block);
       entry = undefined;
     } else {
       const parts = /^([A-Z-]+)(?:;TZID=([A-Za-z0-9_+/-]+))?:(.*)$/i.exec(line);
@@ -114,14 +114,13 @@ function instantOf({ date, time, timeZone }) {
 
 // An itinerary can cross time zones and even the date line. Resolve the
 // event against each visit's own local date before considering its name.
-function utcProposal(trip, values, label, instant) {
+function zonedProposal(trip, values, label, instant, deadline) {
   const byZone = new Map();
   const candidates = [], matches = [];
-  const deadline = values.deadline ? Date.parse(values.deadline + 'Z') : null;
   const key = normalized(label);
   for (const day of trip.days) {
     if (!day.date || !day.visits.length) continue;
-    const fallback = dayRules(trip, day).timeZone || 'UTC';
+    const fallback = dayRules(trip, day).timeZone || day.visits[0].timeZone || 'UTC';
     for (const visit of day.visits) {
       const timeZone = visit.timeZone || fallback;
       if (!byZone.has(timeZone)) {
@@ -147,21 +146,27 @@ function utcProposal(trip, values, label, instant) {
       check(instantOf({ date, time, timeZone }) === deadline, checkDate);
     }
   }
-  // With several possible zones, keep the source UTC clock on screen
+  // With several possible zones, keep the source clock on screen
   // until the traveler chooses which dated activity to review.
   const timing = zones.size === 1 ? choices[0] : { dayId: '' };
   return { ...values, ...timing, label, choices, visitId: matches.length === 1 ? matches[0].visitId : '' };
 }
 
-function proposed(trip, block, utc) {
+function proposed(trip, block) {
   check(block.trim(), 'Remove empty entries and place --- only between reservations.');
   check(block.length <= 16384, 'Keep each reservation in the file to 16,384 characters or fewer.');
   const values = readConfirmation(trip, block);
   const { date, time, timeZone, deadline } = values;
-  check(date && time && timeZone && calendarClock(date, timeZone).at(time) !== null, checkDate);
+  check(date && time && timeZone, checkDate);
+  const instant = instantOf(values);
+  check(instant !== null, checkDate);
+  // Both clocks belong to the file's zone. The offset on the cancellation
+  // date can differ from the offset at the start of the activity.
+  let cancel = null;
   if (/^\s*(?:cancel by|cancellation deadline)\s*:/im.test(block)) {
-    check(deadline && deadline <= date + 'T' + time
-      && calendarClock(deadline.slice(0, 10), timeZone).at(deadline.slice(11)) !== null, checkDate);
+    check(deadline && deadline <= date + 'T' + time, checkDate);
+    cancel = instantOf({ date: deadline.slice(0, 10), time: deadline.slice(11), timeZone });
+    check(cancel !== null && cancel <= instant, checkDate);
   }
   // Missing prices must be entered explicitly in review. Never silently
   // substitute a default for malformed, repeated or foreign-currency prices.
@@ -174,11 +179,7 @@ function proposed(trip, block, utc) {
   check(titles.length <= 1);
   const label = titles[0]?.[1].trim() ?? '';
   check(label.length <= 200);
-  if (utc !== undefined) return utcProposal(trip, values, label, utc);
-  const day = trip.days.find(d => d.date === date);
-  const matches = day?.visits.filter(v => normalized(v.name) === normalized(label)) ?? [];
-  const visitId = matches.length === 1 ? matches[0].visitId : '';
-  return { ...values, visitId, label, dayId: day?.dayId ?? '' };
+  return { row: zonedProposal(trip, values, label, instant, cancel), instant };
 }
 
 const bookingKey = (instant, name) => JSON.stringify([instant, normalized(name)]);
@@ -205,9 +206,8 @@ function reservationIndex(trip) {
 
 function textEntries(text) {
   // Exclude the separators' line breaks from each entry's size limit.
-  return text.split(/^[ \t]*---[ \t]*$/m).map((block, i, parts) => ({
-    block: block.slice(i ? 1 : 0, i === parts.length - 1 ? undefined : -1),
-  }));
+  return text.split(/^[ \t]*---[ \t]*$/m).map((block, i, parts) =>
+    block.slice(i ? 1 : 0, i === parts.length - 1 ? undefined : -1));
 }
 
 export function readBookingFile(trip, name, bytes) {
@@ -221,9 +221,8 @@ export function readBookingFile(trip, name, bytes) {
   const blocks = calendar ? events(text) : textEntries(text);
   check(blocks.length <= 20);
   const seen = new Set(), reserved = reservationIndex(trip);
-  return blocks.map(({ block, utc }) => {
-    const row = proposed(trip, block, utc);
-    const instant = utc ?? instantOf(row);
+  return blocks.map(block => {
+    const { row, instant } = proposed(trip, block);
     const key = bookingKey(instant, row.label);
     const duplicate = seen.has(key) || reserved.has(row.visitId, instant, row.label);
     seen.add(key);
@@ -247,10 +246,10 @@ export function reviewBookings(trip, rows, selections) {
       check(!payments.has(id), 'Choose payments for one reservation only.');
       payments.add(id);
     }
-    const chosenTime = row.choices ? row.choices.find(c => c.visitId === visitId) : row;
-    check(chosenTime, 'Choose the matching dated activity before saving this confirmation.');
-    const instant = instantOf(chosenTime);
+    const instant = instantOf(row);
     check(!reserved.has(visitId, instant, row.label), duplicate);
+    const chosenTime = row.choices.find(c => c.visitId === visitId);
+    check(chosenTime, 'Choose the matching dated activity before saving this confirmation.');
     const { dayId, date, time, timeZone, deadline } = chosenTime;
     const reviewed = reviewConfirmation(next, dayId, {
       visitId, date, time, timeZone, deadline, attendeeIds, paymentIds, total, deposit, penalty,

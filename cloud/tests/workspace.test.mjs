@@ -2171,8 +2171,10 @@ test('expiry after a lost payment reply keeps a manual copy and one committed ex
   assert.equal(calls.filter(([action]) => action === 'save').length, 1);
 });
 
-for (const crossing of [false, true]) test('Spanish booking import keeps raw calendar data off the host and recovers one save after a lost reply'
-  + (crossing ? ' across midnight' : ''), async t => {
+for (const source of ['same day', 'UTC', 'named zone']) test('Spanish booking import keeps raw calendar data off the host and recovers one save after a lost reply · '
+  + source, async t => {
+  const crossing = source !== 'same day';
+  const named = source === 'named zone';
   const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
   const { client, ownerUid } = await setup(t, assets);
   const owner = client();
@@ -2188,10 +2190,11 @@ for (const crossing of [false, true]) test('Spanish booking import keeps raw cal
   const calendar = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Example//Test//EN',
     ...[name, 'Harbor'].flatMap((label, index) => ['BEGIN:VEVENT', 'SUMMARY:' + label.replace(',', '\\,'),
       'UID:private-fixture-' + index, 'DTSTAMP:20300101T100000Z',
-      'DTSTART:' + (crossing && !index ? '20310418T223000Z' : '203104' + (crossing ? 18 : 18 + index) + 'T110000Z'),
+      named && !index ? 'DTSTART;TZID=America/New_York:20310418T183000'
+        : 'DTSTART:' + (crossing && !index ? '20310418T223000Z' : '203104' + (crossing ? 18 : 18 + index) + 'T110000Z'),
       'STATUS:CONFIRMED', 'LOCATION:Private file content',
       'DESCRIPTION:Total: USD 12.50\\nDeposit: USD 0\\nPenalty: USD 0\\nGuests: River'
-        + (crossing && !index ? '\\nCancel by: 2031-04-17 22:15Z' : ''), 'END:VEVENT']),
+        + (crossing && !index ? '\\nCancel by: 2031-04-17 ' + (named ? '18:15' : '22:15Z') : ''), 'END:VEVENT']),
     'END:VCALENDAR'].join('\r\n');
   const bytes = Buffer.from(calendar);
   const split = bytes.indexOf('é') + 1;
