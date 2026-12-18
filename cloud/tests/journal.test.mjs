@@ -10,7 +10,7 @@ import { createCloudTrips } from '../plans.mjs';
 import { buildClient } from '../../scripts/build.mjs';
 import { createWorkspace } from '../workspace.mjs';
 import { setPlanning } from '../../src/domain/ideas.mjs';
-import { journalTrip, reflection } from '../../tests/journal-fixture.mjs';
+import { journalTrip, largeJournalTrip, reflection } from '../../tests/journal-fixture.mjs';
 
 const projectId = process.env.GCLOUD_PROJECT;
 assert.equal(projectId, 'demo-planner-test');
@@ -21,16 +21,16 @@ after(() => deleteApp(app));
 const access = createEmulatorAccess({ app, verifyIdToken: async uid =>
   ({ uid, email_verified: true, firebase: { sign_in_provider: 'google.com' } }) });
 
-test('hosted journal verifies selected trips, interrupted writes, deletions and access at download', async t => {
+async function hostedJournal(t, initial, others) {
   const uid = crypto.randomUUID();
   const plans = createCloudTrips(access);
-  const { trip } = await plans.migrate(uid, setPlanning(journalTrip(), { stage: 'Traveling' }));
+  const { trip } = await plans.migrate(uid, initial);
   const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
   const workspace = createWorkspace({ db, access, ownerUid: uid, tripId: trip.tripId, assets });
   const dispatch = input => workspace.dispatch({ uid, token: uid }, input);
   const insert = async trip => (await dispatch({ action: 'save', trip, expectedRevision: null })).trip;
-  const other = await insert(journalTrip('Hills', 'JPY'));
-  const excluded = await insert(setPlanning(journalTrip('Planning only'), { stage: 'Planning' }));
+  const added = [];
+  for (const item of others) added.push(await insert(item));
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 375, height: 800 } });
@@ -39,7 +39,7 @@ test('hosted journal verifies selected trips, interrupted writes, deletions and 
   page.on('pageerror', error => errors.push(error.name));
   page.on('download', file => downloads.push(file));
   const origin = 'https://planner.example.test';
-  let lose = true, denied = false;
+  const faults = {};
   await page.route('**/*', async route => {
     const request = route.request();
     const url = new URL(request.url());
@@ -47,10 +47,11 @@ test('hosted journal verifies selected trips, interrupted writes, deletions and 
     if (request.method() === 'POST') {
       const body = request.postDataJSON();
       calls.push(body);
-      if (denied && body.action === 'journal') return route.fulfill({ status: 403 });
+      if (faults.invalid && body.action === 'journal') return route.fulfill({ json: { entries: 'invalid' } });
+      if (faults.denied && body.action === 'journal') return route.fulfill({ status: 403 });
       try {
         const json = await dispatch(body);
-        if (lose && body.action === 'journal' && body.change) return route.abort();
+        if (faults.lose && body.action === 'journal' && body.change) return route.abort();
         return route.fulfill({ json });
       } catch (error) {
         assert.match(error.message, /changed/i);
@@ -67,6 +68,15 @@ test('hosted journal verifies selected trips, interrupted writes, deletions and 
   const close = () => click('Close journal');
   await page.goto(origin + '/planner/#trip=' + trip.tripId);
   await page.getByRole('heading', { name: trip.title, exact: true }).waitFor();
+  return { trip, added, page, dispatch, faults, calls, errors, downloads, click, dialog, open, close };
+}
+
+test('hosted journal verifies selected trips, interrupted writes, deletions and access at download', async t => {
+  const { trip, added: [other, excluded], page, dispatch, faults, calls, errors, downloads, click, dialog, open, close } =
+    await hostedJournal(t, setPlanning(journalTrip(), { stage: 'Traveling' }), [
+      journalTrip('Hills', 'JPY'), setPlanning(journalTrip('Planning only'), { stage: 'Planning' }),
+    ]);
+  faults.lose = true;
   assert.ok(!calls.some(body => body.action === 'journal'));
   await open();
   await click('Add entry');
@@ -77,7 +87,7 @@ test('hosted journal verifies selected trips, interrupted writes, deletions and 
   await dialog.getByRole('alert').filter({ hasText: /could not confirm/i }).waitFor();
   assert.equal(calls.filter(body => body.action === 'journal' && body.change).length, 1);
   await close();
-  lose = false;
+  faults.lose = false;
   await click('Change stage');
   await page.locator('dialog select[name=stage]').selectOption('Completed');
   await click('Save stage');
@@ -125,12 +135,52 @@ test('hosted journal verifies selected trips, interrupted writes, deletions and 
   await open();
   await dialog.getByText('No journal entries yet.').waitFor();
   await review();
-  denied = true;
+  faults.denied = true;
   await click('Download redacted recap');
   await dialog.getByRole('alert').waitFor();
   assert.equal(downloads.length, 1);
   assert.doesNotMatch(await dialog.innerHTML(), /Only the owner|Stale editor|Gallery|confirmedVisits/);
   assert.doesNotMatch(JSON.stringify(calls.filter(body => body.action !== 'journal')), /Only the owner|Stale editor/);
+  assert.deepEqual(errors, []);
+});
+
+test('hosted journal retries a corrected selection with fresh data and clears stale, denied or invalid views', async t => {
+  const { trip, added: [large, other], dispatch, faults, calls, errors, click, dialog, open, close } =
+    await hostedJournal(t, journalTrip(), [largeJournalTrip(), journalTrip('Hills')]);
+  const compare = () => click('Compare selected trips');
+  const warning = dialog.getByRole('alert');
+  const cleared = async message => {
+    assert.equal(await warning.innerText(), message);
+    assert.equal(await dialog.getByRole('button').count(), 1);
+    assert.doesNotMatch(await dialog.innerHTML(), /City break|Large total|Hills|journal-report|Private/);
+    await close();
+  };
+  await open();
+  await click('Personal statistics');
+  await dialog.getByLabel(large.title).check();
+  await dialog.getByLabel(other.title).check();
+  await compare();
+  assert.equal(await warning.innerText(), 'Combined spending is too large. Choose fewer trips.');
+  await dispatch({ action: 'save', trip: setPlanning(other, { stage: 'Traveling' }), expectedRevision: other.revision });
+  await dialog.getByLabel(large.title).uncheck();
+  await compare();
+  await cleared('The trip or journal changed. Reopen the trip to see the latest version.');
+  assert.equal(calls.filter(input => input.action === 'load' && input.tripId === other.tripId).length, 2);
+  for (const [fault, message] of [
+    ['invalid', 'Could not open the latest journal data. Reopen the trip and try again.'],
+    ['denied', 'Journal access is no longer available. Reopen My trips.'],
+  ]) {
+    await open();
+    await click('Personal statistics');
+    await dialog.getByLabel(trip.title).check();
+    await compare();
+    await dialog.locator('.journal-report').waitFor();
+    faults[fault] = true;
+    await compare();
+    await cleared(message);
+    faults[fault] = false;
+  }
+  assert.ok(!calls.some(input => input.action === 'journal' && input.change));
   assert.deepEqual(errors, []);
 });
 

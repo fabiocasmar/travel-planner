@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { journalTrip, reflection } from './journal-fixture.mjs';
+import { journalTrip, largeJournalTrip, reflection } from './journal-fixture.mjs';
 import { changeJournal, emptyJournal, validateJournal } from '../src/domain/journal.mjs';
-import { personalStats, recap, redactedRecap } from '../src/domain/travel-stats.mjs';
+import { personalStats, recap, redactedRecap, StatisticsSelectionError } from '../src/domain/travel-stats.mjs';
 import { duplicateTrip, setPlanning } from '../src/domain/ideas.mjs';
-import { createTrip, toBackup } from '../src/domain/trips.mjs';
+import { addExpense, createTrip, toBackup } from '../src/domain/trips.mjs';
 import { placeTemplate } from '../src/domain/wrap-up.mjs';
 
 const add = (trip, entry, book = emptyJournal(trip.tripId)) => changeJournal(trip, book, { type: 'add', entry });
@@ -71,9 +71,26 @@ test('personal history combines only chosen completed trips, with separate curre
   assert.equal(history.missingCountries, 3);
   assert.deepEqual(history.spending, [{ currency: 'EUR', amountMinor: 1000 }, { currency: 'JPY', amountMinor: 1000 }]);
   assert.doesNotMatch(JSON.stringify(history), /Private|Hidden|Gallery|Unconfirmed|2032/);
-  assert.throws(() => personalStats([a, a]));
+  assert.throws(() => personalStats([a, a]), StatisticsSelectionError);
   assert.throws(() => personalStats([]));
   assert.throws(() => personalStats([{ ...a, trip: setPlanning(first, { stage: 'Planning' }) }]));
+});
+
+test('journal statistics check the exact net limit per currency after refunds', () => {
+  const source = trip => ({ trip, journal: emptyJournal(trip.tripId) });
+  const large = source(largeJournalTrip());
+  const small = source(journalTrip());
+  const separate = source(journalTrip('Hills', 'JPY'));
+  assert.deepEqual(personalStats([large, separate]).spending, [
+    { currency: 'EUR', amountMinor: Number.MAX_SAFE_INTEGER - 200 },
+    { currency: 'JPY', amountMinor: 1000 },
+  ]);
+  const exact = createTrip({ title: 'Remainder', currency: 'EUR', startDate: '2032-06-07', endDate: '2032-06-07' });
+  const remainder = addExpense(exact, exact.days[0].dayId, { description: 'Fare', amountMinor: 200 });
+  const limit = personalStats([large, source(setPlanning(remainder, { stage: 'Completed' }))]);
+  assert.deepEqual(limit.spending, [{ currency: 'EUR', amountMinor: Number.MAX_SAFE_INTEGER }]);
+  assert.throws(() => personalStats([large, small]), StatisticsSelectionError);
+  assert.deepEqual(personalStats([small]).spending, [{ currency: 'EUR', amountMinor: 1000 }]);
 });
 
 test('unconfirmed links never become highlights, and repeated entries cannot contradict one visit’s country', () => {

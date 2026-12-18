@@ -4,6 +4,10 @@ import { planningOf } from './trips.mjs';
 
 export const maxHistoryTrips = 12;
 
+// Only selection errors can be corrected without reopening the journal.
+// A malformed record can also raise TypeError and must invalidate the view.
+export class StatisticsSelectionError extends TypeError {}
+
 function visitsOf(trip) {
   const facts = new Map(trip.visitFacts?.map(fact => [fact.visitId, fact.actualDate]));
   const confirmed = [];
@@ -49,7 +53,7 @@ export function personalStats(sources) {
   if (!sources.length || sources.length > maxHistoryTrips
       || new Set(sources.map(item => item.trip.tripId)).size !== sources.length
       || sources.some(item => planningOf(item.trip).stage !== 'Completed')) {
-    throw new TypeError('Choose different completed trips for your statistics.');
+    throw new StatisticsSelectionError('Choose different completed trips for your statistics.');
   }
   const visits = [], spending = new Map();
   let unknownCurrency = 0;
@@ -59,7 +63,7 @@ export function personalStats(sources) {
     if (!trip.currency) unknownCurrency++;
     else {
       const total = (spending.get(trip.currency) ?? 0) + report.spentMinor;
-      if (!Number.isSafeInteger(total)) throw new TypeError('Combined spending is too large. Choose fewer trips.');
+      if (!Number.isSafeInteger(total)) throw new StatisticsSelectionError('Combined spending is too large. Choose fewer trips.');
       spending.set(trip.currency, total);
     }
   }

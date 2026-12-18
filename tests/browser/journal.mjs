@@ -7,8 +7,9 @@ import { chromium, webkit } from 'playwright-core';
 import { buildClient } from '../../scripts/build.mjs';
 import { setPlanning } from '../../src/domain/ideas.mjs';
 import { toBackup } from '../../src/domain/trips.mjs';
-import { journalTrip, reflection } from '../journal-fixture.mjs';
+import { journalTrip, largeJournalTrip, reflection } from '../journal-fixture.mjs';
 import { changeJournal, emptyJournal } from '../../src/domain/journal.mjs';
+import { domain } from '../../src/i18n/domain.mjs';
 import { planner } from '../../src/i18n/planner.mjs';
 import { workspace } from '../client-fixture.mjs';
 
@@ -97,22 +98,64 @@ test('a dated journal stays private through completion, recap review, export and
   assert.deepEqual(errors, []);
 });
 
+async function journalPage(t, engine) {
+  const { root, dist } = workspace(t);
+  await buildClient(root);
+  const browser = await engine.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 740 } });
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.name));
+  await page.route('**/*', route => {
+    if (route.request().url().startsWith('file:')) return route.continue();
+    errors.push('Outside request');
+    return route.abort();
+  });
+  await page.goto(pathToFileURL(join(dist, 'index.html')).href);
+  return { page, errors };
+}
+
 for (const [engine, language] of [[chromium, 'en'], [webkit, 'es']]) {
+  test('journal statistics recover from combined spending overflow without losing the selected trips · ' + language, async t => {
+    const { page, errors } = await journalPage(t, engine);
+    const large = largeJournalTrip(), small = journalTrip();
+    for (const trip of [large, small]) {
+      await page.locator('#restore-file').setInputFiles({ name: 'trip.json', mimeType: 'application/json',
+        buffer: Buffer.from(JSON.stringify(toBackup(trip))) });
+      await page.getByRole('heading', { name: trip.title, exact: true }).waitFor();
+      if (trip === large) await page.getByRole('button', { name: 'My trips', exact: true }).click();
+    }
+    await page.locator('#language').selectOption(language);
+    const label = key => language === 'en' ? key : planner[key] ?? domain[key];
+    const action = key => page.getByRole('button', { name: label(key), exact: true });
+    const dialog = page.getByRole('dialog', { name: label('Travel journal') });
+    await action('Travel journal').click();
+    await action('Personal statistics').click();
+    const first = dialog.getByLabel(large.title), second = dialog.getByLabel(small.title);
+    await first.check();
+    await second.check();
+    const compare = action('Compare selected trips');
+    await compare.click();
+    const warning = dialog.getByRole('alert');
+    assert.equal(await warning.innerText(), label('Combined spending is too large. Choose fewer trips.'));
+    assert.ok(await warning.evaluate(node => node === document.activeElement));
+    assert.equal(await action('Personal statistics').getAttribute('aria-pressed'), 'true');
+    assert.ok(await first.isChecked() && await second.isChecked());
+    assert.equal(await dialog.locator('.journal-report').count(), 0);
+    assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth));
+    await first.uncheck();
+    assert.equal(await warning.isVisible(), false);
+    assert.ok(await second.isChecked());
+    await compare.click();
+    assert.match(await dialog.locator('.journal-report').innerText(), /10[.,]00/);
+    await action('Entries').click();
+    await action('Add entry').waitFor();
+    assert.deepEqual(errors, []);
+  });
+
   test('editing an unmatched journal favorite keeps its link until explicit removal · ' + language, async t => {
-    const { root, dist } = workspace(t);
-    await buildClient(root);
-    const browser = await engine.launch();
-    t.after(() => browser.close());
-    const page = await browser.newPage({ viewport: { width: 320, height: 740 } });
-    page.setDefaultTimeout(4500);
-    const errors = [];
-    page.on('pageerror', error => errors.push(error.name));
-    await page.route('**/*', route => {
-      if (route.request().url().startsWith('file:')) return route.continue();
-      errors.push('Outside request');
-      return route.abort();
-    });
-    await page.goto(pathToFileURL(join(dist, 'index.html')).href);
+    const { page, errors } = await journalPage(t, engine);
     const trip = journalTrip();
     const entry = reflection(trip);
     const changed = structuredClone(trip);
