@@ -3,6 +3,8 @@ import { bindText, calendarDate, feedback, locale, money, t, travelMode } from '
 // the browser for a chat token or let a proposal supply an operation to save.
 import { rejected } from './client.mjs';
 
+export const validGrant = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+
 function el(tag, text = '') {
   const node = document.createElement(tag);
   if (typeof text === 'function') return bindText(node, text);
@@ -55,7 +57,7 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
     previewClient = undefined;
     select.disabled = busy;
     body.replaceChildren(el('p', () => t(messageKey)), button(() => t('Check access'), status));
-    if (showRevoke) body.append(revoke());
+    if (showRevoke) appendRevoke();
     if (ownerSetup) focusStep(body.firstElementChild);
   }
   function lifetime(result) {
@@ -82,7 +84,7 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
     return t(guided ? 'Assistant provider' : 'Chat client');
   });
   clientLabel.append(select);
-  let proposalsAllowed = false;
+  let proposalsAllowed = false, confirmedGrant;
   const command = (action, input = {}) => client.extension('remoteMcp', { action, clientId: select.value, ...input });
   const unavailable = () => t('Chat unavailable or access ended. Continue planning manually below. Refresh to check the latest trip.');
 
@@ -108,7 +110,14 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
       if (guided) {
         focusAfter = message;
         body.replaceChildren();
-        if (select.value) body.append(button(() => t('Check access'), status), revoke());
+        if (select.value) {
+          body.append(button(() => t('Check access'), status));
+          appendRevoke();
+          if (work === revoke) return bindText(message, () => t('Revocation unconfirmed. Check access before trying again.'));
+          if (!ownerSetup && !confirmedGrant && !error.protectedDetails) {
+            return bindText(message, () => t('Chat access unconfirmed. Check access before trying again.'));
+          }
+        }
       }
       bindText(message, error.protectedDetails
         ? () => t('These choices affect protected details. Review the available chat permissions.') : unavailable);
@@ -202,15 +211,24 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
     validateSelection();
   }
 
-  const revoke = () => button(() => t('Revoke chat access'), async () => {
+  function appendRevoke() {
+    if (guided && !(ownerSetup ? ownerSetup.canRevoke() : confirmedGrant)) return;
+    body.append(button(() => t('Revoke chat access'), revoke));
+  }
+
+  async function revoke() {
     clearTimeout(timer);
     if (ownerSetup) return ownerSetup.revoke();
-    await command('revoke');
+    const target = confirmedGrant;
+    confirmedGrant = undefined;
+    if (guided && !target) throw new Error();
+    const result = await command('revoke', target);
+    if (guided && result?.revoked !== true) throw new Error();
     onStatus({ enabled: false, revoked: true });
     setup();
     bindText(message, () => t('Chat access revoked.'));
     focusAfter = message;
-  });
+  }
 
   async function showReview() {
     const clientId = select.value;
@@ -242,7 +260,10 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
         }
         // The write may have committed. Require a status check before a new review.
         finish('unconfirmed');
-        if (panel.isConnected) body.replaceChildren(button(() => t('Check for proposals'), status), revoke());
+        if (panel.isConnected) {
+          body.replaceChildren(button(() => t('Check for proposals'), status));
+          appendRevoke();
+        }
         return;
       } finally { ownerSetup?.lock(false); }
       finish('accepted');
@@ -252,10 +273,13 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
       await command('decline', { clientId, pendingId });
       onStatus({ enabled: true, pending: false });
       await status();
-    }), revoke());
+    }));
+    appendRevoke();
   }
 
   async function status() {
+    // A failed refresh cannot authorize a revoke in the shared panel.
+    confirmedGrant = undefined;
     const clientId = previewClient ?? select.value;
     const result = await command('status', { clientId });
     if (!panel.isConnected) return;
@@ -263,6 +287,8 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
     previewClient = undefined;
     proposalsAllowed = state.role !== 'viewer' && result.proposalsAllowed === true
       && (!ownerSetup || ownerSetup.capabilities.proposals);
+    if (guided && !ownerSetup && (typeof result.enabled !== 'boolean'
+        || (result.enabled && !validGrant(result.grant)))) throw new Error();
     onStatus(result);
     if (ownerSetup && (typeof result.enabled !== 'boolean' || (result.enabled && !ownerSetup.canRevoke()))) throw new Error();
     if (!result.enabled) return setup();
@@ -270,13 +296,15 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
     body.replaceChildren(el('p', () => t('Chat access ends by ') + end.toLocaleTimeString(locale()) + '.'),
       el('small', () => t('Connect this client through the operator’s sign-in page. Closing this panel keeps access active.')));
     if (guided) {
+      if (!ownerSetup) confirmedGrant = { clientId, grant: result.grant };
       if (result.pending) {
         expiry({ ...result, expires: result.pendingExpires }, 'The proposal expired. Check access and request a fresh proposal.', true);
       } else expiry(result, 'Chat access expired. Check access to begin again.', false);
       focusAfter = body.firstElementChild;
       body.prepend(el('strong', () => t('Selected trip · {0}', state.trip.title)));
       if (!result.pairing) {
-        body.append(el('p', () => t('Revoke the previous grant to set up a new connection.')), revoke());
+        body.append(el('p', () => t('Revoke the previous grant to set up a new connection.')));
+        appendRevoke();
         return;
       }
       body.append(el('p', () => t('In your own Claude account, add this remote MCP connector using OAuth. Leave the client secret blank.')),
@@ -291,7 +319,7 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
     }
     if (result.pending) body.append(button(() => t('Review chat proposal'), showReview));
     else if (result.proposals) body.append(button(() => t('Check for proposals'), status));
-    body.append(revoke());
+    appendRevoke();
   }
 
   select.onchange = () => {
