@@ -10,7 +10,7 @@ export function directionsForStop(stop) {
 
 // Keep the route matrix in the planner and server. The public reader
 // needs only the default clock zone and a verified approach duration.
-export function approach(trip, day, index) {
+export function approach(trip, day, index, { includeBuffer = true } = {}) {
   const visit = day.visits[index];
   const { timeZone, pacePercent, origin } = trip.routeData?.days.find(row => row.dayId === day.dayId) ?? {};
   const zone = dayClockZone(day, timeZone);
@@ -23,7 +23,9 @@ export function approach(trip, day, index) {
   // Without a mode the route planner accepts a single directed match.
   if (matches?.length !== 1 || !knownMode(matches[0].mode)) return timing;
   const leg = pacedLeg(matches[0], pacePercent);
-  const buffer = trip.routeData.stops.find(row => row.visitId === visit.visitId)?.bufferMinutes ?? 0;
+  const buffer = includeBuffer
+    ? trip.routeData.stops.find(row => row.visitId === visit.visitId)?.bufferMinutes ?? 0
+    : 0;
   if (Number.isSafeInteger(leg.minutes) && leg.minutes >= 0) timing.lead = leg.minutes + buffer;
   return timing;
 }
