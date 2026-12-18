@@ -47,7 +47,7 @@ function pendingStatus(state) {
   return t('Visits queued. Reconnect to confirm.');
 }
 
-export function todayCard(trip, { complete, completionFailure, weather, offline = false, queued = [], queueState } = {}) {
+export function todayCard(trip, { complete, completion = {}, completionFailure, weather, offline = false, queued = [], queueState } = {}) {
   // Older cached clients pass a flag for the whole copy. It cannot
   // identify which scheduled day or stop is waiting for confirmation.
   const pendingIds = new Set(Array.isArray(queued) ? queued.map(entry => entry.visitId) : []);
@@ -145,6 +145,20 @@ export function todayCard(trip, { complete, completionFailure, weather, offline 
     const url = plan && directionsForStop(plan.stop);
     if (url) window.open(url, '_blank', 'noopener,noreferrer');
   };
+  // A language or day change replaces the card while a save may
+  // still be pending. Render its outcome on the latest matching card.
+  completion.render = () => {
+    done.disabled = Boolean(completion.pending);
+    error.hidden = !completion.failure;
+    if (!completion.failure) return;
+    const { started, cause } = completion.failure;
+    const failure = started ? completionFailure?.(cause)
+      : { retry: true, message: t('Visit not saved. Check the stop and try again.') };
+    done.disabled = !failure?.retry;
+    if (failure?.reopen) panel.append(failure.reopen);
+    error.textContent = failure?.message ?? t('Visit not confirmed. Reopen the trip to check before trying again.');
+  };
+  completion.render();
   done.onclick = async () => {
     if (done.disabled || !complete) return;
     const plan = current();
@@ -152,8 +166,9 @@ export function todayCard(trip, { complete, completionFailure, weather, offline 
     // The shared renderer restores this heading by ID during both the
     // pending and confirmed states. Moving elsewhere cancels restoration.
     heading.focus({ preventScroll: true });
-    done.disabled = true;
-    error.hidden = true;
+    completion.pending = true;
+    completion.failure = null;
+    completion.render();
     let started = false;
     try {
       const saving = complete(plan);
@@ -162,12 +177,9 @@ export function todayCard(trip, { complete, completionFailure, weather, offline 
     } catch (cause) {
       // A synchronous validation failure precedes the save. After it starts,
       // only the storage adapter can distinguish rejection from a lost reply.
-      const failure = started ? completionFailure?.(cause)
-        : { retry: true, message: t('Visit not saved. Check the stop and try again.') };
-      done.disabled = !failure?.retry;
-      if (failure?.reopen) panel.append(failure.reopen);
-      error.textContent = failure?.message ?? t('Visit not confirmed. Reopen the trip to check before trying again.');
-      error.hidden = false;
+      completion.pending = false;
+      completion.failure = { started, cause };
+      completion.render();
       return;
     }
     const next = document.getElementById('mobile-today');

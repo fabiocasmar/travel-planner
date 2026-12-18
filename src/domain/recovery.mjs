@@ -4,7 +4,7 @@ import { canonical } from './validation.mjs';
 import { activeReservation } from './reserved-stops.mjs';
 import { compareForecast } from './forecast.mjs';
 import { mergeData } from './route-data.mjs';
-import { dayRules, previewInsertion, routeStatuses, stopRules, tripLegs, validateRoute } from './routes.mjs';
+import { compareWalking, dayRules, previewInsertion, routeStatuses, stopRules, tripLegs, validateRoute } from './routes.mjs';
 import { validateTrip } from './trips.mjs';
 import { pendingVisits, upcomingVisits } from './visits.mjs';
 
@@ -70,7 +70,7 @@ function rank(preference) {
     const difference = a.extraTravelMinutes - b.extraTravelMinutes;
     if (difference) return difference;
     if (preference === 'walking' && a.extraWalkingMinutes !== b.extraWalkingMinutes) {
-      return a.extraWalkingMinutes - b.extraWalkingMinutes;
+      return compareWalking(a.extraWalkingMinutes, b.extraWalkingMinutes);
     }
     if (preference === 'slack') {
       const slack = (b.slackMinutes ?? -1) - (a.slackMinutes ?? -1);
@@ -206,7 +206,8 @@ export function replacementForDay(trip, dayId, visitId, now) {
   }
   // Compare absolute totals since the skipped draft may have no known
   // walking time. Ordinary recovery still ranks by extra travel first.
-  slots.sort((a, b) => a.walkingMinutes - b.walkingMinutes || a.travelMinutes - b.travelMinutes || a.index - b.index);
+  slots.sort((a, b) => compareWalking(a.walkingMinutes, b.walkingMinutes)
+    || a.travelMinutes - b.travelMinutes || a.index - b.index);
   for (const slot of slots) {
     const next = proposed(draft, pending, slot);
     // Saving the calculated wall time can reveal a repeated local time.

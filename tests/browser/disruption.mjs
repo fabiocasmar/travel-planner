@@ -8,7 +8,7 @@ import { buildClient } from '../../scripts/build.mjs';
 import { configureRoute } from '../../src/domain/routes.mjs';
 import { addExpense, addVisit, toBackup } from '../../src/domain/trips.mjs';
 import { editVisit, postponeVisit } from '../../src/domain/visits.mjs';
-import { gallery, now, longerWalks } from '../delay-fixture.mjs';
+import { gallery, now, longerWalks, transitWalks } from '../delay-fixture.mjs';
 import { dayInZone, zones } from '../disruption-zones.mjs';
 import { workspace } from '../client-fixture.mjs';
 
@@ -405,6 +405,43 @@ test('Spanish rain guidance identifies a current manual override below the thres
 });
 
 for (const [engine, spanish] of [[chromium, false], [webkit, true]]) {
+  test(engine.name() + ' identifies unknown walking times in comparison and review at 320px', async t => {
+    const schedule = transitWalks({ original: spanish ? null : 5, direct: null });
+    const { page, tap, book, saved, errors } = await openDay(t, engine, { schedule });
+    const initial = await saved();
+    if (spanish) await page.locator('#language').selectOption('es');
+    await tap(spanish ? 'Replanificar el día' : 'Replan this day');
+    const dialog = page.getByRole('dialog');
+    const cause = dialog.getByLabel(spanish ? 'Imprevisto' : 'Disruption');
+    const compare = () => tap(spanish ? 'Comparar opciones' : 'Compare options');
+    const result = dialog.locator('[aria-live=polite]');
+    await cause.selectOption('fatigue');
+    await dialog.getByLabel(spanish ? 'Tiempo adicional (min)' : 'Extra time (min)').fill('0');
+    await compare();
+    assert.equal(await dialog.getByRole('button', { name: /^(Review option|Revisar opción)/ }).count(), 0);
+    assert.match(await result.innerText(), spanish ? /minutos a pie/ : /walking minutes/);
+    if (spanish) assert.match(await result.innerText(), /Se desconoce el tiempo a pie de la ruta original/);
+    assert.doesNotMatch(await result.innerText(), /Choose Delay|Elige Retraso/);
+
+    await cause.selectOption('cancel');
+    await dialog.getByLabel(spanish ? 'Parada afectada' : 'Affected stop').selectOption(book);
+    await compare();
+    const unknown = spanish ? /Tiempo a pie desconocido/ : /Walking time unknown/;
+    assert.match(await result.innerText(), unknown);
+    assert.doesNotMatch(await result.innerText(), /(?:null|15|0) min (?:a pie|walking)/);
+    assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth));
+    await tap(spanish ? 'Revisar opción 1' : 'Review option 1');
+    const review = page.getByRole('dialog', { name: spanish ? 'Revisar cambios' : 'Review changes' });
+    assert.match(await review.innerText(), unknown);
+    assert.ok(await review.evaluate(node => node.scrollWidth <= node.clientWidth));
+    await tap(spanish ? 'Rechazar' : 'Decline');
+    await review.waitFor({ state: 'detached' });
+    await tap(spanish ? 'Cerrar' : 'Close');
+    if (spanish) await page.locator('#language').selectOption('en');
+    assert.deepEqual(await saved(), initial);
+    assert.deepEqual(errors, []);
+  });
+
   test(engine.name() + ' explains a fatigue comparison with only longer verified walks at 320px', async t => {
     const { page, tap, saved, errors } = await openDay(t, engine, { schedule: longerWalks(spanish ? null : 20) });
     const initial = await saved();
