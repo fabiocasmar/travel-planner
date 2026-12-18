@@ -2324,3 +2324,54 @@ test('invalid proposal files expose one translated error through background revi
   assert.equal(await file.getAttribute('aria-describedby'), 'shared-proposal-error');
   assert.equal((await plans.load('host', trip.tripId)).trip.revision, trip.revision + 1);
 });
+
+for (const finishHidden of [false, true]) {
+  test('a pending invitation keeps its status through an access check · hidden reply ' + finishHidden, async t => {
+    const entered = Promise.withResolvers(), released = Promise.withResolvers();
+    const { phone } = await fixture(t, {
+      async invitations({ input }) {
+        if (input.action === 'invite') {
+          entered.resolve();
+          await released.promise;
+        }
+        return { members: [] };
+      },
+    });
+    const { page, text, tap, fill } = await phone('host');
+    try {
+      await tap('Manage access');
+      const address = page.getByLabel('Google account email');
+      await fill('Google account email', ['friend','example.invalid'].join('@'));
+      await focused(address);
+      await visibility(page, true);
+      const status = page.locator('#status');
+      await focused(status);
+      await visibility(page, false);
+      await text('Confirmed');
+      await focused(address);
+      await tap('Invite');
+      await entered.promise;
+      const result = page.locator('#extensions .invitations [role=status]');
+      await focused(result);
+      await visibility(page, true);
+      await focused(status);
+      if (finishHidden) {
+        released.resolve();
+        await page.getByText(/Invitation saved/).waitFor({ state: 'attached' });
+      }
+      await visibility(page, false);
+      await text('Confirmed');
+      await focused(result);
+      released.resolve();
+      await page.getByText(/Invitation saved/).waitFor();
+      await focused(result);
+      await address.focus();
+      await visibility(page, true);
+      const language = page.locator('#language');
+      await language.focus();
+      await visibility(page, false);
+      await text('Confirmed');
+      await focused(language);
+    } finally { released.resolve(); }
+  });
+}
