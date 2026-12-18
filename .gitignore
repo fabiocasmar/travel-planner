@@ -13,6 +13,7 @@ firestore-debug.log*
 *serviceAccount*.json
 *service-account*.json
 dist/
+dist-demo/
 backups/
 exports/
 *.log

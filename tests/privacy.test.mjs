@@ -236,6 +236,18 @@ test('signature display cannot contaminate the Git metadata and message inputs',
   assert.equal(result.stdout, baseline.stdout);
 });
 
+test('the generated demo output is excluded from tracked files and historical snapshots', t => {
+  const { cwd, git, write, scan } = fixture(t);
+  mkdirSync(join(cwd, 'dist-demo'));
+  write('dist-demo/index.html', 'Demo output');
+  git('add', 'dist-demo/index.html');
+  assert.match(scan().stderr, /index: excluded file/);
+  git('commit', '-qm', 'Generated output fixture');
+  git('rm', '-q', 'dist-demo/index.html');
+  git('commit', '-qm', 'Remove generated file');
+  assert.match(scan().stderr, /history .*: excluded file/);
+});
+
 test('a browser locator in a different file version never exempts current or archived references', t => {
   const { cwd, git, write, scan } = fixture(t);
   const path = 'cloud/tests/workspace.test.mjs';

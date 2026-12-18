@@ -5,7 +5,7 @@ import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { privateCategories } from './privacy-rules.mjs';
 
-const excluded = /(?:^|\/)(?:\.env(?:\..*)?|\.private|\.firebase|\.firebaserc|firebase\.json|(?:service[-_]?account|credentials).*\.json|receipts?|tickets?|backups?|exports?|logs?|dist|node_modules)(?:\/|$)|\.(?:log|pdf|csv|ics|zip|pem|key|p12|map|bundle\.js|min\.js)$/i;
+const excluded = /(?:^|\/)(?:\.env(?:\..*)?|\.private|\.firebase|\.firebaserc|firebase\.json|(?:service[-_]?account|credentials).*\.json|receipts?|tickets?|backups?|exports?|logs?|dist|dist-demo|node_modules)(?:\/|$)|\.(?:log|pdf|csv|ics|zip|pem|key|p12|map|bundle\.js|min\.js)$/i;
 
 // Only these visually reviewed, synthetic Chromium captures belong in source.
 const screenshots = Object.freeze({
@@ -237,6 +237,7 @@ function auditPackage(directory, name = '') {
   scan('package', name, stat.isFile() ? readFileSync(path) : null);
 }
 
+let failure = 'Privacy review incomplete. Check the full checkout, tracked files and requested package directories.';
 try {
   const { git, findings } = auditRepository(process.cwd());
   for (const finding of findings) {
@@ -255,10 +256,14 @@ try {
   auditGit(git, commits, review);
   const identityAdvisories = { commits: auditIdentities(records, strict), tags: auditReferences(git, before.refs, review) };
   if (args.includes('--distribution')) {
-    if (args.some(arg => !['--metadata', '--distribution', '--with-example'].includes(arg))) throw new Error();
+    const demo = args.includes('--demo');
+    if (args.some(arg => !['--metadata', '--distribution', '--with-example', '--demo'].includes(arg))
+        || (demo && args.includes('--with-example'))) throw new Error();
     if (!process.exitCode) {
-      const { auditDistribution } = await import('./distribution.mjs');
-      const summary = await auditDistribution(process.cwd(), args.includes('--with-example'), before.head);
+      const { auditDistribution, auditDemo } = await import('./distribution.mjs');
+      if (demo) failure += ' ' + (await import('./build.mjs')).demoOutputHelp;
+      const summary = demo ? await auditDemo(process.cwd(), before.head)
+        : await auditDistribution(process.cwd(), args.includes('--with-example'), before.head);
       verifySnapshot(git, before);
       const exclusions = ['Git history', 'Git metadata', 'Hosting configuration', 'Server dependencies',
         'Documentation images', 'Credentials', 'Issue and PR text', 'Actions logs'];
@@ -269,6 +274,6 @@ try {
     if (strict) verifySnapshot(git, before);
   }
 } catch {
-  console.error('Privacy review incomplete. Check the full checkout, tracked files and requested package directories.');
+  console.error(failure);
   process.exitCode = 2;
 }

@@ -3,7 +3,7 @@ import { auditRepository } from './audit-git.mjs';
 import { version as esbuild } from 'esbuild';
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { buildClient, examplePaths } from './build.mjs';
+import { buildClient, buildDemo, examplePaths } from './build.mjs';
 import { privateCategories } from './privacy-rules.mjs';
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -23,9 +23,23 @@ function regular(path) {
 
 // Verify an already staged package. Never repair or replace the bytes under review.
 export async function inspectDistribution(root, directory, withExample, verifyInput) {
-  check(lstatSync(directory).isDirectory());
   const expected = await buildClient(root, { withExample, write: false, verifyInput });
   check(expected.has('example.js') === withExample);
+  return inspectFiles(directory, expected);
+}
+
+export async function verifiedDemo(root, verifyInput) {
+  const files = await buildDemo(root, { write: false, verifyInput });
+  const report = inspectFiles(join(root, 'dist-demo'), files);
+  return { files, report };
+}
+
+export async function inspectDemo(root, verifyInput) {
+  return (await verifiedDemo(root, verifyInput)).report;
+}
+
+function inspectFiles(directory, expected) {
+  check(lstatSync(directory).isDirectory());
   const names = readdirSync(directory).sort();
   check(names.length === expected.size);
   const files = names.map(name => {
@@ -132,7 +146,15 @@ export function reviewedExamples(root, read = name => regular(join(root, name)))
   });
 }
 
-export async function auditDistribution(root, withExample, expectedRevision) {
+export function auditDistribution(root, withExample, expectedRevision) {
+  return audit(root, withExample, false, expectedRevision);
+}
+
+export function auditDemo(root, expectedRevision) {
+  return audit(root, false, true, expectedRevision);
+}
+
+async function audit(root, withExample, demo, expectedRevision) {
   const { revision, verifyInput } = sourceRevision(root);
   // A clean status alone misses ignored replacements for files no longer
   // in HEAD. Verify the raw bytes actually consumed, including lazy imports.
@@ -150,8 +172,9 @@ export async function auditDistribution(root, withExample, expectedRevision) {
   const exampleSha256 = examples[0]?.sha256 ?? null;
   const report = inventory(root, read);
   check(read('docs/dependencies.md').equals(Buffer.from(report)));
-  const result = await inspectDistribution(root, join(root, 'dist'), withExample, verifyInput);
+  const result = demo ? await inspectDemo(root, verifyInput)
+    : await inspectDistribution(root, join(root, 'dist'), withExample, verifyInput);
   check(sourceRevision(root).revision === revision);
   return { ...result, inventorySha256: digest(report), revision, node, esbuild, exampleSha256, examples,
-    scope: 'Standalone client only', publicationApproved: false };
+    scope: demo ? 'Isolated demo only' : 'Standalone client only', publicationApproved: false };
 }

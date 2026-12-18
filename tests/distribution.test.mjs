@@ -6,8 +6,8 @@ import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, re
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { buildClient } from '../scripts/build.mjs';
-import { auditDistribution, inspectDistribution, inventory } from '../scripts/distribution.mjs';
+import { buildClient, buildDemo } from '../scripts/build.mjs';
+import { auditDemo, auditDistribution, inspectDistribution, inventory } from '../scripts/distribution.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -129,7 +129,7 @@ async function stagedPackage(t) {
   git('config', 'commit.gpgsign', 'false');
   git('config', 'tag.gpgsign', 'false');
   copyDistributionInputs(root, cwd);
-  put('.gitignore', 'dist/\n');
+  put('.gitignore', 'dist/\ndist-demo/\n');
   put('.nvmrc', process.versions.node);
   git('add', '.');
   git('commit', '-qm', 'Baseline');
@@ -242,6 +242,28 @@ test('the CLI binds the exact private package to source and tools separately fro
   const guide = readFileSync(join(root, 'docs/privacy.md'), 'utf8');
   const section = guide.split('### Distribution exclusions')[1].split('### ')[0];
   assert.deepEqual(report.exclusions, [...section.matchAll(/^- (.+)$/gm)].map(match => match[1]));
+  await buildDemo(cwd);
+  const sandbox = audit('--demo');
+  assert.equal(sandbox.status, 0, sandbox.stderr);
+  const identity = JSON.parse(sandbox.stdout.trim().split('\n').at(-1));
+  assert.equal(identity.revision, report.revision);
+  assert.equal(identity.scope, 'Isolated demo only');
+  assert.equal(identity.publicationApproved, false);
+  assert.notEqual(identity.sha256, report.sha256);
+  assert.deepEqual(identity.examples, []);
+  assert.deepEqual(identity.exclusions, report.exclusions);
+  assert.deepEqual(identity.identityAdvisories, report.identityAdvisories);
+  assert.notEqual(audit('--with-example', '--demo').status, 0);
+  put('dist-demo/.DS_Store', 'private-fixture');
+  const extra = audit('--demo');
+  assert.notEqual(extra.status, 0);
+  assert.match(extra.stderr, /hidden.*\.DS_Store/);
+  assert.match(extra.stderr, /npm run build:demo/);
+  assert.doesNotMatch(extra.stderr, /private-fixture|Error:|planner-candidate-/);
+  assert.equal(readFileSync(join(cwd, 'dist-demo/.DS_Store'), 'utf8'), 'private-fixture');
+  rmSync(join(cwd, 'dist-demo/.DS_Store'));
+  put('dist-demo/app.js', 'Unverified');
+  assert.notEqual(audit('--demo').status, 0);
   git('commit', '-qm', 'Historical author', '--allow-empty', '--author', 'Other <' + privateEmail + '>');
   assert.equal(audit('--metadata').status, 1);
   const advisory = audit();
@@ -323,8 +345,11 @@ for (const kind of ['commit', 'tag', 'shared stash update']) test('the distribut
 test('a previously scanned commit must still be the staged source even when the bytes match', async t => {
   const { cwd, git } = await stagedPackage(t);
   const previous = git('rev-parse', 'HEAD');
+  await buildDemo(cwd);
+  assert.equal((await auditDemo(cwd, previous)).revision, previous);
   git('commit', '--allow-empty', '-qm', 'Same source, different history');
   await assert.rejects(auditDistribution(cwd, false, previous));
+  await assert.rejects(auditDemo(cwd, previous));
 });
 
 test('a merged signed tag remains in the privacy audit after its ref is deleted', async t => {
@@ -362,6 +387,21 @@ test('a merged signed tag remains in the privacy audit after its ref is deleted'
   assert.equal(result.status, 1);
   assert.match(result.stderr, /tag.*credential/);
   assert.doesNotMatch(result.stdout + result.stderr, /hidden-example/);
+});
+
+test('demo source binding rejects an ignored entry even if the staged files match it', async t => {
+  const { cwd, git, put } = await stagedPackage(t);
+  const entry = 'src/demo/app.mjs';
+  await buildDemo(cwd);
+  assert.equal((await auditDemo(cwd)).revision, git('rev-parse', 'HEAD'));
+  put('.gitignore', 'dist/\ndist-demo/\n' + entry + '\n');
+  git('rm', '--cached', entry);
+  git('commit', '-qam', 'Omit the demo entry from the revision');
+  assert.equal(git('status', '--porcelain'), '');
+  await buildDemo(cwd);
+  await assert.rejects(auditDemo(cwd));
+  const planner = await auditDistribution(cwd, false);
+  assert.equal(planner.revision, git('rev-parse', 'HEAD'));
 });
 
 test('a declared Latin-1 commit passes distribution until a decoded message contains a credential', async t => {
