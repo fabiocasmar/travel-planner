@@ -21,6 +21,10 @@ self.addEventListener('install', event => {
   })());
 });
 
+self.addEventListener('message', event => {
+  if (event.data === 'reader-version') event.ports[0]?.postMessage('travel-planner-reader-v2');
+});
+
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
     await self.clients.claim();
@@ -43,8 +47,15 @@ self.addEventListener('message', event => {
 
 self.addEventListener('fetch', event => {
   const { request } = event;
-  if (request.method !== 'GET' || !assets.has(request.url)) return;
+  const reader = new URL('./saved.html', self.registration.scope).href;
+  const home = new URL('./', self.registration.scope).href;
+  const savedScript = new URL('./saved.mjs', self.registration.scope).href;
+  if (request.method !== 'GET' || (!assets.has(request.url) && ![reader, savedScript].includes(request.url))) return;
   event.respondWith(fetch(request).catch(async error => {
+    if ([home, reader, savedScript].includes(request.url)) {
+      const copy = await caches.match(request.url === home ? reader : request.url, { cacheName: 'travel-planner-reader-v2' });
+      if (copy) return copy;
+    }
     const saved = await caches.match(request.url, { cacheName });
     if (!saved) throw error;
     return saved;

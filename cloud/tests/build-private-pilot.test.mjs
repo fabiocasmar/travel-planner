@@ -17,7 +17,7 @@ function fixture(t) {
   for (const file of readdirSync(new URL('../', import.meta.url))) {
     if (file.endsWith('.mjs')) cpSync(new URL('../' + file, import.meta.url), join(cloud, file));
   }
-  for (const path of ['cloud/sync', 'cloud/guest.html', 'src/domain', 'src/i18n', 'scripts/mcp-tools.mjs']) {
+  for (const path of ['cloud/sync', 'cloud/guest.html', 'src/ui/today.mjs', 'src/ui/print.mjs', 'src/domain', 'src/i18n', 'scripts/mcp-tools.mjs']) {
     cpSync(new URL('../../' + path, import.meta.url), join(root, path), { recursive: true });
   }
   // Exercise npm ci in an isolated dependency-free fixture. No project login,
@@ -43,7 +43,8 @@ test('the private bundle routes only the login and authenticated surface to one 
   const match = (method, path) => routes.find(route =>
     (!route.methods || route.methods.includes(method)) && new RegExp(route.src).test(path));
   for (const [method, paths] of [
-    ['GET', ['/', '/shared/', '/shared/start.mjs', '/shared/style.css', '/shared/app.mjs', '/shared/client.mjs', '/shared/offline-ui.mjs',
+    ['GET', ['/', '/shared/', '/shared/start.mjs', '/shared/style.css', '/shared/app.mjs', '/shared/client.mjs', '/shared/money.mjs', '/shared/payments.mjs', '/shared/activity.mjs', '/shared/polls.mjs', '/shared/itinerary.mjs', '/shared/transport.mjs', '/shared/offline-ui.mjs',
+      '/shared/domain/today.mjs', '/shared/ui/today.mjs', '/shared/ui/print.mjs',
       '/shared/i18n/language.mjs', '/shared/i18n/shared.mjs', '/shared/i18n/domain.mjs']],
     ['POST', ['/session', '/logout', '/shared/api']],
   ]) {
@@ -57,7 +58,8 @@ test('the private bundle routes only the login and authenticated surface to one 
     maxDuration: 45, regions: ['iad1'], shouldAddHelpers: false,
   });
   const func = join(output, 'functions/pilot.func');
-  for (const path of ['cloud/pilot-runtime.mjs', 'cloud/sync/index.html', 'scripts/mcp-tools.mjs', 'src/domain/trips.mjs']) {
+  for (const path of ['cloud/pilot-runtime.mjs', 'cloud/activity.mjs', 'cloud/polls.mjs', 'cloud/sync/polls.mjs', 'cloud/itineraries.mjs', 'cloud/sync/activity.mjs', 'cloud/shared-itinerary.mjs',
+    'cloud/sync/itinerary.mjs', 'cloud/sync/index.html', 'scripts/mcp-tools.mjs', 'src/domain/trips.mjs', 'src/domain/today.mjs', 'src/domain/today-plan.mjs', 'src/ui/print.mjs']) {
     assert.ok(existsSync(join(func, path)));
   }
   for (const path of ['cloud/.env', 'cloud/unlisted.mjs', 'src/domain/unlisted.mjs', 'cloud/sync/unlisted.html',
@@ -148,6 +150,21 @@ test('the multi-trip build protects its planner, includes only reviewed assets a
     [{ path: '/planner/expire-trash', schedule: '0 6 * * *' }]);
   assert.equal(match('GET', 'expire-trash').dest, '/pilot');
   assert.equal(match('POST', 'expire-trash').status, 404);
+  const publicRoute = (method, url) => routes.find(r => (!r.methods || r.methods.includes(method))
+    && new RegExp(r.src).test(url));
+  for (const path of ['/app.webmanifest', '/app-180.png', '/app-192.png', '/app-512.png', '/install-worker.js', '/install.js']) {
+    assert.equal(publicRoute('GET', path).dest, '/pilot');
+    assert.equal(publicRoute('POST', path).status, 404);
+  }
+  for (const name of ['saved.html', 'saved.mjs', 'offline.mjs', 'device-days.mjs']) {
+    assert.equal(publicRoute('GET', '/shared/' + name).dest, '/pilot');
+    assert.equal(publicRoute('POST', '/shared/' + name).status, 404);
+    assert.ok(existsSync(join(output, 'functions/pilot.func/cloud/sync', name)));
+  }
+  assert.equal(publicRoute('GET', '/shared/offline-worker.mjs').status, 404);
+  for (const path of ['/app-256.png', '/install.mjs', '/install.js/other']) {
+    assert.equal(publicRoute('GET', path).status, 404);
+  }
   for (const name of ['api', 'example.js', 'guest.html', 'workspace.mjs']) assert.equal(match('GET', name).status, 404);
   assert.ok(!existsSync(join(output, 'static')));
   assert.ok(!existsSync(join(output, 'functions/pilot.func/cloud/planner/example.js')));

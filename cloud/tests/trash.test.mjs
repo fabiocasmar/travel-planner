@@ -208,7 +208,8 @@ test('transaction failure preserves the active trip, grant and settings or the c
   const { code } = await access.issueInvitation(uid, tripId, { recipientUid: 'guest', role: 'viewer' });
   await access.redeemInvitation('guest', tripId, code);
   await assert.rejects(abort(remove(trip)), /Interrupted/);
-  assert.deepEqual((await plans.load('guest', tripId)).trip, trip);
+  assert.deepEqual((await plans.load(uid, tripId)).trip, trip);
+  assert.equal((await plans.load('guest', tripId)).trip.title, trip.title);
   assert.deepEqual((await send({ action: 'private' })).entries, [setting]);
   assert.deepEqual((await send(trash)).entries, []);
   await send(remove(trip));
@@ -369,4 +370,61 @@ test('restore and delete serialize the last-entry expiry marker and My trips swe
   await send({ action: 'list' });
   assert.ok((await items.get()).empty);
   assert.equal((await marker.get()).get('trashExpiresAt'), null);
+});
+
+test('private journal writes require current owner and revisions and stay separate through Trash and sharing', async () => {
+  const { journalTrip, reflection } = await import('../../tests/journal-fixture.mjs');
+  const { uid, plans, access, send, save, abort } = await fixture();
+  const trip = await save(journalTrip());
+  const { tripId } = trip;
+  const read = { action: 'journal', tripId, tripRevision: trip.revision };
+  const entry = reflection(trip);
+  const insert = { ...read, revision: null, change: { type: 'add', entry } };
+  const { code } = await access.issueInvitation(uid, tripId, { recipientUid: 'reader', role: 'editor' });
+  await access.redeemInvitation('reader', tripId, code);
+  const guest = { uid: 'reader', token: 'reader' };
+  await assert.rejects(send(read, guest), /denied/i);
+  await assert.rejects(send(insert, guest), /denied/i);
+  await assert.rejects(send(read, { uid, token: 'reader' }), /denied/i);
+  await assert.rejects(send({ ...insert, tripRevision: trip.revision + 1 }), /changed/i);
+  await assert.rejects(abort(insert), /Interrupted/);
+  assert.deepEqual((await send(read)).entries, []);
+  const saved = await send(insert);
+  assert.equal(saved.entries[0].reflection, entry.reflection);
+  await assert.rejects(send(insert), /changed/i);
+  await assert.rejects(send({ ...read, revision: saved.revision, change: {
+    type: 'edit', entry: { ...entry, visitId: trip.days[1].visits[1].visitId },
+  } }));
+  const { trip: shared } = await plans.load('reader', tripId);
+  const { trip: current } = await send({ action: 'load', tripId });
+  assert.deepEqual(current, trip);
+  const actor = travelerActions(access, ['client']);
+  const extension = input => actor.extension({ token: uid, tripId, input: { ...input, clientId: 'client' } });
+  const preview = await extension({ action: 'preview', fields: { dates: true, times: true, costs: true, proposals: false } });
+  await extension({ action: 'grant', consentId: preview.consentId });
+  const claims = await actor.authorization({ token: uid, tripId, clientId: 'client' });
+  const delegated = await access.delegated(async () => ({ ...claims, exp: Math.ceil(Date.now() / 1000) + 600 }))(
+    'token', (scope, token) => delegatedCall(scope, token, { name: 'get_trip_context', args: {} }));
+  assert.ok(delegated);
+  for (const value of [shared, current, preview, delegated, await send({ action: 'private' }), await send({ action: 'list' })]) {
+    assert.doesNotMatch(JSON.stringify(value), /Hidden memory|journal/i);
+  }
+  const { trip: copy } = await send({ action: 'duplicate', tripId, expectedRevision: trip.revision,
+    options: { title: 'New trip', startDate: '', tasks: true, estimates: true, locations: true } });
+  assert.deepEqual((await send({ ...read, tripId: copy.tripId, tripRevision: copy.revision })).entries, []);
+  await send(remove(trip));
+  await assert.rejects(send(read));
+  const bin = await send(trash);
+  assert.doesNotMatch(JSON.stringify(bin), /Hidden memory/);
+  await send(restore(bin.entries[0].trashId));
+  const { trip: returned } = await send({ action: 'load', tripId });
+  const fresh = { ...read, tripRevision: returned.revision };
+  const restored = await send(fresh);
+  assert.notEqual(restored.revision, saved.revision);
+  assert.deepEqual(restored.entries, saved.entries);
+  await assert.rejects(send(fresh, guest), /denied/i);
+  const deleted = await send({ ...fresh, revision: restored.revision, change: { type: 'delete', entryId: entry.entryId } });
+  assert.deepEqual(deleted.entries, []);
+  await assert.rejects(send({ ...fresh, revision: restored.revision, change: { type: 'edit', entry } }), /changed/i);
+  assert.doesNotMatch(JSON.stringify(await send(fresh)), /Hidden memory/);
 });

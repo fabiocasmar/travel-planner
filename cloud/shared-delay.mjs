@@ -6,7 +6,7 @@ import { dayRules } from '../src/domain/routes.mjs';
 import { activeReservation } from '../src/domain/reserved-stops.mjs';
 import { requireFields, validateId } from '../src/domain/validation.mjs';
 import { upcomingVisits } from '../src/domain/visits.mjs';
-import { digest } from './records.mjs';
+import { digest, guestPlanningView } from './records.mjs';
 
 export function delaySettings(trip, day) {
   const rules = dayRules(trip, day);
@@ -32,7 +32,11 @@ function choices(trip, query, scope, now) {
   requireFields(query, ['dayId', 'baseTime', 'delayMinutes']);
   const { dayId, baseTime, delayMinutes } = query;
   validateId(dayId);
-  const result = compareDelay(trip, dayId, { baseTime, delayMinutes, now });
+  // Cost and recovery calculations can scan other days. Recompute the
+  // guest's choices without protected bookings or their private reminders.
+  // The selected operation still runs against the complete trip below.
+  const visible = guestPlanningView(trip, scope.permissions);
+  const result = compareDelay(visible, dayId, { baseTime, delayMinutes, now });
   const { startTime, zone, target, targetTime, targetZone, bufferMinutes, dueBy, availableMinutes } = result;
   const summary = { startTime, zone, target, targetTime, targetZone, bufferMinutes, dueBy, availableMinutes,
     original: metrics(result.original) };
@@ -41,7 +45,7 @@ function choices(trip, query, scope, now) {
     const { kind, pending, route, forecast, operation } = item;
     const details = {
       kind, ...metrics(item), pending: pending.map(stop => stop.name),
-      incomplete: forecast.incomplete, knownDeltaMinor: forecast.knownDeltaMinor,
+      ...(scope.permissions.spending && { incomplete: forecast.incomplete, knownDeltaMinor: forecast.knownDeltaMinor }),
     };
     let candidateId = null;
     if (route.status === 'verified') {

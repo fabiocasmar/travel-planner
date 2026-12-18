@@ -10,12 +10,31 @@ service cloud.firestore {
         && request.auth.token.firebase.sign_in_provider != 'anonymous'
         && !('tenant' in request.auth.token.firebase);
     }
+    // Role-only memberships predate optional visibility. An explicit grant
+    // must contain the same two boolean permissions as the server requires.
+    function validPermissions(grant) {
+      return !('permissions' in grant)
+        || (grant.permissions is map
+            && grant.permissions.keys().hasOnly(['spending', 'reservations', 'spendingVersion'])
+            && grant.permissions.spending is bool && grant.permissions.reservations is bool
+            && (!('spendingVersion' in grant.permissions)
+                || (grant.permissions.spending == true && grant.permissions.spendingVersion == 2)));
+    }
+    // Firestore returns whole documents. The shared API still projects
+    // revisions for every member when this marker also contains a scenario.
+    function visibleMarker(grant) {
+      return (resource.data.get('activeScenarioId', null) == null
+              && resource.data.get('activeScenarioRevisionId', null) == null)
+        || ('permissions' in grant && grant.permissions.spending == true
+            && grant.permissions.get('spendingVersion', 0) == 2);
+    }
     function member(tripId) {
       let access = /databases/$(database)/documents/tripAccess/$(tripId);
       let owner = get(access).data.ownerUid;
-      let role = get(/databases/$(database)/documents/tripAccess/$(tripId)/members/$(request.auth.uid)).data.role;
+      let grant = get(/databases/$(database)/documents/tripAccess/$(tripId)/members/$(request.auth.uid)).data;
       return owner is string
-        && (owner == request.auth.uid ? role == 'owner' : role in ['editor', 'viewer']);
+        && (owner == request.auth.uid ? grant.role == 'owner'
+            : grant.role in ['editor', 'viewer'] && validPermissions(grant) && visibleMarker(grant));
     }
     function id(value) {
       return value == null || (value is string && value.matches('^[A-Za-z0-9_-]{1,100}$'));

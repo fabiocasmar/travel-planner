@@ -185,3 +185,46 @@ test('expired codes are refused at the deadline and pruned on a later authorizat
   tick(89999);
   assert.equal((await redeem(fresh)).status, 200);
 });
+
+test('guided assistant binds the private form to a planner pairing code without echoing it', async () => {
+  const received = [];
+  const { send, consent } = fixture({ guided: true, authorization: async input => { received.push(input); return claims; } });
+  const url = '/oauth/authorize?' + new URLSearchParams(params);
+  const page = await send(url, null, { 'accept-language': 'es-CO,es;q=0.9' });
+  assert.match(page.body, /<html lang="es"/);
+  assert.match(page.body, /Código de vinculación/);
+  assert.match(page.body, /input name="pairing"/);
+  assert.match((await send(url)).body, /Assistant setup/);
+  assert.equal((await consent()).status, 400);
+  assert.equal((await consent({ pairing: 'short' })).status, 400);
+  assert.equal((await send(url + '&pairing=12345678')).status, 400);
+  assert.equal(received.length, 0);
+  const result = await consent({ pairing: 'a8ef002c' });
+  assert.equal(result.status, 303);
+  assert.equal(received[0].pairing, 'A8EF002C');
+  assert.ok(!JSON.stringify(result).includes('A8EF002C'));
+});
+
+test('guided pairing denials explain how to check the intended trip without revealing which check failed', async () => {
+  const pairing = '12AACDEF';
+  for (const language of ['en-US', 'es-CO']) {
+    const headers = { 'accept-language': language };
+    const mismatch = fixture({ guided: true, authorization: async () => { throw new Error('Wrong pairing'); } });
+    const missing = fixture({ guided: true, session: async () => null });
+    const response = await mismatch.consent({ pairing }, headers);
+    assert.equal(response.status, 403);
+    assert.equal(response.headers.location, undefined);
+    assert.equal(response.body, (await missing.consent({ pairing }, headers)).body);
+    assert.doesNotMatch(response.body, /12AACDEF|fictional|Wrong pairing|opaque|grant access/);
+    if (language.startsWith('es')) {
+      assert.match(response.body, /Configurar asistente/);
+      assert.match(response.body, /código de vinculación/);
+    } else {
+      assert.match(response.body, /Assistant setup/);
+      assert.match(response.body, /pairing code/);
+    }
+  }
+  const legacy = fixture({ session: async () => null });
+  assert.match((await legacy.consent()).body, /Sign in and grant access/);
+  assert.equal((await records.get()).size, 0);
+});
