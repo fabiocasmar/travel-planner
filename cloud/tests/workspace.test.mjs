@@ -2990,7 +2990,8 @@ test('the install surface is public and independent of the session while planner
   assert.equal(data.id, '/');
   assert.equal(data.display, 'standalone');
   assert.equal(data.name, 'Travel Planner');
-  assert.deepEqual(data.icons.map(x => x.sizes), ['192x192', '512x512']);
+  assert.deepEqual(data.icons.map(x => [x.sizes, x.purpose]),
+    [['192x192', 'any'], ['512x512', 'any'], ['512x512', 'maskable']]);
   for (const size of [180, 192, 512]) {
     const path = size === 180 ? '/app-180.png' : data.icons.find(x => x.sizes === size+'x'+size).src;
     const response = await resource(path);
@@ -3147,6 +3148,22 @@ test('standalone launch keeps a deep link and rechecks expiry, sign-out and gues
   assert.equal((await proxy.identity.login(guest)).status, 204);
   await page.goto(home);
   await page.getByRole('heading', { name: 'Shared with me' }).waitFor();
+  assert.equal(await page.getByText('Install Travel Planner').isVisible(), false);
+  // A fresh browser tab has no installed display mode or previous worker.
+  const guestTab = await browser.newPage({ viewport: { width: 320, height: 740 } });
+  guestTab.setDefaultTimeout(8000);
+  guestTab.on('pageerror', error => errors.push(error.name));
+  await guestTab.goto(home + 'planner/');
+  await guestTab.getByRole('heading', { name: 'Shared with me' }).waitFor();
+  await guestTab.getByText('Install Travel Planner', { exact: true }).click();
+  assert.match(await guestTab.locator('details[open]').innerText(), /Safari.*Chrome/);
+  await guestTab.waitForFunction(() => navigator.serviceWorker.controller);
+  const cdp = await guestTab.context().newCDPSession(guestTab);
+  const manifest = await cdp.send('Page.getAppManifest');
+  assert.deepEqual(manifest.errors, []);
+  assert.equal(JSON.parse(manifest.data).start_url, '/');
+  assert.deepEqual(await guestTab.evaluate(() => caches.keys()), []);
+  await guestTab.close();
   await owner.json({ action: 'invitations', tripId, input: { action: 'revoke', email: address(guest) } });
   await page.goto(home);
   await signedOut();
