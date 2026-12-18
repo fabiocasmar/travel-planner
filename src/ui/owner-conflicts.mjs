@@ -306,6 +306,17 @@ async function check({ reload, discard, revision, plan, selected, consent, denie
       return checkFailed(editor, 'Session expired. Copy your edits before signing in again.', { expired: true });
     }
     if (!valid()) return;
+    if (passive && dateReview && (error.status === 0 || error.status === 408 || error.status >= 500)) {
+      // A failed background read does not invalidate the pending review.
+      // Applying the change still requires an unchanged server revision.
+      if (!dateReview.querySelector('[data-date-status]')) {
+        const status = live('p', () => feedback('Could not check the latest trip. Check your connection.'));
+        status.dataset.dateStatus = '';
+        status.role = 'status';
+        dateReview.append(status);
+      }
+      return;
+    }
     dateReview?.close();
     return checkFailed(subject, error.status === 403 ? 'Access denied. Check your account.'
       : 'Could not check the latest trip. Check your connection.', { offline: error.status !== 403, passive });
@@ -332,6 +343,7 @@ async function check({ reload, discard, revision, plan, selected, consent, denie
   }
   const draft = subject.read();
   if (latest.revision === draft.revision) {
+    dateReview?.querySelector('[data-date-status]')?.remove();
     if (subject.form) {
       subject.section.remove();
       subject.form.querySelector('.fields').hidden = subject.form.querySelector('button[type=submit]').hidden = false;

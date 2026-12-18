@@ -614,3 +614,65 @@ for (const [destination, status] of [['pending library', 409], ['filtered librar
     }
   });
 }
+
+test('a Spanish date review keeps approval pending through failed foreground checks', async t => {
+  const { page, url, field, button, click, control, writes } = await setup(t);
+  await page.goto(url);
+  await button('Edit trip').waitFor();
+  await page.locator('#language').selectOption('es');
+  await click(planner['Edit trip']);
+  await field(planner['Start date']).fill('2030-09-08');
+  await click(planner['Save changes']);
+  const review = page.getByRole('dialog', { name: planner['Review date changes'] });
+  const apply = button(planner['Apply dates']);
+  await apply.focus();
+  const warning = review.locator('[data-date-status][role=status]');
+  const refresh = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  control.interrupt = true;
+  for (let i = 0; i < 2; i++) {
+    const failed = page.waitForEvent('requestfailed', request => request.postDataJSON()?.action === 'load');
+    await refresh();
+    await failed;
+    assert.equal(await warning.innerText(), planner['Could not check the latest trip. Check your connection.']);
+    assert.ok(await apply.evaluate(node => node === document.activeElement));
+  }
+  control.interrupt = false;
+  await refresh();
+  await warning.waitFor({ state: 'hidden' });
+  assert.ok(await apply.evaluate(node => node === document.activeElement));
+  assert.equal(writes().length, 0);
+});
+
+test('a Spanish payment stays locked across repeated Escape and a platform dismissal', async t => {
+  const { page, url, field, button, click, trip, db, control, writes } = await setup(t);
+  control.draftKey = null;
+  await page.goto(url);
+  await button('Add expense').waitFor();
+  await page.locator('#language').selectOption('es');
+  await click(planner['Add expense']);
+  await field(planner.Description).fill('Café');
+  await field(planner.Amount).fill('7,25');
+  control.lostAck = control.interrupt = true;
+  await click(planner['Save expense']);
+  const dialog = page.locator('dialog[open]');
+  const check = button(planner['Check again']);
+  await check.waitFor();
+  assert.equal(await dialog.getAttribute('closedby'), 'none');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  assert.ok(await check.isVisible());
+  // Exercise the fallback for a system close without a cancel event.
+  await dialog.evaluate(node => node.close());
+  await check.waitFor();
+  assert.equal(await field(planner.Description).inputValue(), 'Café');
+  assert.equal(await field(planner.Amount).inputValue(), '7,25');
+  assert.ok(await button(planner.Cancel).isDisabled());
+  control.lostAck = control.interrupt = false;
+  await check.click();
+  await page.getByText(planner['This expense was already saved. Check the saved record before editing again.']).waitFor();
+  assert.equal(await dialog.getAttribute('closedby'), null);
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  assert.equal(writes().length, 1);
+  assert.deepEqual((await db.loadTrip(trip.tripId)).expenses.map(e => e.amountMinor), [725]);
+});
