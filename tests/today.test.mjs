@@ -97,6 +97,7 @@ test('an unsupported zone or damaged offline time never produces a misleading de
   const trip = tour();
   const stop = trip.days[0].visits[0];
   const noon = Date.parse('2030-03-01T12:00Z');
+  trip.days[0].visits = [stop];
   stop.timeZone = 'Unsupported/Place';
   assert.equal(todayPlan(trip, noon).state, 'unknown');
   stop.timeZone = 'Europe/Paris';
@@ -131,4 +132,40 @@ test('today matches paced walking and unambiguous directed legs when no mode was
   assert.equal(todayPlan(trip, now).departure, null);
   stop.mode = 'bus';
   assert.equal(todayPlan(trip, now).departure.time, '06:37');
+});
+
+test('an unavailable zone on another day cannot hide a current stop or the finished state', () => {
+  const trip = tour();
+  const earlier = { date: '2030-02-28', dayId: 'old', timeZone: 'Unsupported/Place', visits: [] };
+  const later = { date: '2030-03-02', dayId: 'later', visits: [{ visitId: 'f', timeZone: 'Unsupported/Other' }] };
+  const now = Date.parse('2030-03-01T12:00Z');
+  trip.days.unshift(earlier);
+  trip.days.push(later);
+  assert.equal(todayPlan(trip, now).stop.name, 'Market');
+  earlier.visits.push({ visitId: 'before', timeZone: 'Unsupported/Place' });
+  assert.equal(todayPlan(trip, now).stop.name, 'Market');
+  trip.visitFacts = trip.days[1].visits.map(({ visitId }) => ({ visitId }));
+  assert.equal(todayPlan(trip, now).state, 'finished');
+});
+
+test('an overnight departure uses today’s paid amount and never takes the place of an unfinished stop today', () => {
+  const trip = tour('2026-03-29');
+  trip.days[0].visits[0].time = '00:05';
+  trip.routeData.legs[0].minutes = 20;
+  const now = Date.parse('2026-03-28T22:45Z');
+  const early = todayPlan(trip, now);
+  assert.equal(early.stop.visitId, 'v0');
+  assert.equal(early.upcomingDate, '2026-03-29');
+  assert.equal(early.departure.time, '23:45');
+  assert.equal(early.departure.remaining, 0);
+  assert.equal(early.paidMinor, undefined);
+  trip.days.unshift({ dayId: 'other', date: '2026-03-28', visits: [
+    { visitId: 'prior', name: 'Dinner', time: '23:00', timeZone: 'Europe/Paris' },
+  ] });
+  assert.equal(todayPlan(trip, now).stop.visitId, 'prior');
+  trip.visitFacts = [{ visitId: 'prior' }];
+  assert.equal(todayPlan(trip, now).paidMinor, 700);
+  assert.equal(todayPlan(trip, Date.parse('2026-03-28T23:00Z')).paidMinor, 215);
+  trip.routeData.legs[0].minutes = 0;
+  assert.equal(todayPlan(trip, now).state, 'finished');
 });

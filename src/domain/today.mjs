@@ -87,14 +87,18 @@ export function todayPlan(trip, now = Date.now()) {
     }
     return calendar.get(zone);
   };
-  let inactive;
+  let inactive, early;
+  let unknown = false;
+  const considered = new Set();
   if (trip.planning?.stage === 'Completed') return { state: 'completed' };
   for (const day of trip.days) {
     if (!day.date) continue;
     const fallback = trip.routeData?.days.find(rule => rule.dayId === day.dayId)?.timeZone || day.timeZone;
-    if (!day.visits.length && !nowHere(fallback)) return { state: 'unknown' };
-    if (!day.visits.length && day.date === nowHere(fallback).date) {
-      inactive ??= { state: 'open', clock: nowHere(fallback), zone: fallback, ...spending(trip, day) };
+    if (!day.visits.length) {
+      const clock = nowHere(fallback);
+      if (!clock) unknown = true;
+      else if (day.date === clock.date) inactive ??= { state: 'open', clock, zone: fallback, ...spending(trip, day) };
+      continue;
     }
     for (const [index, visit] of day.visits.entries()) {
       const appointment = trip.reservations?.find(row =>
@@ -103,32 +107,40 @@ export function todayPlan(trip, now = Date.now()) {
       const time = appointment?.time || visit.time;
       const zone = appointment?.timeZone || visit.timeZone || visit.zone || fallback;
       const clock = nowHere(zone);
-      if (!clock) return { state: 'unknown' };
-      if (date !== clock.date) continue;
-      const scheduled = day.date === date ? day : trip.days.find(d => d.date === date);
-      const common = { clock, zone, ...(scheduled && spending(trip, scheduled)) };
-      if (done.has(visit.visitId)) {
-        inactive ??= { ...common, state: 'finished' };
+      if (!clock) {
+        if (!done.has(visit.visitId)) unknown = true;
         continue;
       }
+      const tomorrow = date !== clock.date;
+      if (tomorrow && (early || considered.has(date) || Date.parse(date) - Date.parse(clock.date) !== 86400000)) continue;
+      const scheduled = day.date === clock.date ? day : trip.days.find(d => d.date === clock.date);
+      const common = { clock, zone, ...(scheduled && spending(trip, scheduled)) };
+      if (done.has(visit.visitId)) {
+        if (!tomorrow) inactive ??= { ...common, state: 'finished' };
+        continue;
+      }
+      // Only the first unfinished visit tomorrow can supply an overnight
+      // departure. A valid unfinished stop today always takes precedence.
+      if (tomorrow) considered.add(date);
       const { visitId, name, location, mode } = visit;
       const stop = { visitId, name, location, mode };
       const active = { ...common, state: 'next', stop, dayId: day.dayId, offset: day.offset, time, departure: null };
-      if (!zone) return { ...active, problem: 'zone' };
-      if (!time) return { ...active, problem: 'time' };
-      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return { ...active, problem: 'clock' };
-      const start = calendarClock(date, zone).at(time);
-      if (start === null) return { ...active, problem: 'clock' };
+      const start = zone && /^([01]\d|2[0-3]):[0-5]\d$/.test(time) ? calendarClock(date, zone).at(time) : null;
+      if (start === null) {
+        if (tomorrow) continue;
+        return { ...active, problem: !zone ? 'zone' : !time ? 'time' : 'clock' };
+      }
       const instant = Date.parse(date + 'T00:00:00Z') + start * 60000;
       active.minutesUntil = Math.floor(instant / 60000) - Math.floor(now / 60000);
       const lead = visit.lead ?? approach(trip, day, index).lead;
       if (Number.isSafeInteger(lead) && lead >= 0 && date === day.date) {
         active.departure = { ...localClock(instant - lead * 60000, zone), remaining: active.minutesUntil - lead };
       }
-      return active;
+      if (!tomorrow) return active;
+      if (active.departure?.date === clock.date) early = { ...active, upcomingDate: date };
     }
   }
-  return inactive ?? { state: trip.days.some(day => day.date) ? 'outside' : 'undated' };
+  return early ?? inactive ?? { state: unknown ? 'unknown' : trip.days.some(day => day.date) ? 'outside' : 'undated' };
 }
 
 // Construct the destination URL only on the traveler's explicit command.

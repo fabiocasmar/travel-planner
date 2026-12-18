@@ -111,3 +111,28 @@ test('Today advances the date at local midnight and updates manual weather witho
   await page.clock.fastForward(6 * 3600000);
   await panel.getByText('Saved weather is out of date.').waitFor();
 });
+
+test('Today shows an overnight departure before midnight and enables completion on the visit date', async t => {
+  let trip = tour();
+  const { dayId, visits } = trip.days[0];
+  visits[0].time = '00:05';
+  trip = configureRoute(trip, { legs: [{ dayId, fromId: null, toId: visits[0].visitId, mode: 'walking', minutes: 20 }] });
+  const { root, dist } = workspace(t);
+  await buildClient(root);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 720 }, hasTouch: true, timezoneId: 'Pacific/Honolulu' });
+  page.setDefaultTimeout(4000);
+  await page.clock.install({ time: new Date('2030-02-28T22:45:00Z') });
+  await page.goto(pathToFileURL(join(dist, 'index.html')).href);
+  await page.locator('#restore-file').setInputFiles({
+    name: 'trip.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(toBackup(trip))),
+  });
+  const panel = page.locator('#mobile-today');
+  await panel.getByText(/Leave now.*23:45/).waitFor();
+  assert.match(await panel.innerText(), /Tomorrow.*00:05/s);
+  assert.equal(await panel.getByRole('button', { name: 'Mark visited' }).count(), 0);
+  await page.clock.fastForward(16 * 60000);
+  await panel.getByRole('button', { name: 'Mark visited' }).tap();
+  await panel.getByRole('heading', { name: 'Garden' }).waitFor();
+});

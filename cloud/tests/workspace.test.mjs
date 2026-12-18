@@ -2952,9 +2952,25 @@ test('Today respects booking and spending grants while the owner, viewer and edi
   assert.doesNotMatch(await guest.card.innerText(), /EUR|Day payments|07:15/);
   assert.match(await guest.card.innerText(), /40 min late/);
   assert.equal(await readOnly.card.getByRole('button', { name: 'Mark visited' }).count(), 0);
+  const first = Promise.withResolvers(), release = Promise.withResolvers();
+  await guest.page.route('**/shared/api', async route => {
+    if (route.request().postDataJSON()?.action === 'apply') {
+      first.resolve();
+      await release.promise;
+    }
+    await route.fallback();
+  });
+  const focused = () => guest.card.locator('h2').evaluate(node => node === document.activeElement);
   for (const next of ['Quay', 'Tower']) {
-    await guest.card.getByRole('button', { name: 'Mark visited' }).tap();
+    const done = guest.card.getByRole('button', { name: 'Mark visited' });
+    if (next === 'Quay') {
+      await done.press('Enter');
+      await first.promise;
+      try { assert.ok(await focused(), 'Keep focus on Today during confirmation'); }
+      finally { release.resolve(); }
+    } else await done.tap();
     for (const panel of [guest.card, readOnly.card]) await panel.getByRole('heading', { name: next }).waitFor();
+    assert.ok(await focused(), 'Keep focus on Today after completion');
     if (next === 'Quay') assert.match(await guest.card.innerText(), /07:35/);
     else assert.equal(await guest.card.getByRole('button', { name: /Maps/ }).count(), 0);
   }

@@ -1,5 +1,6 @@
 export const domain = Object.fromEntries([
   ["Today","Hoy"],
+  ["Tomorrow · {0}","Mañana · {0}"],
   ["Next stop","Próxima parada"],
   ["Device time","Hora del dispositivo"],
   ["This device cannot check the local time zone. Review the itinerary.","Este dispositivo no reconoce la zona horaria local. Revisa el itinerario."],

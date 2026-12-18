@@ -37,6 +37,7 @@ export function todayCard(trip, { complete, weather, offline = false, queued = f
   panel.setAttribute('aria-label', t('Today'));
   owners.set(panel, trip.tripId);
   const heading = node('h2', t('Today'));
+  heading.id = 'today-heading';
   heading.tabIndex = -1;
   const clock = node('span');
   const header = node('div', null, 'today-time');
@@ -57,6 +58,8 @@ export function todayCard(trip, { complete, weather, offline = false, queued = f
   error.hidden = true;
   done.type = directions.type = 'button';
   stop.id = 'today-stop';
+  done.id = 'today-done';
+  directions.id = 'today-directions';
   done.setAttribute('aria-describedby', stop.id);
   directions.setAttribute('aria-describedby', stop.id);
   actions.append(done, directions);
@@ -80,12 +83,13 @@ export function todayCard(trip, { complete, weather, offline = false, queued = f
     paid.hidden = plan.paidMinor == null;
     paid.textContent = paid.hidden ? '' : t('Day payments · {0}', money(plan.paidMinor, plan.currency));
     for (const part of [stop, place, leave, conditions, actions]) part.hidden = !active;
-    done.hidden = !active || !complete;
+    done.hidden = !active || !complete || Boolean(plan.upcomingDate);
     directions.hidden = !active || !plan.stop.location?.trim() || offline || !navigator.onLine;
     notice.hidden = !active || !directions.hidden;
     if (active) {
       stop.textContent = plan.stop.name;
-      place.textContent = [plan.time, plan.stop.location].filter(Boolean).join(' · ');
+      const date = plan.upcomingDate && t('Tomorrow · {0}', calendarDate(plan.upcomingDate));
+      place.textContent = [date, plan.time, plan.stop.location].filter(Boolean).join(' · ');
       leave.textContent = guidance(plan);
       conditions.textContent = weather?.(plan, now) || t('Weather unavailable in this view.');
       notice.textContent = !plan.stop.location?.trim() ? t('Location missing. Directions unavailable.')
@@ -108,7 +112,10 @@ export function todayCard(trip, { complete, weather, offline = false, queued = f
   done.onclick = async () => {
     if (done.disabled || !complete) return;
     const plan = current();
-    if (!plan) return;
+    if (!plan || plan.upcomingDate) return;
+    // The shared renderer restores this heading by ID during both the
+    // pending and confirmed states. Moving elsewhere cancels restoration.
+    heading.focus({ preventScroll: true });
     done.disabled = true;
     error.hidden = true;
     try {
