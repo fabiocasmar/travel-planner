@@ -5901,6 +5901,189 @@ for (const engine of [chromium, webkit]) test('guided assistant approves exactly
   await page.waitForFunction(() => document.activeElement?.textContent === 'Assistant setup');
 });
 
+for (const engine of [chromium, webkit]) test('guided assistant direct revoke survives unavailable metadata · ' + engine.name(), async t => {
+  const { start, consentPreview, grant, tap, dialog, page, owner, assistant, trip, tripId, preview, advance, load } =
+    await guidedPhone(t, engine);
+  await start();
+  await consentPreview(false);
+  const token = await grant();
+  await tap('Close');
+  // A second tab selected another trip and granted its own independent access.
+  const other = await guidedSession(owner, tripId);
+  const { clientId } = preview;
+  const { consentId } = await (await other({ ...preview, tripId, revision: 1 })).json();
+  assert.equal((await other({ action: 'grant', clientId, consentId })).status, 200);
+  const { pairing } = await (await other({ action: 'status', clientId })).json();
+  const second = await assistant.connect(owner, pairing);
+  assert.ok(second);
+  const first = await owner.json({ action: 'assistantStatus', tripId: trip.tripId });
+  assert.equal((await owner.api({ action: 'revokeAssistant', tripId, ...first })).status, 403);
+  assert.equal((await assistant.call(token)).access, 'read');
+  const metadata = '/.well-known/oauth-protected-resource/mcp';
+  if (engine === chromium) {
+    for (let i = 0; i < 120; i++) await (await owner.send('/mcp')).text();
+    assert.equal((await owner.send(metadata)).status, 429);
+  } else await page.route(origin + metadata, route => route.abort());
+  const actions = [];
+  page.on('request', request => {
+    if (request.url() === origin + '/planner/api') actions.push(request.postDataJSON().action);
+  });
+  await tap('Assistant setup');
+  await dialog.getByText(/Continue planning manually/).first().waitFor();
+  assert.equal(await dialog.getByRole('button', { name: 'Use this trip' }).count(), 0);
+  const revoke = dialog.getByRole('button', { name: 'Revoke chat access' });
+  await revoke.waitFor({ timeout: 2500 });
+  assert.doesNotMatch(await dialog.innerText(), /Pairing code|Original trip|Harbor museum/);
+  assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth));
+  await revoke.evaluate(button => { button.click(); button.click(); });
+  await dialog.getByText('Chat access revoked.', { exact: true }).waitFor();
+  assert.equal(actions.filter(name => name === 'revokeAssistant').length, 1);
+  assert.ok(!actions.includes('select'));
+  advance(61000);
+  assert.equal(await assistant.call(token), 401);
+  assert.ok((await assistant.call(second)).days);
+  assert.equal((await (await owner.send('/shared/api', { action: 'load' })).json()).trip.tripId, tripId);
+  assert.deepEqual(await load(), trip);
+});
+
+test('guided assistant direct revoke rechecks a lost reply in Spanish while discovery is still pending', async t => {
+  let writes = 0;
+  const drop = (body, response) => {
+    if (body?.action !== 'revokeAssistant') return false;
+    writes++;
+    return response.ok;
+  };
+  const { page, tap, start, consentPreview, grant, assistant, load, trip } = await guidedPhone(t, chromium, { drop });
+  await start();
+  await consentPreview(false);
+  const token = await grant();
+  await tap('Close');
+  await page.locator('#language').selectOption('es');
+  const release = Promise.withResolvers();
+  await page.route(origin + '/.well-known/oauth-protected-resource/mcp', async route => {
+    await release.promise;
+    return route.abort().catch(() => {});
+  });
+  try {
+    await tap(ownerMessages['Assistant setup']);
+    await tap(sharedMessages['Revoke chat access']);
+    await page.getByText(ownerMessages['Revocation unconfirmed. Check access to this trip again.']).waitFor();
+    assert.equal(await assistant.call(token), 401);
+    await tap(sharedMessages['Check access']);
+    const notice = ownerMessages['No active chat access for this trip.'];
+    assert.ok(notice);
+    await page.getByText(notice, { exact: true }).waitFor();
+    assert.equal(writes, 1);
+    assert.deepEqual(await load(), trip);
+  } finally { release.resolve(); }
+});
+
+test('guided assistant direct revoke binds the grant to the authenticated owner and exact trip', async t => {
+  const { owner, trip, tripId, preview, assistant, advance, guest, client } = await guidedTrip(t);
+  const { clientId } = preview;
+  const command = await guidedSession(owner, trip.tripId);
+  async function grant() {
+    const { consentId } = await (await command(preview)).json();
+    assert.equal((await command({ action: 'grant', clientId, consentId })).status, 200);
+    const { pairing } = await (await command({ action: 'status', clientId })).json();
+    return assistant.connect(owner, pairing);
+  }
+  const status = { action: 'assistantStatus', tripId: trip.tripId };
+  const first = await grant();
+  const access = await owner.json(status);
+  assert.deepEqual(Object.keys(access), ['grant']);
+  assert.match(access.grant, /^[a-f0-9]{64}$/);
+  const revoke = { action: 'revokeAssistant', ...access, tripId: trip.tripId };
+  assert.equal((await owner.api({ ...revoke, tripId })).status, 403);
+  assert.equal((await owner.send('/planner/api', revoke, 'https://other.invalid')).status, 403);
+  assert.ok((await assistant.call(first)).days);
+  const newer = await grant();
+  assert.equal((await owner.api(revoke)).status, 403);
+  const current = await owner.json(status);
+  assert.notEqual(current.grant, access.grant);
+  assert.equal((await owner.api({ ...revoke, ...current, clientId: 'other' })).status, 422);
+  await owner.json({ action: 'invitations', tripId: trip.tripId, input: { action: 'invite', role: 'editor', email: address(guest) } });
+  advance();
+  const visitor = client();
+  await visitor.login(guest);
+  for (const input of [status, { ...revoke, ...current }]) {
+    const response = await visitor.api(input);
+    assert.equal(response.status, 403);
+    assert.deepEqual(await response.json(), {});
+  }
+  assert.ok((await assistant.call(newer)).days);
+  assert.deepEqual(await owner.json({ ...revoke, ...current }), { revoked: true });
+  assert.equal(await assistant.call(newer), 401);
+  assert.deepEqual(await owner.json(status), { grant: null });
+});
+
+test('guided assistant review rejects altered or stale proposal details with a definite status', async t => {
+  const { owner, trip, load, assistant, preview, registry } = await guidedTrip(t);
+  const { clientId } = preview;
+  const command = await guidedSession(owner, trip.tripId);
+  const { consentId } = await (await command(preview)).json();
+  assert.equal((await command({ action: 'grant', clientId, consentId })).status, 200);
+  const { pairing } = await (await command({ action: 'status', clientId })).json();
+  await assistant.submit(await assistant.connect(owner, pairing));
+  const review = { action: 'review', clientId };
+  const { pendingId, impactDigest } = await (await command(review)).json();
+  const approve = { action: 'approve', clientId, pendingId, impactDigest, key: randomUUID() };
+  const rejected = async input => {
+    const response = await command(input);
+    assert.equal(response.status, 409);
+    assert.deepEqual(await response.json(), {});
+  };
+  await rejected({ action: 'decline', clientId, pendingId: 'different' });
+  await rejected({ ...approve, impactDigest: 'different' });
+  await rejected({ ...approve, pendingId: 'different' });
+  const grants = await registry.firestore.collection('trips').doc(trip.tripId).collection('assistantGrants').get();
+  assert.equal(grants.size, 1);
+  const ref = grants.docs[0].ref;
+  await ref.update({ 'active.offer.hash': 'replaced' });
+  await rejected(review);
+  await rejected(approve);
+  assert.deepEqual(await load(), trip);
+});
+
+test('guided assistant reports an impact mismatch as rejected and never repeats the approval', async t => {
+  const { start, consentPreview, grant, assistant, dialog, calls, load, trip, tap, registry } = await guidedPhone(t, chromium);
+  await start();
+  await consentPreview();
+  await assistant.submit(await grant());
+  await tap('Check for proposals');
+  await tap('Review chat proposal');
+  await dialog.getByRole('button', { name: 'Approve chat proposal' }).waitFor();
+  const grants = await registry.firestore.collection('trips').doc(trip.tripId).collection('assistantGrants').get();
+  assert.equal(grants.size, 1);
+  await grants.docs[0].ref.update({ 'active.pending.impactDigest': 'replaced' });
+  await tap('Approve chat proposal');
+  await dialog.getByRole('button', { name: 'Reload trip' }).waitFor();
+  assert.match(await dialog.innerText(), /proposal is unavailable or the trip changed/);
+  assert.doesNotMatch(await dialog.innerText(), /unconfirmed/i);
+  assert.equal(calls.filter(action => action === 'approve').length, 1);
+  assert.deepEqual(await load(), trip);
+});
+
+test('guided assistant uses device time for the entire grant and shorter pending review', async t => {
+  const { page, tap, assistant, dialog, start, consentPreview, grant, advance } = await guidedPhone(t, chromium);
+  await page.clock.setFixedTime(new Date('2040-01-05T14:22:17Z'));
+  const deadline = seconds => page.evaluate(seconds => new Date(Date.now() + seconds * 1000).toLocaleTimeString('en-US'), seconds);
+  await start();
+  await consentPreview();
+  const token = await grant();
+  const initial = await deadline(900);
+  assert.ok((await dialog.innerText()).includes('Chat access ends by ' + initial));
+  await assistant.submit(token);
+  advance(30000);
+  await page.clock.setFixedTime(new Date('2040-01-05T14:22:47Z'));
+  await tap('Check for proposals');
+  await dialog.getByRole('button', { name: 'Review chat proposal' }).waitFor();
+  assert.ok((await dialog.innerText()).includes('Chat access ends by ' + initial));
+  await tap('Review chat proposal');
+  await dialog.getByRole('button', { name: 'Approve chat proposal' }).waitFor();
+  assert.ok((await dialog.innerText()).includes('Review expires by ' + await deadline(90)));
+});
+
 test('guided assistant keeps manual planning available with a disabled provider and Spanish interface', async t => {
   const { page, tap, calls, owner, tripId, trip, load } = await guidedPhone(t, chromium, { disabled: true });
   await tap('Assistant setup');
@@ -6565,6 +6748,29 @@ test('reader isolation never supplies cached reader scripts to a live page after
   await page.goto(proxy.origin + '/');
   await page.getByRole('heading', { name: 'Seaside', exact: true }).waitFor();
   await page.getByText('Waiting to sync', { exact: true }).waitFor();
+});
+
+test('reader isolation never syncs a queue with a revoked token and removes it after confirmed membership loss', async t => {
+  const { page, proxy, read, saved, editor, load, revoke } = await queuedDevice(t);
+  let writes = 0;
+  page.on('request', req => {
+    if (req.url() === proxy.origin + '/shared/api' && req.postDataJSON()?.action === 'apply') writes++;
+  });
+  proxy.accountError = 'auth/id-token-revoked';
+  assert.equal((await editor.send('/shared/api', { action: 'load' })).status, 401);
+  await page.getByRole('button', { name: 'Sync now' }).click();
+  await page.getByText(/Sign in again to sync saved days/).waitFor();
+  await page.reload();
+  await page.getByText(/Sign in again to sync saved days/).waitFor();
+  assert.deepEqual((await read()).pending, saved.pending);
+  await revoke();
+  proxy.accountError = null;
+  await page.reload();
+  await page.waitForFunction(key => !localStorage.getItem(key), daysKey);
+  await page.waitForFunction(async () => !await caches.has('travel-planner-reader-v2'));
+  assert.doesNotMatch(await page.locator('body').innerText(), /Seaside|Pier/);
+  assert.deepEqual((await load()).visitFacts ?? [], []);
+  assert.equal(writes, 0);
 });
 
 for (const entry of ['login', 'reader']) test('reader isolation requires a new session after a token reset on ' + entry, async t => {

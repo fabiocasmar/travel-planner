@@ -23,15 +23,30 @@ async function readGrant(scope, clientId) {
   return { ...scope, ref, record, clientId };
 }
 
+// The owner planner can end access without selecting a shared trip or
+// contacting the delegated endpoint. Only return an opaque reference for
+// this exact grant. A replacement in another tab needs a new status check.
+export async function ownerGrant(scope, clientId, expected) {
+  const { ref, record } = await readGrant(scope, clientId);
+  const { active } = record;
+  const grant = scope.role === 'owner' && record.ownerUid === scope.uid
+    && active?.member === scope.membershipVersion && active.expires > scope.now()
+    ? digest([scope.uid, scope.trip.id, scope.membershipVersion, clientId, active.id]) : null;
+  if (expected === undefined) return { grant };
+  if (!grant || expected !== grant) return null;
+  scope.tx.delete(ref);
+  return { revoked: true };
+}
+
 async function open(scope, clientId) {
   const grant = await readGrant(scope, clientId);
   const { value } = await readSharedPlan(scope);
   return { ...grant, value };
 }
 
-function replayApproval(ctx, input) {
+function replayApproval(ctx, input, validate = check) {
   const { approved, ownerUid } = ctx.record;
-  check((ctx.role === 'owner' || ctx.role === 'editor') && ownerUid === ctx.uid
+  validate((ctx.role === 'owner' || ctx.role === 'editor') && ownerUid === ctx.uid
     && approved && approved.member === ctx.membershipVersion && approved.expires > ctx.now()
     && approved.hash === digest(input));
   return { replayed: true, revision: approved.revision };
@@ -200,6 +215,7 @@ export function travelerActions(access, clients) {
     const enforce = (condition, status = 403, code) => {
       if (!condition) throw Object.assign(new Error('Assistant access unavailable.'), { status, code });
     };
+    const reviewCheck = guided ? ok => enforce(ok, 409) : check;
     const verify = scope => {
       if (guided) enforce(scope.role === 'owner' && guide === digest([scope.uid, tripId, scope.membershipVersion]));
     };
@@ -223,7 +239,7 @@ export function travelerActions(access, clients) {
       const ctx = await readGrant(scope, clientId);
       const { record, now, tx, ref } = ctx;
       const { active, draft, approved } = record;
-      if (action === 'approve' && approved) return replayApproval(ctx, input);
+      if (action === 'approve' && approved) return replayApproval(ctx, input, reviewCheck);
       ctx.value = (await readSharedPlan(scope)).value;
       if (action === 'revoke') {
         fields();
@@ -277,31 +293,36 @@ export function travelerActions(access, clients) {
       const { pending, offer } = active;
       if (!samePlan(ctx, active)) {
         // Only a matching, unexpired native approval can reveal a revision conflict.
-        check(action === 'approve' && input.pendingId === pending.id &&
+        reviewCheck(action === 'approve' && input.pendingId === pending.id &&
           input.impactDigest === pending.impactDigest && offer?.expires > now());
         throw Object.assign(new Error('Shared trip changed.'), { status: 409 });
       }
       if (action === 'decline') {
         fields('pendingId');
-        check(input.pendingId === pending.id);
+        reviewCheck(input.pendingId === pending.id);
         active.receipts.find(item => item.key === pending.key).status = 'declined';
         delete active.offer;
         delete active.pending;
         persist(ctx, record);
         return { declined: true };
       }
-      const { impact, review } = await restore(ctx, active, offer, pending.submission);
-      check(digest(impact) === pending.impactDigest && offer.expires > now());
+      // Reconstruction is local and precedes every write. A failed check
+      // here is definitive, unlike a transaction or transport failure.
+      const { impact, review } = await restore(ctx, active, offer, pending.submission).catch(error => {
+        if (guided) enforce(false, 409);
+        throw error;
+      });
+      reviewCheck(digest(impact) === pending.impactDigest && offer.expires > now());
       if (action === 'review') {
         fields();
         return { ...describe(await review(), pending, ctx.permissions),
           ...(guided && { serverTime: now(), expires: offer.expires }) };
       }
-      check(action === 'approve' && input.pendingId === pending.id && input.impactDigest === pending.impactDigest);
+      reviewCheck(action === 'approve' && input.pendingId === pending.id && input.impactDigest === pending.impactDigest);
       const result = await applySharedRequest(scope, {
         key: input.key, base: active.base, operation: { type: 'approve', preview: impact },
       });
-      check(valid(ctx, active) && offer.expires > now());
+      reviewCheck(valid(ctx, active) && offer.expires > now());
       persist(ctx, { approved: { hash: digest(input), member: ctx.membershipVersion,
         expires: active.expires, revision: result.trip.revision } });
       return { revision: result.trip.revision, replayed: result.replayed };

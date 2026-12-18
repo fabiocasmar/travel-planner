@@ -22,6 +22,7 @@ export function assistantButton(tripId, readTrip, openTrip) {
     heading.id = 'assistant-heading';
     dialog.setAttribute('aria-labelledby', heading.id);
     const exit = button(t('Close'), () => dialog.close());
+    const management = el('div');
     const content = el('div');
     const status = el('p', t('Checking assistant support…'));
     status.role = 'status';
@@ -29,6 +30,9 @@ export function assistantButton(tripId, readTrip, openTrip) {
     let busy = false;
     function lock(value) {
       busy = exit.disabled = value;
+      if (management.isConnected) {
+        for (const control of dialog.querySelectorAll('button')) control.disabled = value;
+      }
     }
     const current = () => dialog.open && opener.isConnected && requestedTrip() === tripId;
     const reload = async () => {
@@ -49,9 +53,52 @@ export function assistantButton(tripId, readTrip, openTrip) {
       if (opener.isConnected) opener.focus({ preventScroll: true });
     };
     header.append(heading, exit);
-    dialog.append(header, el('strong', trip.title), status, content);
+    dialog.append(header, el('strong', trip.title), management, status, content);
     document.body.append(dialog);
     dialog.showModal();
+
+    // Revocation uses the displayed owner trip, independent of discovery,
+    // the current shared trip and the provider's request budget.
+    const retryAccess = () => button(t('Check access'), () => checkAccess(true));
+    function accessNotice(key, retry) {
+      const notice = el('p', t(key));
+      notice.role = 'status';
+      notice.tabIndex = -1;
+      management.replaceChildren(notice);
+      if (retry) management.append(retryAccess());
+      notice.focus();
+    }
+
+    async function checkAccess(onDemand = false) {
+      if (!current() || busy) return;
+      management.replaceChildren();
+      try {
+        const { grant } = await request({ action: 'assistantStatus', tripId });
+        if (!current() || !management.isConnected) return;
+        if (grant === null) {
+          if (onDemand) accessNotice('No active chat access for this trip.');
+          return;
+        }
+        if (!/^[a-f0-9]{64}$/.test(grant)) throw new Error();
+        const revoke = button(t('Revoke chat access'), async () => {
+          if (!current() || busy) return;
+          lock(true);
+          try {
+            const result = await request({ action: 'revokeAssistant', tripId, grant });
+            if (result.revoked !== true) throw new Error();
+            if (current()) accessNotice('Chat access revoked.');
+          } catch {
+            if (current()) accessNotice('Revocation unconfirmed. Check access to this trip again.', true);
+          } finally { lock(false); }
+        });
+        management.append(revoke);
+        if (onDemand) revoke.focus();
+      } catch (error) {
+        if (!current() || !management.isConnected) return;
+        if (onDemand) accessNotice(unavailable, true);
+        else if (error.status !== 403) management.append(retryAccess());
+      }
+    }
 
     function staleSelection() {
       if (current()) problem('The selected trip changed. Reload before sharing.', true);
@@ -59,6 +106,7 @@ export function assistantButton(tripId, readTrip, openTrip) {
 
     async function useTrip(capabilities) {
       if (!current() || busy) return;
+      management.remove();
       lock(true);
       content.replaceChildren();
       status.textContent = t('Checking assistant support…');
@@ -102,6 +150,7 @@ export function assistantButton(tripId, readTrip, openTrip) {
       finally { lock(false); }
     }
 
+    void checkAccess();
     try {
       if (!window.isSecureContext || !crypto.randomUUID) throw new Error();
       const result = await fetch('/.well-known/oauth-protected-resource/mcp', {
@@ -115,7 +164,8 @@ export function assistantButton(tripId, readTrip, openTrip) {
       content.append(el('p', t('Selecting this trip changes the shared view in this browser. Other tabs may need to reconnect.')),
         el('p', t('No data is shared with an assistant until you grant access and connect from your account.')),
         button(t('Use this trip'), () => useTrip(capabilities)));
-    } catch { if (current()) problem(unavailable); }
+      content.lastElementChild.disabled = busy;
+    } catch { if (current()) status.textContent = t(unavailable); }
   }
   return opener;
 }
