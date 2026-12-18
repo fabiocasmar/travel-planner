@@ -111,6 +111,10 @@ reader uses `travel-planner:single-day:v1:approach`. The multi-day
 reader uses `travel-planner:selected-days:v2:approach`. This optional
 entry holds approach durations of up to one day, validated route time
 zones, the revision and a local selection identifier or save time.
+When a trip is complete, the entry also records that fact so Today
+stops suggesting visits. It omits other planning details. Older copies
+or devices that lose the optional entry may still show the next stop
+until the copy refreshes online.
 It contains no trip or stop names, street addresses or coordinates.
 A missing or unreadable estimate never deletes a pending visit or
 blocks review of a route-only edit. Open the live trip for directions.

@@ -100,7 +100,8 @@ export function todayCard(trip, { complete, completionFailure, weather, offline 
     pending.hidden = !active || !prompt || currentQueued;
     pending.textContent = pending.hidden ? '' : prompt;
     const message = {
-      unknown: 'This device cannot check the local time zone. Review the itinerary.',
+      unknown: plan.problem === 'zone' ? 'Set a time zone to check the departure.'
+        : 'This device cannot check the local time zone. Review the itinerary.',
       undated: 'Add dates to see today’s route.',
       outside: trip.offlineDay ? 'This copy doesn’t include today. Open the live trip to check for stops.'
         : 'No stops scheduled for today.',

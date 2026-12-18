@@ -220,6 +220,23 @@ test('a recent unfinished stop remains actionable past midnight in its own zone 
   assert.equal(todayPlan(trip, now).stop.visitId, 'v3');
 });
 
+for (const completedFirst of [false, true]) test('a new day with an unsupported zone preserves the previous arrival ' +
+  (completedFirst ? 'after a completed stop' : 'before a later stop'), () => {
+  const trip = tour();
+  trip.days[0].visits[2].time = '23:30';
+  const unresolved = { visitId: 'unresolved', timeZone: 'Unsupported/Place' };
+  const sibling = { visitId: 'known', time: '09:00', timeZone: 'Europe/Paris' };
+  trip.days.push({ dayId: 'other', date: '2030-03-02', offset: 1,
+    visits: completedFirst ? [sibling, unresolved] : [unresolved, sibling] });
+  if (completedFirst) trip.visitFacts.push({ visitId: 'known' });
+  const plan = todayPlan(trip, Date.parse('2030-03-01T23:10Z'));
+  assert.equal(plan.stop?.visitId, 'v2');
+  assert.equal(plan.minutesUntil, -40);
+  assert.equal(plan.paidMinor, 700);
+  assert.equal(todayPlan(trip, Date.parse('2030-03-02T00:30Z')).stop.visitId, 'v2');
+  assert.equal(todayPlan(trip, Date.parse('2030-03-02T00:31Z')).state, 'unknown');
+});
+
 test('Today ignores a saved origin leg after the origin is cleared, retaining the route time zone', () => {
   const date = '2030-03-01', now = Date.parse(date + 'T05:00Z');
   let trip = createTrip({ title: 'Outing', startDate: date, endDate: date });
