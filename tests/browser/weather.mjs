@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
+import { planner } from '../../src/i18n/planner.mjs';
 import { chromium } from 'playwright-core';
 
 test('mobile weather stays local, responds to fresh entries and hides stale or unscoped advice', async t => {
@@ -77,6 +78,9 @@ test('owner weather rendering tolerates missing days, undated ideas and unsuppor
     stdin: { resolveDir: process.cwd(), contents: `
       import { site } from './src/ui/site.mjs';
       import { hostedWeather } from './src/ui/hosted-weather.mjs';
+      import { chooseLanguage } from './src/i18n/language.mjs';
+      import { planner } from './src/i18n/planner.mjs';
+      export const language = locale => chooseLanguage(locale, planner);
       site.hostedWeather = hostedWeather;
       export { renderWeather } from './src/ui/weather.mjs';` },
     bundle: true, write: false, format: 'iife', globalName: 'weather',
@@ -103,7 +107,31 @@ test('owner weather rendering tolerates missing days, undated ideas and unsuppor
     return missing;
   });
   assert.deepEqual(hidden, [true, true, true]);
-  await page.getByText(/Add a date, coordinates and a time zone/).waitFor({ timeout: 2000 });
+  const unsupported = 'This device does not recognize a stop’s time zone. Choose a supported time zone for that stop.';
+  const panel = page.locator('#trip-weather');
+  assert.ok((await panel.innerText()).includes(unsupported));
+  assert.doesNotMatch(await panel.innerText(), /Add a date|coordinates/);
   assert.equal(await page.getByRole('button', { name: 'Review forecast request' }).count(), 0);
+  const show = (completed, locale = 'en') => page.evaluate(({ completed, locale }) => {
+    weather.language(locale);
+    const day = { dayId: 'day', date: '2040-08-10', visits: [
+      { visitId: 'unknown', name: 'Walk', timeZone: 'Invalid/Zone' },
+      { visitId: 'valid', name: 'Pier', timeZone: 'UTC' },
+    ] };
+    const trip = { tripId: 'trip', days: [day], visitFacts: day.visits.slice(0, completed).map(({ visitId }) => ({ visitId })),
+      routeData: { stops: day.visits.map(({ visitId }) => ({ visitId, latitude: 1, longitude: 2 })) } };
+    const section = weather.renderWeather(trip, day);
+    document.querySelector('main').replaceChildren(section);
+    section.open = true;
+  }, { completed, locale });
+  await show(0, 'es');
+  assert.ok(planner[unsupported] && (await panel.innerText()).includes(planner[unsupported]));
+  assert.equal(await panel.locator('option').count(), 1);
+  await show(1);
+  assert.equal(await panel.locator('option').count(), 1);
+  assert.doesNotMatch(await panel.innerText(), /Only upcoming|Add a date|Add coordinates|recognize|complete/);
+  await show(2);
+  assert.match(await panel.innerText(), /All stops for this day are complete/);
+  assert.equal(await panel.locator('button, select').count(), 0);
   assert.deepEqual(errors, []);
 });
