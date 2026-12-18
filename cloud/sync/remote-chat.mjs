@@ -97,11 +97,15 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
     try {
       await work();
     } catch (error) {
+      if (!panel.isConnected) return;
+      clearTimeout(timer);
+      if (guided && error.assistantConflict === 'consent') {
+        return expired('The consent preview expired or was replaced. Check access and choose the data again.', false);
+      }
+      // A lost grant reply and failures before client discovery both
+      // require a fresh owner check before a revoke can be offered.
+      if (ownerSetup && !ownerSetup.canRevoke()) return ownerSetup.recoverAccess(error);
       if (guided) {
-        clearTimeout(timer);
-        if (error.assistantConflict === 'consent') {
-          return expired('The consent preview expired or was replaced. Check access and choose the data again.', false);
-        }
         focusAfter = message;
         body.replaceChildren();
         if (select.value) body.append(button(() => t('Check access'), status), revoke());
@@ -258,6 +262,7 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
     proposalsAllowed = state.role !== 'viewer' && result.proposalsAllowed === true
       && (!ownerSetup || ownerSetup.capabilities.proposals);
     onStatus(result);
+    if (ownerSetup && (typeof result.enabled !== 'boolean' || (result.enabled && !ownerSetup.canRevoke()))) throw new Error();
     if (!result.enabled) return setup();
     const end = deadline(result);
     body.replaceChildren(el('p', () => t('Chat access ends by ') + end.toLocaleTimeString(locale()) + '.'),
@@ -305,7 +310,7 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
     guided = result.guided === true;
     if (ownerSetup && !guided) throw new Error();
     if (guided) {
-      if (state.role !== 'owner' || !clients.includes('claude-pilot')) throw new Error();
+      if (state.role !== 'owner' || !Array.isArray(clients) || !clients.includes('claude-pilot')) throw new Error();
       observer.observe(document.body, { subtree: true, childList: true });
       const placeholder = el('option', () => t('Choose a provider'));
       placeholder.value = '';

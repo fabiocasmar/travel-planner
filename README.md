@@ -177,6 +177,8 @@ outdated entry in **Weather & clothing** before using the open forecast.
 If a manual entry cannot be read, the planner can use the open forecast
 for the same stop. Check the weather source on the comparison.
 Choose a flexible stop and optionally a replacement from **Pending**.
+A scheduled stop with a protected break must stay on the route.
+A replacement can have a break if the full visit and break fit.
 If the replacement cannot fit, check the listed times or missing travel
 details. Verified options to skip the stop remain available.
 Compare the walking, time, day cost, protected stops and visits to defer.

@@ -1,5 +1,5 @@
 import { changeJournal, maxEntries, maxReflection } from '../domain/journal.mjs';
-import { maxHistoryTrips, personalStats, recap } from '../domain/travel-stats.mjs';
+import { maxHistoryTrips, personalStats, recap, StatisticsSelectionError } from '../domain/travel-stats.mjs';
 import { planningOf } from '../domain/trips.mjs';
 import { calendarDate, feedback, t } from '../i18n/language.mjs';
 import { readJournal, writeJournal } from '../storage/journal.mjs';
@@ -123,6 +123,7 @@ function openJournal(trip, storage) {
       if (dialog.open) done(result);
     } catch (cause) {
       if (!dialog.open) return;
+      if (cause instanceof StatisticsSelectionError) return alert(feedback(cause.message));
       book = null;
       show(null);
       if (cause.status === 403) alert(t('Journal access is no longer available. Reopen My trips.'));
@@ -213,6 +214,7 @@ function openJournal(trip, storage) {
       const result = el('div');
       const selected = new Set();
       const compare = button(t('Compare selected trips'), () => {
+        result.replaceChildren();
         run(async () => {
           const sources = [];
           for (const item of selected) {
