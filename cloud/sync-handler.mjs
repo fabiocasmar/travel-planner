@@ -21,6 +21,8 @@ const assets = new Map([
   ['/shared/app.mjs', ['app.mjs', 'text/javascript']],
   ['/shared/client.mjs', ['client.mjs', 'text/javascript']],
   ['/shared/payments.mjs', ['payments.mjs', 'text/javascript']],
+  ['/shared/itinerary.mjs', ['itinerary.mjs', 'text/javascript']],
+  ['/shared/transport.mjs', ['../../src/domain/transport.mjs', 'text/javascript']],
   ['/shared/money.mjs', ['../../src/domain/money.mjs', 'text/javascript']],
 ]);
 
@@ -76,6 +78,7 @@ function validateOperation(op) {
     case 'settlement': requireFields(op, ['type', 'settlement']); break;
     case 'reverseSettlement': requireFields(op, ['type', 'settlementId']); break;
     case 'approveDelay': requireFields(op, ['type', 'query', 'candidateId']); break;
+    case 'reschedule':
     case 'complete':
     case 'undo': break;
     case 'expense': requireFields(op.expense, ['expenseId', 'description', 'amountMinor']); break;
@@ -190,6 +193,9 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
         const fresh = await authorize(req, scope);
         return { changed: hint.changed || changed(fresh) };
       }
+      case 'reviewSchedule':
+        check(role !== 'viewer', 403);
+        return plans.reviewSchedule(token, tripId, input, scope);
       case 'reviewExpense':
         check(role !== 'viewer', 403);
         return plans.reviewExpense(token, tripId, input, scope, canInvite);

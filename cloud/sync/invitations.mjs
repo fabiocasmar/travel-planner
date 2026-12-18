@@ -1,4 +1,5 @@
 import { paymentDetails, spendingSummary } from './payments.mjs';
+import { travelDetails } from './itinerary.mjs';
 import { bindText, calendarDate, t } from './i18n/language.mjs';
 
 // The server independently checks the current owner on every operation.
@@ -232,7 +233,7 @@ export function mountInvitations(container, { client, state }) {
     const editable = role === 'editor';
     function sample(label, prefix = label, suffix = '') {
       const control = button('', null);
-      bindText(control, () => t(label), () => t(prefix) + suffix);
+      bindText(control, () => t(label), typeof prefix === 'function' ? prefix : () => t(prefix) + suffix);
       control.disabled = true;
       return control;
     }
@@ -262,10 +263,14 @@ export function mountInvitations(container, { client, state }) {
         else {
           view.append(el('strong', visit.name), el('small',
             () => [visit.time, visit.location, visit.fixed && t('Fixed')].filter(Boolean).join(' · ')));
+          if (travelDetails(visit)) view.append(el('small', () => travelDetails(visit)));
           if (editable) {
             const tools = el('div');
             tools.className = 'line';
-            tools.append(sample('Rename', 'Rename ', visit.name));
+            if (!visit.fixed) {
+              if (day.scheduleEditable !== false) tools.append(sample('Edit schedule', () => t('Edit schedule {0}', visit.name)));
+              tools.append(sample('Rename', 'Rename ', visit.name));
+            }
             if (day.scheduleEditable !== false && (target || reorder) && !visit.fixed) tools.append(sample('Move', 'Move ', visit.name));
             if (day.date) tools.append(sample('Complete', 'Complete ', visit.name));
             view.append(tools);

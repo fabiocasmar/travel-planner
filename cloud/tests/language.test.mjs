@@ -18,7 +18,7 @@ test('hosted controls, sign-in and shared modules have translated message keys',
     [login, ['google-start']],
     [{ ...planner, ...shared, ...owner }, ['../src/ui/hosted', '../src/ui/cloud-usage', '../src/ui/cloud-trash',
       '../src/ui/draft-fields', '../src/ui/drafts', '../src/ui/owner-conflicts']],
-    [shared, ['guest', 'sync/app', 'sync/start', 'sync/offline-ui', 'sync/invitations', 'sync/remote-chat',
+    [shared, ['guest', 'sync/app', 'sync/start', 'sync/offline-ui', 'sync/invitations', 'sync/itinerary', 'sync/payments', 'sync/remote-chat',
       '../src/integrations/private-files']],
   ]) {
     for (const [key, translation] of Object.entries(catalog)) {
@@ -53,11 +53,23 @@ test('private conflict translations stay in the hosted owner catalog', () => {
   }
 });
 
+test('shared scheduling messages and transport names have translations', () => {
+  const source = readFileSync(new URL('../shared-itinerary.mjs', import.meta.url), 'utf8');
+  for (const [, key] of source.matchAll(/(?:warnings|blockers)\.add\('([^']+)'/g)) {
+    assert.ok(shared[key], key);
+  }
+  for (const key of ['Saved schedule', 'Your draft', 'Edit schedule {0}', 'Save schedule',
+    'Review schedule', 'Check local times across different time zones.', 'Walking', 'Bus', 'Public transit']) {
+    assert.ok(shared[key], key);
+  }
+});
+
 test('shared changes, draft errors and owner comparisons retain Spanish feedback', () => {
   for (const key of ['owner', 'viewer', 'editor', ...Object.values(changeMessages)]) {
     assert.ok(shared[key]?.trim(), key);
   }
-  for (const [catalog, file] of [[shared, '../sync/app.mjs'], [owner, '../../src/domain/owner-conflicts.mjs']]) {
+  for (const [catalog, file] of [[shared, '../sync/app.mjs'], [shared, '../sync/itinerary.mjs'],
+    [owner, '../../src/domain/owner-conflicts.mjs']]) {
     const source = readFileSync(new URL(file, import.meta.url), 'utf8');
     for (const key of messages(source)) assert.ok(catalog[key]?.trim(), file + ' lacks ' + key);
   }

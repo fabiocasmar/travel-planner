@@ -279,6 +279,7 @@ export function createSyncClient({
       return synchronize();
     },
     preview: proposal => auxiliary('preview', proposal),
+    reviewSchedule: input => auxiliary('reviewSchedule', input),
     reviewExpense: input => auxiliary('reviewExpense', input),
     refreshExpense() {
       // A stale review has no write to replay. Stop the old watch and

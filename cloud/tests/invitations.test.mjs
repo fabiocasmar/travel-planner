@@ -26,6 +26,12 @@ async function fixture(t) {
     if (url === origin + '/shared/payments.mjs') return route.fulfill({
       contentType: 'text/javascript', body: readFileSync(new URL('../sync/payments.mjs', import.meta.url), 'utf8'),
     });
+    if (url === origin + '/shared/itinerary.mjs') return route.fulfill({
+      contentType: 'text/javascript', body: readFileSync(new URL('../sync/itinerary.mjs', import.meta.url), 'utf8'),
+    });
+    if (url === origin + '/shared/transport.mjs') return route.fulfill({
+      contentType: 'text/javascript', body: readFileSync(new URL('../../src/domain/transport.mjs', import.meta.url), 'utf8'),
+    });
     if (url === origin + '/shared/i18n/language.mjs') return route.fulfill({
       contentType: 'text/javascript', body: readFileSync(new URL('../../src/i18n/language.mjs', import.meta.url)),
     });

@@ -1,6 +1,7 @@
 import { calendarDate, decimalInput, decimalText, feedback, money, t, watchValues } from './i18n/language.mjs';
 import { baseOf, createSyncClient } from './client.mjs';
 import { parseAmount, sharedPayment } from './money.mjs';
+import { renderSchedule, scheduleDraft, travelDetails } from './itinerary.mjs';
 import { expenseDraft, paymentDetails, refreshAmounts, renderExpense, spendingSummary } from './payments.mjs';
 
 const byId = name => document.getElementById(name);
@@ -428,6 +429,23 @@ function renderDraft() {
   panel.setAttribute('aria-labelledby', heading.id);
   panel.replaceChildren(heading);
   if (type === 'delay') return renderDelay(stale, waiting);
+  if (type === 'reschedule') {
+    const current = draft;
+    return renderSchedule(panel, {
+      state, draft, client, el, command, input, stale, waiting, reportDraftError, showDraftError,
+      refresh() {
+        if (draft === current) refreshReview();
+      },
+      cancel: cancelDraft,
+      rebase() {
+        draft.base = baseOf(state.trip);
+        draft.conflict = false;
+        draft.error = '';
+        render();
+        focusDraft();
+      },
+    });
+  }
   if (type === 'expense') {
     const current = draft;
     if (!state.trip.travelers) return clearDraft();
@@ -689,15 +707,21 @@ function itinerary(day, editable) {
   const heading = el('h2', [t('Day ') + number, calendarDate(date)].filter(Boolean).join(' · '));
   section.append(readingTarget('day:' + dayId, heading));
   if (day.scheduleEditable === false) section.append(el('small', t('Schedule changes are unavailable on this day.')));
-  for (const { visitId, name, time, location, fixed } of visits) {
+  for (const visit of visits) {
+    const { visitId, name, time, location, fixed } = visit;
     const row = el('article');
     const fact = trip.visitFacts.find(v => v.visitId === visitId);
     if (fact) row.append(el('p', name + t(' · visited ') + calendarDate(fact.actualDate)));
     else {
       row.append(el('strong', name), el('small', [time, location, fixed && t('Fixed')].filter(Boolean).join(' · ')));
+      const details = travelDetails(visit);
+      if (details) row.append(el('small', details));
       if (editable) {
         const tools = el('div', null, 'line');
-        if (!trip.offlineDay) tools.append(trigger(t('Rename'),
+        if (!trip.offlineDay && !fixed && day.scheduleEditable !== false) {
+          tools.append(trigger(t('Edit schedule'), scheduleDraft(dayId, visit), t('Edit schedule {0}', name)));
+        }
+        if (!trip.offlineDay && (!fixed || state.role === 'owner')) tools.append(trigger(t('Rename'),
           { type: 'edit', title: () => t('Rename ') + name, visitId, name }, t('Rename ') + name));
         const target = trip.days.find(d => d.dayId !== dayId && d.scheduleEditable !== false);
         if (day.scheduleEditable !== false && !trip.offlineDay && !fixed && (target || reorder)) tools.append(trigger(t('Move'), {
@@ -898,7 +922,7 @@ export function mountSharedTrip({
       if (draft && next.phase === 'rejected') {
         reportDraftError(draft, next.protectedDetails ? 'This change affects protected details. Ask the owner to review it.'
           : 'The change was rejected. Check your draft.', false);
-        if (draft.type === 'delay') draft.conflict = true;
+        if (draft.type === 'delay' || draft.type === 'reschedule') draft.conflict = true;
         if (draft.type === 'expense') {
           draft.review = null;
           draft.rejected = true;

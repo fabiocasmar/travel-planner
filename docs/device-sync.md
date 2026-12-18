@@ -39,7 +39,12 @@ expense drafts. Shared totals show payments before refunds. The forecast
 adds route estimates. Confirm the balance with the owner before settling.
 See [shared expenses](validation/r15.md) for examples.
 
-Undo keeps later visit confirmations and payments. If someone records
+A private trip save in the full planner ends the previous shared undo
+for guests. The owner can still review the original undo. A guest can
+undo an eligible shared edit only with their current permissions and
+when the restored schedule passes the protected-stop and route checks.
+
+Undo keeps later shared visit confirmations and payments. If someone records
 a visit or expense while you have the undo dialog open, check the updated
 counts and itinerary. Choose **Review latest records**, then **Confirm undo**.
 Reviewing alone saves nothing. Each new record requires another review.

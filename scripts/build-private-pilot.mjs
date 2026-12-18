@@ -14,7 +14,7 @@ const files = [
   'cloud/package.json', 'cloud/package-lock.json', 'scripts/mcp-tools.mjs',
   ...modules('cloud', [
     'access', 'files', 'pilot-host', 'pilot-login', 'pilot-runtime', 'pilot-sessions', 'plans',
-    'private-host', 'manifest', 'records', 'remote-grants', 'remote-mcp', 'shared-delay', 'sync-handler',
+    'private-host', 'manifest', 'records', 'remote-grants', 'remote-mcp', 'shared-delay', 'shared-itinerary', 'sync-handler',
   ]),
   ...modules('src/i18n', ['language', 'shared', 'domain', 'pilot']),
   ...modules('src/domain', [
@@ -22,7 +22,7 @@ const files = [
     'proposals', 'receipts', 'recovery', 'reserved-stops', 'route-data', 'routes', 'transport',
     'trips', 'validation', 'visits',
   ]),
-  'cloud/sync/index.html', 'cloud/sync/style.css', ...modules('cloud/sync', ['start', 'app', 'client', 'payments']),
+  'cloud/sync/index.html', 'cloud/sync/style.css', ...modules('cloud/sync', ['start', 'app', 'client', 'payments', 'itinerary']),
 ];
 
 const runtime = {
@@ -33,7 +33,7 @@ const runtime = {
 // Keep the browser's original path, including the slash on /shared/. The
 // host serves the offline UI stub. No static assets or query selectors.
 const routes = [
-  { src: '^/(?:shared/(?:(?:app|client|money|payments|start|offline-ui|i18n/(?:language|shared|domain))[.]mjs|style[.]css)?)?$',
+  { src: '^/(?:shared/(?:(?:app|client|money|payments|itinerary|transport|start|offline-ui|i18n/(?:language|shared|domain))[.]mjs|style[.]css)?)?$',
     methods: ['GET'], caseSensitive: true, dest: '/pilot' },
   { src: '^/(?:session|logout|shared/api)$', methods: ['POST'], caseSensitive: true, dest: '/pilot' },
 ];
