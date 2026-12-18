@@ -391,6 +391,7 @@ export function sharedView(trip, role, permissions) {
     .map(visit => [visit.visitId, visit.name]));
   return {
     tripId, title, ...baseOf(trip),
+    ...(trip.planning?.stage === 'Completed' && { completed: true }),
     undo: trip.proposalUndo ? 'approval' : trip.routeUndo ? 'edit' : null,
     pendingVisits: pendingVisits(trip).map(visit => visit.name),
     days: days.map(day => ({
