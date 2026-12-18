@@ -1,5 +1,7 @@
 // Private planner only. Keep these messages out of guest and file builds.
 export const owner = Object.fromEntries([
+  ["Chat access is active for this trip.", "El acceso al chat está activo para este viaje."],
+  ["Could not verify chat access for this trip. Check access again.", "No se pudo verificar el acceso al chat para este viaje. Vuelve a comprobar el acceso."],
   ["No active chat access for this trip.", "No hay acceso activo al chat para este viaje."],
   ["Revocation unconfirmed. Check access to this trip again.", "Revocación sin confirmar. Vuelve a comprobar el acceso a este viaje."],
   ["Assistant setup", "Configurar asistente"],
@@ -7,7 +9,7 @@ export const owner = Object.fromEntries([
   ["Assistant setup is unavailable. Continue planning manually or check your connection.", "No se puede configurar el asistente. Planifica manualmente o revisa la conexión."],
   ["This site supports remote MCP and OAuth. Use your own assistant account.", "Este sitio admite MCP remoto y OAuth. Usa tu propia cuenta de asistente."],
   ["Selecting this trip changes the shared view in this browser. Other tabs may need to reconnect.", "Al elegir este viaje cambiará la vista compartida en este navegador. Es posible que otras pestañas deban volver a conectarse."],
-  ["No data is shared with an assistant until you grant access and connect from your account.", "No se comparte información con un asistente hasta que le concedas acceso y te conectes desde tu cuenta."],
+  ["When you grant access and connect your account, the assistant can read the data you select.", "Cuando concedes acceso y conectas tu cuenta, el asistente puede leer los datos que elijas."],
   ["The selected trip changed. Reload before sharing.", "El viaje seleccionado cambió. Vuelve a cargarlo antes de compartirlo."],
   ["Approval unconfirmed. Check the latest itinerary before trying again.", "Aprobación sin confirmar. Revisa el último itinerario antes de volver a intentarlo."],
   ["The proposal is unavailable or the trip changed. Reload before approving.", "La propuesta no está disponible o el viaje cambió. Vuelve a cargarlo antes de aprobar."],

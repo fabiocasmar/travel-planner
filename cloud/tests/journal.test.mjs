@@ -10,7 +10,7 @@ import { createCloudTrips } from '../plans.mjs';
 import { buildClient } from '../../scripts/build.mjs';
 import { createWorkspace } from '../workspace.mjs';
 import { setPlanning } from '../../src/domain/ideas.mjs';
-import { journalTrip } from '../../tests/journal-fixture.mjs';
+import { journalTrip, reflection } from '../../tests/journal-fixture.mjs';
 
 const projectId = process.env.GCLOUD_PROJECT;
 assert.equal(projectId, 'demo-planner-test');
@@ -132,4 +132,30 @@ test('hosted journal verifies selected trips, interrupted writes, deletions and 
   assert.doesNotMatch(await dialog.innerHTML(), /Only the owner|Stale editor|Gallery|confirmedVisits/);
   assert.doesNotMatch(JSON.stringify(calls.filter(body => body.action !== 'journal')), /Only the owner|Stale editor/);
   assert.deepEqual(errors, []);
+});
+
+test('hosted journal protects an unmatched visit during edits and verifies explicit unlink requests', async () => {
+  const uid = crypto.randomUUID();
+  const { trip } = await createCloudTrips(access).migrate(uid, journalTrip());
+  const { tripId } = trip;
+  const workspace = createWorkspace({ db, access, ownerUid: uid, tripId });
+  const dispatch = input => workspace.dispatch({ uid, token: uid }, input);
+  const entry = reflection(trip);
+  const added = await dispatch({ action: 'journal', tripId, tripRevision: trip.revision,
+    revision: null, change: { type: 'add', entry } });
+  const changed = structuredClone(trip);
+  changed.visitFacts[0].actualDate = trip.days[1].date;
+  changed.factsRevision++;
+  const { trip: latest } = await dispatch({ action: 'save', trip: changed, expectedRevision: trip.revision });
+  const read = { action: 'journal', tripId, tripRevision: latest.revision };
+  const update = { ...entry, reflection: 'Only the owner · Revised' };
+  const edited = await dispatch({ ...read, revision: added.revision, change: { type: 'edit', entry: update } });
+  assert.deepEqual(edited.entries, [update]);
+  const detached = { ...update, visitId: null, favorite: false, country: '' };
+  await assert.rejects(dispatch({ ...read, revision: edited.revision, change: { type: 'edit', entry: detached } }));
+  await assert.rejects(dispatch({ ...read, revision: added.revision, change: { type: 'unlink', entry: detached } }), /changed/);
+  assert.deepEqual(await dispatch(read), edited);
+  const unlinked = await dispatch({ ...read, revision: edited.revision, change: { type: 'unlink', entry: detached } });
+  assert.deepEqual(unlinked.entries, [detached]);
+  assert.deepEqual((await dispatch({ action: 'load', tripId })).trip, latest);
 });

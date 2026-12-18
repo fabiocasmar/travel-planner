@@ -134,3 +134,40 @@ test('Today projects one named clock for an empty dated day and normalizes legac
     assert.equal(Object.hasOwn(view().days[1], 'timeZone'), false);
   }
 });
+
+for (const role of ['editor', 'viewer']) test('Today keeps private entry buffers out of every ' + role + ' estimate without booking access', () => {
+  const dayId = 'day';
+  const visits = ['arch', 'garden'].map(visitId => ({ visitId, name: visitId, mode: 'walking' }));
+  const trip = {
+    currency: 'EUR', participants: [{ id: 'payer', name: 'Aster' }], expenses: [],
+    days: [{ dayId, visits }],
+    reservations: [{ dayId, visitId: 'arch', status: 'confirmed', paymentIds: [] }],
+    routeData: {
+      days: [{ dayId, origin: 'Private departure', timeZone: 'Europe/Lisbon' }],
+      legs: visits.map(({ visitId }, i) => ({ dayId, fromId: i ? 'arch' : null, toId: visitId, mode: 'walking', minutes: 20 })),
+      stops: [{ visitId: 'arch', bufferMinutes: 14 }, { visitId: 'garden', bufferMinutes: 8 }],
+    },
+  };
+  const stops = (reservations, access = role) => sharedView(trip, access, { reservations }).days[0].visits;
+  const leads = rows => rows.map(stop => stop.lead);
+  const limited = stops(false);
+  assert.deepEqual(leads(limited), [20, 20]);
+  assert.equal(limited[0].fixed, false);
+  assert.equal(limited[0].zone, 'Europe/Lisbon');
+  assert.deepEqual(leads(stops(true)), [34, 28]);
+  assert.deepEqual(leads(stops(false, 'owner')), [34, 28]);
+  trip.routeData.stops[0].bufferMinutes = 53;
+  assert.deepEqual(stops(false), limited);
+  assert.deepEqual(leads(stops(true)), [73, 28]);
+  trip.reservations = [];
+  assert.deepEqual(stops(false), limited);
+});
+
+test('Today preserves the literal label of an unrecognized shared travel mode', () => {
+  const custom = 'Harbor shuttle';
+  const trip = { days: [{ dayId: 'day', visits: [{ visitId: 'arch', name: 'Arch', mode: custom }] }] };
+  for (const role of ['editor', 'viewer']) {
+    const view = sharedView(trip, role, { spending: false, reservations: false });
+    assert.equal(view.days[0].visits[0].mode, custom);
+  }
+});

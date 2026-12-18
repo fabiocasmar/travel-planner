@@ -102,7 +102,7 @@ export function validateSelection(selection) {
 
 // The caller supplies persisted records from one transaction. Comparison
 // fields, calculated prices and itinerary contents never come from the UI.
-export function buildAlternative(selection, sources) {
+export function buildAlternative(selection, sources, translate = label => label) {
   const winner = validateSelection(selection);
   let source;
   for (const ref of selection.choices) {
@@ -114,7 +114,7 @@ export function buildAlternative(selection, sources) {
     if (ref.scenarioId) {
       const scenario = validateScenarios(list).scenarios.find(item => item.scenarioId === ref.scenarioId && !item.archived);
       if (!scenario) throw new Error('A saved plan changed or was removed. Reopen the comparison.');
-      if (ref === winner) source = scenarioTrip(scenario);
+      if (ref === winner) source = scenarioTrip(scenario, translate);
     } else if (ref === winner) source = trip;
   }
   const { trip } = inspectDuplicate(source, {
@@ -125,14 +125,16 @@ export function buildAlternative(selection, sources) {
   if (!source.startDate && window && !hasContactDetails(window) && !hasBookingReference(window)) {
     trip.planning.timeWindow = window;
   }
-  const participants = source.participants.map((_, index) => 'Traveler ' + (index + 1));
+  const participants = source.participants.map((_, index) => translate('Traveler ') + (index + 1));
   const copy = updateTrip(trip, { participants });
   if (!source.forecastSettings) return copy;
   const offsets = new Map(source.days.map(day => [day.dayId, day.offset]));
   const { items, bufferMinor } = forecastSettings(source);
   const manual = items.filter(item => item.kind === 'manual' && !item.released).map((item, index) => ({
     kind: 'manual', itemId: crypto.randomUUID(), dayId: copy.days[offsets.get(item.dayId)].dayId,
-    label: winner.scenarioId ? item.label : 'Estimate ' + (index + 1), estimateMinor: item.estimateMinor,
+    // Scenario categories were generated above. Saved manual labels can
+    // contain private text, so replace them with neutral numbered labels.
+    label: winner.scenarioId ? item.label : translate('Estimate ') + (index + 1), estimateMinor: item.estimateMinor,
     paymentIds: [], minimumMinor: 0, released: false,
   }));
   return validateTrip(setForecastSettings(copy, { items: manual, bufferMinor }));

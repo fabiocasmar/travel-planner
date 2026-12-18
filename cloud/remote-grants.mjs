@@ -26,15 +26,19 @@ async function readGrant(scope, clientId) {
 // The owner planner can end access without selecting a shared trip or
 // contacting the delegated endpoint. Only return an opaque reference for
 // this exact grant. A replacement in another tab needs a new status check.
-export async function ownerGrant(scope, clientId, expected) {
-  const { ref, record } = await readGrant(scope, clientId);
+function ownerReference({ role, record, uid, trip, clientId, membershipVersion, now }) {
   const { active } = record;
-  const grant = scope.role === 'owner' && record.ownerUid === scope.uid
-    && active?.member === scope.membershipVersion && active.expires > scope.now()
-    ? digest([scope.uid, scope.trip.id, scope.membershipVersion, clientId, active.id]) : null;
+  return role === 'owner' && record.ownerUid === uid && active
+    && active.member === membershipVersion && active.expires > now()
+    ? digest([uid, trip.id, membershipVersion, clientId, active.id]) : null;
+}
+
+export async function ownerGrant(scope, clientId, expected) {
+  const ctx = await readGrant(scope, clientId);
+  const grant = ownerReference(ctx);
   if (expected === undefined) return { grant };
   if (!grant || expected !== grant) return null;
-  scope.tx.delete(ref);
+  scope.tx.delete(ctx.ref);
   return { revoked: true };
 }
 
@@ -254,6 +258,7 @@ export function travelerActions(access, clients) {
         return { enabled, proposalsAllowed, expires: enabled ? active.expires : null, proposals: Boolean(enabled && active.fields.proposals),
           pending: Boolean(enabled && active.pending && active.offer.expires > now()),
           ...(guided && { serverTime: now(), fields: enabled ? active.fields : null,
+            grant: enabled ? ownerReference(ctx) : null,
             pairing: enabled && active.personal ? pairingCode(active) : null,
             pendingExpires: enabled && active.pending ? active.offer.expires : null }) };
       }
