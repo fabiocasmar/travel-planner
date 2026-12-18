@@ -3823,7 +3823,12 @@ for (const reason of ['switch', 'missing']) test('offline edge signs out the act
     await editor.json({ action: 'select', tripId: other.tripId });
     await page.getByRole('button', { name: 'Sync now' }).click();
     await page.getByRole('button', { name: 'Return to saved trip' }).waitFor();
-  } else await page.getByRole('button', { name: 'Remove saved days' }).click();
+  } else {
+    await page.getByRole('button', { name: 'Remove saved days' }).click();
+    await page.getByRole('button', { name: 'Confirm removal' }).click();
+    await page.getByText('Saved days removed', { exact: true }).waitFor();
+    assert.equal(await read(), null);
+  }
   assert.equal((await editor.send('/shared/api', { action: 'load' })).status, 200);
   await page.getByRole('button', { name: 'Sign out' }).click();
   await page.getByText('Signed out', { exact: true }).waitFor();
@@ -4963,4 +4968,77 @@ test('receipt review keeps one status region and retires its confirmation on the
   assert.equal(await retained.evaluate(el => el.isConnected), true);
   assert.equal(await status.textContent(), '');
   assert.equal((await read()).pending, null);
+});
+
+for (const surface of ['reader', 'shared', 'paused']) {
+  test('removing queued days requires an explicit decision on the ' + surface, async t => {
+    const device = await queuedDevice(t);
+    const { page, proxy, read, owner, load, saved } = device;
+    if (surface === 'shared') {
+      const current = await load();
+      const trip = addExpense(current, current.days[0].dayId, { description: 'Water', amountMinor: 100 });
+      await owner.json({ action: 'save', trip, expectedRevision: current.revision });
+      await page.goto(proxy.origin + '/shared/');
+      await page.getByText(/Review your saved visits before removing/).waitFor();
+    } else if (surface === 'paused') {
+      await editDeviceGrant(device, 'editor', true);
+      await page.getByRole('button', { name: 'Sync now' }).click();
+      await page.getByText(/Permissions changed. Sign in/).waitFor();
+    }
+    const control = name => page.getByRole('button', { name, exact: true });
+    const remove = control('Remove saved days');
+    const confirm = control('Confirm removal');
+    await remove.click();
+    assert.deepEqual((await read())?.pending, saved.pending);
+    assert.equal(await confirm.evaluate(node => document.activeElement === node), true);
+    await control('Cancel').click();
+    assert.equal(await remove.evaluate(node => document.activeElement === node), true);
+    assert.deepEqual((await read()).pending, saved.pending);
+    await remove.click();
+    await confirm.click();
+    await page.waitForFunction(key => localStorage.getItem(key) === null, daysKey);
+    assert.equal(await read(), null);
+    assert.equal((await load()).visitFacts?.length ?? 0, 0);
+  });
+}
+
+test('the sign-in gate discards a selected copy when time falls behind a later observation', async t => {
+  const { page, read, proxy, advance } = await queuedDevice(t);
+  await page.goto('about:blank');
+  advance(31 * 60000);
+  await page.addInitScript(key => {
+    const saved = JSON.parse(localStorage.getItem(key));
+    localStorage.setItem(key + ':clock', JSON.stringify([saved.savedAt, saved.savedAt + 3600000]));
+  }, daysKey);
+  await page.goto(proxy.origin + '/');
+  await page.getByText(/clock moved back|Sign in again/).waitFor();
+  assert.equal(await read(), null);
+  assert.equal(await page.evaluate(key => localStorage.getItem(key + ':clock'), daysKey), null);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Seaside|Pier|Private expense/);
+});
+
+test('the connected reader requires sign-in when the session expires and retains queued work without showing the trip', async t => {
+  const { page, proxy, saved, read, advance } = await queuedDevice(t);
+  advance(31 * 60000);
+  await page.goto(proxy.origin + '/shared/saved.html');
+  await page.getByText(/Sign in again to sync/).waitFor();
+  assert.equal(page.url(), proxy.origin + '/');
+  assert.equal(await page.getByRole('link', { name: 'Open saved days' }).count(), 0);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Pier|Beach|Coast|Seaside/);
+  assert.deepEqual((await read()).pending, saved.pending);
+});
+
+test('an unconfirmed delivery needs a separate removal decision and keeps its warning on cancellation', async t => {
+  const { page, proxy, read, load } = await queuedDevice(t);
+  proxy.dropFirstApply = true;
+  await page.getByRole('button', { name: 'Sync now' }).click();
+  await page.getByText(/could not confirm/).waitFor();
+  const sealed = await read();
+  assert.equal(sealed.sealed, true);
+  await page.getByRole('button', { name: 'Remove saved days' }).click();
+  await page.getByRole('button', { name: 'Confirm removal' }).waitFor();
+  assert.match(await page.locator('body').innerText(), /A sent request may already be saved/);
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  assert.deepEqual(await read(), sealed);
+  assert.equal((await load()).visitFacts.length, 1);
 });
