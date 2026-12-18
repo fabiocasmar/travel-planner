@@ -1418,7 +1418,10 @@ test('an unlinked editor reviews exact shares, changes a mistake and chooses an 
   await text('Choose who paid.');
   await focused(payer);
   assert.equal(await payer.getAttribute('aria-invalid'), 'true');
+  const border = () => payer.evaluate(element => getComputedStyle(element).borderTopColor);
+  assert.equal(await border(), 'rgb(135, 47, 33)');
   await payer.selectOption({ label: 'Traveler 2 · Two' });
+  assert.notEqual(await border(), 'rgb(135, 47, 33)');
   assert.equal(await payer.getAttribute('aria-invalid'), null);
   await page.getByRole('combobox', { name: 'Split' }).selectOption('exact');
   await fill('Share for Traveler 1 · One', '0.022');
@@ -2322,4 +2325,23 @@ test('open spending details and keyboard focus survive an incoming edit and a la
   await disclosure.click();
   await page.locator('#language').selectOption('en');
   assert.equal(await expanded(), false);
+});
+
+test('the shared fund can pay without being named as a traveler who benefits', async t => {
+  const { phone } = await fixture(t);
+  const { page, tap, fill, text } = await phone('partner');
+  await tap('Add expense for day 1');
+  await fill('Description', 'Station lockers');
+  await fill('Amount', '8');
+  await page.getByRole('combobox', { name: 'Paid by' }).selectOption('shared-fund');
+  await tap('Review expense');
+  const draft = page.locator('#draft');
+  await draft.getByText('Paid by · Shared fund', { exact: true }).waitFor();
+  assert.doesNotMatch(await draft.innerText(), /Benefits ·/);
+  await tap('Save expense');
+  await text('Revision 2');
+  await text('Station lockers');
+  await page.reload();
+  await text('Paid by · Shared fund');
+  assert.doesNotMatch(await page.locator('body').innerText(), /Benefits · Shared fund/);
 });

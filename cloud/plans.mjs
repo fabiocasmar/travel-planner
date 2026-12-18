@@ -378,14 +378,14 @@ async function applyOperation(trip, op, scope) {
 export function createCloudTrips(access) {
   if (!access) return null;
 
-  // Two simultaneous submissions can both read an empty receipt and
-  // contend for the same Firestore locks. Queue only matching payment
-  // keys on this host. Never share a result, credential or authorization.
-  const pendingPayments = new Map();
-  async function submitPayment(slot, submit) {
-    const prior = pendingPayments.get(slot);
+  // Approvals and payments can contend even with different receipt keys.
+  // Sequence writes to the same trip revision on this host. Each request
+  // opens its own transaction, checking membership and receipts afresh.
+  const pendingWrites = new Map();
+  async function submitChange(slot, submit) {
+    const prior = pendingWrites.get(slot);
     const turn = Promise.withResolvers();
-    pendingPayments.set(slot, turn.promise);
+    pendingWrites.set(slot, turn.promise);
     try {
       await prior;
       try {
@@ -398,7 +398,7 @@ export function createCloudTrips(access) {
       }
     } finally {
       turn.resolve();
-      if (pendingPayments.get(slot) === turn.promise) pendingPayments.delete(slot);
+      if (pendingWrites.get(slot) === turn.promise) pendingWrites.delete(slot);
     }
   }
 
@@ -482,8 +482,8 @@ export function createCloudTrips(access) {
         const link = await guestLink(scope, googleGuests);
         return forCaller(await applySharedRequest({ ...scope, travelerVersion: link?.version }, request, contention), scope, link);
       });
-      if (request?.operation?.type !== 'expense' || typeof request.key !== 'string') return submit();
-      return submitPayment(digest([id, expectedScope ?? null, request.key]), submit);
+      if (!Number.isSafeInteger(request?.base?.revision) || typeof request.key !== 'string') return submit();
+      return submitChange(digest([id, request.base.revision]), submit);
     },
   };
 }

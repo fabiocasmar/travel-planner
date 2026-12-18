@@ -336,3 +336,42 @@ test('equal totals cannot mask an undo that swaps estimates between two activiti
   assert.deepEqual((await plans.load('owner', tripId)).trip, updated);
   assert.deepEqual((await plans.apply('owner', tripId, undo)).trip.days, trip.days);
 });
+
+test('competing trip approvals wait for a fresh revision without blocking another trip', async () => {
+  const { tripId, request, ledger } = await paymentRace();
+  const { trip: other } = await plans.migrate('owner', outline());
+  const original = await ledger();
+  const grant = await access.issueInvitation('owner', tripId, { recipientUid: 'other', role: 'editor',
+    permissions: { spending: true, reservations: true } });
+  await access.redeemInvitation('other', tripId, grant.code);
+  const move = makeProposal(original, [{ type: 'moveVisit', visitId: original.days[0].visits[0].visitId,
+    dayId: original.days[1].dayId }], 'visit');
+  const preview = await plans.preview('other', tripId, move);
+  const entered = Promise.withResolvers(), release = Promise.withResolvers();
+  const calls = [];
+  const host = createCloudTrips({ async withTrip(...args) {
+    calls.push(args[0]);
+    if (args[0] === 'payer') {
+      entered.resolve();
+      await release.promise;
+    }
+    return access.withTrip(...args);
+  } });
+  const payment = host.apply('payer', tripId, request);
+  await entered.promise;
+  const approval = host.apply('other', tripId, {
+    key: 'other-key', operation: { type: 'approve', preview }, base: request.base,
+  }).then(() => 'committed', error => error.message);
+  try {
+    await host.apply('owner', other.tripId, { key: 'third-key', base: baseOf(other),
+      operation: { type: 'add', dayId: other.days[0].dayId, visit: { name: 'Market' } } });
+  } finally { release.resolve(); }
+  const [paid, result] = await Promise.allSettled([payment, approval]);
+  assert.deepEqual(calls, ['payer', 'owner', 'other']);
+  assert.equal(paid.status, 'fulfilled');
+  assert.match(result.value, /Shared trip changed/);
+  const stored = await ledger();
+  assert.equal(stored.expenses.length, 1);
+  assert.equal(stored.revision, 2);
+  assert.deepEqual(stored.days, original.days);
+});

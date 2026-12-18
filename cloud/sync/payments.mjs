@@ -41,9 +41,10 @@ export function paymentDetails(trip, item) {
   for (const share of item.allocations) {
     details.append(el('small', () => name(share.budgetOwnerId) + ' · ' + money(share.amountMinor, trip.currency)));
   }
-  const benefits = item.beneficiaryIds ?? item.allocations.map(part => part.budgetOwnerId);
-  details.append(el('small', () => t('Benefits · {0}', benefits.map(name).join(', '))),
-    el('small', () => item.reimburse ? t('Reimbursements tracked') : t('No reimbursements')));
+  const benefits = (item.beneficiaryIds ?? item.allocations.map(part => part.budgetOwnerId))
+    .filter(id => id !== fund);
+  if (benefits.length) details.append(el('small', () => t('Benefits · {0}', benefits.map(name).join(', '))));
+  details.append(el('small', () => item.reimburse ? t('Reimbursements tracked') : t('No reimbursements')));
   return details;
 }
 

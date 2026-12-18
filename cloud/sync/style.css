@@ -57,7 +57,7 @@ input::placeholder { color: #566a64; opacity: 1; }
 button, summary, #extensions label, .invitations a { min-width: 44px; min-height: 44px; }
 .invitations a { display: inline-flex; align-items: center; max-width: 100%; }
 .field-error, .invitations [role=alert] { color: #872f21; }
-input[aria-invalid=true] { border-color: #872f21; }
+input[aria-invalid=true], select[aria-invalid=true] { border-color: #872f21; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
