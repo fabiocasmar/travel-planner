@@ -193,3 +193,27 @@ test('a historical stop missing both its live visit and place identity is blocke
   delete invalid.days[0].visits[0].placeId;
   assert.throws(() => retainItineraries(context, invalid, later), TypeError);
 });
+
+for (const kind of ['fixed', 'confirmed', 'completed']) {
+  test('restore permits an unchanged ' + kind + ' stop to shift by one position on its original day', () => {
+    const trip = initial();
+    const original = addVisit(trip, trip.days[0].dayId, { name: 'Train', time: '14:00', timeZone: 'UTC',
+      durationMinutes: 30, fixed: kind === 'fixed' });
+    const [market, train] = original.days[0].visits;
+    let current = moveVisit(original, market.visitId, original.days[1].dayId);
+    const scope = save(original, current);
+    current = addExpense(current, current.days[0].dayId, { amountMinor: 200, description: 'Lunch' });
+    if (kind === 'completed') current = confirmVisit(current, train.visitId, { actualDate: current.startDate });
+    if (kind === 'confirmed') current = saveReservation(current, {
+      dayId: current.days[0].dayId, visitId: train.visitId, date: current.startDate, status: 'confirmed',
+      time: '14:00', timeZone: 'UTC', attendeeIds: [current.participants[0].id], paymentIds: [], deadline: '',
+      providerReference: '', amountMinor: 0, depositMinor: 0, penaltyMinor: 0, feeMinor: 0,
+    });
+    const { preview, restored } = review(scope, current);
+    assert.equal(preview.reason, undefined);
+    assert.ok(preview.changes.some(({ before, after }) => before.name === 'Train' && before.day === 1
+      && after.day === 1 && before.position === 1 && after.position === 2));
+    assert.deepEqual(restored.days[0].visits[1], current.days[0].visits[0]);
+    for (const key of ['visitFacts', 'reservations', 'expenses']) assert.deepEqual(restored[key], current[key]);
+  });
+}
