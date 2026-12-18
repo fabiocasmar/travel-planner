@@ -1,5 +1,6 @@
 import { calendarDate, locale, money, t } from '../i18n/language.mjs';
 import { button, el, field } from './controls.mjs';
+import { assignedCountry } from '../domain/journal.mjs';
 import { redactedRecap } from '../domain/travel-stats.mjs';
 
 export function placeLabel(visit) {
@@ -7,7 +8,9 @@ export function placeLabel(visit) {
 }
 
 export function countryName(code) {
-  return new Intl.DisplayNames(locale(), { type: 'region' }).of(code);
+  if (!assignedCountry(code)) return t('Code {0} excluded from country totals', code);
+  try { return new Intl.DisplayNames(locale(), { type: 'region' }).of(code) || code; }
+  catch { return code; }
 }
 
 export function reportPanel(report) {

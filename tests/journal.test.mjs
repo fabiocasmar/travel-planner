@@ -165,3 +165,50 @@ test('an existing journal link requires an explicit unlink, with a nonempty refl
   assert.deepEqual(book.entries, [entry]);
   assert.throws(() => changeJournal(trip, result, { type: 'unlink', entry: detached }));
 });
+
+test('journal changes accept only assigned two-letter codes regardless of display names', () => {
+  const trip = journalTrip();
+  const entry = reflection(trip);
+  for (const country of ['XA', 'XB', 'EU', 'EZ', 'UN', 'QO', 'AA', 'QM', 'QZ', 'XK', 'XZ', 'ZZ', 'UK', 'SU', 'pt', 'P']) {
+    assert.throws(() => add(trip, { ...entry, country }), /country or region/, country);
+  }
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  const accepted = [];
+  for (const first of alphabet) for (const second of alphabet) {
+    const country = first + second;
+    try {
+      add(trip, { ...entry, country });
+      accepted.push(country);
+    } catch (error) { assert.match(error.message, /country or region/); }
+  }
+  assert.equal(accepted.length, 249);
+  for (const code of ['AD', 'AX', 'BQ', 'CW', 'FR', 'GB', 'PT', 'SS', 'TW', 'ZW']) assert.ok(accepted.includes(code));
+  assert.deepEqual(add(trip, { ...entry, country: '' }).entries[0].country, '');
+});
+
+test('a legacy country survives unrelated edits, remains correctable and never counts as a country', () => {
+  const trip = journalTrip();
+  const old = { ...reflection(trip), country: 'EU', reflection: '  Original\r\ntext  ' };
+  const book = { tripId: trip.tripId, revision: 'legacy', entries: [old] };
+  const edit = (current, patch) => changeJournal(trip, current, {
+    type: 'edit', entry: { ...current.entries[0], ...patch },
+  });
+  assert.equal(validateJournal(book), book);
+  const summary = recap(trip, book);
+  assert.equal(summary.favorites, 1);
+  assert.deepEqual(summary.countries, []);
+  assert.equal(personalStats([{ trip, journal: book }]).missingCountries, 2);
+  const kept = edit(book, { favorite: false });
+  assert.deepEqual(kept.entries, [{ ...old, favorite: false }]);
+  assert.deepEqual(book.entries, [old]);
+  assert.throws(() => edit(kept, { country: 'UN' }), /country or region/);
+  assert.throws(() => edit(kept, { visitId: trip.visitFacts[1].visitId, date: trip.visitFacts[1].actualDate }),
+    /country or region/);
+  const newer = add(trip, reflection(trip), kept);
+  assert.deepEqual(recap(trip, newer).countries, ['PT']);
+  const corrected = edit(newer, { country: 'PT' });
+  assert.deepEqual(corrected.entries[0], { ...old, country: 'PT', favorite: false });
+  assert.deepEqual(personalStats([{ trip, journal: corrected }]).countries, ['PT']);
+  assert.equal(edit(kept, { country: '' }).entries[0].country, '');
+  assert.throws(() => edit(corrected, { country: 'EU' }), /country or region/);
+});

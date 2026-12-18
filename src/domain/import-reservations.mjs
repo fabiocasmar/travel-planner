@@ -10,16 +10,34 @@ const duplicate = 'This visit already has a reservation or appears twice.';
 const check = (valid, message = invalid) => { if (!valid) throw new TypeError(message); };
 const normalized = value => value.normalize('NFKC').trim().toLowerCase();
 
-function calendarTime(raw, zone) {
-  const match = /^(\d{4})(\d\d)(\d\d)T([01]\d|2[0-3])([0-5]\d)00(Z?)$/.exec(raw);
-  check(match && Boolean(zone) !== Boolean(match[6]), checkDate);
-  const [, year, month, day, hour, minute] = match;
+const unsupported = 'Use single timed events. Remove recurring events, alarms, links, attachments and unsupported calendar properties or parameters.';
+const zoneError = 'Check the calendar time zone definition. Use a recognized zone such as Europe/Madrid or UTC.';
+const durationError = 'Use either an end time or a positive duration for each event.';
+
+function namedZone(raw) {
+  const timeZone = /^UTC$/i.test(raw) ? 'UTC' : raw;
+  check(timeZone === 'UTC' || (timeZone.length <= 100 && /^[\w+.-]+(?:\/[\w+.-]+)+$/.test(timeZone)), zoneError);
+  try { new Intl.DateTimeFormat('en', { timeZone }); }
+  catch { throw new TypeError(zoneError); }
+  return timeZone;
+}
+
+// Validate the written date without interpreting an observance's local
+// transition hour, which may itself fall inside a daylight saving gap.
+function timestamp(raw, message) {
+  const match = /^(\d{4})(\d\d)(\d\d)T([01]\d|2[0-3])([0-5]\d)([0-5]\d)(Z?)$/i.exec(raw);
+  check(match, message);
+  const [, year, month, day, hour, minute, seconds, utc] = match;
   const date = year + '-' + month + '-' + day;
   const midnight = Date.parse(date + 'T00:00:00Z');
-  check(Number.isFinite(midnight) && new Date(midnight).toISOString().slice(0, 10) === date, checkDate);
-  const time = hour + ':' + minute;
-  const timeZone = zone ?? 'UTC';
-  check(timeZone.length <= 100 && (timeZone === 'UTC' || timeZone.includes('/')), checkDate);
+  check(Number.isFinite(midnight) && new Date(midnight).toISOString().slice(0, 10) === date, message);
+  return { date, midnight, time: hour + ':' + minute, seconds, utc: Boolean(utc) };
+}
+
+function calendarTime(raw, zone) {
+  const { date, time, midnight, seconds, utc } = timestamp(raw, checkDate);
+  check(seconds === '00' && Boolean(zone) !== utc, checkDate);
+  const timeZone = zone ? namedZone(zone) : 'UTC';
   let offset;
   try { offset = calendarClock(date, timeZone).at(time); }
   catch { throw new TypeError(checkDate); }
@@ -43,67 +61,191 @@ function unfold(bytes) {
 
 const calendarText = value => value.replace(/\\([nN,;\\])/g, (_, c) => /[nN]/.test(c) ? '\n' : c);
 
-// A deliberately small iCalendar subset. Never resolve URLs or nested
-// components, run alarms, follow attachments or evaluate recurrence rules.
+const textual = ['SUMMARY', 'DESCRIPTION', 'LOCATION', 'TZNAME', 'COMMENT', 'X-WR-CALNAME'];
+const timestamps = ['DTSTART', 'DTEND', 'DTSTAMP', 'CREATED', 'LAST-MODIFIED', 'RDATE'];
+
+// The accepted parameter values never contain separators. A quoted URI,
+// attachment, encoding or unrecognized parameter fails closed.
+function property(line) {
+  const colon = line.indexOf(':');
+  check(colon > 0);
+  const [name, ...parameters] = line.slice(0, colon).split(';');
+  check(/^[A-Z0-9-]+$/i.test(name), unsupported);
+  const key = name.toUpperCase(), seen = new Set();
+  const raw = line.slice(colon + 1);
+  if (['X-WR-CALNAME', 'X-WR-TIMEZONE', 'X-LIC-LOCATION', 'TZNAME', 'COMMENT'].includes(key)) {
+    check(raw.trim() && !/\b(?:https?|ftp|mailto|file|webcal|cid):/i.test(raw), unsupported);
+  }
+  let zone;
+  for (const parameter of parameters) {
+    const match = /^([A-Z-]+)=(?:"([\w+./-]+)"|([\w+./-]+))$/i.exec(parameter);
+    check(match, unsupported);
+    const field = match[1].toUpperCase(), value = match[2] ?? match[3];
+    check(!seen.has(field), unsupported);
+    seen.add(field);
+    if (field === 'TZID' && ['DTSTART', 'DTEND'].includes(key)) zone = value;
+    else if (field === 'VALUE') {
+      const type = timestamps.includes(key) ? 'DATE-TIME' : textual.includes(key) ? 'TEXT' : key === 'DURATION' ? 'DURATION' : null;
+      check(value.toUpperCase() === type, unsupported);
+    } else if (field === 'LANGUAGE' && textual.includes(key)) {
+      check(value.length <= 63 && /^[a-z]{1,8}(?:-[a-z0-9]{1,8})*$/i.test(value), unsupported);
+    } else check(false, unsupported);
+  }
+  return { key, raw, zone };
+}
+
+// Check fields in an observance rule without expanding dates, applying
+// offsets or accepting recurrence rules on the reservation itself.
+function observanceRule(raw) {
+  const limits = new Map([['BYSECOND', 60], ['BYMINUTE', 59], ['BYHOUR', 23], ['BYMONTH', 12],
+    ['BYMONTHDAY', 31], ['BYYEARDAY', 366], ['BYWEEKNO', 53], ['BYSETPOS', 366]]);
+  const seen = new Set();
+  for (const piece of raw.toUpperCase().split(';')) {
+    const rule = /^([A-Z]+)=([A-Z0-9+,-]+)$/.exec(piece);
+    check(rule && !seen.has(rule[1]), zoneError);
+    const [, field, value] = rule;
+    seen.add(field);
+    if (field === 'FREQ') check(/^(SECONDLY|MINUTELY|HOURLY|DAILY|WEEKLY|MONTHLY|YEARLY)$/.test(value), zoneError);
+    else if (field === 'UNTIL') check(timestamp(value, zoneError).utc, zoneError);
+    else if (field === 'COUNT' || field === 'INTERVAL') check(/^\d{1,10}$/.test(value) && Number(value) > 0, zoneError);
+    else if (field === 'WKST') check(/^(MO|TU|WE|TH|FR|SA|SU)$/.test(value), zoneError);
+    else for (const item of value.split(',')) {
+      if (field === 'BYDAY') {
+        const day = /^([+-]?\d{1,2})?(MO|TU|WE|TH|FR|SA|SU)$/.exec(item);
+        check(day && (!day[1] || (Number(day[1]) !== 0 && Math.abs(Number(day[1])) <= 53)), zoneError);
+      } else {
+        check(limits.has(field), zoneError);
+        const signed = ['BYMONTHDAY', 'BYYEARDAY', 'BYWEEKNO', 'BYSETPOS'].includes(field);
+        const minimum = signed || field === 'BYMONTH' ? 1 : 0;
+        const magnitude = Math.abs(Number(item));
+        check((signed ? /^[+-]?\d{1,3}$/ : /^\d{1,2}$/).test(item)
+          && magnitude >= minimum && magnitude <= limits.get(field), zoneError);
+      }
+    }
+  }
+  check(seen.has('FREQ') && !(seen.has('UNTIL') && seen.has('COUNT')), zoneError);
+}
+
+// Check the structure of a VTIMEZONE without installing calendar rules
+// or fetching a definition. Only the device's time zone database is used.
+function zoneDefinition(lines) {
+  let id, component, modified = false, count = 0;
+  const seen = new Set();
+  for (const line of lines) {
+    const { key, raw, zone } = property(line);
+    const name = raw.toUpperCase();
+    check(!zone, zoneError);
+    if (key === 'BEGIN') {
+      check(['STANDARD', 'DAYLIGHT'].includes(name), unsupported);
+      check(!component, zoneError);
+      component = name;
+      seen.clear();
+    } else if (key === 'END') {
+      if (name === 'VTIMEZONE') {
+        check(id && count && !component, zoneError);
+        return id;
+      }
+      check(component === name && ['DTSTART', 'TZOFFSETFROM', 'TZOFFSETTO'].every(field => seen.has(field)), zoneError);
+      count++;
+      component = undefined;
+    } else if (!component) {
+      if (key === 'TZID') {
+        check(!id, zoneError);
+        id = namedZone(raw);
+      } else if (key === 'LAST-MODIFIED') {
+        check(!modified && timestamp(raw, zoneError).utc, zoneError);
+        modified = true;
+      } else check(key === 'X-LIC-LOCATION', unsupported);
+    } else {
+      check(!seen.has(key) || ['RDATE', 'TZNAME', 'COMMENT'].includes(key), zoneError);
+      seen.add(key);
+      if (key === 'DTSTART' || key === 'RDATE') {
+        const dates = key === 'RDATE' ? raw.split(',') : [raw];
+        for (const value of dates) check(!timestamp(value, zoneError).utc, zoneError);
+      } else if (key === 'TZOFFSETFROM' || key === 'TZOFFSETTO') {
+        check(/^[+-](?:[01]\d|2[0-3])[0-5]\d(?:[0-5]\d)?$/.test(raw) && !/^-0+$/.test(raw), zoneError);
+      } else if (key === 'RRULE') {
+        observanceRule(raw);
+      } else check(['TZNAME', 'COMMENT'].includes(key), unsupported);
+    }
+  }
+  check(false, zoneError);
+}
+
+// A reservation stores the start only. Validate the event duration without
+// converting nominal days or weeks into a guessed number of elapsed hours.
+function duration(raw) {
+  const match = /^\+?P(?:(\d{1,10})W|(?:(\d{1,10})D)?(?:T(?:(\d{1,10})H)?(?:(\d{1,10})M)?(?:(\d{1,10})S)?)?)$/i.exec(raw);
+  check(match && !/T$/i.test(raw) && match.slice(1).some(n => Number(n) > 0), durationError);
+  check(!/H\d+S$/i.test(raw), durationError);
+}
+
+function eventText(entry) {
+  const label = calendarText(entry.get('SUMMARY') ?? '');
+  check(!/[\r\n]/.test(label));
+  let body = calendarText(entry.get('DESCRIPTION') ?? '');
+  const { date, time, timeZone, instant } = calendarTime(entry.get('DTSTART'), entry.get('DTSTART_ZONE'));
+  if (entry.has('DTEND')) {
+    check(!entry.has('DURATION'), durationError);
+    const end = calendarTime(entry.get('DTEND'), entry.get('DTEND_ZONE'));
+    check(end.instant > instant, checkDate);
+  }
+  if (timeZone === 'UTC') {
+    body = body.replace(/^([ \t]*(?:cancel by|cancellation deadline)[ \t]*:[ \t]*\d{4}-\d\d-\d\d[T ]\d\d:\d\d)Z[ \t]*$/gim, '$1');
+  }
+  return ['Activity: ' + label, 'Date: ' + date, 'Time: ' + time, 'Time zone: ' + timeZone, body].join('\n');
+}
+
 function events(text) {
   const lines = text.trim().split('\n');
-  check(lines.shift() === 'BEGIN:VCALENDAR' && lines.pop() === 'END:VCALENDAR');
-  const rows = [], header = new Map(), ids = new Set();
+  check(lines.shift().toUpperCase() === 'BEGIN:VCALENDAR' && lines.pop()?.toUpperCase() === 'END:VCALENDAR');
+  const rows = [], header = new Set(), ids = new Set(), zones = new Set();
+  const source = lines.values();
   let entry;
-  for (const line of lines) {
-    if (line === 'BEGIN:VEVENT') {
-      check(!entry && rows.length < 20);
+  for (const line of source) {
+    const { key, raw, zone } = property(line);
+    if (key === 'BEGIN' && raw.toUpperCase() === 'VTIMEZONE') {
+      check(!entry, unsupported);
+      const id = zoneDefinition(source).toLowerCase();
+      check(!zones.has(id), zoneError);
+      zones.add(id);
+    } else if (key === 'BEGIN') {
+      check(raw.toUpperCase() === 'VEVENT' && !entry, unsupported);
+      check(rows.length < 20);
       entry = new Map();
-    } else if (line === 'END:VEVENT') {
-      check(entry && entry.has('DTSTART'));
+    } else if (key === 'END') {
+      check(raw.toUpperCase() === 'VEVENT' && entry?.has('DTSTART'));
       const id = entry.get('UID');
       if (id) {
         check(!ids.has(id));
         ids.add(id);
       }
-      const label = calendarText(entry.get('SUMMARY') ?? '');
-      check(!/[\r\n]/.test(label));
-      let body = calendarText(entry.get('DESCRIPTION') ?? '');
-      const { date, time, timeZone, instant } = calendarTime(entry.get('DTSTART'), entry.get('DTSTART_ZONE'));
-      if (entry.has('DTEND')) {
-        const end = calendarTime(entry.get('DTEND'), entry.get('DTEND_ZONE'));
-        check(end.instant > instant, checkDate);
-      }
-      if (timeZone === 'UTC') {
-        body = body.replace(/^([ \t]*(?:cancel by|cancellation deadline)[ \t]*:[ \t]*\d{4}-\d\d-\d\d[T ]\d\d:\d\d)Z[ \t]*$/gim, '$1');
-      }
-      const block = ['Activity: ' + label, 'Date: ' + date, 'Time: ' + time, 'Time zone: ' + timeZone, body].join('\n');
-      rows.push(block);
+      rows.push(eventText(entry));
       entry = undefined;
+    } else if (entry) {
+      check(['DTSTART', 'DTEND', 'DURATION', 'UID', 'SUMMARY', 'DESCRIPTION', 'STATUS', 'LOCATION', 'DTSTAMP',
+        'SEQUENCE', 'CREATED', 'LAST-MODIFIED', 'TRANSP', 'CLASS'].includes(key), unsupported);
+      check(!entry.has(key));
+      if (key === 'STATUS') check(raw.toUpperCase() === 'CONFIRMED',
+        'Import confirmed visits only. Verify any cancellation with the provider separately.');
+      if (key === 'UID') check(raw.trim());
+      if (key === 'DURATION') duration(raw);
+      if (key === 'SEQUENCE') check(/^\d{1,10}$/.test(raw) && Number(raw) <= 2147483647);
+      if (key === 'TRANSP') check(['OPAQUE', 'TRANSPARENT'].includes(raw.toUpperCase()));
+      if (key === 'CLASS') check(['PUBLIC', 'PRIVATE', 'CONFIDENTIAL'].includes(raw.toUpperCase()));
+      if (['DTSTAMP', 'CREATED', 'LAST-MODIFIED'].includes(key)) check(timestamp(raw, invalid).utc);
+      if (zone) entry.set(key + '_ZONE', zone);
+      entry.set(key, raw);
     } else {
-      const parts = /^([A-Z-]+)(?:;TZID=([A-Za-z0-9_+/-]+))?:(.*)$/i.exec(line);
-      check(parts);
-      const [, property, zone, raw] = parts;
-      const key = property.toUpperCase();
-      const target = entry ?? header;
-      check(!target.has(key) && (!zone || key === 'DTSTART' || key === 'DTEND'));
-      if (entry) {
-        check(['DTSTART', 'DTEND', 'UID', 'SUMMARY', 'DESCRIPTION', 'STATUS', 'LOCATION', 'DTSTAMP',
-          'SEQUENCE', 'CREATED', 'LAST-MODIFIED', 'TRANSP', 'CLASS'].includes(key));
-        if (key === 'STATUS') check(raw.toUpperCase() === 'CONFIRMED');
-        if (key === 'UID') check(raw.trim());
-        if (key === 'SEQUENCE') check(/^\d{1,10}$/.test(raw) && Number(raw) <= 2147483647);
-        if (key === 'TRANSP') check(['OPAQUE', 'TRANSPARENT'].includes(raw.toUpperCase()));
-        if (key === 'CLASS') check(['PUBLIC', 'PRIVATE', 'CONFIDENTIAL'].includes(raw.toUpperCase()));
-        if (['DTSTAMP', 'CREATED', 'LAST-MODIFIED'].includes(key)) {
-          check(/^\d{8}T\d{4}[0-5]\dZ$/.test(raw));
-          calendarTime(raw.slice(0, -3) + '00Z');
-        }
-        if (zone) target.set(key + '_ZONE', zone);
-      } else {
-        check(!rows.length && ['VERSION', 'PRODID', 'CALSCALE', 'METHOD'].includes(key));
-        if (key === 'METHOD') check(['PUBLISH', 'REQUEST'].includes(raw.toUpperCase()));
-        if (key === 'CALSCALE') check(raw.toUpperCase() === 'GREGORIAN');
-      }
-      target.set(key, raw);
+      check(!rows.length && !zones.size && !header.has(key));
+      check(['VERSION', 'PRODID', 'CALSCALE', 'METHOD', 'X-WR-CALNAME', 'X-WR-TIMEZONE'].includes(key), unsupported);
+      if (key === 'VERSION') check(raw === '2.0');
+      if (key === 'METHOD') check(['PUBLISH', 'REQUEST'].includes(raw.toUpperCase()), unsupported);
+      if (key === 'CALSCALE') check(raw.toUpperCase() === 'GREGORIAN');
+      header.add(key);
     }
   }
-  check(!entry && rows.length && header.get('VERSION') === '2.0');
+  check(!entry && rows.length && header.has('VERSION'));
   return rows;
 }
 
