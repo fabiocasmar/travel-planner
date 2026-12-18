@@ -103,7 +103,7 @@ function checkRoute(ctx, options) {
   const { order, stops, legs } = plan(ctx, options.order, options.omittedIds);
   const { rules } = ctx;
   const blockers = [], missing = [], timeline = [], margins = [];
-  let unknownTravel = false;
+  let unknownTravel = false, unknownWalking = false;
   const incoming = new Map(legs.map(leg => [leg.toId, leg]));
   const dayZone = rules.timeZone || stops[0]?.timeZone;
   const dayClock = calendar(ctx, dayZone);
@@ -142,7 +142,8 @@ function checkRoute(ctx, options) {
     }
     cursor += leg.minutes ?? 0;
     travel += leg.minutes ?? 0;
-    walking += leg.walkingMinutes ?? 0;
+    if (leg.walkingMinutes == null) unknownWalking = true;
+    else walking += leg.walkingMinutes;
     if (leg.estimateMinor == null) unknownCost = true;
     else cost += leg.estimateMinor;
   }
@@ -189,6 +190,8 @@ function checkRoute(ctx, options) {
   transfer(incoming.get(null), 'the return stop');
   if (rules.walkingLimit != null && walking > rules.walkingLimit) {
     block('Daily walking limit exceeded.', 'walking', [], walking - rules.walkingLimit);
+  } else if (rules.walkingLimit != null && unknownWalking && !unknownTravel) {
+    missing.push('Enter walking minutes to check the daily walking limit.');
   }
   if (stops.length && rules.returnBy) {
     if (!rules.returnTo) missing.push('Enter a return location.');
@@ -203,7 +206,7 @@ function checkRoute(ctx, options) {
   return {
     order, timeline, legs, blockers, missing,
     status: blockers.length ? routeStatuses.blocked : missing.length ? routeStatuses.unverified : routeStatuses.verified,
-    travelMinutes: unknownTravel ? null : travel, walkingMinutes: unknownTravel ? null : walking,
+    travelMinutes: unknownTravel ? null : travel, walkingMinutes: unknownTravel || unknownWalking ? null : walking,
     elapsedMinutes: unknownTime ? null : cursor - start, estimateMinor: unknownCost ? null : cost,
     slackMinutes: unknownTime ? null : margins[0] ?? null, tight: !unknownTime && margins.includes(0),
     returnSlackMinutes: rules.returnBy && !unknownTime ? margins.at(-1) ?? null : null,
@@ -212,6 +215,11 @@ function checkRoute(ctx, options) {
 
 export function validateRoute(trip, day, options = {}) {
   return checkRoute(context(trip, day), options);
+}
+
+export function compareWalking(a, b) {
+  if (a == null || b == null) return Number(a == null) - Number(b == null);
+  return a - b;
 }
 
 const delta = (a, b) => a == null || b == null ? null : a - b;
