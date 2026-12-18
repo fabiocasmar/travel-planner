@@ -82,8 +82,8 @@ try {
   }
   assert.equal(editor.role, 'editor');
   assert.equal(owner.role, 'owner');
-  if (stage === 'rollback') {
-    // Applying the poll is an owner edit. The editor may see the added
+  if (['interrupt', 'restore', 'rollback'].includes(stage)) {
+    // Applying the poll during upgrade is an owner edit. The editor may see the added
     // stop, but must never inherit permission to undo it.
     assert.equal(owner.trip.undo, 'edit');
     assert.deepEqual(editor.trip, { ...owner.trip, undo: null });
