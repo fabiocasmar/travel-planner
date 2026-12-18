@@ -26,15 +26,15 @@ function review(panel, impact, currency) {
       for (const [index, stop] of route.entries()) {
         const detail = () => [stop.time, stop.name, stop.city, stop.location, stop.timeZone, stop.fixed && t('Fixed'),
           stop.meal && t('Meal'), stop.durationMinutes && stop.durationMinutes + t(' min'),
-          stop.rest && stop.rest + t(' min rest'), amount(stop.estimateMinor, currency)];
+          stop.rest && stop.rest + t(' min rest'), 'estimateMinor' in stop && amount(stop.estimateMinor, currency)];
         if (index || stop.travel != null) section.append(el('small', () => [travelMode(stop.mode) || t('Travel'),
-          stop.travel == null ? t('Unknown duration') : stop.travel + t(' min'), amount(stop.fare, currency)].join(' · ')));
+          stop.travel == null ? t('Unknown duration') : stop.travel + t(' min'), 'fare' in stop && amount(stop.fare, currency)].filter(Boolean).join(' · ')));
         section.append(el('p', () => detail().filter(Boolean).join(' · ')));
       }
     }
     panel.append(section);
   }
-  panel.append(el('strong', () => impact.incomplete ? t('Incomplete prices') : t('Forecast change · ') + amount(impact.deltaMinor, currency)));
+  if ('incomplete' in impact) panel.append(el('strong', () => impact.incomplete ? t('Incomplete prices') : t('Forecast change · ') + amount(impact.deltaMinor, currency)));
   for (const warning of impact.warnings) panel.append(el('small', () => feedback(warning)));
 }
 
@@ -50,6 +50,7 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
     return t('Chat client');
   });
   clientLabel.append(select);
+  let proposalsAllowed = false;
   const command = (action, input = {}) => client.extension('remoteMcp', { action, clientId: select.value, ...input });
   const unavailable = () => t('Chat unavailable or access ended. Continue planning manually below. Refresh to check the latest trip.');
 
@@ -60,8 +61,9 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
     bindText(message, () => '');
     try {
       await work();
-    } catch {
-      bindText(message, unavailable);
+    } catch (error) {
+      bindText(message, error.protectedDetails
+        ? () => t('These choices affect protected details. Review the available chat permissions.') : unavailable);
     } finally {
       if (token === sequence) {
         select.disabled = previewClient != null;
@@ -86,13 +88,15 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
       const row = el('label', label);
       const input = el('input');
       input.type = 'checkbox';
-      if (name === 'proposals' && state.role === 'viewer') input.disabled = true;
+      if (name === 'proposals' && !proposalsAllowed) input.disabled = true;
+      if (name === 'costs' && !Object.hasOwn(state.trip, 'expenses')) input.disabled = true;
       fields[name] = input;
       row.prepend(input);
       body.append(row);
     }
+    if (!proposalsAllowed) body.append(el('small', () => t('You can grant read access. Proposals are unavailable with your current access.')));
     body.append(button(() => t('Preview chat access'), async () => {
-      const choices = Object.fromEntries(Object.entries(fields).map(([key, input]) => [key, input.checked]));
+      const choices = Object.fromEntries(Object.entries(fields).map(([key, input]) => [key, !input.disabled && input.checked]));
       const clientId = select.value;
       const draft = await command('preview', { clientId, fields: choices });
       // The consent belongs to the previewed client. A translated heading
@@ -150,6 +154,7 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
     if (!panel.isConnected) return;
     select.value = clientId;
     previewClient = undefined;
+    proposalsAllowed = state.role !== 'viewer' && result.proposalsAllowed === true;
     onStatus(result);
     if (!result.enabled) return setup();
     body.replaceChildren(el('p', () => t('Chat access ends by ') + new Date(result.expires).toLocaleTimeString(locale()) + '.'),

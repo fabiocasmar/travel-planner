@@ -217,8 +217,10 @@ function comparison(preview) {
     const order = route => route.visits.map(v => v.name).join(' → ') || t('Open day');
     panel.append(el('h2', t('Day ') + (offset + 1)), el('p', order(before) + ' → ' + order(after)));
   }
-  const { incomplete, knownDeltaMinor } = preview.forecast;
-  panel.append(el('p', (incomplete ? t('Incomplete prices · known change ') : t('Forecast change · ')) + amount(knownDeltaMinor)));
+  if (preview.forecast) {
+    const { incomplete, knownDeltaMinor } = preview.forecast;
+    panel.append(el('p', (incomplete ? t('Incomplete prices · known change ') : t('Forecast change · ')) + amount(knownDeltaMinor)));
+  }
   for (const text of [...preview.blockers, ...preview.warnings]) panel.append(el('small', feedback(text)));
 }
 
@@ -243,7 +245,8 @@ async function compareDelay() {
     current.report = await client.delay(current.base, current.query);
   } catch (error) {
     current.conflict = error.status === 409;
-    reportDraftError(current, current.conflict ? 'The plan changed. Check the latest day before comparing again.'
+    reportDraftError(current, error.protectedDetails ? 'This change affects protected details. Ask the owner to review it.'
+      : current.conflict ? 'The plan changed. Check the latest day before comparing again.'
       : 'Cannot compare. Check the connection, upcoming departure, delay and saved route settings.');
   } finally {
     if (draft === current) {
@@ -294,7 +297,7 @@ function renderDelay(stale, waiting) {
       const title = option.kind === 'walk' ? t('Walk less') : t('Keep one more stop');
       const row = route(title, option);
       const prefix = option.incomplete ? t('Incomplete prices · known change ') : t('Forecast change · ');
-      row.append(el('p', prefix + amount(option.knownDeltaMinor)));
+      if ('knownDeltaMinor' in option) row.append(el('p', prefix + amount(option.knownDeltaMinor)));
       if (option.pending.length) row.append(el('p', t('Pending · ') + option.pending.join(', ')));
       if (!option.candidateId) row.append(el('small', t('This route cannot be verified.')));
       else if (!selected) row.append(command('review-' + option.kind, t('Review ') + title, () => {
@@ -334,7 +337,7 @@ function renderDelay(stale, waiting) {
 const moveErrorId = destination => destination ? 'move-position-error' : 'move-day-error';
 
 function moveFields(stale) {
-  const days = state.trip.days;
+  const days = state.trip.days.filter(day => day.scheduleEditable !== false);
   const picker = input(t('Move to day'), 'dayId', 'select',
     days.map(day => [day.dayId, t('Day ') + (day.offset + 1)]));
   const position = input(t('Position'), 'index', 'select', []);
@@ -429,6 +432,13 @@ function renderDraft() {
   panel.replaceChildren(heading);
   if (type === 'delay') return renderDelay(stale, waiting);
   const { destination, index } = type === 'move' ? moveSlot() : {};
+  const lockedMove = type === 'move' && (destination?.scheduleEditable === false
+    || state.trip.days.some(day => day.scheduleEditable === false && day.visits.some(visit => visit.visitId === visitId)));
+  if (lockedMove && !waiting) {
+    panel.append(el('p', t('Schedule changes are unavailable on this day.'), 'notice'),
+      command('cancel', t('Cancel draft'), cancelDraft));
+    return;
+  }
   const position = destination?.visits.findIndex(visit => visit.visitId === visitId) ?? -1;
   const delivered = position >= 0 && (index === undefined || position === index);
   // moveVisit removes the source before inserting at the requested index.
@@ -489,7 +499,7 @@ function renderDraft() {
     case 'undo':
       panel.append(el('p', t('Restore the earlier route and keep later visit records and payments.')));
       panel.append(el('small', t('Visits to keep · ') + state.trip.visitFacts.length
-        + t(' · Payments to keep · ') + state.trip.expenses.length));
+        + (state.trip.expenses ? t(' · Payments to keep · ') + state.trip.expenses.length : '')));
       label = t('Confirm undo');
       save = () => ({ type });
       break;
@@ -629,6 +639,7 @@ function itinerary(day, editable) {
   const section = el('section');
   const heading = el('h2', [t('Day ') + number, calendarDate(date)].filter(Boolean).join(' · '));
   section.append(readingTarget('day:' + dayId, heading));
+  if (day.scheduleEditable === false) section.append(el('small', t('Schedule changes are unavailable on this day.')));
   for (const { visitId, name, time, location, fixed } of visits) {
     const row = el('article');
     const fact = trip.visitFacts.find(v => v.visitId === visitId);
@@ -639,8 +650,8 @@ function itinerary(day, editable) {
         const tools = el('div', null, 'line');
         if (!trip.offlineDay) tools.append(trigger(t('Rename'),
           { type: 'edit', title: () => t('Rename ') + name, visitId, name }, t('Rename ') + name));
-        const target = trip.days.find(d => d.dayId !== dayId);
-        if (!trip.offlineDay && !fixed && (target || reorder)) tools.append(trigger(t('Move'), {
+        const target = trip.days.find(d => d.dayId !== dayId && d.scheduleEditable !== false);
+        if (day.scheduleEditable !== false && !trip.offlineDay && !fixed && (target || reorder)) tools.append(trigger(t('Move'), {
           type: 'move', title: () => t('Move ') + name, visitId, dayId: target?.dayId ?? dayId, manual: true,
         }, t('Move ') + name));
         if (date) tools.append(trigger(t('Complete'), {
@@ -651,7 +662,12 @@ function itinerary(day, editable) {
     }
     section.append(readingTarget('visit:' + visitId, row));
   }
-  const payments = trip.expenses.filter(e => e.dayId === dayId);
+  const bookings = trip.reservations?.filter(r => r.dayId === dayId) ?? [];
+  if (bookings.length) section.append(el('h2', t('Reservations')));
+  for (const r of bookings) {
+    section.append(el('p', [r.name, t(r.status), calendarDate(r.date), r.time, r.timeZone].join(' · ')));
+  }
+  const payments = trip.expenses?.filter(e => e.dayId === dayId) ?? [];
   if (payments.length) section.append(readingTarget('paid:' + dayId, el('h2', t('Paid'))));
   for (const item of payments) {
     const line = el('p', null, 'line');
@@ -660,7 +676,7 @@ function itinerary(day, editable) {
   }
   if (editable && !trip.offlineDay) {
     const tools = el('div', null, 'line');
-    tools.append(trigger(t('Add activity'), {
+    if (day.scheduleEditable !== false) tools.append(trigger(t('Add activity'), {
       type: 'add', title: () => t('Add activity for day ') + number, dayId, name: '',
     }, t('Add activity for day ') + number));
     if (day.delay && state.phase === 'confirmed') {
@@ -814,7 +830,8 @@ export function mountSharedTrip({
       }
       if (draft && next.phase === 'conflict') draft.conflict = true;
       if (draft && next.phase === 'rejected') {
-        reportDraftError(draft, 'The change was rejected. Check your draft.', false);
+        reportDraftError(draft, next.protectedDetails ? 'This change affects protected details. Ask the owner to review it.'
+          : 'The change was rejected. Check your draft.', false);
         if (draft.type === 'delay') draft.conflict = true;
       }
       // A rejected edit triggers a scoped re-read. Keep the owner inputs

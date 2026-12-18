@@ -8,11 +8,12 @@ import { fits, focused, keyboardTarget, scale, treeNode, visibleFocus } from '..
 import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { createEmulatorAccess } from '../access.mjs';
-import { createCloudTrips, baseOf } from '../plans.mjs';
+import { createCloudTrips, baseOf, previewGuest } from '../plans.mjs';
+import { createLibrary } from '../library.mjs';
 import { createPrivateFileHandler } from '../files.mjs';
 import { createSyncHandler } from '../sync-handler.mjs';
-import { createLibrary } from '../library.mjs';
-import { addVisit, createTrip, updateTrip } from '../../src/domain/trips.mjs';
+import { addVisit, createTrip, endDateFor, updateTrip } from '../../src/domain/trips.mjs';
+import { configureRoute } from '../../src/domain/routes.mjs';
 import { makeProposal } from '../../src/domain/proposals.mjs';
 import { pilotCases } from '../../scripts/pilot-fixtures.mjs';
 
@@ -50,7 +51,8 @@ async function fixture(t, { files = false, invitations, remoteMcp, local = museu
     sessions.set(uid, { token: uid, tripId });
     if (uid !== 'host') {
       const role = uid === 'reader' ? 'viewer' : 'editor';
-      const grant = await access.issueInvitation('host', tripId, { recipientUid: uid, role });
+      const grant = await access.issueInvitation('host', tripId, { recipientUid: uid, role,
+        permissions: { spending: true, reservations: true } });
       await access.redeemInvitation(uid, tripId, grant.code);
     }
   }
@@ -718,7 +720,8 @@ test('a passed departure or replacement membership invalidates a shared delay ca
   await assert.rejects(late.apply('partner', tripId, input, scope), /departure time has passed/i);
   await access.revoke('host', tripId, 'partner');
   assert.equal((await post('partner', { action: 'apply', scope, input })).status, 403);
-  const invite = await access.issueInvitation('host', tripId, { recipientUid: 'partner', role: 'editor' });
+  const invite = await access.issueInvitation('host', tripId, { recipientUid: 'partner', role: 'editor',
+    permissions: { spending: true, reservations: true } });
   await access.redeemInvitation('partner', tripId, invite.code);
   const renewed = await load();
   assert.equal((await post('partner', { action: 'apply', scope: renewed.scope, input })).status, 409);
@@ -1302,6 +1305,272 @@ test('a saved-day draft never crosses into a different saved day after a tab swi
   await visibility(page, false);
   assert.doesNotMatch(await page.locator('body').innerText(), /Lookout/);
   assert.equal(await page.getByRole('button', { name: 'Confirm visit' }).count(), 0);
+});
+
+test('restricted delay reports require reservation visibility and redact cost differences independently', async t => {
+  const { post, trip } = await fixture(t, { local: dinnerTrip() });
+  const { tripId } = trip;
+  const base = baseOf(trip);
+  const query = { dayId: trip.days[0].dayId, baseTime: '17:20', delayMinutes: 50 };
+  const restrict = async reservations => {
+    const grant = await access.issueInvitation('host', tripId, { recipientUid: 'partner', role: 'editor',
+      permissions: { spending: false, reservations } });
+    await access.redeemInvitation('partner', tripId, grant.code);
+    return (await post('partner', { action: 'load' })).json();
+  };
+  const yes = await restrict(true);
+  const report = await (await post('partner', { action: 'delay', scope: yes.scope, input: { base, query } })).json();
+  assert.ok(report.options.length > 0);
+  assert.doesNotMatch(JSON.stringify(report), /forecast|incomplete|deltaMinor|Not a shared reference|providerReference/i);
+  const no = await restrict(false);
+  assert.equal(no.trip.days[0].delay, null);
+  const denied = await post('partner', { action: 'delay', scope: no.scope, input: { base, query } });
+  assert.equal(denied.status, 422);
+  assert.deepEqual(await denied.json(), { reason: 'protected' });
+  const operation = { type: 'approveDelay', candidateId: report.options[0].candidateId, query };
+  assert.equal((await post('partner', { action: 'apply', scope: no.scope, input: { base, operation, key: 'delay' } })).status, 422);
+  const add = { type: 'add', dayId: trip.days[0].dayId, visit: { name: 'Overlook' } };
+  assert.equal(no.trip.days[0].scheduleEditable, false);
+  const blocked = await post('partner', { action: 'apply', scope: no.scope,
+    input: { base, operation: add, key: 'restricted-add' } });
+  assert.equal(blocked.status, 422);
+  assert.deepEqual(await blocked.json(), { reason: 'protected' });
+  const saved = await post('partner', { action: 'apply', scope: no.scope,
+    input: { base, operation: { ...add, dayId: trip.days[1].dayId }, key: 'continue-planning' } });
+  assert.equal(saved.status, 200);
+  const { trip: updated } = await saved.json();
+  assert.deepEqual(updated.days[0].visits, no.trip.days[0].visits);
+  assert.equal(updated.days[1].visits.at(-1).name, 'Overlook');
+});
+
+test('an itinerary-only editor can review a delay around an ordinary fixed stop without cost access', async t => {
+  const local = dinnerTrip();
+  const [reservation] = local.reservations;
+  const stop = local.days[0].visits.find(v => v.visitId === reservation.visitId);
+  Object.assign(stop, { time: reservation.time, fixed: true });
+  delete local.reservations;
+  const { post, trip } = await fixture(t, { local });
+  const grant = await access.issueInvitation('host', trip.tripId, { recipientUid: 'partner', role: 'editor' });
+  await access.redeemInvitation('partner', trip.tripId, grant.code);
+  const { scope, trip: view } = await (await post('partner', { action: 'load' })).json();
+  assert.ok(view.days[0].delay);
+  const base = baseOf(trip);
+  const query = { dayId: trip.days[0].dayId, baseTime: '17:20', delayMinutes: 50 };
+  const response = await post('partner', { action: 'delay', scope, input: { base, query } });
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.doesNotMatch(JSON.stringify(result), /incomplete|currency|minor|payment/i);
+  const operation = { type: 'approveDelay', candidateId: result.options[0].candidateId, query };
+  const approved = await post('partner', { action: 'apply', scope, input: { key: 'ordinary', operation, base } });
+  assert.equal(approved.status, 200);
+  assert.doesNotMatch(await approved.text(), /expenses|currency|amountMinor/);
+});
+
+test('a malformed stored grant ends an open guest session and blocks stale writes', async t => {
+  const { trip, post, phone } = await fixture(t);
+  const { page, tap, text, fill } = await phone('partner');
+  const { scope } = await (await post('partner', { action: 'load' })).json();
+  await tap('Add expense for day 1');
+  await fill('Description', 'Unsent purchase');
+  await db.doc('tripAccess/' + trip.tripId + '/members/partner').update({ permissions: null });
+  assert.equal((await post('partner', { action: 'load' })).status, 403);
+  assert.equal((await post('partner', { action: 'apply', scope, input: {} })).status, 403);
+  await text('Access ended');
+  assert.equal(await page.getByLabel('Description').count(), 0);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Museum weekend|Unsent purchase|Lookout/);
+  assert.deepEqual((await plans.load('host', trip.tripId)).trip, trip);
+});
+
+test('route-only editors can watch scenario revisions but cannot see or submit an undo of spending', async t => {
+  const { trip, post, sessions } = await fixture(t);
+  const { tripId } = trip;
+  const permissions = { spending: false, reservations: true };
+  const invitation = await access.issueInvitation('host', tripId, { recipientUid: 'route', role: 'editor', permissions });
+  await access.redeemInvitation('route', tripId, invitation.code);
+  sessions.set('route', { token: 'route', tripId });
+  const load = async () => {
+    const response = await post('route', { action: 'load' });
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.doesNotMatch(JSON.stringify(result), /selectedScenario|relaxed|autumn|estimateMinor|amountMinor/);
+    return result;
+  };
+  const before = await load();
+  const { scope } = before;
+  const waiting = post('route', { action: 'watch', scope, input: { role: 'editor', revision: trip.revision } });
+  const visitId = trip.days[0].visits[0].visitId;
+  const priced = await plans.apply('partner', tripId, { key: 'price', base: baseOf(trip),
+    operation: { type: 'edit', visitId, changes: { estimateMinor: 5000 } } });
+  assert.equal(priced.trip.undo, 'edit');
+  const wake = await waiting;
+  assert.equal(wake.status, 200);
+  assert.deepEqual(await wake.json(), { changed: true });
+  const updated = await load();
+  assert.equal(updated.trip.revision, trip.revision + 1);
+  assert.equal(updated.trip.undo, null);
+  const preview = rights => access.withTrip('host', tripId, 'owner',
+    context => previewGuest(context, 'editor', rights));
+  assert.deepEqual((await preview(permissions)).trip, updated.trip);
+  assert.equal((await preview({ ...permissions, spending: true })).trip.undo, 'edit');
+  const apply = input => post('route', { action: 'apply', scope, input });
+  const forged = { key: 'undo-cost', base: baseOf(updated.trip), operation: { type: 'undo' } };
+  assert.ok([403, 409].includes((await apply(forged)).status));
+  const owner = async () => (await plans.load('host', tripId)).trip;
+  assert.equal((await owner()).days[0].visits[0].estimateMinor, 5000);
+  assert.equal((await owner()).revision, updated.trip.revision);
+  const complete = { key: 'completed', base: baseOf(updated.trip), operation: {
+    type: 'complete', visitId: trip.days[0].visits[1].visitId, actualDate: trip.days[0].date,
+  } };
+  for (const key of ['completed', 'completed', 'same-fact']) {
+    const response = await apply({ ...complete, key, base: key === 'same-fact' ? baseOf(await owner()) : complete.base });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).trip.undo, null);
+  }
+  const current = await owner();
+  assert.equal(current.routeUndo.previous.estimateMinor, 200);
+  await plans.apply('partner', tripId, { ...forged, base: baseOf(current) });
+  assert.equal((await owner()).days[0].visits[0].estimateMinor, 200);
+  assert.deepEqual((await owner()).visitFacts, current.visitFacts);
+});
+
+test('another day’s booking permits a scoped delay preview and approval without exposing the booking', async t => {
+  const dinner = dinnerTrip();
+  dinner.days[0].visits.at(-1).fixed = true;
+  let local = updateTrip(dinner, { endDate: endDateFor(dinner.startDate, 3) });
+  const [, second, last] = local.days;
+  local = addVisit(local, second.dayId, { name: 'Park', timeZone: 'UTC', durationMinutes: 10 });
+  local.days[1].visits.reverse();
+  local = addVisit(local, last.dayId, { name: 'Garden', timeZone: 'UTC', durationMinutes: 15 });
+  local = addVisit(local, last.dayId, { name: 'Ferry', timeZone: 'UTC', durationMinutes: 30 });
+  local = configureRoute(local, { days: [{ dayId: last.dayId, origin: 'Pier', startTime: '14:00', timeZone: 'UTC' }] });
+  Object.assign(local.reservations[0], { dayId: last.dayId, date: last.date,
+    visitId: local.days[2].visits.at(-1).visitId, time: '15:47', amountMinor: 98321 });
+  const { trip, post, phone } = await fixture(t, { local });
+  const grant = await access.issueInvitation('host', trip.tripId, { recipientUid: 'partner', role: 'editor' });
+  await access.redeemInvitation('partner', trip.tripId, grant.code);
+  const { scope, trip: view } = await (await post('partner', { action: 'load' })).json();
+  const allowed = value => value.days.map(day => Boolean(day.delay));
+  assert.deepEqual(allowed(view), [true, true, false]);
+  assert.deepEqual(view.days.map(day => day.scheduleEditable !== false), [true, true, false]);
+  const preview = await access.withTrip('host', trip.tripId, 'owner', ctx =>
+    previewGuest(ctx, 'editor', { spending: false, reservations: false }));
+  assert.deepEqual(preview.trip, view);
+  const hidden = /Not a shared reference|15:47|98321|reservation|attendee|providerReference|incomplete|minor/i;
+  assert.doesNotMatch(JSON.stringify(view), hidden);
+  const { page } = await phone('partner');
+  assert.deepEqual(await page.getByRole('button', { name: /Compare after a delay/ }).allTextContents(),
+    ['Compare after a delay', 'Compare after a delay']);
+  assert.equal(await page.getByRole('button', { name: 'Move Garden' }).count(), 0);
+  await page.getByText('Schedule changes are unavailable on this day.', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Move Lookout' }).click();
+  const targets = page.getByRole('combobox', { name: 'Move to day' });
+  assert.deepEqual(await targets.locator('option').allTextContents(), ['Day 1', 'Day 2']);
+  await page.getByRole('button', { name: 'Cancel draft', exact: true }).click();
+  const base = baseOf(trip);
+  const query = { dayId: trip.days[0].dayId, baseTime: '17:20', delayMinutes: 50 };
+  const compare = query => post('partner', { action: 'delay', scope, input: { base, query } });
+  const response = await compare(query);
+  assert.equal(response.status, 200);
+  const report = await response.json();
+  assert.equal(report.target, 'Dinner');
+  assert.doesNotMatch(JSON.stringify(report), /Ferry|Garden|Museum|Park/);
+  assert.doesNotMatch(JSON.stringify(report), hidden);
+  const candidateId = report.options[0].candidateId;
+  const apply = query => post('partner', { action: 'apply', scope, input: { key: 'allowed-day',
+    operation: { type: 'approveDelay', candidateId, query }, base } });
+  const protectedDay = { ...query, dayId: last.dayId };
+  assert.equal((await compare(protectedDay)).status, 422);
+  assert.equal((await apply(protectedDay)).status, 422);
+  for (const replayed of [false, true]) {
+    const result = await apply(query);
+    assert.equal(result.status, 200);
+    const saved = await result.json();
+    assert.equal(saved.replayed, replayed);
+    assert.doesNotMatch(JSON.stringify(saved), hidden);
+  }
+  const owner = (await plans.load('host', trip.tripId)).trip;
+  assert.deepEqual(owner.reservations, trip.reservations);
+  assert.deepEqual(owner.days.slice(1), trip.days.slice(1));
+});
+
+for (const action of ['compare', 'approve', 'replay']) {
+  test('a later protected booking preserves delay ' + action + ' semantics and current membership checks', async t => {
+    const local = dinnerTrip();
+    const [record] = local.reservations;
+    local.days[0].visits.find(visit => visit.visitId === record.visitId).fixed = true;
+    delete local.reservations;
+    const { post, trip } = await fixture(t, { local });
+    const { tripId } = trip;
+    const grant = await access.issueInvitation('host', tripId, { recipientUid: 'partner', role: 'editor' });
+    await access.redeemInvitation('partner', tripId, grant.code);
+    const { scope } = await (await post('partner', { action: 'load' })).json();
+    const base = baseOf(trip);
+    const query = { dayId: record.dayId, baseTime: '17:20', delayMinutes: 50 };
+    const compare = base => post('partner', { action: 'delay', scope, input: { base, query } });
+    const report = await (await compare(base)).json();
+    const operation = { type: 'approveDelay', candidateId: report.options[0].candidateId, query };
+    const request = { base, operation, key: 'delay-choice' };
+    const apply = input => post('partner', { action: 'apply', scope, input });
+    if (action === 'replay') {
+      const saved = await apply(request);
+      assert.equal(saved.status, 200);
+      await saved.body.cancel();
+    }
+    const library = createLibrary({ db, access, ownerUid: 'host', pilotTripId: tripId });
+    const current = (await plans.load('host', tripId)).trip;
+    const { trip: updated } = await library({ uid: 'host', token: 'host' }, {
+      action: 'save', expectedRevision: current.revision, trip: { ...current, reservations: [record] },
+    });
+    if (action === 'replay') {
+      const retry = await apply(request);
+      assert.equal(retry.status, 200);
+      const response = await retry.json();
+      assert.equal(response.replayed, true);
+      assert.equal(response.trip.revision, updated.revision);
+      assert.equal(response.trip.days[0].delay, null);
+      assert.doesNotMatch(JSON.stringify(response), /reservation|Not a shared reference|amountMinor/i);
+      assert.equal((await apply({ ...request, base: baseOf(updated) })).status, 409);
+    } else {
+      const stale = action === 'compare' ? await compare(base) : await apply(request);
+      assert.equal(stale.status, 409);
+      assert.doesNotMatch(await stale.text(), /reservation|Not a shared reference/i);
+    }
+    assert.equal((await compare(baseOf(updated))).status, 422);
+    assert.equal((await apply({ ...request, key: 'fresh', base: baseOf(updated) })).status, 422);
+    assert.deepEqual((await plans.load('host', tripId)).trip, updated);
+    const receipts = await db.collection('trips').doc(tripId).collection('requests').get();
+    assert.equal(receipts.size, action === 'replay' ? 1 : 0);
+    await access.revoke('host', tripId, 'partner');
+    assert.equal((await compare(base)).status, 403);
+    assert.equal((await apply(request)).status, 403);
+    const replacement = await access.issueInvitation('host', tripId, { recipientUid: 'partner', role: 'editor' });
+    await access.redeemInvitation('partner', tripId, replacement.code);
+    assert.equal((await apply(request)).status, 403);
+  });
+}
+
+test('a protected venue change keeps the itinerary editor signed in and the draft available', async t => {
+  const { trip, phone } = await fixture(t, { local: dinnerTrip() });
+  const grant = await access.issueInvitation('host', trip.tripId, { recipientUid: 'partner', role: 'editor' });
+  await access.redeemInvitation('partner', trip.tripId, grant.code);
+  const { page, tap, fill } = await phone('partner');
+  await tap('Rename Lookout');
+  await fill('Activity name', 'Overlook');
+  const reply = page.waitForResponse(response => response.url().endsWith('/shared/api')
+    && response.request().postDataJSON()?.action === 'apply');
+  await tap('Save activity');
+  assert.equal((await reply).status(), 422);
+  await page.getByText(/affects protected details/i).waitFor();
+  assert.equal(await page.getByLabel('Activity name').inputValue(), 'Overlook');
+  assert.doesNotMatch(await page.locator('body').innerText(), /Access ended|Not a shared reference|19:30 UTC/);
+  await tap('Cancel draft');
+  await tap('Add activity for day 2');
+  await fill('Activity name', 'Walk');
+  await tap('Save activity');
+  await page.getByText('Walk', { exact: true }).first().waitFor();
+  const next = (await plans.load('host', trip.tripId)).trip;
+  assert.deepEqual(next.routeData.legs, trip.routeData.legs);
+  assert.deepEqual(next.reservations, trip.reservations);
 });
 
 for (const cause of ['remove', 'expire']) test('an online session survives saved day loss after a tab switch · ' + cause, async t => {
@@ -1955,6 +2224,27 @@ test('shared focus resumes the same field after a scoped access check unless the
   await focused(menu);
 });
 
+test('a route-only editor cannot bypass schedule restrictions using detailed additions or edits', async t => {
+  const { trip, post } = await fixture(t, { local: dinnerTrip() });
+  const grant = await access.issueInvitation('host', trip.tripId, { recipientUid: 'partner', role: 'editor' });
+  await access.redeemInvitation('partner', trip.tripId, grant.code);
+  const { scope } = await (await post('partner', { action: 'load' })).json();
+  const { dayId, visitId } = trip.reservations[0];
+  for (const [key, value] of Object.entries({ time: '08:00', timeZone: 'UTC', location: 'Pier',
+    fixed: false, city: 'Bay', mode: 'Walking', durationMinutes: 600 })) {
+    const detail = { name: 'Dinner', [key]: value };
+    for (const operation of [{ type: 'edit', visitId, changes: detail }, { type: 'add', dayId, visit: detail }]) {
+      const input = { base: baseOf(trip), key: operation.type + '-' + key, operation };
+      const http = await post('partner', { action: 'apply', scope, input });
+      assert.equal(http.status, 422);
+      assert.deepEqual(await http.json(), {});
+      await assert.rejects(plans.apply('partner', trip.tripId, input, scope),
+        error => error.status === 422 && error.code === 'protected');
+    }
+  }
+  assert.deepEqual((await plans.load('host', trip.tripId)).trip, trip);
+});
+
 for (const stage of ['installing', 'waiting', 'late update', 'stalled']) {
   test('saving through a slow legacy shell upgrade · ' + stage, async t => {
     const { phone, trip } = await fixture(t);
@@ -2035,6 +2325,40 @@ for (const scenario of ['extra release', 'missing shell', 'incomplete shell']) {
       assert.equal(await page.evaluate(() => localStorage.getItem('travel-planner:single-day:v1')), before);
       if (scenario === 'missing shell') assert.ok(!await page.evaluate(name => caches.has(name), activeKey));
     }
+  });
+}
+
+for (const kind of ['add', 'move', 'approveDelay']) {
+  test('guest undo cannot change a restricted schedule after ' + kind, async t => {
+    const { trip, post, phone } = await fixture(t, { local: dinnerTrip() });
+    const { tripId } = trip;
+    const dayId = trip.days[0].dayId;
+    const grant = await access.issueInvitation('host', tripId, { recipientUid: 'partner', role: 'editor' });
+    await access.redeemInvitation('partner', tripId, grant.code);
+    const read = async who => (await post(who, { action: 'load' })).json();
+    const { scope } = await read('partner');
+    const send = (base, operation) => post('partner', { action: 'apply', scope,
+      input: { key: crypto.randomUUID(), base, operation } });
+    const add = { type: 'add', dayId, visit: { name: 'Extra stop' } };
+    let operation = add;
+    if (kind === 'move') {
+      operation = { type: 'move', dayId: trip.days[1].dayId, visitId: trip.days[0].visits[1].visitId, confirmed: true };
+    } else if (kind === 'approveDelay') {
+      const query = { dayId, baseTime: '17:20', delayMinutes: 50 };
+      const report = await plans.delay('host', tripId, { base: baseOf(trip), query }, (await read('host')).scope);
+      operation = { type: 'approveDelay', query, candidateId: report.options[0].candidateId };
+    }
+    const result = await plans.apply('host', tripId, { key: crypto.randomUUID(), base: baseOf(trip), operation });
+    const loaded = await read('partner');
+    assert.equal(loaded.trip.undo, null);
+    const { page } = await phone('partner');
+    assert.equal(await page.getByRole('button', { name: 'Add activity for day 1' }).count(), 0);
+    for (const input of [add, { type: 'undo' }]) {
+      const rejected = await send(baseOf(result.trip), input);
+      assert.equal(rejected.status, 422);
+      assert.deepEqual(await rejected.json(), { reason: 'protected' });
+    }
+    assert.deepEqual((await plans.load('host', tripId)).trip, result.trip);
   });
 }
 
@@ -2324,6 +2648,22 @@ test('invalid proposal files expose one translated error through background revi
   assert.equal(await warning.getAttribute('role'), null);
   assert.equal(await file.getAttribute('aria-describedby'), 'shared-proposal-error');
   assert.equal((await plans.load('host', trip.tripId)).trip.revision, trip.revision + 1);
+});
+
+test('renaming a stop cannot drop an unpriced leg on a protected day', async t => {
+  const local = dinnerTrip();
+  for (const leg of local.routeData.legs) leg.estimateMinor = null;
+  const { trip, post } = await fixture(t, { local });
+  const grant = await access.issueInvitation('host', trip.tripId, { recipientUid: 'partner', role: 'editor' });
+  await access.redeemInvitation('partner', trip.tripId, grant.code);
+  const { scope } = await (await post('partner', { action: 'load' })).json();
+  const { visitId } = trip.days[0].visits.find(visit => visit.name === 'Lookout');
+  const input = { base: baseOf(trip), key: 'protected-rename',
+    operation: { type: 'edit', visitId, changes: { name: 'Overlook' } } };
+  const result = await post('partner', { action: 'apply', scope, input });
+  assert.equal(result.status, 422);
+  assert.deepEqual(await result.json(), { reason: 'protected' });
+  assert.deepEqual((await plans.load('host', trip.tripId)).trip, trip);
 });
 
 for (const finishHidden of [false, true]) {

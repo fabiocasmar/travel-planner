@@ -1,4 +1,4 @@
-import { bindText, t } from './i18n/language.mjs';
+import { bindText, calendarDate, money, t } from './i18n/language.mjs';
 
 // The server independently checks the current owner on every operation.
 // Keep addresses in the open panel only. The link carries no invitation data.
@@ -35,9 +35,11 @@ export function mountInvitations(container, { client, state }) {
   section.append(toggle, panel);
   container.append(section);
   let sequence = 0;
+  let guests = [];
 
   function close() {
     sequence++;
+    guests = [];
     panel.hidden = true;
     panel.replaceChildren();
     toggle.setAttribute('aria-expanded', 'false');
@@ -52,16 +54,26 @@ export function mountInvitations(container, { client, state }) {
     }
   };
 
-  function guestRow({ email, status, role }, index) {
+  function guestRow(member, index) {
+    const { email, status, role, permissions } = member;
     const row = el('article');
     const controls = el('div');
     controls.className = 'line';
-    const label = () => status === 'active' ? t('Active') : t('Pending');
-    const permission = () => role === 'editor' ? t('Can edit') : t('Can view');
+    const blocked = member.blocked || permissions === null;
+    const label = blocked ? 'Access blocked' : status === 'active' ? 'Active' : 'Pending';
+    const permission = role === 'editor' ? 'Can edit' : 'Can view';
+    const edit = button('', () => {
+      panel.querySelector('form').replaceWith(accessForm(member));
+      panel.querySelector('select').focus();
+    });
+    bindText(edit, () => t('Change access'), () => t('Change access for {0}', email));
+    edit.hidden = Boolean(member.reinvite);
     const remove = button('', () => {
       remove.hidden = true;
+      edit.hidden = true;
       const cancel = button(() => t('Cancel'), () => {
-        controls.replaceChildren(remove);
+        controls.replaceChildren(edit, remove);
+        edit.hidden = Boolean(member.reinvite);
         controls.removeAttribute('role');
         controls.removeAttribute('aria-labelledby');
         controls.onkeydown = null;
@@ -83,16 +95,21 @@ export function mountInvitations(container, { client, state }) {
       cancel.focus();
     });
     bindText(remove, () => t('Remove'), () => t('Remove {0}', email));
-    controls.append(remove);
-    row.append(el('strong', email), el('small', () => label() + ' · ' + permission()), controls);
+    controls.append(edit, remove);
+    const labels = [label, permission, 'Itinerary', permissions?.spending && 'Spending', permissions?.reservations && 'Reservations'];
+    row.append(el('strong', email), el('small', () => labels.filter(Boolean).map(key => t(key)).join(' · ')), controls);
+    if (blocked) row.append(el('small', () => member.reinvite ? t('Remove this guest and invite them again.')
+      : t('Repair access by reviewing the permissions under Change access and saving them.')));
     return row;
   }
 
-  function render(members) {
+  function accessForm(member) {
     const form = el('form');
     form.autocomplete = 'off';
     const address = el('input');
     address.type = 'email';
+    address.value = member?.email ?? '';
+    address.readOnly = Boolean(member);
     address.autocomplete = 'off';
     address.spellcheck = false;
     address.autocapitalize = 'none';
@@ -105,13 +122,150 @@ export function mountInvitations(container, { client, state }) {
     role.add(bindText(new Option('', 'editor'), () => t('Can edit')));
     const permission = el('label', () => t('Permission'));
     permission.append(role);
-    const submit = el('button', () => t('Invite'));
+    role.value = member?.role ?? 'viewer';
+    const choices = el('div');
+    choices.className = 'access-choices';
+    function toggle(label, selected) {
+      const wrapper = el('label');
+      const control = el('input');
+      control.type = 'checkbox';
+      control.checked = selected === true;
+      wrapper.append(control, el('span', () => t(label)));
+      choices.append(wrapper);
+      return control;
+    }
+    const spending = toggle('Share spending', member?.permissions?.spending);
+    const reservations = toggle('Share reservations', member?.permissions?.reservations);
+    const rights = () => ({ role: role.value,
+      permissions: { spending: spending.checked, reservations: reservations.checked } });
+    const hint = el('small');
+    const content = el('div');
+    const controls = el('div');
+    const submit = el('button', () => member ? t('Save access') : t('Invite'));
     submit.className = 'primary';
-    form.append(who, permission, submit);
+    let version = 0;
+    function reset() {
+      version++;
+      content.replaceChildren();
+      const edit = role.value === 'editor';
+      bindText(hint, () => [edit ? t('Can edit the itinerary.') : t('Can view the itinerary.'),
+        edit && !reservations.checked && t('Editors see which days allow schedule changes. Restrictions may suggest a private commitment.'),
+        spending.checked && (edit ? t('Can see spending and add payments.') : t('Can see spending.')),
+        reservations.checked && t('Can view reservation times and status.')].filter(Boolean).join(' '));
+    }
+    const preview = button(() => t('Preview guest view'), async () => {
+      const request = ++version;
+      const active = () => request === version && form.isConnected;
+      content.replaceChildren(el('p', () => t('Checking guest view…')));
+      try {
+        const result = await client.extension('invitations', { action: 'preview', ...rights() });
+        if (active()) content.replaceChildren(guestPreview(result));
+      } catch {
+        if (active()) content.replaceChildren(el('p', () => t('Could not preview this trip. Check access and retry.')));
+      }
+    });
+    form.onchange = reset;
+    reset();
+    controls.append(preview, submit);
+    if (member) controls.append(button(() => t('Cancel'), () => {
+      form.replaceWith(accessForm());
+      panel.querySelector('input').focus();
+    }));
+    controls.className = 'line';
+    form.append(who, permission, choices, hint, controls, content);
     form.onsubmit = event => {
       event.preventDefault();
-      if (!submit.disabled) void run({ action: 'invite', email: address.value.trim(), role: role.value });
+      if (submit.disabled) return;
+      reset();
+      const existing = !member && guests.find(row => row.email.toLowerCase() === address.value.trim().toLowerCase());
+      if (existing) {
+        const message = panel.querySelector('[role="status"]');
+        if (existing.reinvite) {
+          bindText(message, () => t('This guest is blocked. Remove this guest and invite them again.'));
+          return;
+        }
+        bindText(message, () => t('This guest is already invited. Review your choices in Change access before saving.'));
+        const edit = accessForm({ ...existing, ...rights() });
+        form.replaceWith(edit);
+        edit.querySelector('select').focus();
+        return;
+      }
+      void run({ action: member ? 'update' : 'invite', email: address.value.trim(), ...rights(),
+        ...(member && { expectedVersion: member.version }) });
     };
+    return form;
+  }
+
+  function guestPreview({ role, trip }) {
+    const view = el('section');
+    bindText(view, () => '', () => t('Guest preview'));
+    const editable = role === 'editor';
+    function sample(label, prefix = label, suffix = '') {
+      const control = button('', null);
+      bindText(control, () => t(label), () => t(prefix) + suffix);
+      control.disabled = true;
+      return control;
+    }
+    const scenario = trip.selectedScenario;
+    view.append(el('h2', trip.title), el('small', () => [t('Revision ') + trip.revision, t('Route ') + trip.routeRevision,
+      t('Visits ') + trip.factsRevision, t(role)].join(' · ')), el('small', () => t('Active version ') + trip.currentVersionId));
+    if (scenario) view.append(el('small', () => t('Scenario ') + scenario.scenarioId + ' · ' + scenario.revisionId));
+    if (editable) {
+      const file = el('input');
+      file.type = 'file';
+      file.disabled = true;
+      const label = el('label', () => t('Review proposal file'));
+      label.append(file);
+      view.append(el('small', () => t('Preview only. The controls below are disabled.')), label);
+      if (trip.undo) view.append(sample(trip.undo === 'approval' ? 'Undo approved change' : 'Undo last edit'));
+    }
+    for (const day of trip.days) {
+      view.append(el('h3', () => [t('Day ') + (day.offset + 1), calendarDate(day.date)].filter(Boolean).join(' · ')));
+      if (day.scheduleEditable === false) view.append(el('small', () => t('Schedule changes are unavailable on this day.')));
+      const target = trip.days.some(d => d.dayId !== day.dayId && d.scheduleEditable !== false);
+      const reorder = day.visits.filter(visit => !trip.visitFacts.some(fact => fact.visitId === visit.visitId)).length > 1;
+      for (const visit of day.visits) {
+        const fact = trip.visitFacts.find(item => item.visitId === visit.visitId);
+        if (fact) view.append(el('p', () => visit.name + t(' · visited ') + calendarDate(fact.actualDate)));
+        else {
+          view.append(el('strong', visit.name), el('small',
+            () => [visit.time, visit.location, visit.fixed && t('Fixed')].filter(Boolean).join(' · ')));
+          if (editable) {
+            const tools = el('div');
+            tools.className = 'line';
+            tools.append(sample('Rename', 'Rename ', visit.name));
+            if (day.scheduleEditable !== false && (target || reorder) && !visit.fixed) tools.append(sample('Move', 'Move ', visit.name));
+            if (day.date) tools.append(sample('Complete', 'Complete ', visit.name));
+            view.append(tools);
+          }
+        }
+      }
+      const bookings = trip.reservations?.filter(r => r.dayId === day.dayId) ?? [];
+      if (bookings.length) view.append(el('h3', () => t('Reservations')));
+      for (const r of bookings) view.append(el('p', () => [r.name, t(r.status), calendarDate(r.date), r.time, r.timeZone].join(' · ')));
+      const payments = trip.expenses?.filter(item => item.dayId === day.dayId) ?? [];
+      if (payments.length) view.append(el('h3', () => t('Paid')));
+      for (const item of payments) {
+        view.append(el('p', () => item.description + ' · ' + (trip.currency && item.amountMinor != null
+          ? money(item.amountMinor, trip.currency) : t('Unknown'))));
+      }
+      if (editable) {
+        const number = day.offset + 1;
+        const tools = el('div');
+        tools.className = 'line';
+        if (day.scheduleEditable !== false) tools.append(sample('Add activity', 'Add activity for day ', number));
+        if (day.delay) tools.append(sample('Compare after a delay', 'Compare after a delay on day ', number));
+        if (day.date && trip.currency) tools.append(sample('Add expense', 'Add expense for day ', number));
+        view.append(tools);
+      }
+    }
+    if (trip.pendingVisits.length) view.append(el('h3', () => t('Pending visits')));
+    for (const name of trip.pendingVisits) view.append(el('p', name));
+    return view;
+  }
+
+  function render(members) {
+    const form = accessForm();
     const tripId = state.trip?.tripId;
     const link = el('a', location.origin + '/' + (tripId ? '#trip=' + encodeURIComponent(tripId) : ''));
     link.href = link.textContent;
@@ -131,8 +285,8 @@ export function mountInvitations(container, { client, state }) {
       copy.className = 'secondary';
       help.append(copy);
     }
-    const guests = members.filter(member => member.role === 'viewer' || member.role === 'editor');
-    const note = el('p', () => t('Guests see this itinerary and expenses. Editors can also change activities and add expenses. Invitations exclude private notes and other trips.'));
+    guests = members.filter(member => member.role === 'viewer' || member.role === 'editor');
+    const note = el('p', () => t('Guests start with just this itinerary. Private notes, provider references and other trips stay hidden.'));
     return [note, form, help, el('h2', () => t('Guests · ') + guests.length), ...guests.map(guestRow)];
   }
 
@@ -159,7 +313,12 @@ export function mountInvitations(container, { client, state }) {
       if (!section.isConnected || sequence !== current) return;
       const here = document.activeElement === message;
       panel.replaceChildren(el('h2', () => t('Who can open this trip')), message, ...render(members));
-      bindText(message, () => listing ? '' :
+      if (input.action === 'update') {
+        const saved = members.find(member => member.email === input.email);
+        if (!saved) throw new Error('Missing guest.');
+        bindText(message, () => saved.version === input.expectedVersion ? t('No changes to save.')
+          : saved.status === 'active' ? t('Access updated. The guest should sign in again.') : t('Access updated.'));
+      } else bindText(message, () => listing ? '' :
         input.action === 'invite' ? t('Invitation saved. Share the sign-in link below.') : t('Access removed.'));
       if (here) (listing ? panel.querySelector('input') : message).focus();
     } catch {

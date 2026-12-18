@@ -1,10 +1,45 @@
 // Authentication records alone never grant access. The owner invites a
 // specific email and Firebase UID. Only a fresh Google sign-in activates it.
 import { randomUUID } from 'node:crypto';
+import { guestPermissions } from './access.mjs';
+import { digest } from './records.mjs';
+import { previewGuest } from './plans.mjs';
 import { requireFields, validateId } from '../src/domain/validation.mjs';
 
 const uidOK = uid => typeof uid === 'string' && /^[\w-]{1,128}$/.test(uid) && !/^__.*__$/.test(uid);
 const guestRole = role => role === 'viewer' || role === 'editor';
+
+function samePermissions(a, b) {
+  return Boolean(a && b && a.spending === b.spending && a.reservations === b.reservations);
+}
+
+function recordPermissions(doc) {
+  try { return guestPermissions(doc.get('permissions')); }
+  catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    return null;
+  }
+}
+
+function matches(member, role, permissions) {
+  return member.get('role') === role && samePermissions(permissions, recordPermissions(member));
+}
+
+function changedAt(doc) {
+  return doc.exists ? doc.updateTime.seconds + ':' + doc.updateTime.nanoseconds : null;
+}
+
+function invitationRow(doc, member) {
+  const { email, role, status, issuedAt } = doc.data();
+  const permissions = recordPermissions(doc);
+  const reinvite = !Number.isSafeInteger(issuedAt)
+    || (status === 'pending' ? member.exists : !guestRole(member.get('role')));
+  const blocked = reinvite || !permissions || (status === 'active' && !matches(member, role, permissions));
+  // A stale form must not silently reverse a later operator change. Repair
+  // requires the owner to have reviewed this exact pair of stored records.
+  const version = blocked ? digest([changedAt(doc), changedAt(member)]) : doc.get('version') ?? changedAt(doc);
+  return { email, role, status, permissions, version, ...(blocked && { blocked }), ...(reinvite && { reinvite }) };
+}
 
 function check(valid) {
   if (!valid) throw new Error('Trip access denied.');
@@ -66,10 +101,14 @@ export function createGoogleRoster({ auth, db, access, ownerUid, tripId, now = D
       if (!guestRole(guest?.role) || !Number.isSafeInteger(guest.issuedAt)) return false;
       if (claims && (guest.email !== normalize(claims.email) || !Number.isSafeInteger(claims.auth_time)
           || claims.auth_time * 1000 < guest.issuedAt)) return false;
-      if (guest.status === 'active') return member.get('role') === guest.role;
+      const permissions = recordPermissions(entry);
+      if (!permissions) return false;
+      if (guest.status === 'active') return matches(member, guest.role, permissions);
       if (!claims || guest.status !== 'pending' || member.exists) return false;
-      tx.create(member.ref, { role: guest.role });
-      tx.update(entry.ref, { status: 'active' });
+      tx.create(member.ref, { role: guest.role, permissions });
+      // Acceptance alone does not invalidate rights the owner has just
+      // reviewed. Preserve the same version even on legacy invitations.
+      tx.update(entry.ref, { status: 'active', version: guest.version ?? changedAt(entry) });
       return true;
     }, { readOnly: !claims });
   }
@@ -84,13 +123,20 @@ export function createGoogleRoster({ auth, db, access, ownerUid, tripId, now = D
       return work(scope);
     });
     const { action, role } = input ?? {};
-    check(['invite', 'revoke', 'list'].includes(action));
-    requireFields(input, action === 'list' ? ['action'] : action === 'invite' ? ['action', 'email', 'role'] : ['action', 'email']);
+    check(['invite', 'revoke', 'list', 'preview', 'update'].includes(action));
+    const fields = {
+      list: [], revoke: ['email'], preview: ['role', 'permissions'],
+      invite: ['email', 'role', ...(Object.hasOwn(input, 'permissions') ? ['permissions'] : [])],
+      update: ['email', 'role', 'permissions', 'expectedVersion'],
+    };
+    requireFields(input, ['action', ...fields[action]]);
+    const permissions = guestPermissions(input.permissions);
+    if (fields[action].includes('role') && !guestRole(role)) throw new TypeError('Invalid role.');
+    if (action === 'preview') return owner(scope => previewGuest(scope, role, permissions));
     const email = normalize(input.email);
     if (action !== 'list' && (!email || email === normalize(claims.email))) throw new TypeError('Invalid invitation.');
     let uid;
     if (action === 'invite') {
-      if (!guestRole(role)) throw new TypeError('Invalid role.');
       // Auth provisioning is an external operation. Check ownership first,
       // keep it outside Firestore retries, then recheck before committing.
       await owner(() => true);
@@ -106,24 +152,47 @@ export function createGoogleRoster({ auth, db, access, ownerUid, tripId, now = D
     }
     return owner(async ({ tx, trip }) => {
       const entries = (await tx.get(roster)).docs;
-      const rows = entries.map(doc => {
+      // The invitation and the live membership can change independently.
+      // Read only the invited accounts, before enqueuing any writes.
+      const memberships = entries.length ? await tx.getAll(...entries.map(doc => members.doc(doc.id)),
+        { fieldMask: ['role', 'permissions'] }) : [];
+      const rows = entries.map((doc, index) => {
         const { email, role, status } = doc.data();
         check(doc.id !== ownerUid && uidOK(doc.id) && guestRole(role)
           && normalize(email) && (status === 'pending' || status === 'active'));
-        return { email, role, status };
+        return invitationRow(doc, memberships[index]);
       });
       const index = rows.findIndex(row => row.email === email);
       if (action === 'invite') {
         if (index >= 0) {
-          if (entries[index].id !== uid || rows[index].role !== role) throw new Error('Invitation changed.');
+          if (rows[index].blocked || entries[index].id !== uid || rows[index].role !== role
+              || !samePermissions(rows[index].permissions, permissions)) throw new Error('Invitation changed.');
         } else {
           check(!entries.some(doc => doc.id === uid) && !(await tx.get(members.doc(uid))).exists);
-          const invitation = { email, role, status: 'pending' };
+          const invitation = { email, role, permissions, status: 'pending', version: randomUUID() };
           tx.create(roster.doc(uid), { ...invitation, issuedAt: now() });
           tx.set(discovery(uid), { tripId });
           tx.delete(invitations.doc(uid));
           rows.push(invitation);
         }
+      }
+      if (action === 'update') {
+        if (index < 0 || rows[index].version !== input.expectedVersion) throw new Error('Invitation changed.');
+        const guest = entries[index], member = memberships[index], row = rows[index];
+        if (row.reinvite) throw new Error('Invitation changed.');
+        if (!row.blocked && row.role === role && samePermissions(row.permissions, permissions)) {
+          return { members: rows.sort((a, b) => a.email.localeCompare(b.email)) };
+        }
+        const grants = await tx.get(trip.collection('assistantGrants').where('ownerUid', '==', guest.id).select());
+        for (const grant of grants.docs) tx.delete(grant.ref);
+        tx.delete(invitations.doc(guest.id));
+        const change = { role, permissions, version: randomUUID() };
+        tx.update(guest.ref, change);
+        // A changed membership timestamp invalidates old watches, sessions,
+        // approval receipts and delegated tokens even if the role is unchanged.
+        if (member.exists) tx.update(member.ref, change);
+        Object.assign(row, change);
+        delete row.blocked;
       }
       if (action === 'revoke' && index >= 0) {
         const guest = entries[index];
