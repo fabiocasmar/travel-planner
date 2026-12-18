@@ -8,7 +8,7 @@ import { buildClient } from '../../scripts/build.mjs';
 import { configureRoute } from '../../src/domain/routes.mjs';
 import { addExpense, addVisit, toBackup } from '../../src/domain/trips.mjs';
 import { editVisit, postponeVisit } from '../../src/domain/visits.mjs';
-import { gallery, now } from '../delay-fixture.mjs';
+import { gallery, now, longerWalks } from '../delay-fixture.mjs';
 import { dayInZone, zones } from '../disruption-zones.mjs';
 import { workspace } from '../client-fixture.mjs';
 
@@ -29,10 +29,10 @@ function evening(substitute) {
   return { trip: plan, book };
 }
 
-async function openDay(t, engine, { substitute = false, example } = {}) {
+async function openDay(t, engine, { substitute = false, example, schedule } = {}) {
   const { root, dist } = workspace(t);
   await buildClient(root);
-  const { trip, book } = example ? dayInZone(example) : evening(substitute);
+  const { trip, book } = schedule ?? (example ? dayInZone(example) : evening(substitute));
   const browser = await engine.launch();
   t.after(() => browser.close());
   const context = await browser.newContext({ offline: engine === chromium, hasTouch: true, viewport: { width: 320, height: 730 },
@@ -403,3 +403,54 @@ test('Spanish rain guidance identifies a current manual override below the thres
   assert.match(await notice.innerText(), /pronóstico manual.*40%.*Tiempo y ropa/);
   assert.deepEqual(errors, []);
 });
+
+for (const [engine, spanish] of [[chromium, false], [webkit, true]]) {
+  test(engine.name() + ' explains a fatigue comparison with only longer verified walks at 320px', async t => {
+    const { page, tap, saved, errors } = await openDay(t, engine, { schedule: longerWalks(spanish ? null : 20) });
+    const initial = await saved();
+    if (spanish) await page.locator('#language').selectOption('es');
+    await tap(spanish ? 'Replanificar el día' : 'Replan this day');
+    const dialog = page.getByRole('dialog');
+    const cause = dialog.getByLabel(spanish ? 'Imprevisto' : 'Disruption');
+    const extra = dialog.getByLabel(spanish ? 'Tiempo adicional (min)' : 'Extra time (min)');
+    const compare = () => tap(spanish ? 'Comparar opciones' : 'Compare options');
+    const options = dialog.getByRole('button', { name: /^(Review option|Revisar opción)/ });
+    const result = dialog.locator('[aria-live=polite]');
+    await cause.selectOption('fatigue');
+    await extra.fill('0');
+    await compare();
+    const text = await result.innerText();
+    const hint = spanish ? /al menos 25 min a pie.*15 min en la ruta original.*Elige Retraso/ :
+      /at least 20 min.*15 min on the original route.*Choose Delay/;
+    assert.match(text, hint);
+    assert.doesNotMatch(text, /No verified alternative|No hay alternativas verificadas|Private table/);
+    assert.match(text, /(?:Booking|Reserva) · Dinner/);
+    if (spanish) assert.match(text, /Indica el medio de transporte y los minutos hasta Dinner/);
+    assert.equal(await options.count(), 0);
+    assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth));
+
+    await cause.selectOption('delay');
+    assert.equal(await result.innerText(), '');
+    await compare();
+    assert.ok(await options.count() > 0);
+    assert.doesNotMatch(await result.innerText(), hint);
+
+    await cause.selectOption('fatigue');
+    await extra.fill('85');
+    await compare();
+    const late = await result.innerText();
+    assert.match(late, spanish ? /al menos 30 min a pie.*15 min en la ruta original/ : /at least 30 min.*15 min on the original route/);
+    assert.match(late, spanish ? /Llegada tarde a Dinner/ : /Late for Dinner/);
+    assert.equal(await options.count(), 0);
+
+    await extra.fill('140');
+    await compare();
+    assert.match(await result.innerText(), spanish ? /No hay alternativas verificadas/ : /No verified alternative/);
+    assert.doesNotMatch(await result.innerText(), /Choose Delay|Elige Retraso/);
+    assert.equal(await options.count(), 0);
+    await tap(spanish ? 'Cerrar' : 'Close');
+    if (spanish) await page.locator('#language').selectOption('en');
+    assert.deepEqual(await saved(), initial);
+    assert.deepEqual(errors, []);
+  });
+}
