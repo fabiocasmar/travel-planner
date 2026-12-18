@@ -63,7 +63,11 @@ test('private refunds never change shared payments, allocations, accounts, debts
     assert.equal(after.spending.accounts.reduce((sum, row) => sum + row.spentMinor, 0), after.spending.paidMinor);
     assert.doesNotMatch(JSON.stringify(after), /refund|Private|providerReference|:4000\b|:6000\b/);
   }
-  assert.deepEqual(view(refunded), view(trip));
+  // Only the day restriction distinguishes this view from the plan
+  // without a booking. The refund itself changes no shared field.
+  const expected = view(trip);
+  expected.days[0].scheduleEditable = false;
+  assert.deepEqual(view(refunded), expected);
   assert.deepEqual(sharedView(refunded, 'owner', {}).spending, view(refunded).spending);
 });
 

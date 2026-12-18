@@ -1,3 +1,4 @@
+import { feedback, t } from '../i18n/language.mjs';
 import { site } from './site.mjs';
 import { directions, modes, normalizeMode, publicOperator } from '../domain/transport.mjs';
 
@@ -37,20 +38,21 @@ function element(tag, text) {
 // Keep the visible label at the start of the accessible name. A screen
 // reader's list of links needs to distinguish otherwise identical legs.
 export function labelLeg(link, origin, destination) {
-  link.setAttribute('aria-label', link.textContent + ' from ' + origin.trim() + ' to ' + destination.trim());
+  link.setAttribute('aria-label', link.textContent + t(' from ') + origin.trim() + t(' to ') + destination.trim());
 }
 
-function operatorSettings({ city, label, address, save }) {
+function operatorSettings({ visitId, city, label, address, save }) {
   const details = element('details');
+  details.id = 'trip-operator-' + visitId;
   const input = element('input');
   input.type = 'url';
   input.placeholder = 'https://';
   input.value = address;
-  input.setAttribute('aria-label', 'Operator URL for ' + city);
+  input.setAttribute('aria-label', t('Operator URL for ') + city);
   const error = element('small');
   error.setAttribute('role', 'alert');
-  const saveButton = element('button', 'Save link');
-  const remove = element('button', 'Remove link');
+  const saveButton = element('button', t('Save link'));
+  const remove = element('button', t('Remove link'));
   remove.hidden = !address;
   for (const button of [saveButton, remove]) {
     button.type = 'button';
@@ -61,10 +63,10 @@ function operatorSettings({ city, label, address, save }) {
       finally { saveButton.disabled = remove.disabled = false; }
     };
   }
-  details.append(element('summary', label + ' operator · ' + city),
+  details.append(element('summary', label + t(' operator · ') + city),
     element('small', site.savePrivate
-      ? 'Use a public HTTPS page without query or fragment. Saved privately for this trip.'
-      : 'Use a trusted public HTTPS page. Saved only for this trip on this device.'),
+      ? t('Use a public HTTPS page without query or fragment. Saved privately for this trip.')
+      : t('Use a trusted public HTTPS page. Saved only for this trip on this device.')),
     input, saveButton, remove, error);
   return details;
 }
@@ -73,11 +75,11 @@ export function renderDirections(visit, previous, trip, changeMode) {
   const leg = element('div');
   leg.className = 'leg';
   const select = element('select');
-  select.setAttribute('aria-label', 'Travel mode to ' + visit.name);
+  select.setAttribute('aria-label', t('Travel mode to ') + visit.name);
   let mode = normalizeMode(visit.mode);
-  select.add(new Option('Choose travel mode', ''));
+  select.add(new Option(t('Choose travel mode'), ''));
   if (mode && !modes.some(item => item.id === mode)) select.add(new Option(mode, mode));
-  for (const { id, label } of modes) select.add(new Option(label, id));
+  for (const { id, label } of modes) select.add(new Option(t(label), id));
   select.value = mode;
 
   const output = element('div');
@@ -109,13 +111,13 @@ export function renderDirections(visit, previous, trip, changeMode) {
       try {
         address = operatorAddress(trip.tripId, city, mode) ?? '';
       } catch {
-        output.append(element('p', 'Local operator settings are unavailable on this device.'));
+        output.append(element('p', t('Local operator settings are unavailable on this device.')));
         return;
       }
     }
     const { label, url, warning } = route(address);
     if (url) {
-      const link = element('a', label + (local ? ' operator' : ' directions'));
+      const link = element('a', t(label) + (local ? t(' operator') : t(' directions')));
       labelLeg(link, origin, destination);
       link.href = url;
       link.target = '_blank';
@@ -123,27 +125,27 @@ export function renderDirections(visit, previous, trip, changeMode) {
       output.append(link);
       if (local) output.append(element('small', ' · ' + new URL(url).hostname));
     }
-    if (warning) output.append(element('p', warning));
+    if (warning) output.append(element('p', t(warning)));
     if (!key) return;
 
     output.append(operatorSettings({
-      city, label, address,
+      visitId: visit.visitId, city, label: t(label), address,
       async save(value) {
-        if (value !== null && !route(value).url) return 'Enter a public HTTPS link without credentials.';
+        if (value !== null && !route(value).url) return t('Enter a public HTTPS link without credentials.');
         try {
           if (site.savePrivate) {
             const name = 'operators-' + trip.tripId;
             const rows = site.readPrivate(name, []).filter(row => row.city !== city || row.mode !== mode);
             if (value !== null) {
               const address = publicOperator(value);
-              if (!address) return 'Enter a public HTTPS page without a query or fragment.';
+              if (!address) return t('Enter a public HTTPS page without a query or fragment.');
               rows.push({ city, mode, address });
             }
             await site.savePrivate(name, rows);
           } else if (value === null) localStorage.removeItem(key);
           else localStorage.setItem(key, value);
         } catch (error) {
-          return site.savePrivate ? error.message : 'Could not update this operator on this device.';
+          return site.savePrivate ? feedback(error.message) : t('Could not update this operator on this device.');
         }
         // Keep repeat legs in the same view in sync without changing the itinerary.
         for (const row of document.querySelectorAll('.leg')) {
@@ -162,7 +164,7 @@ export function renderDirections(visit, previous, trip, changeMode) {
       refresh();
     } catch {
       select.value = mode;
-      const error = element('p', 'Could not save this travel mode. Reopen the trip and try again.');
+      const error = element('p', t('Could not save this travel mode. Reopen the trip and try again.'));
       error.setAttribute('role', 'alert');
       output.append(error);
     } finally {

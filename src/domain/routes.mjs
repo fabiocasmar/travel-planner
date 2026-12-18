@@ -91,17 +91,22 @@ const pad = n => String(n).padStart(2, '0');
 // Resolve a calendar clock against the visit's IANA zone, independent of the
 // host clock. Missing and repeated daylight-saving times require review.
 function calendar(ctx, zone) {
-  if (ctx.clocks.has(zone)) return ctx.clocks.get(zone);
+  if (!ctx.clocks.has(zone)) ctx.clocks.set(zone, calendarClock(ctx.day.date, zone));
+  return ctx.clocks.get(zone);
+}
+
+// Preparation and cancellation deadlines can fall outside the trip dates.
+export function calendarClock(date, zone) {
   const formatter = new Intl.DateTimeFormat('en-CA', {
     timeZone: zone || 'UTC', year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   });
-  const base = Date.parse(ctx.day.date + 'T00:00:00Z') || 0;
+  const base = Date.parse(date + 'T00:00:00Z') || 0;
   const cache = new Map();
   function local(minute) {
     if (!cache.has(minute)) {
       const p = Object.fromEntries(formatter.formatToParts(base + minute * 60000).map(i => [i.type, i.value]));
-      const day = Date.parse([p.year, p.month, p.day].join('-') + 'T00:00:00Z');
+      const day = Date.parse([p.year.padStart(4, '0'), p.month, p.day].join('-') + 'T00:00:00Z');
       cache.set(minute, (day - base) / 60000 + Number(p.hour) * 60 + Number(p.minute));
     }
     return cache.get(minute);
@@ -120,7 +125,6 @@ function calendar(ctx, zone) {
     outside(minute) { return local(minute) < 0 || local(minute) >= 1440; },
     overrun(minute) { return Math.max(0, -local(minute), local(minute) - 1439); },
   };
-  ctx.clocks.set(zone, clock);
   return clock;
 }
 

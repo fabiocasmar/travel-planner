@@ -27,7 +27,26 @@ test('one bounded, encrypted tab record survives a new session only for this own
   other.clear();
   assert.deepEqual(await (await openDrafts(owner, storage)).read(), draft);
   await assert.rejects(store.put({ ...draft, fields: [{ name: 'title', label: 'Trip name', value: 'a'.repeat(40000) }] }));
-  assert.deepEqual(await store.read(), draft);
+  assert.equal(await store.read(), null);
+  assert.equal(store.expires, 0);
+  assert.equal(storage.data.size, 0);
+});
+
+test('a failed storage replacement removes the previous edit and future writes can recover', async () => {
+  const storage = tab();
+  const scope = randomBytes(32).toString('base64');
+  const store = await openDrafts(owner, storage, Date.now, scope);
+  const write = storage.setItem;
+  await store.put(draft);
+  storage.setItem = () => { throw new DOMException('Quota', 'QuotaExceededError'); };
+  const newer = { ...draft, fields: [{ name: 'title', label: 'Trip name', value: 'Latest' }] };
+  await assert.rejects(store.put(newer), { name: 'QuotaExceededError' });
+  assert.equal(store.expires, 0);
+  assert.equal(storage.data.size, 0);
+  assert.equal(await (await openDrafts(owner, storage, Date.now, scope)).read(), null);
+  storage.setItem = write;
+  await store.put(newer);
+  assert.deepEqual(await store.read(), newer);
 });
 
 test('a rotated owner key discards its old slot without touching another owner', async () => {
@@ -56,6 +75,21 @@ test('latest input wins over slower encryption and cancellation invalidates in-f
   store.clear();
   await pending;
   assert.equal(storage.data.size, 0);
+});
+
+test('a late encryption failure cannot discard a newer successful edit', async t => {
+  const storage = tab();
+  const store = await openDrafts(owner, storage);
+  const delayed = Promise.withResolvers();
+  const encrypt = crypto.subtle.encrypt.bind(crypto.subtle);
+  const mock = t.mock.method(crypto.subtle, 'encrypt', encrypt);
+  mock.mock.mockImplementationOnce(() => delayed.promise);
+  const earlier = store.put(draft);
+  const latest = { ...draft, revision: 4 };
+  await store.put(latest);
+  delayed.reject(new Error('Interrupted encryption'));
+  assert.equal(await earlier, false);
+  assert.deepEqual(await store.read(), latest);
 });
 
 test('reading never extends the lifetime and expired or tampered data is removed', async () => {

@@ -14,9 +14,11 @@ a trip. The original pilot is required for owner authorization and cannot be
 deleted. Archive it to move it out of the active list.
 
 Only the owner can restore a deleted trip or idea from **My trips → Trash**.
-Restoration expires after 30 days. An expired copy can remain stored until
-the owner next opens **My trips** or uses Trash. If the owner never returns,
-the expired data can remain stored indefinitely. Choose **Delete forever**
+Restoration expires after 30 days. A daily authenticated job removes
+expired copies even without a sign-in. Opening **My trips** or using
+Trash also checks for expired copies. For deployment and failure
+handling see [Trash cleanup](validation/r05.md#daily-cleanup).
+Choose **Delete forever**
 in Trash to remove a copy early. Recovery includes the trip settings,
 shortlist and scenarios. Invite guests and authorize assistants again to
 share a restored trip.
@@ -26,11 +28,12 @@ Cancel to download a backup, or acknowledge the warning and choose
 **Delete permanently (no recovery)**. The server verifies the size and
 current trip revision again. A full Trash requires freeing space.
 
-The hosted planner needs a connection. Wait for **Saved to cloud** and
-reopen a trip for the latest edits. The full editor checks the saved revision
-before writing. If someone else saved first, reopen and reapply your changes.
-The shared day view at `/shared/` receives live changes. Use **Open shared view**
-on the intended trip to switch it, including before connecting remote chat.
+The hosted planner needs a connection. Wait for **Saved to cloud**.
+When you return to an open trip, the editor checks for newer revisions.
+Choose **Reload trip** to see them. The server checks the revision on every
+save. The shared day view at `/shared/` receives live changes.
+Use **Open shared view** on the intended trip to switch it, including before
+connecting remote chat.
 Switching changes the selected collaboration for this browser. Reopen any
 older shared tab before using it again. A session lasts at most 30 minutes.
 
@@ -42,19 +45,102 @@ added after signing in, sign out and sign back in with the invited account.
 ## Recover an unfinished form
 
 While creating or editing a trip, activity or expense, wait for **Draft saved
-in this tab** before reloading. After a session expires, sign in again as the
-same owner in the same tab. Open the original trip if prompted. Choose
+in this tab** before reloading. The editor hides saved details if it
+detects an expired session when you return to the tab, compare drafts
+or check a payment after a missing reply. Copy **Your unsaved input**
+before choosing **Sign in again**.
+Keep a manual copy when draft storage is blocked or another form holds the
+tab's draft. A save you start yourself can still take you directly to
+sign-in when the session has expired.
+
+Sign in as the same owner in the same tab. Open the original trip if prompted. Choose
 **Recover draft**, check your entries and save. Select profile fields and
-confirm any warnings again. If the saved trip changed, use **Review draft**
-to compare and copy the details you still need. Check for a saved trip or
-payment before entering it again.
+confirm any warnings again. If the saved trip changed, choose **Compare
+changes**. Older drafts without the original values still support **Review
+draft** so you can copy your entries.
 
 The tab can hold one encrypted draft per owner for 30 minutes after the last
 successful draft update. Another form cannot replace it. **Discard draft**,
-canceling the original editor, saving successfully or signing out removes the
-draft. Recovery depends on browser storage and encryption. Closing the tab,
-switching devices or leaving before encryption finishes can lose recent edits.
-Only **Saved to cloud** confirms that the trip was updated.
+canceling the original editor or saving successfully removes that draft.
+Explicit sign-out clears draft access for tabs in this browser profile.
+It leaves other browsers and devices signed in with their own drafts.
+Automatic login expiry lets the same owner sign in again to recover the form.
+
+If **Draft recovery unavailable** appears, keep the form open and save
+manually. A failed draft update discards the earlier copy when storage
+permits. Check recovered values before saving. If sign-out is unconfirmed,
+retry it before leaving the device. Recovery depends on browser cookies,
+tab storage and encryption. Closing the tab, switching devices or leaving
+before encryption finishes can lose recent edits. Only **Saved to cloud**
+confirms that the trip was updated.
+
+## Resolve a concurrent edit
+
+If the trip changed while you were editing its details, an activity or an
+expense, compare **Your draft** and **Saved trip**. The original value appears
+with each changed field. Edits to other fields stay on the saved trip. For a
+field you both changed, the saved value stays selected until you choose
+**Use mine**. Read the full choice because related values such as a split
+and its shares can change together.
+
+**Reload trip** refreshes the workspace and keeps a stored draft, even when
+a comparison is open. Choose **Discard draft and reload** to delete it and
+take the saved version. Choose **Reapply reviewed changes** to keep editing.
+The planner checks the revision again and reopens your form. Review the
+result, confirm any new warnings and save. If another edit arrived during
+review, compare again. A temporary connection failure when you return
+to the tab leaves your choices in place. They apply only to the revision
+you reviewed. Reloading or reapplying trip details keeps your current
+day when it still exists.
+
+When a traveler is renamed, a planned stop moves or a deposit is
+corrected, the reopened expense shows the current label for the selected
+record. Check the payer, planned item and deposit before saving. A
+replacement with the same name still requires a new selection.
+
+If another session adds travelers while you edit an equal or exact split,
+the comparison shows their shares. Your draft leaves each new traveler
+unchecked for equal shares or blank for exact amounts. If the saved
+expense already assigns someone a share, compare both versions before
+choosing **Use mine**. Reapplying only reopens the form. Check each
+traveler and amount before selecting **Save expense**.
+
+A moved, removed or completed activity cannot be recreated from a stale
+edit. Changed dates, currency or payment options may require a new form.
+If a response goes missing, wait for the check. Save, Cancel and Escape
+stay locked during confirmation. If the editor cannot confirm a new
+payment or activity, it keeps the original ID and stays open. Choose
+**Check again** after reconnecting. If a later revision is missing the
+record, explicitly discard or reapply your draft. **Reopen planner** loads
+the trip from the server. You may lose unsaved changes if tab recovery is
+unavailable. If the session ends during the check, sign in again after
+copying your changes. Check the saved expense before entering another
+payment. The server may already have accepted the first one.
+
+If an activity may have been saved and then undone in another session,
+review the latest itinerary. Only select **Add this activity again** if
+you want to restore it. Reloading the page or seeing a newer revision
+requires a fresh decision. Reapplying still requires a separate save.
+
+If the server denies access or returns the wrong trip or an older version,
+the planner hides the saved details and blocks saving. Other dialogs
+close, including a pending date confirmation. Only trip, activity and
+expense forms offer a copy of your unsaved changes. Select and copy
+**Your unsaved input** before leaving. Linked selections omit names and IDs.
+An ellipsis hides saved text and repeated words or numbers. The copy
+keeps text in previously empty fields and additions that the planner can
+separate from saved text. Replacements, partial deletions and ambiguous
+edits can appear as **Edited (saved text hidden)**. Clearing the whole
+field shows **Empty**.
+
+Returning to the tab keeps your selection. Choose **Check again** to
+verify access before continuing. The editor retains the full change in
+memory for a successful retry. If the session expired and draft storage
+is unavailable, hidden edits cannot be recovered after leaving the page.
+
+If **Add dates** loses the save response and cannot check the result, keep
+the review open. Retry **Apply dates** after reconnecting to reuse the same
+dated copy.
 
 ## Invite or remove someone
 

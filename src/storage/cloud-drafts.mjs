@@ -24,15 +24,23 @@ export async function openDrafts(encodedKey, storage = sessionStorage, now = Dat
   async function put(draft) {
     // Completion order is independent of typing order and dialog lifetime.
     const current = ++version;
-    const deadline = now() + lifetime;
-    const plain = new TextEncoder().encode(JSON.stringify({ deadline, draft }));
-    if (plain.length > limit) throw new RangeError('Draft too large.');
-    const iv = crypto.getRandomValues(new Uint8Array(12));
-    const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData }, key, plain);
-    if (version !== current) return false;
-    storage.setItem(slot, encode(iv) + encode(new Uint8Array(encrypted)));
-    expires = deadline;
-    return true;
+    try {
+      const deadline = now() + lifetime;
+      const plain = new TextEncoder().encode(JSON.stringify({ deadline, draft }));
+      if (plain.length > limit) throw new RangeError('Draft too large.');
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData }, key, plain);
+      if (version !== current) return false;
+      storage.setItem(slot, encode(iv) + encode(new Uint8Array(encrypted)));
+      expires = deadline;
+      return true;
+    } catch (error) {
+      // An earlier snapshot must never stand in for the rejected edit.
+      // A late error from a superseded write cannot erase a newer draft.
+      if (version !== current) return false;
+      clear();
+      throw error;
+    }
   }
 
   async function read() {

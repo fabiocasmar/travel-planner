@@ -9,6 +9,8 @@ unless the operator explicitly enables it. It is absent from the browser build.
 Use the Node version in `.nvmrc` and Java 21. From the repository root run
 
 ```sh
+npm ci --no-audit --no-fund
+npx --no-install playwright-core install chromium webkit
 npm ci --prefix cloud --ignore-scripts --no-audit --no-fund
 npm run test:cloud
 ```
