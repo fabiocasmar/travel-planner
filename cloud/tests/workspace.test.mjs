@@ -14,6 +14,7 @@ import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getFirestore, Transaction, DocumentReference } from 'firebase-admin/firestore';
 import { addVisit, addExpense, createTrip, updateTrip } from '../../src/domain/trips.mjs';
 import { gallery, now as evening } from '../../tests/delay-fixture.mjs';
+import { forecastTarget, weatherStops } from '../../src/domain/weather.mjs';
 import { editVisit } from '../../src/domain/visits.mjs';
 import { configureRoute } from '../../src/domain/routes.mjs';
 import { makeProposal } from '../../src/domain/proposals.mjs';
@@ -2418,9 +2419,9 @@ test('weather consent cannot retry after one minute when the browser cannot read
   assert.equal(requests.length, 1);
 });
 
-test('disrupted day on the private planner uses one requested forecast, rechecks a stale trip and preserves payments on undo', async t => {
+async function rainPlanner(t, engine = chromium, corrupt = false) {
   const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
-  const { client, ownerUid } = await setup(t, assets);
+  const { client, ownerUid, ownerDoc } = await setup(t, assets);
   const owner = client();
   await owner.login(ownerUid);
   const { trip, book, dayId } = gallery();
@@ -2430,7 +2431,14 @@ test('disrupted day on the private planner uses one requested forecast, rechecks
   const initial = (await owner.json({ action: 'save', trip: candidate, expectedRevision: null })).trip;
   const { tripId } = initial;
   const load = async () => (await owner.json({ action: 'load', tripId })).trip;
-  const browser = await chromium.launch();
+  if (corrupt) {
+    // Simulate a damaged historical row in the isolated emulator.
+    const key = 'weather-' + tripId;
+    const value = [{ visitId: book, context: [dayId, initial.startDate, 1, 2, 'UTC', 'evening'], entry: { rain: 130 } }];
+    assert.equal((await owner.api({ action: 'putPrivate', key, revision: null, value })).status, 422);
+    await ownerDoc.collection('entries').doc(key).set({ key, value, revision: randomUUID() });
+  }
+  const browser = await engine.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 320, height: 700 }, hasTouch: true, timezoneId: 'Pacific/Honolulu' });
   page.setDefaultTimeout(5500);
@@ -2457,23 +2465,39 @@ test('disrupted day on the private planner uses one requested forecast, rechecks
   const review = page.getByRole('dialog', { name: 'Review changes' });
   await open();
   await page.getByText('Weather & clothing', { exact: true }).tap();
+  const allow = async () => {
+    await tap('Review forecast request');
+    assert.match(await page.locator('body').innerText(), /use the forecast to compare routes/);
+    assert.equal(urls.length, 0);
+    await page.getByLabel('Allow one request to Open-Meteo').check();
+    await tap('Get forecast');
+    await page.getByText(/Fetched 0 min ago/).waitFor();
+  };
+  const compare = async () => {
+    await tap('Replan this day');
+    await dialog.getByRole('combobox', { name: 'Disruption', exact: true }).selectOption('rain');
+    await dialog.getByLabel('Affected stop').selectOption(book);
+    await dialog.getByLabel('Extra time (min)').fill('50');
+    await tap('Compare options');
+  };
+  async function saveElsewhere(updated) {
+    const other = client();
+    await other.login(ownerUid);
+    return (await other.json({ action: 'save', trip: updated, expectedRevision: initial.revision })).trip;
+  }
+  return { page, owner, initial, load, book, dayId, open, urls, errors, dialog, review, tap, allow, compare, saveElsewhere };
+}
+
+test('disrupted day on the private planner uses one requested forecast, rechecks a stale trip and preserves payments on undo', async t => {
+  const { page, owner, initial, load, book, dayId, open, urls, errors, dialog, review, tap, allow, compare } = await rainPlanner(t);
   await tap('Add weather');
   for (const [name, value] of [['age', '7'], ['temperature', '10'], ['wind', '20'], ['rain', '5']]) {
     await page.locator('dialog input[name=' + name + ']').fill(value);
   }
   await tap('Save weather');
   await page.getByText('Last saved weather', { exact: true }).waitFor();
-  await tap('Review forecast request');
-  assert.match(await page.locator('body').innerText(), /use the forecast to compare routes/);
-  assert.equal(urls.length, 0);
-  await page.getByLabel('Allow one request to Open-Meteo').check();
-  await tap('Get forecast');
-  await page.getByText(/Fetched 0 min ago/).waitFor();
-  await tap('Replan this day');
-  await dialog.getByRole('combobox', { name: 'Disruption', exact: true }).selectOption('rain');
-  await dialog.getByLabel('Affected stop').selectOption(book);
-  await dialog.getByLabel('Extra time (min)').fill('50');
-  await tap('Compare options');
+  await allow();
+  await compare();
   await dialog.getByText(/Manual weather is outdated.*Update or remove/).waitFor();
   assert.equal(await dialog.getByRole('button', { name: /^Review option/ }).count(), 0);
   await tap('Close');
@@ -2494,11 +2518,7 @@ test('disrupted day on the private planner uses one requested forecast, rechecks
   await tap('Confirm removal');
   await page.getByRole('button', { name: 'Add weather' }).waitFor();
   assert.equal(urls.length, 1);
-  await tap('Replan this day');
-  await dialog.getByRole('combobox', { name: 'Disruption', exact: true }).selectOption('rain');
-  await dialog.getByLabel('Affected stop').selectOption(book);
-  await dialog.getByLabel('Extra time (min)').fill('50');
-  await tap('Compare options');
+  await compare();
   await dialog.getByText(/Open-Meteo · 75%/).waitFor();
   await tap('Review option 1');
   await review.getByText(/Booking · Dinner/).waitFor();
@@ -2655,3 +2675,55 @@ test('disrupted day ignores a superseded read and never falls back to stale opti
   await tap('Close');
   assert.deepEqual((await owner.json({ action: 'load', tripId })).trip, latest);
 });
+
+for (const change of ['coordinates', 'time', 'name', 'city']) {
+  test('disrupted day blocks a stale forecast within the same provider hour after changing ' + change, async t => {
+    const { initial, load, book, urls, errors, dialog, tap, allow, compare, saveElsewhere } = await rainPlanner(t);
+    await allow();
+    const updated = change === 'coordinates'
+      ? configureRoute(initial, { stops: [{ visitId: book, latitude: 1.0001 }] })
+      : configureRoute(editVisit(initial, book, { [change]: change === 'time' ? '18:25' : 'New town' }), initial.routeData);
+    const saved = await saveElsewhere(updated);
+    const target = plan => forecastTarget(weatherStops(plan, plan.days[0]).find(stop => stop.visitId === book), evening);
+    assert.deepEqual(target(saved), target(initial), 'Both trips would request the same rounded forecast');
+    await compare();
+    if (change === 'name') {
+      await dialog.getByText(/The route changed/).waitFor();
+      await tap('Compare options');
+    }
+    const stale = dialog.getByText(/Use a fresh rain forecast/);
+    await stale.or(dialog.getByText(/Open-Meteo · 75%/)).waitFor();
+    assert.ok(await stale.isVisible(), 'The open forecast belongs to the previous stop');
+    assert.equal(await dialog.getByRole('button', { name: /^Review option/ }).count(), 0);
+    assert.doesNotMatch(await dialog.innerText(), /Open-Meteo|75%/);
+    assert.equal(urls.length, 1);
+    const url = new URL(urls[0]);
+    assert.equal(url.searchParams.get('latitude'), '1.00');
+    assert.equal(url.searchParams.get('start_hour'), '2034-06-01T18:00');
+    assert.deepEqual(await load(), saved);
+    assert.deepEqual(errors, []);
+  });
+}
+
+for (const engine of [chromium, webkit]) {
+  test('disrupted day recovers from a damaged manual weather entry using the open forecast · ' + engine.name(), async t => {
+    const { page, owner, initial, load, dialog, urls, errors, tap, allow, compare } = await rainPlanner(t, engine, true);
+    const saved = (await owner.json({ action: 'private' })).entries;
+    await page.getByText(/Saved weather is unavailable/).waitFor();
+    await allow();
+    await compare();
+    const online = dialog.getByText(/Open-Meteo · 75%/);
+    await online.or(dialog.getByRole('alert').filter({ hasText: /forecast|weather/ })).waitFor();
+    assert.ok(await online.isVisible(), 'A damaged manual reading must not hide a current forecast');
+    await dialog.getByRole('button', { name: 'Review option 1' }).waitFor();
+    await tap('Close');
+    await tap('Forget forecast');
+    await compare();
+    await dialog.getByText(/Saved weather is unavailable/).waitFor();
+    assert.equal(await dialog.getByRole('button', { name: /^Review option/ }).count(), 0);
+    assert.equal(urls.length, 1);
+    assert.deepEqual(await load(), initial);
+    assert.deepEqual((await owner.json({ action: 'private' })).entries, saved);
+    assert.deepEqual(errors, []);
+  });
+}

@@ -1,7 +1,7 @@
 import { calendarDate, feedback, t } from '../i18n/language.mjs';
 import { site } from './site.mjs';
 import { familyEnabled, freshnessHours, garments, localClock, periods, weatherReport, weatherStops } from '../domain/weather.mjs';
-import { loadWeather, saveWeather } from '../storage/weather.mjs';
+import { loadWeather, planningEntry, saveWeather } from '../storage/weather.mjs';
 import { button, editor, el, field, select } from './controls.mjs';
 
 const hour = 3600000;
@@ -11,11 +11,7 @@ const providers = new WeakMap();
 // starts a forecast request or copies observations into trip storage.
 export function planningWeather(panel, trip, day, visitId) {
   const stop = weatherStops(trip, day).find(item => item.visitId === visitId);
-  if (!stop) return null;
-  try {
-    const entry = loadWeather(stop);
-    return entry ? { source: 'manual', stop, entry } : providers.get(panel)?.planning(stop);
-  } catch { return null; }
+  return stop ? planningEntry(stop, loadWeather, providers.get(panel)?.planning) : null;
 }
 const periodChoices = () => periods.map(id => [id, t(id[0].toUpperCase() + id.slice(1))]);
 

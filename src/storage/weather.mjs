@@ -24,6 +24,18 @@ export function loadWeather(stop, store = privateStore ?? localStorage, scope = 
   return validateWeather(record.entry);
 }
 
+// A valid manual reading takes priority, even when it is too old or dry
+// for a rain comparison. Only the open panel can supply a fallback.
+export function planningEntry(stop, readManual, readForecast) {
+  let entry, unavailable = false;
+  try { entry = readManual(stop); }
+  catch { unavailable = true; }
+  if (entry) return { source: 'manual', stop, entry };
+  const forecast = readForecast?.(stop);
+  if (!forecast && unavailable) throw new Error('Saved weather is unavailable. Reopen the trip and try again.');
+  return forecast ?? null;
+}
+
 export function saveWeather(stop, entry, store = privateStore ?? localStorage, scope = localScope()) {
   const id = key(stop.tripId, scope);
   const next = entries(store, id).filter(item => item.visitId !== stop.visitId);
@@ -41,7 +53,9 @@ export function clearWeather(tripId, store = privateStore ?? localStorage, scope
 // A forecast belongs to one open panel. Its data never enters the
 // manual record, local storage, a backup, a URL history or a trip write.
 const oneHour = 3600000;
-const forecastKey = stop => JSON.stringify([stop.tripId, stop.visitId, stop.time, ...context(stop)]);
+// Keep the labels the owner reviewed in this in-memory identity only.
+// Two stops can produce the same rounded forecast request.
+const forecastKey = stop => JSON.stringify([stop.tripId, stop.visitId, stop.name, stop.city, stop.time, ...context(stop)]);
 // Only the cooldown timestamp is shared across this page. Language,
 // trip and stop switches must not reset a provider's rate limit.
 let retryAt = 0;

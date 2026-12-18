@@ -193,7 +193,8 @@ test('forecast consent is one-use, tied to a single visit and never includes pri
   assert.equal(record.age, 0);
   assert.deepEqual(weatherReport(stop, record.entry, {}, now).consider, ['Warm layer', 'Warm coat', 'Rain shell']);
   for (const changes of [{ tripId: 'foreign' }, { dayId: 'other' }, { visitId: 'other' }, { time: '10:11' },
-    { date: '2040-08-11' }, { timeZone: 'UTC' }, { latitude: 35.678913 }, { longitude: 0 }]) {
+    { date: '2040-08-11' }, { timeZone: 'UTC' }, { latitude: 35.678913 }, { longitude: 0 },
+    { name: 'Another stop' }, { city: 'Another city' }, { period: 'evening' }]) {
     assert.equal(session.read({ ...stop, ...changes }), null);
   }
   now += 15 * 60000;
@@ -283,4 +284,34 @@ test('a hidden retry header applies a fifteen-minute page-wide wait without reta
   assert.equal(initial.review(stop), null);
   now += 60000;
   assert.ok(replacement.review(stop));
+});
+
+test('rain planning keeps valid manual priority and recovers from a damaged record with only the open forecast', async () => {
+  const { planningEntry } = await import('../src/storage/weather.mjs');
+  const stop = forecastStop();
+  let data;
+  const storage = { getItem: () => data, setItem: (_, value) => { data = value; } };
+  const manual = target => loadWeather(target, storage, 'planner');
+  const online = { stop, source: 'online', entry: reading };
+  const forecast = target => {
+    assert.equal(target, stop);
+    return online;
+  };
+  for (const entry of [{ ...reading, rain: 5 }, { ...reading, checkedAt: 0 }]) {
+    saveWeather(stop, entry, storage, 'planner');
+    assert.deepEqual(planningEntry(stop, manual, () => assert.fail('A manual override exists')),
+      { stop, entry, source: 'manual' });
+  }
+  const [valid] = JSON.parse(data);
+  for (const raw of ['broken', JSON.stringify([{ ...valid, entry: { ...valid.entry, rain: 101 } }])]) {
+    data = raw;
+    assert.equal(planningEntry(stop, manual, forecast), online);
+    assert.throws(() => planningEntry(stop, manual), /Saved weather is unavailable/);
+    assert.throws(() => planningEntry(stop, manual, () => null), /Saved weather is unavailable/);
+    assert.equal(data, raw);
+  }
+  data = '[]';
+  assert.equal(planningEntry(stop, manual), null);
+  assert.equal(planningEntry(stop, manual, forecast), online);
+  assert.throws(() => planningEntry(stop, manual, () => { throw new Error('Forecast read failed'); }), /Forecast read failed/);
 });

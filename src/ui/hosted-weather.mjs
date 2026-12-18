@@ -160,7 +160,8 @@ export function hostedWeather(panel) {
     if (!panel.open || !panel.isConnected || pending || next.visitId !== stop?.visitId) return null;
     const result = session.read(next);
     if (result?.state !== 'fresh') return null;
-    return { source: 'online', stop: next, entry: result.entry, name: 'Open-Meteo', credit: source,
+    // Keep the original stop so the comparison can independently check it.
+    return { source: 'online', stop, entry: result.entry, name: 'Open-Meteo', credit: source,
       expiresAt: Math.min(result.checkedAt, result.target.epoch * 1000) + 3600000 };
   }
   return { node, display, clear, planning };

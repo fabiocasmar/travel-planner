@@ -129,8 +129,10 @@ for an example and the limits of the comparison.
 Choose **Replan this day** for a delay, rain, fatigue or a canceled
 activity. Check the local departure and extra minutes. For rain, keep
 the requested forecast open, use a current manual entry or confirm that
-you see rain. A saved manual entry takes priority. Update or remove an
+you see rain. A readable manual entry takes priority. Update or remove an
 outdated entry in **Weather & clothing** before using the open forecast.
+If a manual entry cannot be read, the planner can use the open forecast
+for the same stop. Check the weather source on the comparison.
 Choose a flexible stop and optionally a replacement from **Pending**.
 If the replacement cannot fit, check the listed times or missing travel
 details. Verified options to skip the stop remain available.
