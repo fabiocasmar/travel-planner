@@ -4,7 +4,8 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright-core';
 import { buildClient } from '../../scripts/build.mjs';
-import { alternativesFixture } from '../alternatives-fixture.mjs';
+import { emptyScenarios, upsertScenario } from '../../src/domain/scenarios.mjs';
+import { alternativesFixture, estimate } from '../alternatives-fixture.mjs';
 import { workspace } from '../client-fixture.mjs';
 
 test('compare two saved itineraries and a scenario offline and start independently from the chosen plan', async t => {
@@ -52,6 +53,30 @@ test('compare two saved itineraries and a scenario offline and start independent
     await page.getByLabel('Add a saved plan').selectOption({ label: 'Trip · Mountain trail' });
     await click('Add plan');
   };
+  // Both rates point to a third currency, with no native EUR column.
+  const rate = { currency: 'EUR', date: '2020-04-01' };
+  await query('estimate', {
+    ...upsertScenario(emptyScenarios(input.second.tripId), {
+      ...estimate, name: 'Mountain lodge', currency: 'USD', conversion: { ...rate, rate: '0.9' },
+    }), revision: crypto.randomUUID(),
+  });
+  await query('estimate', upsertScenario(input.list, {
+    ...estimate, conversion: { ...rate, rate: '3.1' },
+  }, input.list.scenarios[0].scenarioId));
+  await open();
+  await page.getByLabel('Add a saved plan').selectOption({ label: 'Scenario · Mountain lodge' });
+  await click('Add plan');
+  await click('Remove City break');
+  await click('Remove Mountain trail');
+  assert.deepEqual(await page.getByLabel('Comparison currency').locator('option').allTextContents(), ['KWD', 'USD', 'EUR']);
+  await page.getByLabel('Comparison currency').selectOption('EUR');
+  const converted = await page.getByRole('dialog').getByRole('table').innerText();
+  assert.match(converted, /Per person in EUR/);
+  assert.match(converted, /24\.80/);
+  assert.match(converted, /Lower cost per person/);
+  assert.doesNotMatch(converted, /No dated exchange rate/);
+  await click('Cancel');
+  await query('estimate', input.list);
   await open();
   const dialog = page.getByRole('dialog', { name: 'Compare trips' });
   assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth));

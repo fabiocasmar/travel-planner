@@ -210,7 +210,7 @@ function duplicateForm(trip, duplicate) {
   render();
 }
 
-export function showTrip(container, trip, index, { home, save, duplicate, remove, download, preferences, wishlist, storage, openTrip, sharing }) {
+export function showTrip(container, trip, index, { home, save, duplicate, remove, download, preferences, wishlist, storage, openTrip, reportCopy, sharing }) {
   index = Math.max(0, Math.min(index, trip.days.length - 1));
   const day = trip.days[index];
   const settings = ideaPanel(trip, index, save, preferences);
@@ -239,7 +239,7 @@ export function showTrip(container, trip, index, { home, save, duplicate, remove
   if (trip.planning?.stage === 'Completed') actions.prepend(summaryButton(trip, next => save(next, index), wishlist));
   const planning = el('div', null, 'actions tools');
   planning.append(shortlistButton(trip, preferences), scenariosButton(trip, openTrip),
-    alternativesButton(trip, { storage, preferences, openTrip }), briefButton(trip, preferences, review, storage));
+    alternativesButton(trip, { storage, preferences, openTrip, reportCopy }), briefButton(trip, preferences, review, storage));
   settings.append(planning, actions, review.controls(), ...(site.chatControls?.(trip, storage, review) ?? []));
   settings.append(checklist(trip, next => save(next, index), container));
   if (trip.reservations?.length) {
@@ -259,7 +259,7 @@ export function showTrip(container, trip, index, { home, save, duplicate, remove
 
   const picker = select(t('Trip day'), 'day', trip.days.map(d => [d.offset, t('Day ') + (d.offset + 1) + (d.date ? ' · ' + calendarDate(d.date) : '')]), index);
   picker.querySelector('select').onchange = e => {
-    showTrip(container, trip, Number(e.target.value), { home, save, duplicate, remove, download, preferences, wishlist, storage, openTrip });
+    showTrip(container, trip, Number(e.target.value), { home, save, duplicate, remove, download, preferences, wishlist, storage, openTrip, reportCopy });
     container.querySelector('select[name=day]').focus();
   };
   picker.className = 'picker';

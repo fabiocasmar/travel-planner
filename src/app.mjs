@@ -284,11 +284,19 @@ async function downloadTrip(id, kind) {
   }
 }
 
+function reportCopy(failure) {
+  afterNavigation(() => {
+    if (failure) return reportError(failure);
+    storageStatus(() => t('Copy saved. Open My trips to find it.'));
+    void refreshVisibleLibrary(() => t('Copy saved. Reload My trips to see it.'));
+  });
+}
+
 function display(trip, index = 0, redraw = false) {
   activeTrip = trip;
   showTrip(workspace, trip, index, {
     sharing: redraw && workspace.querySelector('.sharing'),
-    home: () => home(), save, preferences, wishlist, storage, openTrip,
+    home: () => home(), save, preferences, wishlist, storage, openTrip, reportCopy,
     duplicate: async (options, isOpen) => {
       const current = navigation;
       const onSource = () => current === navigation && !workspace.hidden && workspace.dataset.active === trip.tripId;
@@ -297,15 +305,9 @@ function display(trip, index = 0, redraw = false) {
         copy = await storage.duplicateTrip(trip, options);
       } catch (error) {
         if (isOpen()) throw error;
-        afterNavigation(() => reportError(() => t('Could not confirm the copy. Check My trips before trying again.')));
-        return;
+        return reportCopy(() => t('Could not confirm the copy. Check My trips before trying again.'));
       }
-      if (!onSource() || !isOpen()) {
-        return afterNavigation(() => {
-          storageStatus(() => t('Copy saved. Open My trips to find it.'));
-          void refreshVisibleLibrary(() => t('Copy saved. Reload My trips to see it.'));
-        });
-      }
+      if (!onSource() || !isOpen()) return reportCopy();
       display(copy);
       storageStatus(() => site.saved);
     },

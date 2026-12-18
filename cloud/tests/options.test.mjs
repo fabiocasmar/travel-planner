@@ -238,7 +238,7 @@ test('private alternatives recheck every owner, source and estimate and never in
   assert.equal((await db.collection('trips').doc(unused).get()).exists, false);
 });
 
-test('hosted alternatives start a private trip once after review and never replay an interrupted reply', async t => {
+test('hosted alternatives start a private trip once after review and never replay an interrupted reply', { timeout: 60000 }, async t => {
   const { alternativesFixture, estimate } = await import('../../tests/alternatives-fixture.mjs');
   const { first, second } = alternativesFixture();
   const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
@@ -260,7 +260,7 @@ test('hosted alternatives start a private trip once after review and never repla
   const errors = [], writes = [];
   page.on('pageerror', error => errors.push(error.name));
   const origin = 'https://planner.example.test';
-  let lose = false;
+  let lose = false, pauseCopy, pauseLoad;
   await page.route('**/*', async route => {
     const request = route.request();
     const url = new URL(request.url());
@@ -268,8 +268,18 @@ test('hosted alternatives start a private trip once after review and never repla
     if (request.method() === 'POST') {
       const body = request.postDataJSON();
       const json = await dispatch(body);
+      if (pauseLoad && body.operation === 'loadScenarios' && body.tripId === b.tripId) {
+        const hold = pauseLoad;
+        pauseLoad = null;
+        hold.sent.resolve();
+        await hold.resume.promise;
+      }
       if (body.operation === 'branch') {
         writes.push(body);
+        if (pauseCopy) {
+          pauseCopy.sent.resolve();
+          await pauseCopy.resume.promise;
+        }
         if (lose) return route.abort();
       }
       return route.fulfill({ json });
@@ -280,13 +290,20 @@ test('hosted alternatives start a private trip once after review and never repla
   });
   const click = name => page.getByRole('button', { name, exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Compare trips' });
-  const open = async () => {
+  const open = async (interrupt = false) => {
     await page.goto(origin + '/planner/#trip=' + a.tripId);
     await page.getByRole('heading', { name: a.title, exact: true }).waitFor();
     await click('Compare trips');
     await dialog.getByLabel('Add a saved plan').selectOption({ label: 'Scenario · Island retreat' });
     await click('Add plan');
+    const current = pauseLoad;
     await dialog.getByLabel('Saved trip').selectOption(b.tripId);
+    if (interrupt) {
+      await current.sent.promise;
+      await click('Start from Island retreat');
+      await click('Back to comparison');
+      current.resume.resolve();
+    }
     await dialog.getByLabel('Add a saved plan').selectOption({ label: 'Trip · Mountain trail' });
     await click('Add plan');
     assert.match(await dialog.getByRole('table').innerText(), /24\.80/);
@@ -319,5 +336,45 @@ test('hosted alternatives start a private trip once after review and never repla
   assert.equal(writes.length, 2);
   const current = await dispatch({ action: 'options', operation: 'loadScenarios', tripId: a.tripId, tripRevision: a.revision });
   assert.deepEqual(current.value, saved);
+
+  const hold = () => ({ sent: Promise.withResolvers(), resume: Promise.withResolvers() });
+  for (const drop of [false, true]) {
+    lose = drop;
+    pauseCopy = hold();
+    try {
+      await open();
+      await pauseCopy.sent.promise;
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('Escape');
+      assert.ok(await dialog.isVisible());
+      // Some system gestures bypass cancel. Force a close with a live request.
+      await dialog.evaluate(node => node.close());
+      const compare = page.getByRole('button', { name: 'Compare trips', exact: true });
+      assert.ok(await compare.isDisabled());
+      await click('My trips');
+      await click(b.title);
+      await click('Compare trips');
+      await dialog.getByLabel('Saved trip').selectOption(a.tripId);
+      await dialog.getByLabel('Add a saved plan').selectOption({ label: 'Scenario · Island retreat' });
+      await click('Add plan');
+      assert.ok(await dialog.getByRole('button', { name: 'Start from Island retreat' }).isDisabled());
+      await click('Cancel');
+      await click('My trips');
+      await click(a.title);
+      assert.ok(await compare.isDisabled());
+      pauseCopy.resume.resolve();
+      await page.getByText(drop ? /Could not confirm the new trip/ : /Copy saved. Open My trips/).waitFor();
+      assert.ok(await compare.isEnabled());
+      assert.equal(writes.length, drop ? 4 : 3);
+    } finally {
+      pauseCopy.resume.resolve();
+      pauseCopy = null;
+    }
+  }
+  lose = false;
+  pauseLoad = hold();
+  await open(true);
+  await page.getByText('Fresh choice', { exact: true }).first().waitFor();
+  assert.equal(writes.length, 5);
   assert.deepEqual(errors, []);
 });

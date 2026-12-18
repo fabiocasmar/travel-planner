@@ -7,6 +7,24 @@ import { calendarDate, decimalText, feedback, locale, money, t } from '../i18n/l
 import { loadScenarios, startAlternative } from '../storage/scenarios.mjs';
 import { button, el, field, select } from './controls.mjs';
 
+// A system back gesture can close a modal while its write is in flight.
+// Other comparisons may still open, but cannot copy the pending winner.
+const pendingCopies = new Set();
+
+function copyControl(action, tripId) {
+  action.dataset.alternativeSource = tripId;
+  action.disabled = pendingCopies.has(tripId);
+  return action;
+}
+
+function markPending(tripId, value) {
+  if (value) pendingCopies.add(tripId);
+  else pendingCopies.delete(tripId);
+  for (const action of document.querySelectorAll('button[data-alternative-source]')) {
+    if (action.dataset.alternativeSource === tripId) action.disabled = value;
+  }
+}
+
 const same = (a, b) => a.ref.tripId === b.ref.tripId && a.ref.scenarioId === b.ref.scenarioId;
 const sourceLabel = row => (row.ref.scenarioId ? t('Scenario · ') : t('Trip · ')) + row.name;
 const value = (amount, currency) => amount == null || !currency ? t('Unknown') : money(amount, currency);
@@ -89,7 +107,8 @@ function compareTable(report, selected, preferences, choose, remove) {
     const actions = el('div');
     const name = rows.filter(item => item.name === row.name).length > 1 ? row.name + ' · ' + (i + 1) : row.name;
     const start = button(t('Start from {0}', name), () => choose(i));
-    start.disabled = rows.length < 2;
+    if (rows.length < 2) start.disabled = true;
+    else copyControl(start, row.ref.tripId);
     const discard = button(t('Remove {0}', name), () => remove(i), 'quiet');
     actions.append(start, discard);
     return actions;
@@ -98,7 +117,7 @@ function compareTable(report, selected, preferences, choose, remove) {
   return region;
 }
 
-function openComparison(trip, { storage, preferences, openTrip }) {
+function openComparison(trip, { storage, preferences, openTrip, reportCopy }) {
   const dialog = el('dialog', null, 'alternatives');
   dialog.setAttribute('aria-label', t('Compare trips'));
   const picker = el('div', null, 'alternative-picker');
@@ -144,6 +163,7 @@ function openComparison(trip, { storage, preferences, openTrip }) {
     options();
     const prior = currency.value;
     const values = new Set(choices.map(row => row.currency).filter(Boolean));
+    for (const row of choices) if (row.rate?.currency) values.add(row.rate.currency);
     currency.replaceChildren();
     for (const code of values) currency.add(new Option(code, code));
     if (values.has(prior)) currency.value = prior;
@@ -195,9 +215,11 @@ function openComparison(trip, { storage, preferences, openTrip }) {
   }
 
   function choose(winner) {
+    const row = choices[winner];
+    const id = row.ref.tripId;
+    if (pendingCopies.has(id)) return;
     ++request;
     clear();
-    const row = choices[winner];
     const copyId = crypto.randomUUID();
     const name = field(t('New trip name'), 'copy-title', copyName({ title: row.name }, t), { maxLength: 200, required: true });
     const submit = el('button', t('Create private trip'));
@@ -205,7 +227,8 @@ function openComparison(trip, { storage, preferences, openTrip }) {
     const back = button(t('Back to comparison'), () => {
       confirmation.hidden = true;
       comparison.hidden = false;
-      clear();
+      if (available.length) draw();
+      else void load();
       source.focus();
     });
     comparison.hidden = true;
@@ -216,24 +239,27 @@ function openComparison(trip, { storage, preferences, openTrip }) {
     name.lastChild.focus();
     confirmation.onsubmit = async event => {
       event.preventDefault();
-      if (pending || submit.disabled || confirmation.hidden) return;
+      if (pending || pendingCopies.has(id) || submit.disabled || confirmation.hidden) return;
       const title = name.lastChild.value.trim();
       clear();
       if (!title || hasContactDetails(title) || hasBookingReference(title)) {
         name.lastChild.focus();
         return fail(t('Remove contact or booking details from the copy name.'));
       }
+      markPending(id, true);
+      dialog.setAttribute('closedby', 'none');
       pending = submit.disabled = back.disabled = cancel.disabled = true;
       name.lastChild.readOnly = true;
       message.textContent = t('Creating private trip…');
       try {
         const created = await startAlternative({ choices: choices.map(choice => choice.ref), winner, copyId, title });
-        if (!dialog.open) return;
+        if (!dialog.open) return reportCopy();
         dialog.close();
         await openTrip(created.tripId);
       } catch (error) {
-        if (!dialog.open) return;
+        if (!dialog.open) return reportCopy(() => t('Could not confirm the new trip. Check My trips before trying again.'));
         pending = cancel.disabled = false;
+        dialog.removeAttribute('closedby');
         message.textContent = '';
         if (error instanceof TypeError) {
           submit.disabled = back.disabled = name.lastChild.readOnly = false;
@@ -245,6 +271,8 @@ function openComparison(trip, { storage, preferences, openTrip }) {
         } else if (error.status === 409 || error.message?.includes('changed')) {
           fail(t('A saved plan changed or was removed. Reopen the comparison.'));
         } else fail(t('Could not confirm the new trip. Check My trips before trying again.'));
+      } finally {
+        markPending(id, false);
       }
     };
   }
@@ -268,6 +296,7 @@ function openComparison(trip, { storage, preferences, openTrip }) {
       t('Prices cover the entered items and buffer. Cost per person is a rounded group average, independent of payment splits. Rates apply only to the scenario that recorded them.')));
   confirmation.hidden = true;
   dialog.append(el('h2', t('Compare trips')), comparison, confirmation, message, alert, cancel);
+  dialog.onkeydown = event => { if (pending && event.key === 'Escape') event.preventDefault(); };
   dialog.oncancel = event => { if (pending) event.preventDefault(); };
   dialog.onclose = () => dialog.remove();
   document.body.append(dialog);
@@ -276,5 +305,7 @@ function openComparison(trip, { storage, preferences, openTrip }) {
 }
 
 export function alternativesButton(trip, context) {
-  return button(t('Compare trips'), () => openComparison(trip, context));
+  return copyControl(button(t('Compare trips'), () => {
+    if (!pendingCopies.has(trip.tripId)) openComparison(trip, context);
+  }), trip.tripId);
 }
