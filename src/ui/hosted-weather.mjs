@@ -31,7 +31,10 @@ export function hostedWeather(panel) {
   const body = el('div');
   node.append(title, status, body);
   const session = forecastSession((url, options) => fetch(url, options));
-  let stop, manual, timer, generation = 0, pending = false, reviewing = false;
+  const attribution = source();
+  const reviewButton = button(t('Review forecast request'), review);
+  const forgetButton = button(t('Forget forecast'), () => reset(t('Forecast forgotten.')));
+  let stop, manual, timer, resume, generation = 0, pending = false, reviewing = false;
   const mounted = () => panel.isConnected && panel.open;
   const observer = new MutationObserver(() => {
     if (!mounted()) clear();
@@ -45,12 +48,12 @@ export function hostedWeather(panel) {
     removeEventListener('pagehide', clear);
     document.removeEventListener('visibilitychange', visible);
     pending = reviewing = false;
-    stop = manual = undefined;
+    stop = manual = resume = undefined;
     body.replaceChildren();
     status.textContent = '';
   }
   function visible() {
-    if (!document.hidden && stop && !pending && session.read(stop)) display(stop, manual);
+    if (active() && !pending && !reviewing) resume?.();
   }
   function active() {
     return stop && mounted() && !document.hidden;
@@ -86,12 +89,11 @@ export function hostedWeather(panel) {
       const state = await result;
       if (own !== generation) return;
       if (!mounted()) return clear();
-      const focused = document.activeElement === revoke;
       pending = false;
       render(state === 'timeout' ? t('The forecast timed out. Try again or enter weather manually.')
+        : state === 'denied' ? t('This forecast review is no longer valid. No request was sent.')
         : state === 'limited' || state === 'fresh' ? ''
         : t('Forecast unavailable. Try again or enter weather manually.'));
-      if (focused) title.focus();
     }, 'primary');
     confirm.disabled = true;
     check.onchange = () => { confirm.disabled = !check.checked; };
@@ -104,16 +106,29 @@ export function hostedWeather(panel) {
         target.latitude, target.longitude, target.utc.replace('T', ' '))),
       el('small', t('The service also sees your IP address and may see the site origin. No account, trip name or stop name is sent. Personal, noncommercial use only.')),
       el('small', t('Permission covers one request. For up to an hour, you can use the forecast to compare routes while this panel is open. Close the panel to forget it.')),
-      source(), label, actions);
+      attribution, label, actions);
     check.focus();
   }
 
   function render(message = '') {
     // A rate-limit timer can fire during navigation.
     if (!mounted()) return clear();
+    const focused = document.activeElement;
+    const restore = body.contains(focused);
     clearTimeout(timer);
     body.replaceChildren();
     status.textContent = message;
+    draw();
+    // Preserve an existing action or link across background advice changes.
+    if (restore) (body.contains(focused) ? focused : title).focus({ preventScroll: true });
+  }
+
+  function availability() {
+    if (session.limited()) return 'limited';
+    return forecastTarget(stop, Date.now()) ? 'available' : 'unavailable';
+  }
+
+  function draw() {
     const result = session.read(stop);
     if (result?.state === 'fresh') {
       const { entry, target } = result;
@@ -122,32 +137,40 @@ export function hostedWeather(panel) {
       const age = el('small');
       status.textContent = t('Forecast for {0} · {1}', calendarDate(target.local), stop.timeZone);
       body.append(age, el('p', t('Feels like ') + entry.feelsLike + t(' °C · Wind ') + entry.wind
-        + t(' km/h · Rain ') + entry.rain + '%'), source());
+        + t(' km/h · Rain ') + entry.rain + '%'), attribution);
       // The manual reading can expire while the request is in flight.
-      if (manual && weatherReport(stop, manual, {}, now).fresh) {
+      const manualFirst = manual && weatherReport(stop, manual, {}, now).fresh;
+      if (manualFirst) {
         body.append(el('p', t('Manual entry takes priority for clothing and pace while it is current.')));
       } else if (report.fresh) body.append(el('p', t('Consider packing · ') + report.consider.map(key => t(key)).join(', ')),
         el('small', t(report.pace)));
-      body.append(button(t('Forget forecast'), () => reset(t('Forecast forgotten.'))));
+      body.append(forgetButton);
       function updateAge() {
         if (!mounted()) return clear();
         const latest = session.read(stop);
-        if (latest?.state !== 'fresh') return render();
-        age.textContent = t('Fetched {0} min ago', latest.age);
+        const time = Date.now();
+        if (latest?.state !== 'fresh' || (manualFirst && !weatherReport(stop, manual, {}, time).fresh)) return render();
+        const fetched = t('Fetched {0} min ago', latest.age);
+        if (age.textContent !== fetched) age.textContent = fetched;
         const end = Math.min(latest.checkedAt, latest.target.epoch * 1000) + 3600000;
-        timer = setTimeout(updateAge, Math.max(1, Math.min(60000, end - Date.now())));
+        const nextMinute = latest.checkedAt + (latest.age + 1) * 60000;
+        clearTimeout(timer);
+        timer = setTimeout(updateAge, Math.max(1, Math.min(nextMinute, end) - time));
       }
+      resume = updateAge;
       return updateAge();
     }
-    if (result?.state === 'stale') {
+    const mode = availability();
+    resume = () => { if (availability() !== mode) render(); };
+    if (result?.state === 'stale' && mode === 'available') {
       body.append(el('p', t('Forecast expired. Request another forecast or enter weather manually.')));
     }
-    if (session.limited()) {
+    if (mode === 'limited') {
       status.textContent = t('Open-Meteo reached its request limit. Wait or enter weather manually.');
       timer = setTimeout(() => render(), 60000);
-    } else if (forecastTarget(stop, Date.now())) {
+    } else if (mode === 'available') {
       if (!stop.time) body.append(el('small', t('No visit time set. The forecast uses local noon.')));
-      body.append(button(t('Review forecast request'), review));
+      body.append(reviewButton);
     } else {
       body.append(el('p', t('No forecast for this hour. Check the stop time and the next seven UTC dates, or enter weather manually.')));
     }

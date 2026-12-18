@@ -3690,6 +3690,60 @@ test('shared print preview follows current permissions and closes during revocat
   assert.doesNotMatch(await page.locator('body').innerText(), /Private|Print itinerary|8\.95/);
 });
 
+test('shared print keeps the same preview, focused choice, warning and scroll positions during a different day edit', async t => {
+  let local = createTrip({ title: 'Long route', startDate: '2038-04-01', endDate: '2038-04-16', currency: 'EUR' });
+  for (let i = 0; i < 12; i++) {
+    local = addVisit(local, local.days[0].dayId, { name: 'Gallery ' + (i + 1), location: 'Public square' });
+  }
+  const { phone, trip } = await fixture(t, { local });
+  const { page, tap, text } = await phone('partner', undefined, 320);
+  await page.evaluate(() => { window.open = () => null; });
+  await tap('Print itinerary');
+  const dialog = page.getByRole('dialog', { name: 'Print preview' });
+  await dialog.getByLabel('Addresses and time zones').check();
+  await tap('Print or save PDF');
+  const warning = 'Allow a new window to print, then try again.';
+  assert.equal(await dialog.getByRole('alert').innerText(), warning);
+  const positions = await dialog.evaluate(node => {
+    const list = node.querySelector('.print-days');
+    const focus = node.querySelectorAll('fieldset')[1].querySelector('input');
+    focus.focus({ preventScroll: true });
+    node.scrollTop = 110;
+    list.scrollTop = 180;
+    window.review = { node, list, focus, day: list.querySelector('input'), paper: node.querySelector('.itinerary-paper'), updates: 0 };
+    new MutationObserver(() => window.review.updates++).observe(node.querySelector('[role=status]'), { childList: true });
+    return [node.scrollTop, list.scrollTop];
+  });
+  assert.ok(positions.every(value => value > 0));
+  const add = (version, index, key, name) => plans.apply('host', trip.tripId, {
+    key, base: baseOf(version), operation: { type: 'add', dayId: trip.days[index].dayId, visit: { name } },
+  });
+  const { trip: second } = await add(trip, 1, 'another-day', 'Second day stop');
+  await text('Revision 2');
+  const snapshot = () => dialog.evaluate(node => {
+    const { node: original, list, focus, day, paper, updates } = window.review;
+    return { same: original === node, focus: document.activeElement === focus, day: node.querySelector('.print-days input') === day,
+      positions: [node.scrollTop, list.scrollTop], paper: node.querySelector('.itinerary-paper') === paper, updates };
+  });
+  assert.deepEqual(await snapshot(), { same: true, focus: true, day: true, positions, paper: true, updates: 0 });
+  assert.equal(await dialog.getByRole('alert').innerText(), warning);
+  assert.doesNotMatch(await dialog.locator('.itinerary-paper').innerText(), /Second day stop/);
+  const { trip: third } = await add(second, 0, 'selected-day', 'Latest stop');
+  await text('Revision 3');
+  assert.deepEqual(await snapshot(), { same: true, focus: true, day: true, positions, paper: false, updates: 0 });
+  assert.match(await dialog.getByRole('alert').innerText(), /selected itinerary changed/);
+  assert.match(await dialog.locator('.itinerary-paper').innerText(), /Latest stop/);
+  await add(third, 2, 'third-day', 'Third day stop');
+  await text('Revision 4');
+  assert.match(await dialog.getByRole('alert').innerText(), /selected itinerary changed/);
+  await tap('Close preview');
+  await focused(page.locator('#print-itinerary'));
+  await tap('Print itinerary');
+  await tap('Select all');
+  const fresh = await dialog.locator('.itinerary-paper').innerText();
+  for (const name of ['Latest stop', 'Second day stop', 'Third day stop']) assert.ok(fresh.includes(name));
+});
+
 test('shared print survives a tab return, unrelated edits and cancellation without exposing a stale preview', async t => {
   const base = museumWeekend();
   const local = addExpense(base, base.days[0].dayId, { description: 'Hidden purchase', amountMinor: 950 });
@@ -3925,6 +3979,38 @@ test('reader safeguards distinguish an unverified self-hosted identity from expl
   sessions.get('partner').token = 'partner';
   await access.revoke('host', trip.tripId, 'partner');
   assert.equal((await post('partner', { action: 'load' })).status, 403);
+});
+
+test('Today identifies an omitted date in the self-hosted one-day copy in both languages', async t => {
+  const { phone, origin, trip } = await fixture(t);
+  const device = await phone('partner', undefined, 320);
+  await device.page.clock.setFixedTime(new Date('2038-04-01T14:00:00'));
+  await device.page.reload();
+  await device.page.locator('#mobile-today').getByRole('heading', { name: 'Lookout' }).waitFor();
+  await device.page.getByText('Offline access', { exact: true }).click();
+  await device.page.getByLabel('Day to keep offline').selectOption(trip.days[1].dayId);
+  await device.tap('Save day offline');
+  await device.page.getByText(/Saved day · Revision 1/).waitFor();
+  await device.context.setOffline(true);
+  await device.page.close();
+  const page = await device.context.newPage();
+  page.setDefaultTimeout(6500);
+  await page.goto(origin + '/shared/');
+  await page.getByText(/Saved day · Revision 1/).waitFor();
+  const card = page.locator('#mobile-today');
+  const status = card.getByRole('status');
+  const message = 'This copy doesn’t include today. Open the live trip to check for stops.';
+  assert.equal(await status.innerText(), message);
+  await page.locator('#language').selectOption('es');
+  assert.equal(await status.innerText(), shared[message]);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Lookout|Gallery/);
+  assert.equal(await card.getByRole('button').count(), 0);
+  assert.ok(await card.evaluate(node => node.scrollWidth <= node.clientWidth));
+  await page.clock.setFixedTime(new Date('2038-04-02T08:00:00'));
+  await card.dispatchEvent('minute');
+  assert.equal(await status.innerText(), shared['No stops planned for today.']);
+  await page.locator('#language').selectOption('en');
+  assert.equal(await status.innerText(), 'No stops planned for today.');
 });
 
 test('Today advances one self-hosted saved day during a queued visit and confirms it after another restart', async t => {
