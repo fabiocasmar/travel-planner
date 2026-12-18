@@ -83,7 +83,7 @@ test('dependency licenses cover both lockfiles, include the reviewed exception a
 function copyDistributionInputs(source, destination) {
   // The no-example suite runs in a nested copy without its own index.
   // Use the top-level tracked names, but read the copy being tested.
-  const inputs = ['LICENSE', 'src', 'cloud/package-lock.json', 'package-lock.json', 'docs/dependencies.md'];
+  const inputs = ['LICENSE', 'src', 'scripts', 'cloud/package-lock.json', 'package-lock.json', 'docs/dependencies.md'];
   const names = execFileSync('git', ['ls-files', '--full-name', '-z', '--', ...inputs.map(path => ':(top)' + path)],
     { cwd: source, encoding: 'utf8' }).split('\0').filter(Boolean);
   assert.ok(names.includes('LICENSE') && names.some(path => path.startsWith('src/')));
@@ -146,6 +146,8 @@ async function stagedPackage(t) {
 }
 
 for (const name of [
+  'scripts/build.mjs', 'scripts/distribution.mjs', 'scripts/audit-git.mjs',
+  'scripts/privacy.mjs', 'scripts/privacy-rules.mjs', 'src/domain/template.mjs', 'src/domain/validation.mjs',
   '.nvmrc', 'LICENSE', 'package-lock.json', 'cloud/package-lock.json', 'docs/dependencies.md',
   'src/ui/landscape.svg', 'src/app.mjs', 'src/integrations/browser-uuid.mjs', 'src/ui/calendar.mjs',
 ]) {
@@ -160,7 +162,7 @@ for (const name of [
     assert.ok(existsSync(join(cwd, name)));
     const revision = git('rev-parse', 'HEAD');
     await assert.rejects(auditDistribution(cwd, false, revision));
-    if (name === 'src/ui/landscape.svg') {
+    if (name === 'src/ui/landscape.svg' || name === 'scripts/build.mjs') {
       const result = audit();
       assert.equal(result.status, 2);
       assert.match(result.stderr, /Privacy review incomplete/);
@@ -168,6 +170,18 @@ for (const name of [
     }
   });
 }
+
+test('a tool outside the staged checkout must match the committed builder bytes', async t => {
+  const { cwd, put, git, audit } = await stagedPackage(t);
+  const name = 'scripts/build.mjs';
+  put(name, readFileSync(join(cwd, name), 'utf8') + '\n// Different build reviewed by this checkout.\n');
+  git('commit', '-qam', 'Commit a different builder');
+  assert.equal(git('status', '--porcelain'), '');
+  await assert.rejects(auditDistribution(cwd, false));
+  const result = audit();
+  assert.equal(result.status, 2);
+  assert.doesNotMatch(result.stdout, /"revision"|"sha256"/);
+});
 
 test('source binding ignores unrelated files and ambient compiler or package settings', async t => {
   const { cwd, git, put } = await stagedPackage(t);
