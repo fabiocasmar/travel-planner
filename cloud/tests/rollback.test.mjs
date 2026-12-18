@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -19,6 +19,7 @@ function checkout(t, tag) {
   git('config', 'user.name', 'Fixture');
   git('config', 'user.email', ['fixture', 'users.noreply.github.com'].join('@'));
   git('config', 'commit.gpgsign', 'false');
+  git('config', 'core.autocrlf', 'false');
   const installed = ['firebase-admin', 'jose', '@google-cloud/firestore', 'firebase-admin/node_modules/google-gax'];
   for (const name of installed) {
     const folder = join(root, 'cloud/node_modules', name);
@@ -48,6 +49,122 @@ function checkout(t, tag) {
   };
   return { root, git, commit, revision: commit('initial') };
 }
+
+function lineEndingFixture(t, policy = 'auto') {
+  const old = checkout(t, 'old'), next = checkout(t, 'next');
+  const host = 'cloud/private-host.mjs', dependency = 'cloud/itineraries.mjs';
+  for (const version of [old, next]) {
+    writeFileSync(join(version.root, host), "export * from './itineraries.mjs';\n// End\n");
+    writeFileSync(join(version.root, dependency), 'export const release = ' + (version === old ? 1 : 2) + ';\n');
+    if (policy === 'attribute') writeFileSync(join(version.root, '.gitattributes'), '*.mjs text eol=crlf\n');
+    version.commit('rules\n');
+  }
+  if (policy === 'auto') old.git('config', 'core.autocrlf', 'true');
+  const files = [host, dependency, ...(policy === 'auto' ? ['cloud/firestore.rules'] : [])];
+  for (const name of files) rmSync(join(old.root, name));
+  old.git('checkout-index', '--index', '--', ...files);
+  assert.equal(old.git('status', '--porcelain'), '');
+  assert.ok(readFileSync(join(old.root, host)).includes('\r\n'));
+  assert.ok(!readFileSync(join(next.root, host)).includes('\r\n'));
+  const run = () => rehearsal(next.root, ['--rollback', old.root]);
+  return { old, next, host, dependency, run };
+}
+
+for (const policy of ['auto', 'attribute']) {
+  test('clean Git CRLF checkout keeps raw loader bytes and counts only changed modules under ' + policy, async t => {
+    const { old, next, host, dependency, run } = lineEndingFixture(t, policy);
+    const { beforeFiles, afterFiles } = run();
+    const finish = watchRuntime(old.root, beforeFiles);
+    let loaded;
+    try {
+      assert.equal((await import(pathToFileURL(join(old.root, host)))).release, 1);
+    } finally {
+      loaded = finish();
+    }
+    const proof = runtimeEvidence(beforeFiles, afterFiles, loaded, loaded);
+    const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+    const entries = loaded.map(name => [name, hash(readFileSync(join(old.root, name)))]);
+    assert.equal(proof.beforeRuntime, hash(JSON.stringify(entries)));
+    assert.deepEqual(proof.changedModules, [dependency]);
+    assert.throws(() => runtimeEvidence(beforeFiles, afterFiles, [host], [host]), /different runtime/);
+    writeFileSync(join(next.root, dependency), 'export const release = 1;\n');
+    writeFileSync(join(next.root, 'README.md'), 'Updated instructions');
+    next.commit('rules\n');
+    assert.throws(run, /different runtime/);
+  });
+}
+
+test('CRLF output changes after verification are blocked before execution', async t => {
+  const { old, host, run } = lineEndingFixture(t);
+  const { beforeFiles } = run();
+  const path = join(old.root, host);
+  writeFileSync(path, readFileSync(path, 'utf8').replaceAll('\r\n', '\n'));
+  const finish = watchRuntime(old.root, beforeFiles);
+  try {
+    await assert.rejects(import(pathToFileURL(path)), /Unverified runtime/);
+  } finally {
+    finish();
+  }
+});
+
+for (const flag of ['--skip-worktree', '--assume-unchanged']) {
+  test('CRLF conversion cannot hide mixed line endings or edited source under ' + flag, t => {
+    const { old, host, run } = lineEndingFixture(t);
+    old.git('update-index', flag, host);
+    const path = join(old.root, host);
+    const original = readFileSync(path, 'utf8');
+    for (const bad of [original.replace('End', 'Edited'), original.replace('\r\n', '\n'), original.replace('\r\n', '\r\r\n')]) {
+      writeFileSync(path, bad);
+      assert.throws(run, /clean checkout/);
+    }
+    old.git('config', 'core.autocrlf', 'false');
+    writeFileSync(path, original);
+    assert.throws(run, /line endings/);
+  });
+}
+
+test('explicit text attributes can disallow automatic CRLF conversion', t => {
+  const { old, run } = lineEndingFixture(t);
+  for (const settings of ['-text', 'text eol=lf']) {
+    writeFileSync(join(old.root, '.git/info/attributes'), '*.mjs ' + settings + '\n');
+    assert.throws(run, /line endings/);
+  }
+});
+
+test('untracked and staged files still block a clean checkout even when runtime bytes match HEAD', t => {
+  const { old, run } = lineEndingFixture(t);
+  const extra = join(old.root, 'cloud/new.mjs');
+  writeFileSync(extra, 'export const newModule = 1;');
+  assert.throws(run, /clean checkout/);
+  rmSync(extra);
+  const file = join(old.root, 'cloud/unused.mjs');
+  const original = readFileSync(file);
+  writeFileSync(file, 'export const changed = true;');
+  old.git('add', 'cloud/unused.mjs');
+  writeFileSync(file, original);
+  assert.throws(run, /clean checkout/);
+});
+
+test('different committed line endings alone cannot supply runtime evidence', t => {
+  const old = checkout(t, 'old'), next = checkout(t, 'next');
+  for (const version of [old, next]) {
+    writeFileSync(join(version.root, 'cloud/private-host.mjs'), 'export const release = 1;' + (version === old ? '\n' : '\r\n'));
+    version.commit('initial');
+  }
+  assert.throws(() => rehearsal(next.root, ['--rollback', old.root]), /different runtime/);
+});
+
+test('custom filters are refused without executing clean or smudge commands', t => {
+  const old = checkout(t, 'old'), next = checkout(t, 'next');
+  writeFileSync(join(next.root, 'cloud/private-host.mjs'), 'export const release = 2;');
+  next.commit('initial');
+  const mark = join(old.root, 'filter-ran');
+  writeFileSync(join(old.root, '.git/info/attributes'), '*.mjs filter=probe\n');
+  for (const kind of ['clean', 'smudge']) old.git('config', 'filter.probe.' + kind, 'echo probe > filter-ran && cat');
+  writeFileSync(join(old.root, 'cloud/private-host.mjs'), 'export const changed = true;');
+  assert.throws(() => rehearsal(next.root, ['--rollback', old.root]), /custom filters/);
+  assert.equal(existsSync(mark), false);
+});
 
 test('the normal emulator run never chooses a rollback target implicitly', () => {
   assert.equal(rehearsal('.', []), null);

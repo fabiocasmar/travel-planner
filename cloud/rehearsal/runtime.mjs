@@ -7,7 +7,7 @@ export const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 
 function checked(files, name) {
   if (!Object.hasOwn(files, name)) throw new Error('Unverified runtime module.');
-  return files[name];
+  return files[name].raw;
 }
 
 // Register before importing any release code. Check the loader's actual
@@ -48,7 +48,7 @@ export function runtimeEvidence(beforeFiles, afterFiles, before, after) {
   // The older host and the candidate run different phases. A different set
   // of imports alone cannot prove a code change in either release.
   const changedModules = [...new Set([...before, ...after])].sort()
-    .filter(name => beforeFiles[name] !== afterFiles[name]);
+    .filter(name => beforeFiles[name]?.content !== afterFiles[name]?.content);
   if (!changedModules.length || beforeRuntime === afterRuntime) {
     throw new Error('Exercise different runtime modules in the two checkouts.');
   }
