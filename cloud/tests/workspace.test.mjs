@@ -6451,6 +6451,147 @@ for (const failure of ['protected preview', 'changed selection']) {
   });
 }
 
+async function activeOwnerChat(t) {
+  const env = await guidedTrip(t);
+  const { owner, trip, preview, assistant } = env;
+  const { tripId } = trip;
+  const { clientId } = preview;
+  const command = await guidedSession(owner, tripId);
+  const { consentId } = await (await command(preview)).json();
+  assert.equal((await command({ action: 'grant', clientId, consentId })).status, 200);
+  const guidedStatus = async () => (await command({ action: 'status', clientId })).json();
+  const active = await guidedStatus();
+  const status = { action: 'assistantStatus', tripId };
+  const access = await owner.json(status);
+  assert.ok(active.enabled && access.grant && access.grant === active.grant);
+  const token = await assistant.connect(owner, active.pairing);
+  assert.ok((await assistant.call(token)).days);
+  return { ...env, command, guidedStatus, status, token, revoke: { action: 'revokeAssistant', tripId, ...access } };
+}
+
+test('guided assistant owner status ends with the revision but permits removal of the originally displayed grant', async t => {
+  const { owner, trip, assistant, guidedStatus, status, token, revoke, load } = await activeOwnerChat(t);
+  const changed = updateTrip(trip, { title: 'Revised shore' });
+  const { trip: saved } = await owner.json({ action: 'save', trip: changed, expectedRevision: trip.revision });
+  assert.equal(await assistant.call(token), 401);
+  const guided = await guidedStatus();
+  assert.equal(guided.enabled, false);
+  assert.equal(guided.grant, null);
+  assert.equal((await owner.json(status)).grant === null, true, 'The owner status still advertises an invalid grant');
+  assert.deepEqual(await owner.json(revoke), { revoked: true });
+  assert.equal((await owner.api(revoke)).status, 403);
+  assert.deepEqual(await load(), saved);
+});
+
+test('guided assistant owner status can remove the displayed grant after an edit in another tab', async t => {
+  const { page, start, consentPreview, grant, tap, trip, load, owner, assistant, dialog } = await guidedPhone(t, chromium);
+  await start();
+  await consentPreview(false);
+  const token = await grant();
+  const { trip: saved } = await owner.json({ action: 'save', trip: updateTrip(trip, { title: 'Revised shore' }),
+    expectedRevision: trip.revision });
+  assert.equal(await assistant.call(token), 401);
+  const actions = watchGrantActions(page);
+  await tap('Revoke chat access');
+  await dialog.getByText('Chat access revoked.', { exact: true }).waitFor();
+  assert.deepEqual(actions, [['revokeAssistant', trip.tripId]]);
+  assert.deepEqual(await load(), saved);
+});
+
+test('guided assistant owner status reads plan parts only for a current grant', async t => {
+  const { owner, trip, status, revoke } = await activeOwnerChat(t);
+  let reads = 0;
+  const get = Transaction.prototype.get;
+  t.mock.method(Transaction.prototype, 'get', function (target, ...args) {
+    if (target.path === 'trips/' + trip.tripId + '/parts') reads++;
+    return get.call(this, target, ...args);
+  });
+  assert.ok((await owner.json(status)).grant);
+  assert.equal(reads, 1);
+  await owner.json({ action: 'save', trip: updateTrip(trip, { title: 'Revised shore' }), expectedRevision: trip.revision });
+  reads = 0;
+  assert.equal((await owner.json(status)).grant, null);
+  assert.deepEqual(await owner.json(revoke), { revoked: true });
+  assert.equal((await owner.json(status)).grant, null);
+  assert.equal(reads, 0);
+});
+
+for (const change of ['base', 'owner', 'expired', 'deleted', 'unsupported plan']) {
+  test('guided assistant owner status honors an invalidated grant · ' + change, async t => {
+    const { owner, trip, assistant, guidedStatus, status, token, revoke, registry, advance } = await activeOwnerChat(t);
+    const ref = registry.firestore.collection('trips').doc(trip.tripId);
+    const grant = (await ref.collection('assistantGrants').get()).docs[0].ref;
+    if (change === 'base') await grant.update({ 'active.base.currentVersionId': randomUUID() });
+    if (change === 'owner') await grant.update({ ownerUid: randomUUID() });
+    if (change === 'expired') advance(15 * 60000);
+    if (change === 'deleted') await owner.json({ action: 'delete', tripId: trip.tripId, expectedRevision: trip.revision });
+    if (change === 'unsupported plan') await ref.update({ schemaVersion: 99 });
+    assert.equal(await assistant.call(token), 401);
+    const result = await owner.api(status);
+    if (change === 'deleted' || change === 'unsupported plan') {
+      assert.equal(result.status, change === 'deleted' ? 403 : 422);
+      assert.deepEqual(await result.json(), {});
+    } else {
+      assert.equal(result.status, 200);
+      assert.equal((await result.json()).grant === null, true, 'A stale grant was still advertised');
+      const guided = await guidedStatus();
+      assert.equal(guided.enabled, false);
+      assert.equal(guided.grant, null);
+    }
+    if (change === 'base' || change === 'unsupported plan') assert.deepEqual(await owner.json(revoke), { revoked: true });
+    else assert.equal((await owner.api(revoke)).status, 403);
+  });
+}
+
+test('guided assistant owner status rejects an unsupported client and a disabled connector', async t => {
+  const { owner, status, revoke, command, token, assistant } = await activeOwnerChat(t);
+  assert.equal((await command({ action: 'status', clientId: 'unsupported' })).status, 403);
+  assert.equal((await owner.api({ ...status, clientId: 'unsupported' })).status, 422);
+  assert.ok((await assistant.call(token)).days);
+  assert.deepEqual(await owner.json(revoke), { revoked: true });
+  const disabled = await guidedTrip(t, { disabled: true });
+  for (const input of [status, revoke]) {
+    const result = await disabled.owner.api({ ...input, tripId: disabled.trip.tripId });
+    assert.equal(result.status, 403);
+    assert.deepEqual(await result.json(), {});
+  }
+});
+
+for (const engine of [chromium, webkit]) test('guided assistant owner status stays inactive after editing and checking again · '
+  + engine.name(), async t => {
+  const { page, start, consentPreview, grant, tap, trip, load, assistant } = await guidedPhone(t, engine);
+  await start();
+  await consentPreview(false);
+  const token = await grant();
+  await tap('Close');
+  await tap('Edit trip');
+  await page.locator('dialog input[name=title]').fill('Revised shore');
+  await page.locator('dialog button[type=submit]').click();
+  await page.getByRole('heading', { name: 'Revised shore' }).waitFor();
+  assert.equal(await assistant.call(token), 401);
+  const spanish = engine === webkit;
+  if (spanish) await page.locator('#language').selectOption('es');
+  const label = key => spanish ? ownerMessages[key] ?? sharedMessages[key] : key;
+  const dialog = page.getByRole('dialog', { name: label('Assistant setup') });
+  const actions = watchGrantActions(page);
+  const first = page.waitForResponse(reply => reply.url() === origin + '/planner/api'
+    && reply.request().postDataJSON().action === 'assistantStatus');
+  await tap(label('Assistant setup'));
+  const initial = await (await first).json();
+  await page.route(origin + '/shared/api', route => route.request().postDataJSON().input?.input?.action === 'clients'
+    ? route.abort() : route.fallback());
+  await tap(label('Use this trip'));
+  const active = label('Chat access is active for this trip.');
+  const inactive = label('No active chat access for this trip.');
+  await dialog.getByText(active, { exact: true }).or(dialog.getByText(inactive, { exact: true })).waitFor();
+  assert.equal(await dialog.getByText(active, { exact: true }).count(), 0, 'The owner was told this grant was still active');
+  assert.ok(await dialog.getByText(inactive, { exact: true }).isVisible());
+  assert.equal(await dialog.getByRole('button', { name: label('Revoke chat access') }).count(), 0);
+  assert.equal(initial.grant, null);
+  assert.equal(actions.filter(([action]) => action === 'assistantStatus').length, 2);
+  assert.equal((await load()).revision, trip.revision + 1);
+});
+
 test('guided assistant direct revoke binds the grant to the authenticated owner and exact trip', async t => {
   const { owner, trip, tripId, preview, assistant, advance, guest, client } = await guidedTrip(t);
   const { clientId } = preview;
