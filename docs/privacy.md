@@ -71,3 +71,51 @@ valid for historical versions. Review the historical scan if images change.
 
 Run `node --test tests/privacy.test.mjs` to exercise working tree, staging,
 history and package rejection. Use a full repository for the final audit.
+
+## Private distribution audit
+
+Prepare the exact standalone client in a clean checkout with full local history,
+the pinned Node version and locked build tools. Keep each successful report
+outside the client directory. Run these commands before promoting either variant.
+
+```sh
+npm ci --no-audit --no-fund
+npm run build
+npm run audit:distribution
+npm run build -- --with-example
+npm run audit:distribution -- --with-example
+```
+
+The example run requires the reviewed example. The audit reads the staged
+directory without replacing any files. It compares every byte to an independent
+in-memory build with the same options, rejects unexpected entries, checks the
+project license and both lockfiles, and reports the exact file list, byte counts
+and SHA-256 digests. Its distribution digest covers the UTF-8 JSON serialization
+of that sorted list. The inventory digest identifies the reviewed license report.
+Use only a successful run. Keep the artifact unchanged and compare the digests
+again at handoff. These digests describe the unpacked standalone files.
+A private hosting package has its own separate digest and dependency inventory.
+
+Only the listed client files belong in this distribution. Git history, author
+addresses, tags, server configuration, credentials, screenshots, host dependencies,
+issue text and Actions logs remain outside the artifact. This preserves private
+author history in place. The owner's selected GitHub handle remains in the
+MIT notice. A private distribution audit may succeed with historical identity
+advisories. The strict source publication check still fails for those identities.
+
+### Review before any visibility change
+
+- Refresh the authorized refs and check that the checkout has complete history.
+  The scanner includes local ref names, annotated tag messages, tagger names
+  and raw tagger email policy. It also scans files in direct tree refs and
+  individual blob refs outside the commit graph. Review names
+  and commit, branch and tag context manually too.
+- Review repository settings, descriptions, topics, releases and assets, issue
+  and PR bodies, comments, attachments, screenshots and discussions in the
+  private repository. Inspect retained Actions output, artifacts and caches
+  for identity or configuration exposure. Check external links and visibility.
+  Record the reviewer, revision, reviewed surfaces, date and exclusions privately.
+  Mark unavailable items unresolved and avoid collecting copies of private data.
+- Resolve disclosure concerns and secure authorization before any public change.
+  A clean package result never approves source publication or completes a
+  manual review. Recheck after new activity. Keep all hosted resources private.

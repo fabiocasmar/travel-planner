@@ -133,3 +133,36 @@ test('only reviewed screenshots at their exact documentation paths pass the sour
   git('commit', '-qam', 'Restore the image');
   assert.match(scan().stderr, /history .*: unapproved screenshot/);
 });
+
+test('metadata review includes removed content, annotated tags and branch names without printing values', t => {
+  const { git, scan } = fixture(t);
+  const email = ['placeholder', 'example.invalid'].join('@');
+  const hint = ['ghp', 'a'.repeat(33)].join('_');
+  git('config', 'user.email', email);
+  git('tag', '-a', 'sample', '-m', 'Tag contains ' + hint);
+  git('branch', email);
+  git('config', 'user.email', ['fixture', 'users.noreply.github.com'].join('@'));
+  const { status, stdout, stderr } = scan('--metadata');
+  assert.equal(status, 1);
+  assert.match(stderr, /tag.*credential/);
+  assert.match(stderr, /ref.*email/);
+  assert.match(stderr, /tag.*identity/);
+  for (const value of [email, hint]) assert.ok(!(stdout + stderr).includes(value));
+});
+
+test('direct tree and blob refs cannot hide removed generated files', t => {
+  const { git, scan, write } = fixture(t);
+  const value = ['accessToken', '"concealed"'].join(' = ');
+  write('notes.md', value);
+  git('add', 'notes.md');
+  const tree = git('write-tree').toString().trim();
+  const blob = git('rev-parse', ':notes.md').toString().trim();
+  git('restore', '--staged', '--worktree', 'notes.md');
+  for (const object of [tree, blob]) {
+    git('update-ref', 'refs/snapshots/latest', object);
+    const { status, stderr } = scan();
+    assert.equal(status, 1);
+    assert.match(stderr, /ref.*credential/);
+    assert.doesNotMatch(stderr, /concealed/);
+  }
+});

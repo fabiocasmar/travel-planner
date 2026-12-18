@@ -47,8 +47,50 @@ function entries(data) {
   });
 }
 
+const relay = /^(?:[a-z0-9_+.-]+@users\.noreply\.github\.com|noreply@github\.com)$/i;
+
+function auditReferences(strict) {
+  const seen = new Set();
+  let names = 0;
+  for (const ref of git('for-each-ref', '--format=%(objectname) %(refname)').toString().trim().split('\n')) {
+    if (!ref) continue;
+    let [hash, name] = ref.split(' ');
+    scan('ref', '', Buffer.from(name));
+    names++;
+    while (!seen.has(hash)) {
+      seen.add(hash);
+      const kind = git('cat-file', '-t', hash).toString().trim();
+      if (kind === 'commit') break;
+      if (kind === 'blob') {
+        scan('ref', '', git('cat-file', 'blob', hash));
+        break;
+      }
+      if (kind === 'tree') {
+        for (const entry of entries(git('ls-tree', '-rz', hash))) {
+          scan('ref', entry.name, entry.regular ? git('cat-file', 'blob', entry.hash) : null);
+        }
+        break;
+      }
+      if (kind !== 'tag') throw new Error('Unknown Git object.');
+      const content = git('cat-file', 'tag', hash).toString();
+      const split = content.indexOf('\n\n');
+      if (split === -1) throw new Error('Missing tag header.');
+      const header = content.slice(0, split);
+      hash = /^object ([a-f0-9]{40,64})$/m.exec(header)?.[1];
+      if (!hash) throw new Error('Missing tag target.');
+      const tagger = /^tagger (.*) <([^<>\n]+)> \d+ [+-]\d{4}$/m.exec(header);
+      if (!tagger || !relay.test(tagger[2])) {
+        console.error('Annotated tag requires Git identity review before publication.');
+        if (strict) process.exitCode = 1;
+      }
+      const cleanHeader = tagger ? header.replace(tagger[0], () => tagger[1]) : header;
+      scan('tag', '', Buffer.from(cleanHeader + content.slice(split)));
+    }
+  }
+  console.log('Checked ' + names + ' local references, including annotated tags.');
+}
+
 function auditIdentities(strict) {
-  const relay = /^(?:[a-z0-9_+.-]+@users\.noreply\.github\.com|noreply@github\.com)$/i;
   // Raw identities matter even if a mailmap hides them in ordinary log views.
   const records = git('log', '--all', '-z', '--format=%ae%x00%ce').toString().split('\0');
   let count = 0;
@@ -99,8 +141,18 @@ function auditPackage(directory, name = '') {
 try {
   auditGit();
   const args = process.argv.slice(2);
-  auditIdentities(args.includes('--metadata'));
-  for (const directory of args.filter(arg => arg !== '--metadata')) auditPackage(directory);
+  const strict = args.includes('--metadata');
+  auditIdentities(strict);
+  auditReferences(strict);
+  if (args.includes('--distribution')) {
+    if (args.some(arg => !['--metadata', '--distribution', '--with-example'].includes(arg))) throw new Error();
+    if (process.exitCode) throw new Error();
+    const { auditDistribution } = await import('./distribution.mjs');
+    const summary = await auditDistribution(process.cwd(), args.includes('--with-example'));
+    console.log(JSON.stringify(summary));
+  } else {
+    for (const directory of args.filter(arg => arg !== '--metadata')) auditPackage(directory);
+  }
 } catch {
   console.error('Privacy review incomplete. Check the full checkout, tracked files and requested package directories.');
   process.exitCode = 2;

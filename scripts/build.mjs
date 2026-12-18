@@ -78,7 +78,7 @@ function checkCore(text) {
   return text;
 }
 
-export async function buildClient(directory, { withExample = false, hosted = false } = {}) {
+export async function buildClient(directory, { withExample = false, hosted = false, write = true } = {}) {
   if (hosted && withExample) throw new Error('Hosted builds exclude examples.');
   const root = realpathSync(directory);
   const src = join(root, 'src');
@@ -133,6 +133,7 @@ export async function buildClient(directory, { withExample = false, hosted = fal
     files.set('styles.css', files.get('styles.css') + '\n' + checkCore(read(root, 'src/ui/hosted.css')));
     return files;
   }
+  if (!write) return files;
   const output = join(root, 'dist');
   rmSync(output, { force: true, recursive: true });
   mkdirSync(output);

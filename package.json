@@ -16,6 +16,7 @@
     "test:without-examples": "node scripts/test-without-examples.mjs",
     "verify": "node scripts/verify.mjs",
     "verify:release": "npm run verify && node scripts/privacy.mjs --metadata dist",
+    "audit:distribution": "node scripts/privacy.mjs --distribution",
     "privacy": "node scripts/privacy.mjs"
   },
   "devDependencies": {
