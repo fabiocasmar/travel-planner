@@ -32,7 +32,7 @@ test('reviewed rain replanning preserves a booking, a completed stop, payments, 
   assert.equal(report.protected.find(row => row.visitId === dinner).kind, 'booked');
   assert.ok(report.options.length > 1);
   assert.equal(report.weather.rain, 80);
-  const choice = report.options.find(item => item.skipped.length === 1);
+  const [choice] = report.options;
   assert.deepEqual(choice.skipped.map(v => v.visitId), [book]);
   assert.equal(choice.route.status, 'verified');
   assert.ok(Number.isFinite(choice.route.elapsedMinutes));
@@ -62,6 +62,25 @@ test('reviewed rain replanning preserves a booking, a completed stop, payments, 
   assert.doesNotMatch(JSON.stringify(toBackup(restored)), /checkedAt|forecastSession/);
 });
 
+for (const reason of ['rain', 'cancel']) test(reason + ' retains the unaffected stop first when a single skip fits', async () => {
+  const { trip, query, dayId, done, lookout, book, dinner } = rainCase();
+  const request = { ...query, reason, observed: reason === 'rain', weather: undefined };
+  const report = compareDisruption(trip, dayId, request);
+  const [first, shorter] = report.options;
+  assert.deepEqual(first.operation.skipIds, [book]);
+  assert.deepEqual(shorter.operation.skipIds, [lookout, book]);
+  assert.ok(shorter.route.walkingMinutes < first.route.walkingMinutes);
+  const access = options(report, request);
+  const review = await previewProposal(trip, action(trip, first), access);
+  const approved = await approveProposal(trip, review, access);
+  assert.deepEqual(approved.days[0].visits.map(row => row.visitId), [done, lookout, dinner]);
+  assert.deepEqual(pendingVisits(approved).map(row => row.visitId), [book]);
+  const late = compareDisruption(trip, dayId, { ...request, delayMinutes: 100 });
+  assert.equal(late.options.length, 1);
+  assert.deepEqual(late.options[0].operation.skipIds, [lookout, book]);
+  assert.deepEqual(late.options[0].route.order, [dinner]);
+});
+
 test('a missed fixed stop, unknown connection or protected rest cannot be skipped to invent a route', () => {
   const { trip, dayId, dinner, book, done, lookout, leg } = gallery();
   const query = { ...clock, reason: 'cancel', visitId: book };
@@ -85,6 +104,8 @@ test('delay and fatigue rank only feasible alternatives and never shorten breaks
   assert.ok(delayed.options.every(item => item.route.status === 'verified' && item.route.order.includes(dinner)));
   const tired = compareDisruption(trip, dayId, { ...clock, reason: 'fatigue' });
   assert.ok(tired.options[0].route.walkingMinutes < tired.original.walkingMinutes);
+  assert.ok(tired.options[0].route.walkingMinutes < tired.options[1].route.walkingMinutes);
+  assert.ok(tired.options[0].skipped.length > tired.options[1].skipped.length);
   assert.ok(tired.options.every(item => item.route.walkingMinutes <= tired.original.walkingMinutes));
   const withBreak = configureRoute(trip, { stops: [{ visitId: book, breakMinutes: 5 }] });
   const report = compareDisruption(withBreak, dayId, { ...clock, delayMinutes: 5, reason: 'fatigue' });
@@ -133,8 +154,8 @@ test('a cancellation can use an explicitly selected verified pending replacement
     legs: [leg(lookout, alternate, 5), leg(alternate, dinner, 5)] });
   const query = { ...clock, reason: 'cancel', visitId: book, replacementId: alternate };
   const report = compareDisruption(trip, dayId, query);
-  const choice = report.options.find(item => item.replacement?.visitId === alternate);
-  assert.ok(choice);
+  const [choice] = report.options;
+  assert.equal(choice.replacement?.visitId, alternate);
   const access = options(report, query);
   const preview = await previewProposal(trip, action(trip, choice), access);
   const revised = await approveProposal(trip, preview, access);
@@ -260,18 +281,27 @@ for (const kind of ['replanDay', 'delayChoice']) test('a reviewed ' + kind + ' s
   await assert.rejects(approveProposal(trip, tampered, later), /impact changed/);
 });
 
-test('fresh manual weather below the rain threshold explains its priority without authorizing a replan', () => {
+test('fresh manual and online readings below the rain threshold give different guidance without authorizing a replan', () => {
   const { trip, dayId, query } = rainCase();
   for (const rain of [0, 5, 39.9]) {
     const weather = { ...query.weather, entry: { ...query.weather.entry, rain } };
     assert.throws(() => compareDisruption(trip, dayId, { ...query, weather }),
       /Manual weather.*40% rain.*Update or remove.*Weather & clothing.*confirm/);
     assert.equal(compareDisruption(trip, dayId, { ...query, weather, observed: true }).weather.source, 'observed');
-    assert.throws(() => compareDisruption(trip, dayId, { ...query, weather: { ...weather,
-      source: 'online', expiresAt: now + 3600000 } }), /Use a fresh rain forecast/);
+    const current = { ...weather, source: 'online', expiresAt: now + 3600000 };
+    assert.throws(() => compareDisruption(trip, dayId, { ...query, weather: current }),
+      { message: 'The open forecast shows less than 40% rain. Confirm that you see rain at this stop to continue.' });
+    assert.equal(compareDisruption(trip, dayId, { ...query, weather: current, observed: true }).weather.source, 'observed');
+    for (const change of [{ expiresAt: now }, { expiresAt: now + 3600001 }, { source: 'unknown' },
+      { stop: { ...current.stop, time: '09:10' } }, { entry: { ...current.entry, period: 'morning' } }]) {
+      assert.throws(() => compareDisruption(trip, dayId, { ...query, weather: { ...current, ...change } }),
+        /Use a fresh rain forecast/);
+    }
   }
   const weather = { ...query.weather, entry: { ...query.weather.entry, rain: 40 } };
   assert.equal(compareDisruption(trip, dayId, { ...query, weather }).weather.rain, 40);
+  const online = { ...weather, source: 'online', expiresAt: now + 60000 };
+  assert.equal(compareDisruption(trip, dayId, { ...query, weather: online }).weather.rain, 40);
 });
 
 test('a finished day reports no unfinished stops when its zone came from visits', () => {

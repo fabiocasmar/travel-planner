@@ -112,7 +112,8 @@ for (const engine of [chromium, webkit]) test(engine.name() + ' offline day repl
   await tap('Approve changes');
   await dialog.waitFor({ state: 'detached' });
   const approved = await saved();
-  assert.ok(approved.pendingVisits.some(row => row.visitId === book));
+  assert.deepEqual(approved.pendingVisits.map(row => row.visitId), [book]);
+  assert.deepEqual(approved.days[0].visits.map(row => row.name), ['Gallery', 'Lookout', 'Dinner']);
   assert.deepEqual(approved.expenses, initial.expenses);
   assert.deepEqual(approved.reservations, initial.reservations);
   await tap('Undo approved change');

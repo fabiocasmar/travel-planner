@@ -6614,7 +6614,7 @@ for (const engine of [chromium, webkit]) for (const dialogOpen of [false, true])
   });
 }
 
-async function rainPlanner(t, engine = chromium, corrupt = false) {
+async function rainPlanner(t, engine = chromium, { corrupt = false, rain = 75 } = {}) {
   const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
   const { client, ownerUid, ownerDoc } = await setup(t, assets);
   const owner = client();
@@ -6649,7 +6649,7 @@ async function rainPlanner(t, engine = chromium, corrupt = false) {
       utc_offset_seconds: 0,
       hourly_units: { time: 'unixtime', apparent_temperature: '°C', wind_speed_10m: 'km/h', precipitation_probability: '%' },
       hourly: { time: [Date.parse('2034-06-01T18:00Z') / 1000], apparent_temperature: [8], wind_speed_10m: [35],
-        precipitation_probability: [75] },
+        precipitation_probability: [rain] },
     } });
   });
   const tap = name => page.getByRole('button', { name, exact: true }).tap();
@@ -6742,7 +6742,8 @@ test('disrupted day on the private planner uses one requested forecast, rechecks
   assert.deepEqual(approved.visitFacts, initial.visitFacts);
   assert.deepEqual(approved.reservations, initial.reservations);
   assert.doesNotMatch(JSON.stringify(approved), /Warm layer|step-free|Open-Meteo/);
-  assert.ok(approved.pendingVisits.some(visit => visit.visitId === book));
+  assert.deepEqual(approved.pendingVisits.map(visit => visit.visitId), [book]);
+  assert.deepEqual(approved.days[0].visits.map(visit => visit.name), ['Gallery', 'Lookout', 'Dinner']);
   const paid = addExpense(approved, dayId, { description: 'Coffee', amountMinor: 637 });
   await owner.json({ action: 'save', trip: paid, expectedRevision: approved.revision });
   await open();
@@ -6767,6 +6768,36 @@ test('disrupted day on the private planner uses one requested forecast, rechecks
   assert.doesNotMatch(urls[0], /Coffee|Bookshop|Dinner|Gallery|Warm|step-free|packed|accessible/);
   assert.deepEqual(errors, []);
 });
+
+for (const [engine, language] of [[chromium, 'en'], [webkit, 'es']]) {
+  test('disrupted day distinguishes a fresh low rain forecast from missing weather · ' + language, async t => {
+    const { page, tap, book, urls, errors, load, initial } = await rainPlanner(t, engine, { rain: 20 });
+    const label = key => language === 'en' ? key : ownerMessages[key] ?? plannerMessages[key];
+    if (language === 'es') await page.locator('#language').selectOption(language);
+    await tap(label('Review forecast request'));
+    await page.getByLabel(label('Allow one request to Open-Meteo')).check();
+    await tap(label('Get forecast'));
+    await page.getByRole('button', { name: label('Forget forecast') }).waitFor();
+    await tap(label('Replan this day'));
+    const dialog = page.getByRole('dialog', { name: label('Replan this day') });
+    await dialog.locator('select[name=reason]').selectOption('rain');
+    await dialog.locator('select[name=target]').selectOption(book);
+    await tap(label('Compare options'));
+    const warning = dialog.getByRole('alert').filter({ hasText: /\S/ });
+    await warning.waitFor();
+    assert.equal(await warning.innerText(), label('The open forecast shows less than 40% rain. Confirm that you see rain at this stop to continue.'));
+    assert.ok(await warning.evaluate(node => document.activeElement === node));
+    assert.equal(await dialog.locator('section.panel').count(), 0);
+    assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth));
+    await dialog.getByLabel(label('I see rain at this stop')).check();
+    await tap(label('Compare options'));
+    await dialog.getByText(label('Observed rain'), { exact: true }).waitFor();
+    await dialog.locator('section.panel').first().waitFor();
+    assert.equal(urls.length, 1);
+    assert.deepEqual(await load(), initial);
+    assert.deepEqual(errors, []);
+  });
+}
 
 test('disrupted day can compare again after a payment before review and another payment before approval', async t => {
   const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
@@ -6917,7 +6948,7 @@ for (const change of ['coordinates', 'time', 'name', 'city']) {
 
 for (const engine of [chromium, webkit]) {
   test('disrupted day recovers from a damaged manual weather entry using the open forecast · ' + engine.name(), async t => {
-    const { page, owner, initial, load, dialog, urls, errors, tap, allow, compare } = await rainPlanner(t, engine, true);
+    const { page, owner, initial, load, dialog, urls, errors, tap, allow, compare } = await rainPlanner(t, engine, { corrupt: true });
     const saved = (await owner.json({ action: 'private' })).entries;
     await page.getByText(/Saved weather is unavailable/).waitFor();
     await allow();

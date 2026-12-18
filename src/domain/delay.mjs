@@ -208,6 +208,7 @@ export function delaySnapshot(trip, op, now) {
 
 const stalePlan = 'This replan changed. Compare the day again.';
 const weatherNeeded = 'Use a fresh rain forecast for this stop or confirm that you see rain.';
+const lowOnline = 'The open forecast shows less than 40% rain. Confirm that you see rain at this stop to continue.';
 const lowManual = 'Manual weather shows less than 40% rain. Update or remove it in Weather & clothing to use the forecast, or confirm that you see rain.';
 const outdatedManual = 'Manual weather is outdated. Update or remove it in Weather & clothing to use a fresh rain forecast, or confirm that you see rain.';
 
@@ -233,9 +234,9 @@ function currentRain(trip, day, query) {
   // The saved override still takes priority when the forecast panel is
   // open. Never silently switch sources at review or approval time.
   check(weatherReport(stop, entry, {}, query.now).fresh, source === 'manual' ? outdatedManual : weatherNeeded);
-  check(entry.rain >= 40, source === 'manual' ? lowManual : weatherNeeded);
   check(source === 'manual' || (source === 'online' && Number.isSafeInteger(expiresAt)
     && expiresAt > query.now && expiresAt <= entry.checkedAt + 3600000), weatherNeeded);
+  check(entry.rain >= 40, source === 'manual' ? lowManual : lowOnline);
   return { source, rain: entry.rain, checkedAt: entry.checkedAt, period: entry.period,
     expiresAt: source === 'online' ? expiresAt : entry.checkedAt + 21600000 };
 }
@@ -338,10 +339,15 @@ function disruptionChoices(trip, dayId, query) {
     }
   }
   trySkipping(flexible);
-  const shorter = query.reason === 'fatigue' || query.reason === 'rain';
-  choices.sort((a, b) => Number(Boolean(b.replacement)) - Number(Boolean(a.replacement))
-    || (shorter ? a.route.walkingMinutes - b.route.walkingMinutes : 0)
-    || a.skipped.length - b.skipped.length || a.route.elapsedMinutes - b.route.elapsedMinutes);
+  // Only fatigue prioritizes a shorter walk over keeping other visits.
+  choices.sort((a, b) => {
+    const walking = a.route.walkingMinutes - b.route.walkingMinutes;
+    return (query.reason === 'fatigue' ? walking : 0)
+      || a.skipped.length - b.skipped.length
+      || Number(Boolean(b.replacement)) - Number(Boolean(a.replacement))
+      || (targeted ? walking : 0)
+      || a.route.elapsedMinutes - b.route.elapsedMinutes;
+  });
   return { proof, weather, zone, startTime, protected: protectedStops, original, choices,
     blockers: [...blockers], replacementBlockers: [...replacementBlockers] };
 }
