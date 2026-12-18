@@ -76,8 +76,8 @@ export function buildPrivatePilot(directory, { remote = false, google = false, p
     if (remote) inputs.push('cloud/pilot-consent.mjs', 'cloud/sync/remote-chat.mjs');
     if (google) inputs.push('cloud/google-login.mjs', 'cloud/google-roster.mjs', 'cloud/sync/invitations.mjs');
     if (planner) inputs.push('cloud/guest.html', 'cloud/sync/saved.html',
-      ...modules('cloud/sync', ['device-days', 'offline', 'saved']), ...modules('cloud', ['guest', 'workspace', 'library', 'trash', 'options', 'outings']),
-      ...modules('src/domain', ['wishlist', 'shortlist', 'scenarios', 'alternatives', 'quotes', 'ideas']));
+      ...modules('cloud/sync', ['device-days', 'offline', 'saved']), ...modules('cloud', ['guest', 'workspace', 'library', 'trash', 'options', 'outings', 'journal']),
+      ...modules('src/domain', ['wishlist', 'shortlist', 'scenarios', 'alternatives', 'quotes', 'ideas', 'journal']));
     for (const name of inputs) {
       const source = join(root, name);
       if (realpathSync(source) !== source) throw new Error('Linked pilot input.');

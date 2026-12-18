@@ -71,6 +71,7 @@ export const owner = Object.fromEntries([
   ['Trash', 'Papelera'],
   ['Loading Trash…', 'Cargando papelera…'],
   ['Trash is empty.', 'La papelera está vacía.'],
+  ['The journal moves to Trash with this trip. Restore both within 30 days. Trip backups exclude journal entries.', 'El diario se moverá a la papelera junto con el viaje. Puedes restaurar ambos durante 30 días. Las copias de seguridad del viaje no incluyen las entradas del diario.'],
   ['Move this trip, private settings, shortlist and scenarios to Trash. Guests lose access immediately and assistant access ends. Restore it without sharing within 30 days from My trips → Trash. Expired copies stay stored until cleanup. The hosted service checks daily and when you open My trips or use Trash.', 'Se moverán a la papelera el viaje, los ajustes privados, la lista de destinos y los escenarios. Los invitados y el asistente perderán el acceso de inmediato. Puedes restaurar el viaje sin compartirlo durante 30 días desde Mis viajes → Papelera. Las copias caducadas se conservan hasta la limpieza. El servicio revisa la papelera a diario y cuando abres Mis viajes o usas la papelera.'],
   ['Deleted {0} · Restore until {1}', 'Eliminado el {0} · Puedes restaurarlo hasta el {1}'],
   ['Restore trip', 'Restaurar viaje'],

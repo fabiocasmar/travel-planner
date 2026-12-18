@@ -3,6 +3,7 @@ import { delayButton } from './delay.mjs';
 import { alternativesButton } from './alternatives.mjs';
 import { scenariosButton } from './scenarios.mjs';
 import { site } from './site.mjs';
+import { journalButton } from './journal.mjs';
 import { summaryButton } from './wrap-up.mjs';
 import { shortlistButton } from './shortlist.mjs';
 import { printButton } from './print.mjs';
@@ -262,12 +263,14 @@ export function showTrip(container, trip, index, { home, save, duplicate, remove
   toolbar.append(button(t('My trips'), home, 'quiet back'), edit);
   actions.append(
     button(t('Trip preferences'), () => preferences.editTrip(trip.tripId), 'quiet'),
+    journalButton(trip, storage),
     copyAction(container, trip, duplicate),
     printButton(trip, day), calendarButton(trip),
     button(t('Download backup'), () => download('backup'), 'quiet'));
   if (storage.canDelete?.(trip.tripId) !== false) {
     actions.append(button(t('Delete trip'), () => editor(t('Delete trip?'), t('Confirm deletion'), [
       el('p', site.deletion, 'wide'),
+      el('p', site.journalDeletion, 'wide'),
     ], remove), 'quiet danger'));
   }
   if (trip.planning?.stage === 'Completed') actions.prepend(summaryButton(trip, next => save(next, index), wishlist));

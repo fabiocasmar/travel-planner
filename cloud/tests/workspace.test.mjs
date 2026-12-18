@@ -1,6 +1,7 @@
 import { owner as ownerMessages } from '../../src/i18n/owner.mjs';
 import { planner as plannerMessages } from '../../src/i18n/planner.mjs';
 import assert from 'node:assert/strict';
+import { redactedRecap } from '../../src/domain/travel-stats.mjs';
 import { oceanRoute } from '../../tests/map-fixture.mjs';
 import { shared as sharedMessages } from '../../src/i18n/shared.mjs';
 import { threePayments } from '../../tests/settlement-fixture.mjs';
@@ -1113,7 +1114,10 @@ test('owner restores a private trip on a phone, old guest sessions stay revoked 
   const bin = page.getByRole('dialog', { name: 'Trash', exact: true });
   const moveToTrash = async () => {
     await click('Delete trip');
-    await page.getByRole('dialog').getByText(/30 days/).waitFor();
+    const deletionDialog = page.getByRole('dialog', { name: 'Delete trip?', exact: true });
+    await deletionDialog.getByText(/^Move this trip,.*Guests lose access immediately.*within 30 days/).waitFor();
+    await deletionDialog.getByText('The journal moves to Trash with this trip. Restore both within 30 days. Trip backups exclude journal entries.',
+      { exact: true }).waitFor();
     await click('Confirm deletion');
     await button('Original trip').waitFor();
     assert.equal(await button(trip.title).count(), 0);
@@ -4195,6 +4199,7 @@ for (const engine of [chromium, webkit]) test(engine.name() + ' device days reop
   assert.equal(current.revision, trip.revision + 1);
   assert.equal(current.visitFacts.length, 1);
   assert.equal(current.visitFacts[0].visitId, trip.days[0].visits[0].visitId);
+  assert.deepEqual(redactedRecap(current), { confirmedVisits: 1, distinctPlaces: 1, visitDays: 1 });
   await page.getByRole('button', { name: 'Remove saved days' }).tap();
   await page.getByText('Saved days removed', { exact: true }).waitFor();
   assert.equal(await read(), null);
@@ -6105,6 +6110,40 @@ function loopbackAssistant(server, privateKey, remote) {
 
 const ownerFields = { costs: false, proposals: true, dates: false, times: false };
 
+function assertMinimalConsent(context, propose) {
+  // A random base64url alias may contain a word or a currency code.
+  // Check the exact shape instead of searching the serialized preview.
+  const alias = value => {
+    assert.match(value, /^[A-Za-z0-9_-]{43}$/);
+    return value;
+  };
+  const stop = visit => {
+    assert.equal(typeof visit.fixed, 'boolean');
+    return { visitId: alias(visit.visitId), fixed: visit.fixed };
+  };
+  assert.deepEqual(context, {
+    baseRevision: alias(context.baseRevision), access: propose ? 'proposal' : 'read',
+    days: context.days.map((day, offset) => ({
+      dayId: alias(day.dayId), offset, visits: day.visits.map(stop),
+    })),
+    pending: context.pending.map(stop),
+  });
+}
+
+test('minimal consent accepts a currency substring inside an alias but rejects extra data at every level', () => {
+  const visit = { visitId: 'a'.repeat(20) + 'EUR' + 'b'.repeat(20), fixed: false };
+  const day = { dayId: 'c'.repeat(43), offset: 0, visits: [visit] };
+  const minimal = { baseRevision: 'd'.repeat(43), access: 'read', days: [day], pending: [] };
+  assertMinimalConsent(minimal, false);
+  for (const extra of [
+    { currency: 'EUR' },
+    { days: [{ ...day, date: '2035-07-12' }] },
+    { days: [{ ...day, visits: [{ ...visit, name: 'Private note' }] }] },
+    { pending: [{ ...visit, amountMinor: 4500 }] },
+    { pending: [{ visitId: 'Hidden shore', fixed: true }] },
+  ]) assert.throws(() => assertMinimalConsent({ ...minimal, ...extra }, false), assert.AssertionError);
+});
+
 async function guidedTrip(t, { browser = false, disabled = false, secondStop = false } = {}) {
   const assets = browser && await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
   const env = await setup(t, assets || undefined, null, { disabled });
@@ -6147,7 +6186,7 @@ test('guided assistant requires the personal provider, active owner trip and a f
   assert.equal((await command(preview, 'wrong')).status, 403);
   const draft = await (await command(preview)).json();
   const grant = { action: 'grant', clientId, consentId: draft.consentId };
-  assert.doesNotMatch(JSON.stringify(draft.context), /Hidden|Harbor|Private|Gift|2035-07-|11:00|estimateMinor|amountMinor|EUR/);
+  assertMinimalConsent(draft.context, true);
   assert.ok(!JSON.stringify(draft.context).includes(trip.tripId));
   assert.ok(draft.expires > draft.serverTime);
   advance(120001);
@@ -6266,10 +6305,11 @@ async function guidedPhone(t, engine, options = {}) {
     await dialog.locator('pre').waitFor();
     assert.equal(await page.evaluate(() => document.activeElement?.tagName), 'PRE');
     const raw = await dialog.locator('pre').innerText();
-    assert.doesNotMatch(raw, /Hidden|Harbor|Private|Gift|2035-07-|11:00|amountMinor|estimateMinor|EUR/);
+    const context = JSON.parse(raw);
+    assertMinimalConsent(context, propose);
     assert.ok(!raw.includes(env.trip.tripId));
     assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth));
-    return JSON.parse(raw);
+    return context;
   }
   const grant = async () => {
     await tap('Grant chat access');

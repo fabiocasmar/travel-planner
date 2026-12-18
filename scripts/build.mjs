@@ -31,6 +31,7 @@ const modules = [
   'domain/overview.mjs', 'ui/overview.mjs',
   'domain/forecast.mjs', 'ui/forecast.mjs',
   'domain/wrap-up.mjs', 'ui/wrap-up.mjs',
+  'domain/journal.mjs', 'domain/travel-stats.mjs', 'storage/journal.mjs', 'ui/journal.mjs', 'ui/journal-recap.mjs',
   'domain/checklist.mjs', 'ui/checklist.mjs',
   'domain/ideas.mjs', 'ui/ideas.mjs',
   'domain/wishlist.mjs', 'ui/wishlist.mjs', 'storage/wishlist.mjs',
@@ -43,6 +44,7 @@ const modules = [
 // has no switch that can turn on the network adapter.
 const hostedAliases = new Map([
   ['ui/site.mjs', 'ui/hosted.mjs'],
+  ['storage/journal.mjs', 'storage/cloud-journal.mjs'],
   ['storage/scenarios.mjs', 'storage/cloud-options.mjs'],
   ['storage/shortlist.mjs', 'storage/cloud-options.mjs'],
   ['storage/preferences.mjs', 'storage/cloud-preferences.mjs'],
