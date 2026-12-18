@@ -47,6 +47,7 @@ h2 { font-size: 1.48rem; line-height: 1.24; letter-spacing: -.02em; }
 #guide button:hover { background: #ffe8b8; }
 #guide :focus-visible { outline: 3px solid white; outline-offset: 3px; }
 .lunch { display: grid; align-items: end; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; flex: 1 1 300px; }
+.lunch.guarded label { pointer-events: none; }
 .lunch select { display: block; width: 100%; margin-top: 5px; }
 #shares { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: .875rem; }
 .columns { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; margin-top: 22px; }
