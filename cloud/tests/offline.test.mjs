@@ -950,3 +950,23 @@ test('absent selection after another tab removes a copy does not imply the saved
   assert.equal(await reconcileDays(store, async () => snapshot), 'removed');
   assert.equal(await reconcileDays(store, failed), 'absent');
 });
+
+test('starting either reader removes only orphaned estimates left by a previous cached release', () => {
+  const oldKey = 'travel-planner:single-day:v1';
+  for (const active of [oldKey, daysKey]) {
+    const { storage, values, snapshot } = personalDays();
+    Object.assign(snapshot.trip.days[0].visits[0], { lead: 15, timeZone: '', zone: 'Europe/Paris' });
+    const open = () => active === oldKey ? offlineStore(storage) : deviceDays(storage);
+    const other = active === oldKey ? daysKey : oldKey;
+    if (active === oldKey) open().save(snapshot, 'day0');
+    else open().save(snapshot, ['day0']);
+    values.set(other + ':approach', 'orphan');
+    const store = open();
+    assert.equal(values.has(other + ':approach'), false);
+    assert.equal(store.read().snapshot.trip.days[0].visits[0].lead, 15);
+    storage.removeItem(active);
+    assert.equal(values.size, 1);
+    open();
+    assert.equal(values.size, 0);
+  }
+});

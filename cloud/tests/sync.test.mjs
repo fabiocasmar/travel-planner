@@ -2217,3 +2217,45 @@ test('reader safeguards distinguish an unverified self-hosted identity from expl
   await access.revoke('host', trip.tripId, 'partner');
   assert.equal((await post('partner', { action: 'load' })).status, 403);
 });
+
+test('Today advances one self-hosted saved day during a queued visit and confirms it after another restart', async t => {
+  const { phone, origin, trip } = await fixture(t);
+  const device = await phone('host');
+  const moment = new Date('2038-04-01T14:00:00Z');
+  // Retry deadlines must advance while the local calendar stays on the trip.
+  await device.page.clock.install({ time: moment });
+  await device.page.reload();
+  await device.page.getByText('Offline access', { exact: true }).click();
+  await device.tap('Save day offline');
+  await device.page.getByText(/Saved day · Revision 1/).waitFor();
+  await device.context.setOffline(true);
+  await device.page.close();
+  async function launch() {
+    const page = await device.context.newPage();
+    page.setDefaultTimeout(6000);
+    await page.goto(origin + '/shared/');
+    await page.getByText(/Saved day · Revision 1/).waitFor();
+    return page;
+  }
+  let page = await launch();
+  const card = () => page.locator('#mobile-today');
+  await card().getByRole('heading', { name: 'Lookout' }).waitFor();
+  await card().getByRole('button', { name: 'Mark visited' }).tap();
+  await page.getByText('Pending · waiting for confirmation', { exact: true }).waitFor();
+  for (const reopen of [false, true]) {
+    if (reopen) {
+      await page.close();
+      page = await launch();
+    }
+    await card().getByRole('heading', { name: 'Gallery' }).waitFor();
+    assert.match(await card().innerText(), /Next stop · visit queued/);
+    assert.equal(await card().getByRole('button', { name: 'Mark visited' }).count(), 0);
+    assert.deepEqual((await plans.load('host', trip.tripId)).trip.visitFacts ?? [], []);
+  }
+  await device.context.setOffline(false);
+  await page.getByText(/Saved day · Revision 2/).waitFor();
+  await card().getByRole('heading', { name: 'Gallery' }).waitFor();
+  await card().getByRole('button', { name: 'Mark visited' }).waitFor();
+  assert.doesNotMatch(await card().innerText(), /visit queued/);
+  assert.equal((await plans.load('host', trip.tripId)).trip.visitFacts.length, 1);
+});

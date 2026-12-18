@@ -95,6 +95,13 @@ addresses or coordinates.
 A missing or unreadable estimate never deletes a pending visit or
 blocks review of a route-only edit. Open the live trip for directions.
 
+Removing, revoking or expiring a copy in the current reader also removes
+its estimates. A previous cached reader or an older open tab can remove
+the selection without recognizing those estimates. In that case they
+remain until you open the current sign-in page, planner, shared trip or
+reader. Clear site data before lending the device if you cannot return
+to the updated app.
+
 A late stop remains available for two hours after its scheduled start
 if the local date changes. **Yesterday** identifies the previous date.
 Marking that stop visited uses the current date at the stop. The payment

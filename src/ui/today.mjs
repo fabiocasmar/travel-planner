@@ -81,7 +81,8 @@ export function todayCard(trip, { complete, weather, offline = false, queued = f
       unknown: 'This device cannot check the local time zone. Review the itinerary.',
       undated: 'Add dates to see today’s route.', outside: 'No stops scheduled for today.',
       completed: 'This trip is complete.', open: 'No stops planned for today.',
-      finished: queued ? 'Visits queued. Reconnect to confirm.' : 'Today’s visits complete', next: 'Next stop',
+      finished: queued ? 'Visits queued. Reconnect to confirm.' : 'Today’s visits complete',
+      next: queued ? 'Next stop · visit queued' : 'Next stop',
     }[plan.state];
     if (status.textContent !== t(message)) status.textContent = t(message);
     panel.classList.toggle('today-active', active);

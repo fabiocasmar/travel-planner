@@ -49,6 +49,7 @@ function allowed(pending, { trip, role }) {
 }
 
 export function offlineStore(storage, clock = Date.now) {
+  dropOrphanTiming(storage);
   function clear() {
     storage.removeItem(storageKey);
     dropTiming(storage, storageKey);
@@ -140,6 +141,16 @@ function batch(snapshot, key, entries) {
 // Older cached readers reject extra fields in the v2 queue. Keep its exact
 // stop shape. Only duration and a verified inferred time zone need separate
 // storage. A missing, mismatched or full cache cannot invalidate a visit.
+// A previous cached reader may have removed the original record without
+// knowing about timing entries. Clean both formats on the next launch.
+function dropOrphanTiming(storage) {
+  for (const slot of [storageKey, daysKey]) {
+    try {
+      if (storage.getItem(slot + ':approach') !== null && storage.getItem(slot) === null) dropTiming(storage, slot);
+    } catch { /* A blocked store cannot be read or cleaned here. */ }
+  }
+}
+
 function dropTiming(storage, key = daysKey) {
   try { storage.removeItem(key + ':approach'); } catch { /* Optional display estimates. */ }
 }
@@ -190,6 +201,7 @@ function addTiming(storage, value, slot = daysKey) {
 }
 
 export function deviceDays(storage, clock = Date.now) {
+  dropOrphanTiming(storage);
   const write = value => writeSelection(storage, value);
   function clear() {
     try { storage.removeItem(daysKey); }

@@ -98,6 +98,18 @@ async function returnToSavedTrip(selection) {
   }
 }
 
+async function queueVisit(visitId, actualDate, selection) {
+  try {
+    await navigator.locks.request(daysKey, () => store.confirm(visitId, actualDate, selection));
+    status = 'Visit queued on this device';
+  } catch {
+    // No request was sent. Render the same stop with a usable retry.
+    status = 'Visit was not queued. Check storage, the saved days and the 30-visit limit.';
+  }
+  render();
+  message.focus();
+}
+
 function render() {
   reader.replaceChildren();
   message.textContent = t(status);
@@ -136,11 +148,8 @@ function render() {
   reader.append(todayCard({ ...trip, offlineDay: true, visitFacts: [...trip.visitFacts, ...queuedVisits] }, {
     offline: true,
     queued: Boolean(queuedVisits.length),
-    complete: role !== 'viewer' && !sealed && !conflict && !syncing ? async ({ stop, clock }) => {
-      await navigator.locks.request(daysKey, () => store.confirm(stop.visitId, clock.date, saved.selection));
-      status = 'Visit queued on this device';
-      render();
-    } : undefined,
+    complete: role !== 'viewer' && !sealed && !conflict && !syncing
+      ? ({ stop, clock }) => queueVisit(stop.visitId, clock.date, saved.selection) : undefined,
   }));
   if (saved.paused === 'signin') {
     const login = element('a', t('Sign in to sync'));
@@ -180,12 +189,7 @@ function render() {
         const confirm = button(t('Complete ') + visit.name, async () => {
           if (!input.reportValidity() || confirm.disabled) return;
           confirm.disabled = true;
-          try {
-            await navigator.locks.request(daysKey, () => store.confirm(visit.visitId, input.value, saved.selection));
-            status = 'Visit queued on this device';
-          } catch { status = 'Visit was not queued. Check storage, the saved days and the 30-visit limit.'; }
-          render();
-          message.focus();
+          await queueVisit(visit.visitId, input.value, saved.selection);
         });
         row.append(label, confirm);
       }

@@ -3424,3 +3424,60 @@ for (const status of [401, 403]) test('absent selection after a failed first sav
   assert.equal(await page.locator('.device-days').getByRole('status').count(), 0);
   assert.doesNotMatch(await page.locator('.device-days').innerText(), /dates changed|local copy was removed/);
 });
+
+test('Today recovers a local storage failure without warning of an uncertain server commit', async t => {
+  const proxy = {};
+  const { load } = await todayCase(t, proxy);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 720 }, hasTouch: true });
+  page.setDefaultTimeout(6000);
+  await page.clock.setFixedTime(new Date('2030-03-01T06:40Z'));
+  await page.goto(proxy.origin + '/shared/');
+  await page.getByText('Keep days on this device', { exact: true }).tap();
+  await page.getByRole('checkbox', { name: /^Day 1 ·/ }).check();
+  await page.getByRole('button', { name: 'Save selected days' }).tap();
+  await page.getByRole('link', { name: 'Open saved days' }).waitFor();
+  proxy.disconnected = true;
+  await page.goto(proxy.origin + '/');
+  const card = page.locator('#mobile-today');
+  await card.getByRole('heading', { name: 'Plaza' }).waitFor();
+  await page.evaluate(key => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (name, value) {
+      if (name === key) {
+        Storage.prototype.setItem = set;
+        throw new DOMException('Full', 'QuotaExceededError');
+      }
+      return set.call(this, name, value);
+    };
+  }, daysKey);
+  const mark = card.getByRole('button', { name: 'Mark visited' });
+  await mark.tap();
+  await page.getByText('Visit was not queued. Check storage, the saved days and the 30-visit limit.').waitFor();
+  assert.doesNotMatch(await page.locator('body').innerText(), /Visit not confirmed/);
+  assert.equal(await page.evaluate(key => JSON.parse(localStorage.getItem(key)).pending, daysKey), null);
+  assert.ok(await mark.isEnabled());
+  await mark.tap();
+  await card.getByRole('heading', { name: 'Quay' }).waitFor();
+  assert.equal((await load()).revision, 1);
+  proxy.disconnected = false;
+  await page.getByRole('button', { name: 'Sync now' }).tap();
+  await page.getByText('Visits confirmed', { exact: true }).waitFor();
+  assert.equal((await load()).visitFacts.length, 1);
+});
+
+for (const entry of ['/', '/planner/', '/shared/']) test('Today drops orphan timing entries on ' + entry, async t => {
+  const proxy = {};
+  await deviceCase(t, proxy);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(6500);
+  const keys = [daysKey + ':approach', 'travel-planner:single-day:v1:approach'];
+  await page.addInitScript(keys => {
+    for (const key of keys) localStorage.setItem(key, 'old estimate');
+  }, keys);
+  await page.goto(proxy.origin + entry);
+  await page.waitForFunction(keys => keys.every(key => localStorage.getItem(key) === null), keys);
+});
