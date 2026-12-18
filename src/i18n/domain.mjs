@@ -635,6 +635,7 @@ export const domain = Object.fromEntries([
   ["Accommodation", "Alojamiento"],
   ["Flights", "Vuelos"],
   ["Traveler ", "Viajero "],
+  ["Estimate ", "Estimación "],
 ]);
 
 // Capture the requested language once, including across transaction retries.

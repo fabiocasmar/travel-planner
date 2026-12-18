@@ -401,7 +401,9 @@ export function sharedView(trip, role, permissions) {
       delay: role !== 'viewer' && canUseReservationTiming(trip, bookings, day) ? delaySettings(trip, day) : null,
       visits: day.visits.map(({ visitId, name, location, city, timeZone, time, durationMinutes, mode, fixed }, index) =>
         ({ visitId, name, location, city, timeZone, time, durationMinutes, mode: normalizeMode(mode),
-          ...approach(trip, day, index),
+          // Apply the same rule to every stop. A difference in travel estimates
+          // must never identify which visit has a private booking buffer.
+          ...approach(trip, day, index, { includeBuffer: bookings }),
           fixed: Boolean(fixed || (bookings && activeReservation(trip, visitId))) })),
     })),
     visitFacts: visitFacts.map(({ visitId, actualDate }) => ({ visitId, actualDate })),

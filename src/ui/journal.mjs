@@ -10,10 +10,21 @@ function entryForm(entry, visits, save, cancel) {
   const form = el('form', null, 'fields');
   form.autocomplete = 'off';
   const linked = visits.find(visit => visit.visitId === entry?.visitId && visit.date === entry.date);
+  // A visit may now exist on another date. Use a distinct option that
+  // cannot be a visit ID, so choosing the new date is always deliberate.
+  const keep = ':original';
+  const unmatched = entry?.visitId && !linked;
   const choice = select(t('Confirmed visit'), 'visit', [
-    ['', t('Reflection only')], ...visits.map(visit => [visit.visitId, calendarDate(visit.date) + ' · ' + placeLabel(visit)]),
-  ], linked?.visitId);
+    ...(unmatched ? [[keep, t('Keep original visit link')]] : []),
+    ['', entry?.visitId ? t('Remove visit link') : t('Reflection only')],
+    ...visits.map(visit => [visit.visitId, calendarDate(visit.date) + ' · ' + placeLabel(visit)]),
+  ], unmatched ? keep : linked?.visitId);
   choice.className = 'wide';
+  const warning = el('small', t('Visit no longer confirmed on this date.'), 'wide');
+  warning.id = 'journal-unconfirmed';
+  const unlink = field(t('Remove the link, favorite mark and country or region when I save.'),
+    'unlink', 'yes', { type: 'checkbox', required: true });
+  unlink.className = 'choice wide';
   const now = new Date();
   const today = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
   const date = field(t('Entry date'), 'date', entry?.date ?? today, { type: 'date', required: true });
@@ -23,17 +34,25 @@ function entryForm(entry, visits, save, cancel) {
   const label = el('label', t('Reflection'), 'wide');
   const note = el('textarea');
   Object.assign(note, { name: 'reflection', rows: 4, maxLength: maxReflection, value: entry?.reflection ?? '' });
+  // Textareas normalize line endings. Keep the original bytes when
+  // only the visit, country or favorite mark changes.
+  const initialText = note.value;
   label.append(note);
+  const selectedVisit = () => choice.lastChild.value === keep ? entry
+    : visits.find(visit => visit.visitId === choice.lastChild.value);
   const match = () => {
-    const visit = visits.find(visit => visit.visitId === choice.lastChild.value);
+    const visit = selectedVisit();
+    warning.hidden = choice.lastChild.value !== keep;
+    if (warning.hidden) choice.lastChild.removeAttribute('aria-describedby');
+    else choice.lastChild.setAttribute('aria-describedby', warning.id);
+    if (entry?.visitId && !visit) warning.after(unlink);
+    else unlink.remove();
+    unlink.lastChild.checked = false;
     date.lastChild.readOnly = Boolean(visit);
-    country.lastChild.disabled = favorite.lastChild.disabled = !visit;
     if (visit) date.lastChild.value = visit.date;
-    else {
-      country.lastChild.value = '';
-      favorite.lastChild.checked = false;
-    }
-    note.required = !favorite.lastChild.checked;
+    // Keep the values in the form if the traveler changes their mind.
+    country.lastChild.disabled = favorite.lastChild.disabled = !visit;
+    note.required = !visit || !favorite.lastChild.checked;
   };
   choice.lastChild.onchange = favorite.lastChild.onchange = match;
   match();
@@ -41,14 +60,19 @@ function entryForm(entry, visits, save, cancel) {
   submit.type = 'submit';
   const actions = el('div', null, 'actions tools wide');
   actions.append(button(t('Cancel'), cancel, 'quiet'), submit);
-  form.append(choice, date, country,
+  form.append(choice, warning, date, country,
     el('small', t('Choose a visit to mark a favorite or add an optional two-letter country or region code.'), 'wide'),
     favorite, label, el('small', t('Write a reflection or mark a favorite. Up to {0} characters.', maxReflection), 'wide'), actions);
   form.onsubmit = event => {
     event.preventDefault();
-    save({ type: entry ? 'edit' : 'add', entry: {
-      entryId: entry?.entryId ?? crypto.randomUUID(), visitId: choice.lastChild.value || null, date: date.lastChild.value,
-      country: country.lastChild.value.trim().toUpperCase(), favorite: favorite.lastChild.checked, reflection: note.value,
+    const visit = selectedVisit();
+    const removing = entry?.visitId && !visit;
+    if (removing && !unlink.lastChild.checked) return unlink.lastChild.reportValidity();
+    save({ type: removing ? 'unlink' : entry ? 'edit' : 'add', entry: {
+      entryId: entry?.entryId ?? crypto.randomUUID(), visitId: visit?.visitId ?? null, date: visit?.date ?? date.lastChild.value,
+      country: visit ? country.lastChild.value.trim().toUpperCase() : '',
+      favorite: Boolean(visit && favorite.lastChild.checked),
+      reflection: entry && note.value === initialText ? entry.reflection : note.value,
     } });
   };
   return form;
