@@ -39,6 +39,7 @@ test('private conflict translations stay in the hosted owner catalog', () => {
     'The save may have completed. Check the trip before entering it again. Reopening may lose unsaved changes.',
     'Session expired. Copy your edits before signing in again.',
     'Sign in again',
+    'Edited (saved text hidden)',
   ]) {
     assert.ok(owner[key]?.trim() && owner[key] !== key, key);
     assert.ok(!Object.hasOwn(planner, key) && !Object.hasOwn(shared, key), key);

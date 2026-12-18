@@ -87,6 +87,7 @@ export function tripOverview(trip) {
       // flexible day still needs attention before jumping to a later day.
       const timed = stops.find(stop => stop.instant >= current);
       const next = timed && (!possible.length || timed.date <= possible[0].date) ? timed : possible[0];
+      const overdue = tasks.filter(item => item.instant < current).length;
       const nextDeadline = bookings.find(item => item.instant >= current) ?? unknownBookings[0] ?? bookings.at(-1) ?? null;
       return {
         stop: next ?? null, uncertainStops: possible.length,
@@ -94,8 +95,8 @@ export function tripOverview(trip) {
         bookingCount: bookings.length + unknownBookings.length,
         unknownBookings: unknownBookings.length,
         pastBookings: bookings.filter(item => item.instant < current).length,
-        task: tasks[0] ?? unknown[0] ?? null, taskCount: tasks.length + unknown.length,
-        overdue: tasks.filter(item => item.instant < current).length, unknownTasks: unknown.length,
+        task: overdue ? tasks[0] : unknown[0] ?? tasks[0] ?? null,
+        taskCount: tasks.length + unknown.length, overdue, unknownTasks: unknown.length,
       };
     },
   };
