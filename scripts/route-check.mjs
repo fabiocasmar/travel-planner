@@ -44,12 +44,13 @@ export async function buildRouteCheck(root) {
     .replace('<title>My trips · Travel Planner</title>', '<title>Waterfront walk · Phone check</title>')
     .replace('<link rel="stylesheet" href="./styles.css">', () => '<style>' + styles + '</style>')
     .replace('<script defer src="./app.js"></script>', '<meta http-equiv="x-dns-prefetch-control" content="off">')
-    .replace('<body>', '<body>' + panel)
-    .replace('</body>', () => '<script>' + script + '</script>\n</body>');
+    .replace(/<body\b[^>]*>/, tag => tag + panel);
   for (const icon of ['icon.svg', 'landscape.svg']) {
-    html = html.replace('./' + icon, 'data:image/svg+xml;base64,' + Buffer.from(read(icon)).toString('base64'));
+    html = html.replaceAll('./' + icon, 'data:image/svg+xml;base64,' + Buffer.from(read(icon)).toString('base64'));
   }
-  if (privateCategories(html).length || !html.includes(policy)) throw new Error('Check the trial package.');
+  // Keep substitutions out of the script so its content still matches the policy hash.
+  html = html.replace('</body>', () => '<script>' + script + '</script>\n</body>');
+  if (!html.includes(panel) || privateCategories(html).length || !html.includes(policy)) throw new Error('Check the trial package.');
   const parent = join(root, '.private');
   mkdirSync(parent, { recursive: true, mode: 0o700 });
   const output = join(mkdtempSync(join(parent, 'phone-route-')), 'route-check.html');
