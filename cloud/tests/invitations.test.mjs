@@ -272,3 +272,68 @@ test('switching languages keeps pending permissions and the open guest preview w
   assert.ok(await button('Move Share spending').isDisabled());
   assert.equal((await calls()).length, 2);
 });
+
+for (const action of ['invite', 'revoke']) {
+  for (const outcome of ['confirmed', 'unconfirmed']) {
+    test('Escape keeps a pending ' + action + ' visible until ' + outcome, async t => {
+      const { page, button, mount, reply, calls } = await fixture(t);
+      await mount(owner);
+      const toggle = button('Manage access');
+      const member = { email, role: 'viewer', status: 'pending' };
+      await toggle.click();
+      await reply(action === 'invite' ? [] : [member]);
+      if (action === 'invite') {
+        await page.getByLabel('Google account email').fill(email);
+        await button('Invite').press('Enter');
+      } else {
+        await button('Remove ' + email).press('Enter');
+        await button('Confirm removal').press('Enter');
+      }
+      const progress = page.getByRole('status');
+      assert.equal(await progress.innerText(), 'Updating access…');
+      assert.ok(await progress.evaluate(node => node === document.activeElement));
+      await page.keyboard.press('Escape');
+      assert.ok(await progress.isVisible());
+      assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+      assert.ok(await toggle.isDisabled());
+      await toggle.evaluate(node => node.click());
+      assert.ok(await progress.evaluate(node => node === document.activeElement));
+
+      if (outcome === 'confirmed') {
+        await reply(action === 'invite' ? [member] : []);
+        assert.equal(await progress.innerText(), action === 'invite'
+          ? 'Invitation saved. Share the sign-in link below.' : 'Access removed.');
+        assert.ok(await progress.evaluate(node => node === document.activeElement));
+      } else {
+        await page.evaluate(() => window.fail(new Error('Private detail')));
+        const error = page.getByRole('alert');
+        assert.equal(await error.innerText(), 'Could not confirm the change. Check access before trying again.');
+        assert.ok(await error.evaluate(node => node === document.activeElement));
+        assert.ok(await button('Refresh access').isVisible());
+      }
+      assert.deepEqual((await calls()).map(([, input]) => input.action), ['list', action]);
+      assert.ok(await toggle.isEnabled());
+      await page.keyboard.press('Escape');
+      assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+      assert.ok(await toggle.evaluate(node => node === document.activeElement));
+    });
+  }
+}
+
+test('a read can be dismissed and losing access still removes a pending write', async t => {
+  const { page, button, mount, reply } = await fixture(t);
+  await mount(owner);
+  const toggle = button('Manage access');
+  await toggle.click();
+  await page.keyboard.press('Escape');
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+  await reply([{ email, role: 'editor', status: 'active' }]);
+  assert.ok(!(await page.locator('main').innerHTML()).includes(email));
+  await toggle.click();
+  await reply([]);
+  await page.getByLabel('Google account email').fill(email);
+  await button('Invite').click();
+  await page.evaluate(() => window.dispose());
+  await reply([{ email, role: 'viewer', status: 'pending' }]);
+  assert.equal(await page.locator('main').innerHTML(), '');
+});

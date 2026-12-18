@@ -175,6 +175,8 @@ test('WebKit owner creates a trip at 320 px and rechecks a Spanish invitation wi
   await ready.promise;
   const menu = page.locator('#language');
   try {
+    await page.keyboard.press('Escape');
+    assert.ok(await page.getByText(shared['Updating access…']).isVisible());
     await menu.selectOption('en');
     await menu.focus();
   } finally {
@@ -184,4 +186,37 @@ test('WebKit owner creates a trip at 320 px and rechecks a Spanish invitation wi
   await focused(menu);
   assert.equal((await db.listTrips()).length, 2);
   assert.deepEqual(errors, []);
+});
+
+test('the expired Spanish task dialog exposes only the warning, manual copy and explicit sign-in', async t => {
+  const { owner } = await import('../../src/i18n/owner.mjs');
+  const { page, url, button, click, field, writes } = await setup(t);
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto(url);
+  await button('Edit trip').waitFor();
+  await page.locator('#language').selectOption('es');
+  await page.getByText(planner['Prepare for departure'], { exact: true }).click();
+  await click(planner['Add task']);
+  await field(planner.Task).fill('Café');
+  await page.route('**/planner/api', route => route.request().postDataJSON().action === 'load'
+    ? route.fulfill({ status: 401 }) : route.fallback());
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  const warning = page.getByRole('dialog').getByRole('alert');
+  await focused(warning);
+  assert.equal(await warning.innerText(), owner['Session expired. Copy your edits before signing in again.']);
+  const dialog = await treeNode(page, 'dialog', owner['Unsaved changes']);
+  assert.ok(!dialog.description);
+  const name = owner['Your unsaved input'];
+  const copy = await treeNode(page, 'textbox', name);
+  assert.equal(copy.properties.readonly, true);
+  await page.keyboard.press('Tab');
+  await focused(field(name));
+  assert.equal(await field(name).inputValue(), '1 · Café');
+  await page.keyboard.press('Tab');
+  await focused(button(owner['Sign in again']));
+  await scale(page);
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  await focused(button(owner['Sign in again']));
+  assert.equal(writes().length, 0);
 });
