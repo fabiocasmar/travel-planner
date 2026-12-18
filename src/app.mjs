@@ -11,6 +11,7 @@ import { loadExample, readTemplate } from './integrations/templates.mjs';
 import { showTrips, showPreview, reportError } from './ui/views.mjs';
 import { clearOperators } from './ui/transport.mjs';
 import { createPreferences } from './ui/preferences.mjs';
+import { printAvailability } from './ui/print.mjs';
 import { showTrip, tripForm } from './ui/trips.mjs';
 
 const byId = id => document.getElementById(id);
@@ -25,10 +26,10 @@ let activeTrip;
 // The print command can run before a trip is opened or after access is restricted.
 function printHint() {
   const control = workspace.querySelector('#print-itinerary');
-  const available = activeTrip && control && !control.closest('[hidden], [inert], .access-restricted');
-  document.body.dataset.printHint = !available ? t('Open a trip with at least one day to print an itinerary.')
-    : control.disabled ? t('Printing requires at least one trip day.')
-    : t('Use Print itinerary to choose what to include.');
+  const availability = activeTrip && printAvailability(control);
+  document.body.dataset.printHint = availability === 'ready' ? t('Use Print itinerary to choose what to include.')
+    : availability === 'disabled' && !activeTrip.days.length ? t('Printing requires at least one trip day.')
+    : t('Open a trip with at least one day to print an itinerary.');
 }
 
 // Keep private trip names in the workspace, outside tab titles and history.

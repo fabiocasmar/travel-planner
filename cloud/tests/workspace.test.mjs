@@ -1,4 +1,5 @@
 import { owner as ownerMessages } from '../../src/i18n/owner.mjs';
+import { planner as plannerMessages } from '../../src/i18n/planner.mjs';
 import assert from 'node:assert/strict';
 import { oceanRoute } from '../../tests/map-fixture.mjs';
 import { shared as sharedMessages } from '../../src/i18n/shared.mjs';
@@ -3312,7 +3313,7 @@ test('expiry after a lost payment reply keeps a manual copy and one committed ex
   assert.equal(calls.filter(([action]) => action === 'save').length, 1);
 });
 
-async function forecastClient(t, engine, serve, missing = false) {
+async function forecastClient(t, engine, serve, missing = false, clock = { time: '10:10', timeZone: 'Asia/Tokyo' }) {
   const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
   const { client, ownerUid, guest, advance } = await setup(t, assets);
   const owner = client(), visitor = client();
@@ -3320,7 +3321,7 @@ async function forecastClient(t, engine, serve, missing = false) {
   let trip = createTrip({ title: 'Private itinerary', startDate: '2040-08-10', endDate: '2040-08-10' });
   const { dayId } = trip.days[0];
   for (const name of ['Harbor', 'Terrace']) {
-    trip = addVisit(trip, dayId, { name, location: 'Private location', note: 'Private note', time: '10:10', timeZone: 'Asia/Tokyo' });
+    trip = addVisit(trip, dayId, { name, location: 'Private location', note: 'Private note', ...clock });
   }
   if (!missing) trip = configureRoute(trip, { stops: trip.days[0].visits.map(({ visitId }, i) => ({
     visitId, latitude: 35.678912 + i, longitude: 139.321057 + i,
@@ -3358,25 +3359,60 @@ async function forecastClient(t, engine, serve, missing = false) {
     await panel.getByRole('checkbox', { name: 'Allow one request to Open-Meteo' }).check();
     await tap('Get forecast');
   };
-  const manual = async (hours = 0) => {
+  const manual = async (hours = 0, choices = []) => {
     await tap('Add weather');
     await page.getByLabel('Forecast age (hours)').fill(String(hours));
     await page.getByLabel('Feels like (°C)').fill('24');
     await page.getByLabel('Wind (km/h)').fill('5');
     await page.getByLabel('Rain chance (%)').fill('10');
+    for (const label of choices) await page.getByRole('dialog').getByLabel(label, { exact: true }).check();
     await page.getByRole('button', { name: 'Save weather', exact: true }).tap();
     await panel.getByText(hours >= 6 ? 'Last saved weather' : 'Fresh manual entry', { exact: true }).waitFor();
   };
-  return { owner, trip, page, panel, forecast, tap, allow, manual, requests, errors, home };
+  return { owner, visitor, trip, page, panel, forecast, tap, allow, manual, requests, errors, home };
 }
 
 const forecastHeaders = { 'Access-Control-Allow-Origin': '*' };
-const forecastResponse = route => route.fulfill({ headers: forecastHeaders, json: {
+const forecastResponse = (route, sample = '2040-08-10T01:00Z', wind = 35, rain = 70) => route.fulfill({ headers: forecastHeaders, json: {
   utc_offset_seconds: 0, ignored: 'Untrusted provider text',
   hourly_units: { time: 'unixtime', apparent_temperature: '°C', wind_speed_10m: 'km/h', precipitation_probability: '%' },
-  hourly: { time: [Date.parse('2040-08-10T01:00Z') / 1000], apparent_temperature: [8], wind_speed_10m: [35],
-    precipitation_probability: [70] },
+  hourly: { time: [Date.parse(sample) / 1000], apparent_temperature: [8], wind_speed_10m: [wind],
+    precipitation_probability: [rain] },
 } });
+
+for (const engine of [chromium, webkit]) {
+  test(engine.name() + ' forecast status stays rendered and silent across an unchanged refresh', async t => {
+    const { page, forecast, allow, manual, errors } = await forecastClient(t, engine, forecastResponse);
+    const status = forecast.getByRole('status', { includeHidden: true });
+    assert.notEqual(await status.evaluate(node => getComputedStyle(node).display), 'none');
+    await allow();
+    await forecast.getByText(/Warm coat/).waitFor();
+    await status.evaluate(node => {
+      window.forecastAnnouncements = 0;
+      new MutationObserver(() => window.forecastAnnouncements++).observe(node, { childList: true, characterData: true, subtree: true });
+    });
+    await manual();
+    await forecast.getByText(/Manual entry takes priority/).waitFor();
+    assert.equal(await page.evaluate(() => window.forecastAnnouncements), 0);
+    assert.deepEqual(errors, []);
+  });
+
+  test(engine.name() + ' forecast advice expires at the local period boundary within the UTC sample hour', async t => {
+    const sample = '2040-08-10T00:00Z';
+    const { page, forecast, allow, requests, errors } = await forecastClient(t, engine,
+      route => forecastResponse(route, sample), false, { time: '05:50', timeZone: 'Asia/Kolkata' });
+    await page.clock.setSystemTime(new Date('2040-08-10T00:05:20Z'));
+    await allow();
+    await forecast.getByText(/Warm coat/).waitFor();
+    await page.clock.fastForward(24 * 60000);
+    assert.match(await forecast.innerText(), /Warm coat/);
+    await page.clock.fastForward(42000);
+    assert.doesNotMatch(await forecast.innerText(), /Warm coat|Rain shell|Consider packing/);
+    assert.match(await forecast.innerText(), /Feels like/);
+    assert.equal(requests.length, 1);
+    assert.deepEqual(errors, []);
+  });
+}
 
 for (const engine of [chromium, webkit]) test(engine.name() + ' weather consent sends only one forecast and preserves a manual override', async t => {
   const { owner, trip, page, panel, forecast, tap, allow, manual, requests, errors, home } =
@@ -3456,6 +3492,100 @@ for (const engine of [chromium, webkit]) test(engine.name() + ' weather consent 
   assert.equal(stored[0].value[0].entry.feelsLike, 24);
   assert.equal((await owner.json({ action: 'load', tripId: trip.tripId })).trip.revision, trip.revision);
   assert.equal(requests.length, 1);
+  assert.deepEqual(errors, []);
+});
+
+for (const engine of [chromium, webkit]) {
+  test(engine.name() + ' weather consent respects a stale entry’s packing and access choices without sharing them', async t => {
+    const { page, panel, owner, trip, forecast, allow, manual, requests, errors } =
+      await forecastClient(t, engine, route => forecastResponse(route, undefined, 5, 10));
+    await manual(12, ['Warm layer', 'Warm coat', 'Rain shell', 'Prefer extra breaks', 'Need accessible stops']);
+    const before = await owner.json({ action: 'private' });
+    assert.equal(requests.length, 0);
+    await allow();
+    await forecast.getByText(/Fetched 0 min ago/).waitFor();
+    const text = await forecast.innerText();
+    assert.match(text, /Feels like 8 °C · Wind 5 km.h · Rain 10%/);
+    assert.match(text, /From your bag · Warm layer, Warm coat/);
+    assert.doesNotMatch(text, /Consider packing|Rain shell|Light top|Keep your preferred pace/);
+    assert.match(text, /slower pace/);
+    assert.match(text, /Check step-free access/);
+    assert.equal(requests.length, 1);
+    assert.doesNotMatch(JSON.stringify(requests), /Warm|Rain shell|accessible|breaks|packed|Private/i);
+    assert.deepEqual(await owner.json({ action: 'private' }), before);
+    assert.equal((await owner.json({ action: 'load', tripId: trip.tripId })).trip.revision, trip.revision);
+    await panel.getByRole('combobox', { name: 'Weather stop' }).selectOption({ index: 1 });
+    await allow();
+    await forecast.getByText(/Fetched 0 min ago/).waitFor();
+    assert.match(await forecast.innerText(), /Consider packing · Warm layer, Warm coat/);
+    assert.match(await forecast.innerText(), /Keep your preferred pace/);
+    assert.doesNotMatch(await forecast.innerText(), /From your bag|step-free/);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    assert.equal(requests.length, 2);
+    assert.deepEqual(errors, []);
+  });
+
+  test(engine.name() + ' weather consent carries opted-in trip preferences through manual expiry and removes them on opt-out', async t => {
+    const { page, panel, owner, trip, forecast, tap, allow, manual, requests, errors } =
+      await forecastClient(t, engine, route => forecastResponse(route, undefined, 5, 10));
+    const prefs = { restWindows: 'Private lunch', accessibility: 'Private ramp', familySuggestions: true, interests: 'Hidden topic' };
+    await owner.json({ action: 'putPrivate', key: 'trip-' + trip.tripId, value: prefs, revision: null });
+    await page.reload();
+    await page.getByText('Weather & clothing', { exact: true }).tap();
+    await manual(5.99, ['Warm layer', 'Use trip preferences', 'Children are traveling']);
+    await allow();
+    await forecast.getByText(/Manual entry takes priority/).waitFor();
+    assert.doesNotMatch(await forecast.innerText(), /Private|children|From your bag/);
+    const forget = forecast.getByRole('button', { name: 'Forget forecast' });
+    await forget.focus();
+    await page.clock.fastForward(40000);
+    await panel.getByText('Last saved weather', { exact: true }).waitFor();
+    const text = await forecast.innerText();
+    assert.match(text, /Rest · Private lunch/);
+    assert.match(text, /Access · Private ramp/);
+    assert.match(text, /Bring a spare layer for children/);
+    assert.match(text, /slower pace/);
+    assert.match(text, /From your bag · Warm layer/);
+    assert.match(text, /Consider packing · Warm coat/);
+    assert.doesNotMatch(text, /Hidden topic|Light top/);
+    assert.ok(await forget.evaluate(node => node === document.activeElement));
+    await tap('Update weather');
+    await page.getByRole('dialog').getByLabel('Use trip preferences').uncheck();
+    await page.getByRole('button', { name: 'Save weather' }).tap();
+    await forecast.getByText('Keep your preferred pace.', { exact: true }).waitFor();
+    assert.doesNotMatch(await forecast.innerText(), /step-free|children|Private|Hidden topic/);
+    assert.match(await forecast.innerText(), /From your bag · Warm layer/);
+    assert.equal(requests.length, 1);
+    assert.doesNotMatch(JSON.stringify(requests), /lunch|ramp|Hidden|children|Warm|accessibility|restWindows/i);
+    assert.deepEqual(errors, []);
+  });
+}
+
+test('weather consent translates forecast advice but keeps private preference text in the owner panel', async t => {
+  const { owner, visitor, trip, page, panel, tap, manual, requests, errors } =
+    await forecastClient(t, chromium, route => forecastResponse(route, undefined, 5, 10));
+  await owner.json({ action: 'putPrivate', key: 'trip-' + trip.tripId,
+    value: { restWindows: 'Quiet lunch', familySuggestions: true }, revision: null });
+  await page.reload();
+  await page.getByText('Weather & clothing', { exact: true }).tap();
+  await manual(12, ['Warm layer', 'Use trip preferences', 'Children are traveling']);
+  await page.locator('#language').selectOption('es');
+  const forecast = panel.getByRole('region', { name: ownerMessages['Optional forecast'] });
+  await tap(ownerMessages['Review forecast request']);
+  await forecast.getByRole('checkbox', { name: ownerMessages['Allow one request to Open-Meteo'] }).check();
+  assert.equal(requests.length, 0);
+  await tap(ownerMessages['Get forecast']);
+  await forecast.getByRole('button', { name: ownerMessages['Forget forecast'] }).waitFor();
+  const text = await forecast.innerText();
+  assert.ok(text.includes(plannerMessages['From your bag · '] + plannerMessages['Warm layer']));
+  assert.ok(text.includes(plannerMessages['Consider packing · '] + plannerMessages['Warm coat']));
+  assert.ok(text.includes(plannerMessages['Rest'] + ' · Quiet lunch'));
+  assert.ok(text.includes(plannerMessages['Bring a spare layer for children.']));
+  const shared = await visitor.send('/shared/api', { action: 'load' });
+  assert.equal(shared.status, 200);
+  assert.doesNotMatch(await shared.text(), /Quiet lunch|restWindows|familySuggestions|Warm layer|packed/);
+  assert.equal(requests.length, 1);
+  assert.doesNotMatch(JSON.stringify(requests), /Quiet|lunch|restWindows|familySuggestions|Warm|packed/);
   assert.deepEqual(errors, []);
 });
 
@@ -4440,6 +4570,37 @@ async function editDeviceGrant({ member, guest }, role, spending) {
     permissions: { spending, reservations: false, ...(spending && { spendingVersion: 2 }) } });
 }
 
+test('sealed receipt fallback after a permission edit releases both days without another submission', async t => {
+  const device = await queuedDevice(t);
+  const { page, proxy, read, editor, saved, guest, advance, load } = device;
+  proxy.dropFirstApply = true;
+  await page.getByRole('button', { name: 'Sync now' }).click();
+  await page.getByText(/could not confirm/).waitFor();
+  const committed = await load();
+  assert.equal(committed.visitFacts.length, 1);
+  assert.equal((await read()).sealed, true);
+  proxy.disconnected = false;
+  await editDeviceGrant(device, 'editor', true);
+  await page.getByRole('button', { name: 'Sync now' }).click();
+  await page.getByText(/Permissions changed. Sign in/).waitFor();
+  advance();
+  await editor.login(guest);
+  const writes = [];
+  page.on('request', req => {
+    if (req.url().endsWith('/shared/api') && req.postDataJSON()?.action === 'apply') writes.push('apply');
+  });
+  await page.goto(proxy.origin + '/shared/saved.html');
+  await page.getByText(/Visits confirmed|Nothing was resubmitted/).first().waitFor();
+  const fresh = await read();
+  assert.equal(fresh.pending, null);
+  assert.equal(fresh.sealed, false);
+  assert.equal(fresh.conflict, false);
+  assert.notEqual(fresh.snapshot.scope, saved.snapshot.scope);
+  assert.ok(await page.getByRole('button', { name: 'Complete Seaside' }).isEnabled());
+  assert.deepEqual(writes, []);
+  assert.deepEqual(await load(), committed);
+});
+
 test('device grant keeps an unsent batch through editor permission changes and rechecks on explicit review', async t => {
   const device = await queuedDevice(t);
   const { page, proxy, read, editor, saved, guest, advance, load } = device;
@@ -4615,6 +4776,43 @@ async function todayCase(t, proxy, firstMode = 'walking') {
   if (proxy) proxy.identity = editor;
   return { owner, editor, viewer, tripId, load: async () => (await owner.json({ action: 'load', tripId })).trip };
 }
+
+for (const [engine, timezoneId, instant] of [
+  [chromium, 'Pacific/Honolulu', '2030-03-01T08:00Z'],
+  [webkit, 'Pacific/Kiritimati', '2030-03-01T14:00Z'],
+]) test('Today keeps the first visit clock in the shared and saved itinerary on ' + timezoneId, async t => {
+  const proxy = {};
+  const { owner, editor, load } = await todayCase(t, proxy);
+  const original = await load();
+  const [first, second] = original.days[0].visits;
+  let trip = editVisit(original, second.visitId, { timeZone: '' });
+  trip = confirmVisit(trip, first.visitId, { actualDate: trip.startDate });
+  await owner.json({ action: 'save', trip, expectedRevision: original.revision });
+  const view = await (await editor.send('/shared/api', { action: 'load' })).json();
+  assert.equal(view.trip.days[0].visits[1].zone, 'Europe/Paris');
+  assert.doesNotMatch(JSON.stringify(view), /Private origin|Owner note|07:15/);
+  const browser = await engine.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 730 }, timezoneId });
+  page.setDefaultTimeout(6000);
+  await page.clock.setFixedTime(new Date(instant));
+  await page.goto(proxy.origin + '/shared/');
+  const card = page.locator('#mobile-today');
+  const check = async () => {
+    await card.getByRole('heading', { name: 'Quay' }).waitFor();
+    assert.match(await card.innerText(), /Europe\/Paris/);
+    assert.ok(await card.getByRole('button', { name: 'Mark visited' }).isEnabled());
+  };
+  await check();
+  await page.getByText('Keep days on this device', { exact: true }).click();
+  await page.getByRole('checkbox', { name: /^Day 1 ·/ }).check();
+  await page.getByRole('button', { name: 'Save selected days' }).click();
+  await page.getByRole('link', { name: 'Open saved days' }).waitFor();
+  proxy.disconnected = true;
+  await page.goto(proxy.origin + '/');
+  await check();
+  assert.equal((await load()).visitFacts.length, 1);
+});
 
 for (const result of ['conflict', 'invalid', 'response lost']) {
   test('Today handles a hosted planner visit save · ' + result, async t => {
@@ -6838,13 +7036,28 @@ for (const entry of ['owner', 'guest', 'shared', 'reader']) test('sign-out revie
   assert.match(prompts[0], /unsent visits/);
   assert.deepEqual(await read(), saved);
   assert.equal((await proxy.identity.send('/shared/api', { action: 'load' })).status, 200);
+  // Change the stored record at the confirmation boundary. This reproduces
+  // another tab sealing the batch even when the browser pauses sibling tabs
+  // for a native prompt. Both prompts and the warning use real dialogs.
   await page.evaluate(key => {
-    const current = JSON.parse(localStorage.getItem(key));
-    localStorage.setItem(key, JSON.stringify({ ...current, sealed: true }));
+    const confirm = window.confirm;
+    window.confirm = message => {
+      window.confirm = confirm;
+      const accepted = confirm.call(window, message);
+      const current = JSON.parse(localStorage.getItem(key));
+      localStorage.setItem(key, JSON.stringify({ ...current, sealed: true }));
+      return accepted;
+    };
   }, daysKey);
   await signOut.click();
-  assert.equal(prompts.length, 2);
-  assert.match(prompts[1], /already be saved/);
+  assert.equal(prompts.length, 3);
+  assert.match(prompts[1], /unsent visits/);
+  assert.match(prompts[2], /Still signed in.*another tab.*sign out again/);
+  assert.deepEqual(await read(), { ...saved, sealed: true });
+  assert.equal((await proxy.identity.send('/shared/api', { action: 'load' })).status, 200);
+  await signOut.click();
+  assert.equal(prompts.length, 4);
+  assert.match(prompts[3], /already be saved/);
   if (['owner', 'guest'].includes(entry)) await page.waitForURL(proxy.origin + '/');
   else await page.getByText('Signed out', { exact: true }).waitFor();
   assert.equal(await read(), null);
