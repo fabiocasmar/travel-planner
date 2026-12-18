@@ -447,6 +447,31 @@ async function applyOperation(trip, op, scope) {
 
 export function createCloudTrips(access) {
   if (!access) return null;
+
+  // Two simultaneous submissions can both read an empty receipt and
+  // contend for the same Firestore locks. Queue only matching payment
+  // keys on this host. Never share a result, credential or authorization.
+  const pendingPayments = new Map();
+  async function submitPayment(slot, submit) {
+    const prior = pendingPayments.get(slot);
+    const turn = Promise.withResolvers();
+    pendingPayments.set(slot, turn.promise);
+    try {
+      await prior;
+      try {
+        return await submit();
+      } catch (error) {
+        // Another host can still win. After an aborted transaction or
+        // a create collision, check the receipt without another write.
+        if (![10, 409, 6].includes(error?.code)) throw error;
+        return await submit(error);
+      }
+    } finally {
+      turn.resolve();
+      if (pendingPayments.get(slot) === turn.promise) pendingPayments.delete(slot);
+    }
+  }
+
   return {
     async migrate(token, input) {
       const copy = sharedCopy(input);
@@ -534,7 +559,7 @@ export function createCloudTrips(access) {
 
     async apply(token, id, input, expectedScope, googleGuests = false) {
       const request = structuredClone(input);
-      return access.withTrip(token, id, 'edit', async scope => {
+      const submit = contention => access.withTrip(token, id, contention ? 'read' : 'edit', async scope => {
         verifyScope(scope, expectedScope);
         if (scope.role !== 'owner' && request?.operation?.type === 'approve') {
           check(request.operation.preview?.kind === 'shared-move'
@@ -542,15 +567,17 @@ export function createCloudTrips(access) {
             && request.operation.preview.proposal.operations[0]?.type === 'moveVisit', 'Trip access denied.');
         }
         const link = await guestLink(scope, googleGuests);
-        return forCaller(await applySharedRequest({ ...scope, travelerVersion: link?.version }, request), scope, link);
+        return forCaller(await applySharedRequest({ ...scope, travelerVersion: link?.version }, request, contention), scope, link);
       });
+      if (request?.operation?.type !== 'expense' || typeof request.key !== 'string') return submit();
+      return submitPayment(digest([id, expectedScope ?? null, request.key]), submit);
     },
   };
 }
 
 // Native approval can consume a pending request atomically with the trip write.
 // This is a trusted transaction helper, never an additional MCP tool.
-export async function applySharedRequest(scope, input) {
+export async function applySharedRequest(scope, input, contention) {
   check(scope.role === 'owner' || scope.role === 'editor', 'Trip access denied.');
   const request = structuredClone(input);
   requireFields(request, ['key', 'base', 'operation']);
@@ -572,6 +599,9 @@ export async function applySharedRequest(scope, input) {
   const { tx, trip, role, uid } = scope;
   const receipt = trip.collection('requests').doc(digest([uid, request.key]));
   const previous = await tx.get(receipt);
+  // A missing receipt leaves the outcome unconfirmed. Never run an
+  // operation in this read-only transaction.
+  if (contention && !previous.exists) throw contention;
   const current = await readSharedPlan(scope);
   const source = await guestUndoSource(scope, current.value);
   const undoable = canUndo(scope, current.value, source);
