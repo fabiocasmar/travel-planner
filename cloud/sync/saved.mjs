@@ -278,6 +278,7 @@ async function check(focus = false, approved, retry = true) {
   active = selection;
   if (result === 'offline-saved' && saved.paused === latest.paused) offlinePause = latest.paused;
   status = latest.paused === 'permissions' ? 'Permissions changed. Sign in again to check the saved visits.'
+    : latest.paused === 'signin' && !latest.pending ? 'Sign in again to check saved days.'
     : latest.paused === 'signin' ? 'Sign in again to sync saved days. Your queued visits are still on this device.'
     : offlinePause ? 'Offline · using the verified saved copy. Reconnect and select this trip to sync.'
     : ['different', 'elsewhere'].includes(latest.paused) ? 'Another trip is selected. Open saved days to resume.'

@@ -54,6 +54,7 @@ export const shared = Object.fromEntries([
   ["The updated trip cannot be saved offline. The local copy was removed.","No se puede guardar el viaje actualizado sin conexión. Se eliminó la copia local."],
   ["Visits confirmed. The updated trip cannot be saved offline. The local copy was removed.","Visitas confirmadas. No se puede guardar el viaje actualizado sin conexión. Se eliminó la copia local."],
   ["Access ended. Saved days and unsent visits were removed.","El acceso terminó. Se eliminaron los días guardados y las visitas sin enviar."],
+  ["Sign in again to check saved days.","Vuelve a iniciar sesión para comprobar los días guardados."],
   ["Sign in again to sync saved days. Your queued visits are still on this device.","Vuelve a iniciar sesión para sincronizar. Las visitas pendientes siguen en este dispositivo."],
   ["Another trip is selected. Open saved days to resume.","Hay otro viaje seleccionado. Abre los días guardados para continuar."],
   ["Visits confirmed. The saved dates changed, so the local copy was removed.","Visitas confirmadas. Se eliminó la copia local porque cambiaron las fechas guardadas."],
