@@ -229,7 +229,7 @@ function settlementPanel(trip, totals, save) {
   for (const item of plan) {
     const line = names.get(item.fromId) + ' owes ' + names.get(item.toId) + ' · ' + amount(item.amountMinor);
     const row = el('div', null, 'row');
-    row.append(el('strong', line), button('Record settlement', () => {
+    const record = button('Record settlement', () => {
       const settlementId = crypto.randomUUID();
       editor('Record settlement', 'Confirm settlement', [
         el('p', line, 'wide'),
@@ -242,19 +242,25 @@ function settlementPanel(trip, totals, save) {
         }
         return save(recordSettlement(trip, { ...item, amountMinor, settlementId, currency }));
       });
-    }, 'quiet'));
+    }, 'quiet');
+    record.setAttribute('aria-label', 'Record settlement · ' + line);
+    row.append(el('strong', line), record);
     panel.append(row);
   }
   if (trip.settlements?.length) panel.append(el('h3', 'Settlement history'));
-  for (const item of trip.settlements ?? []) {
+  for (const [index, item] of (trip.settlements ?? []).entries()) {
     const line = names.get(item.fromId) + ' paid ' + names.get(item.toId) + ' · ' + amount(item.amountMinor);
     const row = el('div', null, 'row');
     row.append(el('span', line));
     if (item.reversed) row.append(el('small', 'Reversed'));
-    else row.append(button('Reverse settlement', () => editor('Reverse settlement', 'Confirm reversal', [
-      el('p', line, 'wide'),
-      el('p', 'This restores the balance. No money will be sent. Trip spending stays unchanged.', 'wide'),
-    ], () => save(reverseSettlement(trip, item.settlementId))), 'quiet'));
+    else {
+      const reverse = button('Reverse settlement', () => editor('Reverse settlement', 'Confirm reversal', [
+        el('p', line, 'wide'),
+        el('p', 'This restores the balance. No money will be sent. Trip spending stays unchanged.', 'wide'),
+      ], () => save(reverseSettlement(trip, item.settlementId))), 'quiet');
+      reverse.setAttribute('aria-label', 'Reverse settlement · ' + (index + 1) + ' · ' + line);
+      row.append(reverse);
+    }
     panel.append(row);
   }
   return panel;

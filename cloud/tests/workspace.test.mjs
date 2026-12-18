@@ -16,7 +16,7 @@ import { addVisit, addExpense, createTrip, updateTrip } from '../../src/domain/t
 import { makeProposal } from '../../src/domain/proposals.mjs';
 import { recordRefund, saveReservation } from '../../src/domain/reservations.mjs';
 import { setForecastSettings } from '../../src/domain/forecast.mjs';
-import { ledgerSummary } from '../../src/domain/ledger.mjs';
+import { ledgerSummary, recordSettlement } from '../../src/domain/ledger.mjs';
 import { baseOf } from '../plans.mjs';
 import { createEmulatorAccess } from '../access.mjs';
 import { createPilotHost } from '../pilot-host.mjs';
@@ -1664,9 +1664,9 @@ test('three split payments survive owner settlement, lost reply, reopening both 
   const tap = (page, name) => button(page, name).tap();
   const plan = page => page.getByText(/Traveler 3 · Sam owes Traveler 1 · Alex.*3\.00/).first();
   for (const page of [planner, shared, other]) await plan(page).waitFor();
-  assert.equal(await button(other, 'Record settlement').count(), 0);
+  assert.equal(await button(other, /^Record settlement/).count(), 0);
   await other.getByText(/before refunds and settlements/i).waitFor();
-  await tap(shared, 'Record settlement');
+  await tap(shared, /^Record settlement/);
   await shared.getByLabel('Settlement amount').fill('3.01');
   await tap(shared, 'Confirm settlement');
   await shared.getByText(/outstanding balance/).waitFor();
@@ -1679,13 +1679,13 @@ test('three split payments survive owner settlement, lost reply, reopening both 
   for (const page of [planner, shared]) {
     await page.reload();
     await page.getByText('All tracked balances are settled.', { exact: true }).waitFor();
-    assert.equal(await button(page, 'Reverse settlement').count(), 1);
+    assert.equal(await button(page, /^Reverse settlement/).count(), 1);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   }
   await other.reload();
   await plan(other).waitFor();
-  assert.equal(await button(other, 'Reverse settlement').count(), 0);
-  await tap(planner, 'Reverse settlement');
+  assert.equal(await button(other, /^Reverse settlement/).count(), 0);
+  await tap(planner, /^Reverse settlement/);
   await tap(planner, 'Confirm reversal');
   for (const page of [planner, shared]) await plan(page).waitFor();
   const saved = (await owner.json({ action: 'load', tripId })).trip;
@@ -1710,7 +1710,7 @@ test('a stale settlement cannot be silently reapplied in the shared owner view',
   await routeSession(page, owner);
   await page.goto(origin + '/shared/');
   const control = name => page.getByRole('button', { name, exact: true });
-  await control('Record settlement').click();
+  await control(/^Record settlement/).click();
   const { scope, trip: shared } = await (await owner.send('/shared/api', { action: 'load' })).json();
   const settlement = { ...shared.balances.plan[0], amountMinor: 100, settlementId: 'other-tab', currency: 'EUR' };
   const result = await owner.send('/shared/api', { action: 'apply', scope, input: {
@@ -1722,11 +1722,53 @@ test('a stale settlement cannot be silently reapplied in the shared owner view',
   assert.equal(await control('Compare with latest').count(), 0);
   await control('Cancel draft').click();
   await page.getByText(/Traveler 3 · Sam owes Traveler 1 · Alex.*2\.00/).waitFor();
-  await control('Reverse settlement').click();
+  await control(/^Reverse settlement/).click();
   await control('Confirm reversal').click();
   await page.getByText(/Traveler 3 · Sam owes Traveler 1 · Alex.*3\.00/).waitFor();
   const saved = (await owner.json({ action: 'load', tripId })).trip;
   assert.equal(saved.settlements.length, 1);
   assert.ok(saved.settlements[0].reversed);
   assert.deepEqual(saved.expenses, trip.expenses);
+});
+
+test('owner settlement actions distinguish duplicate names and repeated amounts in both views', async t => {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const { client, ownerUid } = await setup(t, assets);
+  const owner = client();
+  await owner.login(ownerUid);
+  const source = threePayments(true);
+  const { tripId, participants: [first, , payer] } = source;
+  const { trip } = await owner.json({ action: 'save', trip: source, expectedRevision: null });
+  await owner.json({ action: 'select', tripId });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const open = () => browser.newPage({ viewport: { width: 320, height: 760 } });
+  const planner = await open(), shared = await open();
+  for (const page of [planner, shared]) {
+    page.setDefaultTimeout(6000);
+    await routeSession(page, owner);
+  }
+  await planner.goto(origin + '/planner/#trip=' + tripId);
+  await shared.goto(origin + '/shared/');
+  for (const page of [planner, shared]) {
+    await page.getByText('Settlement plan', { exact: true }).waitFor();
+    for (const recipient of [1, 2]) {
+      const name = new RegExp('^Record settlement · Traveler 3 · Sam owes Traveler ' + recipient + ' · Alex.*EUR.*1[.]00');
+      assert.equal(await page.getByRole('button', { name }).count(), 1);
+    }
+  }
+  let current = trip;
+  for (const settlementId of ['first-part', 'second-part']) {
+    const next = recordSettlement(current, { fromId: payer.id, toId: first.id, currency: 'EUR', settlementId, amountMinor: 50 });
+    current = (await owner.json({ action: 'save', trip: next, expectedRevision: current.revision })).trip;
+  }
+  for (const page of [planner, shared]) {
+    await page.reload();
+    await page.getByText('Settlement history', { exact: true }).waitFor();
+    for (const position of [1, 2]) {
+      const name = new RegExp('^Reverse settlement · ' + position + ' · Traveler 3 · Sam paid Traveler 1 · Alex.*EUR.*0[.]50');
+      assert.equal(await page.getByRole('button', { name }).count(), 1);
+    }
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
 });

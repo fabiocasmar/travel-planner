@@ -43,7 +43,7 @@ for (const engine of [chromium, webkit]) {
     const due = page.getByText(/Traveler 3 · Sam owes Traveler 1 · Alex.*3\.00/).first();
     await due.waitFor();
     await fits();
-    await tap('Record settlement');
+    await tap(/^Record settlement · Traveler 3 .*Traveler 1/);
     const amount = page.getByLabel('Settlement amount');
     await amount.fill('3.01');
     await tap('Confirm settlement');
@@ -58,10 +58,10 @@ for (const engine of [chromium, webkit]) {
     assert.deepEqual(saved.expenses, original.trip.expenses);
     await page.reload();
     await tap('Group outing');
-    await tap('Reverse settlement');
+    await tap(/^Reverse settlement · 1 · Traveler 3 .*Traveler 1/);
     await tap('Cancel');
     assert.equal((await backup()).settlements[0].reversed, false);
-    await tap('Reverse settlement');
+    await tap(/^Reverse settlement · 1 · Traveler 3 .*Traveler 1/);
     await tap('Confirm reversal');
     await due.waitFor();
     const after = await backup();
