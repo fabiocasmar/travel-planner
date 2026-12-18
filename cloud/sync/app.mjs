@@ -695,6 +695,10 @@ function itinerary(day, editable) {
 
 let suspendedFocus;
 
+function availableControl(node) {
+  return node?.isConnected && !node.disabled && !node.closest('[hidden],[inert]');
+}
+
 function render() {
   const focused = document.activeElement;
   const status = byId('status');
@@ -711,11 +715,11 @@ function render() {
   openers.clear();
   readingTargets.clear();
   renderPage();
-  if (focused.isConnected && !resume) return;
+  if (!resume && availableControl(focused)) return;
   const { key, id, field, start, end, direction } = target;
   const match = key ? openers.get(key) : id ? byId(id)
     : field && [...panel.querySelectorAll('input,select')].find(item => item.name === field);
-  if (match && !match.disabled && !match.closest('[hidden],[inert]')) {
+  if (availableControl(match)) {
     match.focus({ preventScroll: true });
     if (field && start != null) match.setSelectionRange(start, end, direction);
     return;
@@ -799,7 +803,7 @@ export function mountSharedTrip({
       if (data === 'signedOut' || (data?.denied && data.denied === state?.scope)) client.close();
     };
   } catch { /* Storage partitioning may prevent cross-tab notifications. */ }
-  let rejectedCompletion;
+  let rejectedCompletion, extensionFocus;
   client = createSyncClient({
     request, readSavedDay, canReplay, onConfirmed, onPending,
     onExit(reason, scope) {
@@ -837,6 +841,13 @@ export function mountSharedTrip({
       state = next;
       render();
       const checking = rechecking || state.refreshing || ['loading', 'offline', 'pending'].includes(state.phase);
+      const status = byId('status');
+      if (checking && extensions.contains(document.activeElement)) {
+        // Keep the mounted node so pending replies can change its label
+        // or role while the panel is temporarily outside the focus order.
+        extensionFocus = { control: document.activeElement, scope: state.scope };
+        status.focus({ preventScroll: true });
+      } else if (document.activeElement !== status) extensionFocus = null;
       extensions.hidden = Boolean(checking);
       offline.hidden = state.refreshing && !state.showSavedDay;
       if (state.trip) {
@@ -848,6 +859,17 @@ export function mountSharedTrip({
       } else {
         offline.replaceChildren();
         extensions.replaceChildren();
+      }
+      if (extensionFocus && (!checking || !state.trip)) {
+        const { control, scope } = extensionFocus;
+        extensionFocus = null;
+        if (state.trip && state.scope === scope && document.activeElement === status) {
+          const available = extensions.contains(control) && !control.disabled && !control.closest('[hidden],[inert]');
+          const loaded = available && control.matches('[role=status]') && !control.textContent;
+          const target = loaded ? control.parentElement.querySelector('input:not(:disabled)') : control;
+          if (available && target) target.focus({ preventScroll: true });
+          else byId('shared-title')?.focus({ preventScroll: true });
+        }
       }
       onChange?.(next);
       if (submitted && here) returnToPlan(submitted);
