@@ -4,7 +4,14 @@ import { validateTemplate } from './template.mjs';
 import { createTrip, createVisit, endDateFor, validateTrip } from './trips.mjs';
 
 export function hasContactDetails(value) {
-  return /\S+@\S+|(?:https?:\/\/|www\.)|(?:\d[\s().+-]*){9,}/i.test(value);
+  if (/\S+@\S+|(?:https?:\/\/|www\.)/i.test(value)) return true;
+  // Don't join digits across complete calendar dates. Keep the delimiters
+  // so a neighboring phone number is still tested in its entirety.
+  const text = value.replace(/(?<![\d+-])\b\d{4}-\d{2}-\d{2}\b(?!-\d)/g, date => {
+    const instant = new Date(date + 'T00:00:00Z');
+    return Number.isFinite(instant.getTime()) && instant.toISOString().startsWith(date) ? 'date' : date;
+  });
+  return /(?:\d[\s().+-]*){9,}/.test(text);
 }
 
 // Local files bypass the build's privacy check. Reject obvious contact or

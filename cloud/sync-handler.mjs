@@ -1,23 +1,47 @@
 // This handler is mounted explicitly by a trusted host. It never accepts a
 // trip ID, Firebase credential or role as a selector from the browser.
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { requireFields } from '../src/domain/validation.mjs';
 import { sharedView, createCloudTrips, travelerVersion } from './plans.mjs';
 import { digest } from './records.mjs';
 
+const workerPath = '/shared/offline-worker.mjs';
+// Public imports needed to open a saved day. Optional routes and private
+// capabilities belong in the per-host available map, outside this shell.
+// Keep the reader's existing module URL and its import-free offline dependency.
 const assets = new Map([
+  ['/shared/domain/today.mjs', ['../../src/domain/today-plan.mjs', 'text/javascript']],
+  ['/shared/ui/today.mjs', ['../../src/ui/today.mjs', 'text/javascript']],
   ['/shared/i18n/language.mjs', ['../../src/i18n/language.mjs', 'text/javascript']],
   ['/shared/i18n/shared.mjs', ['../../src/i18n/shared.mjs', 'text/javascript']],
   ['/shared/i18n/domain.mjs', ['../../src/i18n/domain.mjs', 'text/javascript']],
+  ['/shared/device-days.mjs', ['device-days.mjs', 'text/javascript']],
   ['/shared/offline.mjs', ['offline.mjs', 'text/javascript']],
   ['/shared/offline-ui.mjs', ['offline-ui.mjs', 'text/javascript']],
-  ['/shared/offline-worker.mjs', ['offline-worker.mjs', 'text/javascript']],
   ['/shared/', ['index.html', 'text/html']],
   ['/shared/style.css', ['style.css', 'text/css']],
   ['/shared/start.mjs', ['start.mjs', 'text/javascript']],
   ['/shared/app.mjs', ['app.mjs', 'text/javascript']],
   ['/shared/client.mjs', ['client.mjs', 'text/javascript']],
+  ['/shared/payments.mjs', ['payments.mjs', 'text/javascript']],
+  ['/shared/itinerary.mjs', ['itinerary.mjs', 'text/javascript']],
+  ['/shared/transport.mjs', ['../../src/domain/transport.mjs', 'text/javascript']],
+  ['/shared/money.mjs', ['../../src/domain/money.mjs', 'text/javascript']],
 ]);
+
+const readAsset = file => readFile(new URL('sync/' + file, import.meta.url));
+
+async function offlineWorker(source) {
+  // A module-only change must update the worker script too. Integrity
+  // checks prevent a deployment mid-install from mixing two releases.
+  const files = await Promise.all([...assets].map(async ([path, [file]]) => {
+    const hash = createHash('sha256').update(await readAsset(file)).digest('base64');
+    return [path, 'sha256-' + hash];
+  }));
+  const version = digest([source.toString(), files]);
+  return 'const shell = ' + JSON.stringify({ version, files }) + ';\n' + source;
+}
 
 function check(ok, status = 400) {
   if (!ok) throw Object.assign(new Error('Request rejected.'), { status });
@@ -55,8 +79,12 @@ function validateOperation(op) {
   switch (op?.type) {
     case 'add': requireFields(op.visit, ['name']); break;
     case 'edit': requireFields(op.changes, ['name']); break;
+    case 'settlement': requireFields(op, ['type', 'settlement']); break;
+    case 'reverseSettlement': requireFields(op, ['type', 'settlementId']); break;
     case 'approveDelay': requireFields(op, ['type', 'query', 'candidateId']); break;
+    case 'reschedule':
     case 'complete':
+    case 'completeOffline':
     case 'undo': break;
     case 'expense': requireFields(op.expense, ['expenseId', 'description', 'amountMinor']); break;
     case 'approve':
@@ -100,6 +128,7 @@ function watch(res, { trip, member, membershipVersion, guest }, { revision, role
 }
 
 function responseStatus(error) {
+  if (error?.code === 'IDENTITY_UNVERIFIED') return 401;
   if (Number.isInteger(error?.status) && error.status >= 400 && error.status < 500) return error.status;
   if (/access denied/i.test(error?.message)) return 403;
   if (/changed|already used|fresh preview|undo is unavailable/i.test(error?.message)) return 409;
@@ -108,7 +137,7 @@ function responseStatus(error) {
   return 503;
 }
 
-export function createSyncHandler({ origin, access, plans = createCloudTrips(access), session, signOut, extensions = {}, ownerChatOnly = false }) {
+export function createSyncHandler({ origin, access, plans = createCloudTrips(access), session, signOut, extensions = {}, ownerChatOnly = false, hostedReader = false }) {
   const host = new URL(origin);
   check(origin === host.origin && (host.protocol === 'https:' ||
     (host.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(host.hostname))));
@@ -116,6 +145,12 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
   const features = ['privateFiles', 'remoteMcp'].filter(name => typeof extensions[name] === 'function');
   const canInvite = typeof extensions.invitations === 'function';
   const available = new Map(assets);
+  // Only explicit multi-day consent installs these reader files. Keep
+  // them outside the baseline shared interface and its one-day cache.
+  available.set('/shared/saved.html', ['saved.html', 'text/html']);
+  available.set('/shared/saved.mjs', ['saved.mjs', 'text/javascript']);
+  available.set('/shared/activity.mjs', ['activity.mjs', 'text/javascript']);
+  available.set(workerPath, ['offline-worker.mjs', 'text/javascript']);
   if (canInvite) available.set('/shared/invitations.mjs', ['invitations.mjs', 'text/javascript']);
   if (features.includes('remoteMcp')) {
     available.set('/shared/remote-chat.mjs', ['remote-chat.mjs', 'text/javascript']);
@@ -129,12 +164,13 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
     const identity = await session(req);
     check(identity?.token && identity.tripId, 401);
     const { token, tripId } = identity;
-    return access.withTrip(token, tripId, 'read', ({ uid, db, trip, role, membershipVersion, tripRevision }) => {
+    return access.withTrip(token, tripId, 'read', ({ uid, db, trip, role, membershipVersion, tripRevision, offlineOrigin }) => {
       check(identity.membershipVersion === undefined || identity.membershipVersion === membershipVersion, 401);
       const scope = digest([uid, tripId, membershipVersion]);
       check(expected === undefined || expected === scope, 403);
       const registry = db.collection('tripAccess').doc(tripId);
-      return { token, tripId, role, scope, trip, tripRevision, membershipVersion, member: registry.collection('members').doc(uid),
+      const continuity = hostedReader && offlineOrigin ? digest([uid, tripId, offlineOrigin]) : null;
+      return { token, tripId, role, scope, trip, tripRevision, membershipVersion, continuity, member: registry.collection('members').doc(uid),
         guest: canInvite && role !== 'owner' ? registry.collection('googleGuests').doc(uid) : null };
     });
   }
@@ -148,12 +184,15 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
       await signOut(req, res);
       return { ended: true };
     }
-    const { token, tripId, scope, role } = context;
+    const { token, tripId, scope, role, continuity } = context;
+    const reader = continuity ? { continuity } : {};
     const visible = canInvite && role === 'owner' ? [...features, 'invitations']
       : ownerChatOnly && role !== 'owner' ? features.filter(name => name !== 'remoteMcp') : features;
     switch (action) {
       case 'load':
-        return { ...project(await plans.load(token, tripId, scope, canInvite), scope), features: visible };
+        return { ...project(await plans.load(token, tripId, scope, canInvite), scope), ...reader, features: visible };
+      case 'history':
+        return plans.history(token, tripId, input, scope);
       case 'watch': {
         const linked = input && Object.hasOwn(input, 'travelerVersion');
         requireFields(input, ['revision', 'role', ...(linked ? ['travelerVersion'] : [])]);
@@ -169,6 +208,12 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
         const fresh = await authorize(req, scope);
         return { changed: hint.changed || changed(fresh) };
       }
+      case 'reviewSchedule':
+        check(role !== 'viewer', 403);
+        return plans.reviewSchedule(token, tripId, input, scope);
+      case 'reviewExpense':
+        check(role !== 'viewer', 403);
+        return plans.reviewExpense(token, tripId, input, scope, canInvite);
       case 'delay':
         check(role !== 'viewer', 403);
         return plans.delay(token, tripId, input, scope);
@@ -179,7 +224,7 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
       case 'apply':
         check(role !== 'viewer', 403);
         validateOperation(input?.operation);
-        return { ...project(await plans.apply(token, tripId, input, scope, canInvite), scope), features: visible };
+        return { ...project(await plans.apply(token, tripId, input, scope, canInvite), scope), ...reader, features: visible };
       case 'extension':
         requireFields(input, ['name', 'input']);
         if (input.name === 'remoteMcp' && ownerChatOnly) check(role === 'owner', 403);
@@ -201,9 +246,14 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
       check(req.headers.host === host.host, 403);
       if (req.method === 'GET' && available.has(req.url)) {
         const [file, type] = available.get(req.url);
-        const data = await readFile(new URL('sync/' + file, import.meta.url));
+        const data = await readAsset(file);
         res.setHeader('Content-Type', type + '; charset=utf-8');
-        res.end(data);
+        if (req.url === workerPath) return res.end(await offlineWorker(data));
+        // The same protected HTML is stored at opt-in. A hard reload
+        // may bypass the worker and must still check the right host.
+        res.end(hostedReader && file === 'saved.html'
+          ? data.toString().replace('<html lang="en">', '<html lang="en" data-reader-host="planner">')
+          : data);
         return;
       }
       check(req.url === '/shared/api' && req.method === 'POST', 404);
@@ -213,6 +263,9 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
     } catch (error) {
       if (!res.destroyed) {
         res.statusCode = responseStatus(error);
+        if ([409, 422].includes(res.statusCode) && error.code === 'OFFLINE_NOT_COMMITTED') {
+          return res.end(JSON.stringify({ reason: 'uncommitted' }));
+        }
         res.end(res.statusCode === 422 && error.code === 'protected' ? JSON.stringify({ reason: 'protected' }) : '{}');
       }
     }

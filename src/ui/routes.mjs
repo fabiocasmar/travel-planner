@@ -240,6 +240,7 @@ export function renderRoute(trip, day, save, mapOptions) {
   panel.append(actions, el('small', t('Times use your saved directional estimates and walking pace. No live traffic.')));
   if (pending.length) {
     const details = el('details');
+    details.id = 'trip-pending-stops';
     details.append(el('summary', t('Pending stop details')));
     for (const visit of pending) details.append(button(visit.name, () => stopForm(trip, visit, persist), 'quiet'));
     panel.append(details);

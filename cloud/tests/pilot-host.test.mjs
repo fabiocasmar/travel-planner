@@ -25,7 +25,8 @@ const loginPage = {
   html: '<p>Sign in</p><script>void 0</script>',
   csp: "default-src 'none'; script-src 'sha256-" + hash + "'; frame-ancestors 'none'",
 };
-const assets = ['', 'app.mjs', 'client.mjs', 'start.mjs', 'style.css', 'offline-ui.mjs',
+const assets = ['', 'app.mjs', 'client.mjs', 'money.mjs', 'payments.mjs', 'activity.mjs', 'itinerary.mjs', 'transport.mjs', 'start.mjs', 'style.css', 'offline-ui.mjs',
+  'domain/today.mjs', 'ui/today.mjs',
   'i18n/language.mjs', 'i18n/shared.mjs', 'i18n/domain.mjs'];
 const start = Date.UTC(2031, 0, 1);
 const seconds = start / 1000;

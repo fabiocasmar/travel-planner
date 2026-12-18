@@ -88,8 +88,10 @@ a comparison is open. Choose **Discard draft and reload** to delete it and
 take the saved version. Choose **Reapply reviewed changes** to keep editing.
 The planner checks the revision again and reopens your form. Review the
 result, confirm any new warnings and save. If another edit arrived during
-review, compare again. Reloading or reapplying trip details keeps your
-current day when it still exists.
+review, compare again. A temporary connection failure when you return
+to the tab leaves your choices in place. They apply only to the revision
+you reviewed. Reloading or reapplying trip details keeps your current
+day when it still exists.
 
 When a traveler is renamed, a planned stop moves or a deposit is
 corrected, the reopened expense shows the current label for the selected
@@ -125,8 +127,16 @@ the planner hides the saved details and blocks saving. Other dialogs
 close, including a pending date confirmation. Only trip, activity and
 expense forms offer a copy of your unsaved changes. Select and copy
 **Your unsaved input** before leaving. Linked selections omit names and IDs.
-An ellipsis can stand for saved text or an unchanged list item. Choose
-**Check again** to verify access before continuing.
+An ellipsis hides saved text and repeated words or numbers. The copy
+keeps text in previously empty fields and additions that the planner can
+separate from saved text. Replacements, partial deletions and ambiguous
+edits can appear as **Edited (saved text hidden)**. Clearing the whole
+field shows **Empty**.
+
+Returning to the tab keeps your selection. Choose **Check again** to
+verify access before continuing. The editor retains the full change in
+memory for a successful retry. If the session expired and draft storage
+is unavailable, hidden edits cannot be recovered after leaving the page.
 
 If **Add dates** loses the save response and cannot check the result, keep
 the review open. Retry **Apply dates** after reconnecting to reuse the same
@@ -140,7 +150,13 @@ sign-in link shown there separately. Saving an invitation sends no email.
 The first successful Google login activates the invitation. Guests start
 with itinerary access. **Share spending** and **Share reservations** are
 independent options. An editor can change activities, move visits and
-confirm visits. Adding expenses also requires spending access.
+confirm visits. **Edit schedule** opens day, time, duration, destination
+and transport controls. Review [schedule conflicts](validation/r17.md)
+before saving. Adding expenses also requires spending access. Sharing
+spending reveals traveler labels, who paid, shares and beneficiaries,
+reimbursements and the shared forecast. Only an explicit traveler link
+can preselect a guest as payer. The guest can choose a different traveler
+for each payment. Review the [shared expense workflow](validation/r15.md).
 Private notes, provider references, checklists, cash settings, comparisons,
 profile, wishlist and guest lists stay with the owner. Only the owner can
 connect remote chat on this installation. Review the proposed scope first.

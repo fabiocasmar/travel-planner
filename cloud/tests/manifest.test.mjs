@@ -85,7 +85,7 @@ test('an old manifest cannot hide legacy destinations and the owner repairs summ
   assert.ok(initial.updateTime.isEqual((await refs[0].get()).updateTime));
 });
 
-test('an incomplete task count retries without a trip edit and preserves the independent destinations repair', async () => {
+test('an inconsistent count leaves tasks unknown, preserves destinations and keeps the warm path until the next edit', async () => {
   const { send, save, uid, count } = await setup();
   const start = createTrip({ title: 'Weekend', destinations: ['Harbor'],
     startDate: '2032-02-29', endDate: '2032-03-01', currency: 'EUR' });
@@ -111,24 +111,36 @@ test('an incomplete task count retries without a trip edit and preserves the ind
   const partial = await registry.get();
   assert.deepEqual(partial.get('summary.destinations'), ['Harbor']);
   assert.equal(partial.get('summary.openTasks'), undefined);
-  assert.equal(first.stamp, null);
-
-  await core.update({ 'counts.reserved': 0 });
-  const retry = await send({ action: 'list', manifest: known(first) });
+  assert.equal(typeof first.stamp, 'string');
+  assert.equal(partial.get('summaryRepairRevision'), saved.revision);
+  const prior = count();
+  const retry = await cache.read(send);
   assert.equal(get(retry).openTasks, undefined);
-  assert.equal(retry.stamp, null);
+  assert.equal(retry.stamp, first.stamp);
+  assert.equal(count() - prior, 1);
   assert.ok(partial.updateTime.isEqual((await registry.get()).updateTime));
+  assert.equal(await generation(), before);
 
+  // An explicit zero with an existing reservation is also inconsistent.
+  await core.update({ 'counts.reserved': 0 });
+  await registry.update({ summaryRepairRevision: FieldValue.delete() });
+  const zero = await send({ action: 'list' });
+  assert.equal(get(zero).openTasks, undefined);
+  assert.equal(typeof zero.stamp, 'string');
+  assert.equal((await registry.get()).get('summaryRepairRevision'), saved.revision);
+
+  // Restore the fixture to a readable snapshot. The next normal edit
+  // advances the summary revision. Exercise a legacy writer at that revision.
   await core.update({ 'counts.reserved': 1 });
-  const complete = await cache.read(input => {
-    assert.deepEqual(input, { action: 'list' });
-    return send(input);
-  });
+  const next = await save(updateTrip(saved, { title: 'Updated weekend' }));
+  await registry.update({ 'summary.openTasks': FieldValue.delete() });
+  const complete = await cache.read(send);
+  assert.equal(get(complete).revision, next.revision);
   assert.equal(get(complete).openTasks, 1);
   assert.equal((await registry.get()).get('summary.openTasks'), 1);
   assert.equal(typeof complete.stamp, 'string');
-  assert.equal(await generation(), before);
-  assert.doesNotMatch(JSON.stringify([first, retry, complete]), /Private identifier|Boat|deadline/);
+  assert.notEqual(await generation(), before);
+  assert.doesNotMatch(JSON.stringify([first, retry, zero, complete]), /Private identifier|Boat|deadline|summaryRepairRevision/);
   const reads = count();
   assert.deepEqual((await send({ action: 'list', manifest: known(complete) })).trips, []);
   assert.equal(count() - reads, 1);

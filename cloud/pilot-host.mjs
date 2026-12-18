@@ -2,11 +2,15 @@
 // Browsers may request a switch. Only a fresh server check can bind a session.
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { requireFields, validateId } from '../src/domain/validation.mjs';
+import { digest } from './records.mjs';
+import { installPage, installAsset } from './install.mjs';
 import { createPrivateHost } from './private-host.mjs';
 
-const assets = new Set(['', 'style.css', 'start.mjs', 'app.mjs', 'client.mjs', 'offline-ui.mjs',
+const assets = new Set(['', 'style.css', 'start.mjs', 'app.mjs', 'client.mjs', 'money.mjs', 'payments.mjs', 'activity.mjs', 'itinerary.mjs', 'transport.mjs', 'offline-ui.mjs',
+  'domain/today.mjs', 'ui/today.mjs',
   'i18n/language.mjs', 'i18n/shared.mjs', 'i18n/domain.mjs']
   .map(file => '/shared/' + file));
+const readerAssets = new Set(['/shared/device-days.mjs', '/shared/offline.mjs', '/shared/saved.html', '/shared/saved.mjs']);
 const cookie = '__Host-pilot=';
 const secure = '; Path=/; Secure; HttpOnly; SameSite=Strict';
 const attributes = secure + '; Max-Age=';
@@ -125,7 +129,7 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
   }) } : access;
   const planner = createPrivateHost({
     enabled: true, origin, access: scoped, session, signOut, trustedTlsEdge: true,
-    invitations: google?.extension, ownerChatOnly: Boolean(workspace),
+    invitations: google?.extension, ownerChatOnly: Boolean(workspace), hostedReader: Boolean(workspace),
     remote: remote && { enabled: true, issuer: remote.issuer, jwks: remote.jwks,
       bindingKey: remote.bindingKey, clients: ['claude-pilot'] },
   });
@@ -171,10 +175,43 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
     } else res.setHeader('Set-Cookie', login);
   }
 
+  // A saved trip can differ from the current selection. A still-valid
+  // cookie whose selected membership ended can only check an opaque
+  // saved scope here. This never reads a plan or rebinds the session.
+  async function savedAccess(identity, input) {
+    requireFields(input, ['action', 'tripId', 'scope', 'role', ...(Object.hasOwn(input, 'continuity') ? ['continuity'] : [])]);
+    if (!identity?.membershipVersion || identity.expiresAt <= now()) throw new Rejected(401);
+    const { token, uid } = identity;
+    let claims;
+    try { claims = await verify(token, true); } catch { throw new Rejected(401); }
+    if (claims?.uid !== uid || claims.email_verified !== true) throw new Rejected(401);
+    const id = validateId(input.tripId);
+    if (!await google.isMember(uid, id)) throw new Rejected(403);
+    return access.withTrip(token, id, 'read', scope => {
+      if (scope.uid !== uid || input.role !== scope.role) throw new Rejected(403);
+      if (input.scope !== digest([uid, id, scope.membershipVersion])) {
+        // This comparison can prompt a new sign-in and explicit review.
+        // It never authorizes a read, a selection or a write.
+        if (!['editor', 'viewer'].includes(scope.role) || !scope.offlineOrigin
+            || (input.continuity ?? input.scope) !== digest([uid, id, scope.offlineOrigin])) throw new Rejected(403);
+        if (identity.tripId !== id) return { selected: false };
+        if (scope.role === 'editor' || identity.membershipVersion !== scope.membershipVersion) throw new Rejected(409);
+      }
+      return { selected: identity.tripId === id && identity.membershipVersion === scope.membershipVersion };
+    });
+  }
+
   async function api(req, res) {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     try {
       if (req.headers.origin !== origin) throw new Rejected(403);
+      if (req.headers['x-planner-access'] === 'saved-days') {
+        const id = sid(req);
+        if (!id) throw new Rejected(401);
+        const input = await readBody(req, 1024);
+        if (input?.action !== 'savedAccess') throw new Rejected(400);
+        return res.end(JSON.stringify(await savedAccess(await sessions.read(id), input)));
+      }
       const identity = await session(req);
       if (!identity) throw new Rejected(401);
       const input = await readBody(req, 3 * 1024 * 1024);
@@ -201,6 +238,7 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
       return res.end(JSON.stringify(result));
     } catch (error) {
       const status = error instanceof Rejected ? error.status
+        : error.code === 'IDENTITY_UNVERIFIED' ? 401
         : error.code === 'TRASH_FULL' ? 507 : error.code === 'TRASH_SIZE' ? 413 : error.code === 'TRASH_GONE' ? 410
         : /access denied/i.test(error.message) ? 403 : /changed|already exists/i.test(error.message) ? 409
           : error instanceof TypeError || error instanceof RangeError ? 422 : 503;
@@ -226,8 +264,10 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
     res.setHeader('Content-Type', types[file] + '; charset=utf-8');
     const tiles = name === 'index.html' ? ' https://tile.openstreetmap.org' : '';
     res.setHeader('Content-Security-Policy', "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
-      + "script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'" + tiles + "; form-action 'none'");
-    return res.end(workspace.assets.get(name));
+      + "script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'" + tiles + "; form-action 'none'; "
+      + "manifest-src 'self'; worker-src 'self'");
+    const content = workspace.assets.get(name);
+    return res.end(file === 'index.html' ? installPage(content) : content);
   }
 
   async function handler(req, res) {
@@ -237,6 +277,7 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
     res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
     try {
       if (req.headers.host !== site.host) throw new Rejected(403);
+      if (workspace && req.method === 'GET' && installAsset(req.url, res)) return;
       if (workspace && req.method === 'GET' && req.url === '/planner/expire-trash') {
         if (typeof cleanupSecret !== 'string' || !/^[A-Za-z0-9_-]{32,128}$/.test(cleanupSecret)) throw new Rejected(403);
         const expected = Buffer.from('Bearer ' + cleanupSecret);
@@ -277,23 +318,24 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
       }
       const chat = consent && req.url === '/shared/remote-chat.mjs';
       const invitations = google && req.url === '/shared/invitations.mjs';
-      if (req.method !== 'GET' || (req.url !== '/' && !assets.has(req.url) && !chat && !invitations)) throw new Rejected(404);
+      if (req.method !== 'GET' || (req.url !== '/' && !assets.has(req.url) && !(workspace && readerAssets.has(req.url)) && !chat && !invitations)) throw new Rejected(404);
       const identity = await session(req);
       const active = identity && (google || await membership(identity));
       if (req.url === '/') {
         if (active) return res.writeHead(303, { Location: home }).end();
-        res.setHeader('Content-Security-Policy', loginPage.csp);
+        res.setHeader('Content-Security-Policy', workspace
+          ? loginPage.csp + "; manifest-src 'self'; worker-src 'self'; img-src 'self'" : loginPage.csp);
         if (google) res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
-        return res.end(loginPage.html);
+        return res.end(workspace ? installPage(loginPage.html) : loginPage.html);
       }
-      if (!active && google && req.url === '/shared/' && req.headers['sec-fetch-mode'] === 'navigate') {
+      if (!active && google && ['/shared/', '/shared/saved.html'].includes(req.url) && req.headers['sec-fetch-mode'] === 'navigate') {
         return res.writeHead(303, { Location: '/' }).end();
       }
       if (!active) throw new Rejected(identity ? 403 : 401);
       if (req.url === '/shared/offline-ui.mjs') {
         res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
-        return res.end(workspace ? 'export function createOfflineDay() { return { planner: true }; }'
+        return res.end(workspace ? "export { hostedDays as createOfflineDay } from './device-days.mjs';"
           : 'export function createOfflineDay() { return {}; }');
       }
       return await planner.handler(req, res);

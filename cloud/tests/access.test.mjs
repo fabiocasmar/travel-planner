@@ -47,7 +47,7 @@ test('rules allow verified trip members to get only their shared marker, never l
   const batch = db.batch();
   batch.create(db.doc('trips/spring'), marker);
   batch.create(db.doc('trips/autumn'), { tripId: 'autumn' });
-  batch.create(db.doc('tripAccess/spring'), { ownerUid: 'host' });
+  batch.create(db.doc('tripAccess/spring'), { ownerUid: 'host', itineraries: 'private route history' });
   for (const [uid, role] of [['host', 'owner'], ['guest', 'viewer'], ['partner', 'editor']]) {
     batch.create(db.doc('tripAccess/spring/members/' + uid), { role });
   }
@@ -319,15 +319,16 @@ test('scenario identifiers on existing markers require spending while plain revi
   const guest = client('route');
   const grant = db.doc('tripAccess/' + tripId + '/members/route');
   for (const role of ['editor', 'viewer']) {
-    for (const patch of [{}, { permissions: { spending: false, reservations: true } }]) {
+    for (const patch of [{}, { permissions: { spending: false, reservations: true } },
+      { permissions: { spending: true, reservations: false } }]) {
       await grant.set({ role, ...patch });
       await assertFails(read(guest, path));
       await assertFails(read(guest, path + '/parts/core'));
       const shared = (await plans.load('route', tripId)).trip;
       assert.equal(shared.revision, trip.revision);
-      assert.doesNotMatch(JSON.stringify(shared), /scenario-private|edition-private|selectedScenario/);
+      assert.doesNotMatch(JSON.stringify(shared), /scenario-private|edition-private|selectedScenario|allocations|travelers|spending/);
     }
-    await grant.set({ role, permissions: { spending: true, reservations: false } });
+    await grant.set({ role, permissions: { spending: true, reservations: false, spendingVersion: 2 } });
     assert.deepEqual((await assertSucceeds(read(guest, path))).data(), marker);
     assert.deepEqual((await plans.load('route', tripId)).trip.selectedScenario, local.selectedScenario);
   }
@@ -345,4 +346,79 @@ test('scenario identifiers on existing markers require spending while plain revi
   assert.deepEqual((await plans.load('host', tripId)).trip, trip);
   await grant.delete();
   await assertFails(read(guest, path));
+});
+
+test('activity history preserves every guest page through owner-only invitation, join and revocation events', async () => {
+  const { access } = fixture();
+  await access.createTrip('host', 'spring');
+  const invitation = await access.issueInvitation('host', 'spring', guest);
+  await access.redeemInvitation('guest', 'spring', invitation.code);
+  const registry = db.doc('tripAccess/spring');
+  const rows = Array.from({ length: 50 }, (_, index) => ({
+    key: crypto.randomUUID(), revision: 50 - index, at: Date.UTC(2030, 2, 1), author: 'editor',
+    changes: [{ item: 'visit', operation: 'edited', day: 1, number: 3 }],
+  }));
+  await registry.update({ activity: JSON.stringify(rows) });
+  const plans = createCloudTrips(access);
+  const readPages = async () => {
+    const pages = [];
+    let before = null;
+    do {
+      const batch = await plans.history('guest', 'spring', { topic: 'all', before });
+      pages.push(batch);
+      before = batch.next;
+    } while (before);
+    return pages;
+  };
+  const original = await readPages();
+  assert.equal(original.flatMap(page => page.entries).length, 50);
+  for (const role of ['editor', 'viewer']) {
+    const { code } = await access.issueInvitation('host', 'spring', { recipientUid: 'another', role });
+    await access.redeemInvitation('another', 'spring', code);
+    await access.revoke('host', 'spring', 'another');
+  }
+  assert.deepEqual(await readPages(), original);
+  const history = await plans.history('host', 'spring', { topic: 'private', before: null });
+  assert.deepEqual(history.entries.map(row => row.changes[0].operation),
+    ['revoked', 'joined', 'invited', 'revoked', 'joined', 'invited']);
+  const stored = (await registry.get()).get('activity');
+  assert.ok(Buffer.byteLength(stored) <= 32768);
+  assert.doesNotMatch(stored, /another|guest|spring/);
+});
+
+test('activity history skips identical active code invitations but rotates the code and records changed or expired offers', async () => {
+  const { access, tick } = fixture();
+  await access.createTrip('host', 'spring');
+  const offer = input => access.issueInvitation('host', 'spring', { ...guest, ttlMs: 1000, ...input });
+  const history = async () => (await db.doc('tripAccess/spring').get()).get('activity');
+  const first = await offer();
+  const initial = await history();
+  tick(500);
+  const renewed = await offer({ permissions: { spending: false, reservations: false } });
+  assert.equal(await history(), initial);
+  assert.notEqual(renewed.code, first.code);
+  assert.ok(renewed.expiresAt > first.expiresAt);
+  await assert.rejects(access.redeemInvitation('guest', 'spring', first.code), denied);
+  const permissions = { spending: true, spendingVersion: 2, reservations: false };
+  await offer({ permissions });
+  await offer({ role: 'editor', permissions });
+  const changed = await history();
+  assert.equal(JSON.parse(changed).length, 3);
+  await offer({ role: 'editor', permissions });
+  assert.equal(await history(), changed);
+  tick(1000);
+  const latest = await offer({ role: 'editor', permissions });
+  assert.equal(JSON.parse(await history()).length, 4);
+  assert.equal(await access.redeemInvitation('guest', 'spring', latest.code), 'editor');
+  assert.ok(!(await history()).includes(latest.code));
+  await offer({ role: 'editor', permissions });
+  assert.equal(JSON.parse(await history()).length, 6);
+  const ref = db.doc('tripAccess/spring/invitations/guest');
+  await ref.update({ permissions: { spending: true, reservations: false } });
+  await offer({ role: 'editor', permissions });
+  assert.equal(JSON.parse(await history()).length, 7);
+  await ref.update({ digest: 'invalid' });
+  const replaced = await offer({ role: 'editor', permissions });
+  assert.equal(JSON.parse(await history()).length, 8);
+  assert.equal(await access.redeemInvitation('guest', 'spring', replaced.code), 'editor');
 });

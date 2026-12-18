@@ -198,7 +198,7 @@ async function openComparison(trip, openTrip) {
         ? t('Incomplete estimate') : money(row.totalMinor, s.currency) + t(' including buffer')), 'wide'),
       el('p', t('Group estimates go on day one. Stops and transfers add zero extra where already covered. The new trip starts with generic traveler names and no payments, bookings or access grants.'), 'wide'),
     ], async () => {
-      const promoted = await promoteScenario(list, trip.revision, s.scenarioId);
+      const promoted = await promoteScenario(list, trip.revision, s.scenarioId, document.documentElement.lang);
       dialog.close();
       await openTrip(promoted.tripId);
     });
@@ -228,7 +228,7 @@ async function openComparison(trip, openTrip) {
       controls.append(
         button(t('Edit scenario'), () => scenarioForm(trip, list, save, s)),
         button(t('Track prices'), () => openPriceTracker(trip, list, s.scenarioId, render)),
-        action(t('Duplicate'), () => duplicateScenario(list, s.scenarioId)),
+        action(t('Duplicate'), () => duplicateScenario(list, s.scenarioId, t)),
         action(t('Archive scenario'), () => archiveScenario(list, s.scenarioId, true)),
         button(t('Promote'), () => promote(list, row), ''),
       );
