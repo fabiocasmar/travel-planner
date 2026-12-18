@@ -236,7 +236,7 @@ function savedAfterNavigation(saved) {
     // A slow response can race a return to the same trip. Never replace
     // an active editor, draft recovery panel or focused workspace control.
     const choosingDay = document.activeElement.matches('select[name=day]');
-    if (document.querySelector('dialog[open], .owner-conflict') || (!choosingDay && workspace.contains(document.activeElement))
+    if (document.querySelector('dialog[open], .owner-conflict, #group-poll:not([hidden])') || (!choosingDay && workspace.contains(document.activeElement))
         || workspace.querySelector('.sharing input[type=email]')?.value
         || [...workspace.querySelectorAll('.leg input[type=url]')].some(node => node.value !== node.defaultValue)
         || byId('draft-recovery')) {

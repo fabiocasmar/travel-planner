@@ -45,9 +45,14 @@ export function versionsButton(request, tripId, expectedRevision, openTrip) {
     error.tabIndex = -1;
     error.hidden = true;
     const active = () => dialog.open && opener.isConnected;
-    function refresh() {
+    async function refresh() {
       dialog.close();
-      if (opener.isConnected) void openTrip(tripId);
+      if (!opener.isConnected) return;
+      // The previous revision remains visible while the reload is in flight.
+      // Reopening it here could strand a dialog attached to the old trip.
+      opener.disabled = true;
+      try { await openTrip(tripId); }
+      finally { if (opener.isConnected) opener.disabled = false; }
     }
     function reset(message) {
       bindText(status, () => t(message));

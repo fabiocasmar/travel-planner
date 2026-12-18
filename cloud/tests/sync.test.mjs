@@ -546,7 +546,7 @@ test('opt in to one day, restart without a network, replay one completion and cl
     '/shared/', '/shared/app.mjs', '/shared/client.mjs', '/shared/i18n/domain.mjs', '/shared/i18n/language.mjs',
     '/shared/i18n/shared.mjs', '/shared/itinerary.mjs', '/shared/money.mjs', '/shared/offline-ui.mjs', '/shared/offline.mjs', '/shared/payments.mjs', '/shared/start.mjs', '/shared/style.css', '/shared/transport.mjs',
   ]);
-  assert.ok(!shell.some(file => /api|private|files|activity[.]mjs/.test(file)));
+  assert.ok(!shell.some(file => /api|private|files|activity[.]mjs|polls[.]mjs/.test(file)));
   await a.context.setOffline(true);
   await a.page.close();
   const reopen = async () => {
@@ -4250,4 +4250,32 @@ test('integrated schedule announces a new error once and keeps it translated thr
   assert.equal(await error.getAttribute('role'), null);
   await tap('Cancel draft');
   await focused(page.getByRole('button', { name: 'Edit schedule Lookout', exact: true }));
+});
+
+test('a shared poll rechecks viewer scope, denies hidden selectors and never sends another member’s ballot', async t => {
+  const { trip, post } = await fixture(t);
+  const actor = async uid => {
+    const { scope } = await (await post(uid, { action: 'load' })).json();
+    return input => post(uid, { action: 'poll', scope, input });
+  };
+  const owner = await actor('host'), viewer = await actor('reader'), editor = await actor('partner');
+  const open = { op: 'open', previous: null, key: crypto.randomUUID(), expectedRevision: trip.revision, kind: 'accommodation',
+    labels: ['The Lodge', 'The Cottage'], confirmed: true };
+  assert.equal((await viewer(open)).status, 403);
+  const started = await owner(open);
+  assert.equal(started.status, 200);
+  const { poll: { id } } = await started.json();
+  assert.equal((await viewer({ op: 'load', tripId: trip.tripId })).status, 422);
+  assert.equal((await post('reader', { action: 'poll', input: { op: 'load' } })).status, 403);
+  const input = { op: 'vote', id, choice: 0, version: 0 };
+  assert.equal((await viewer(input)).status, 200);
+  const visible = await (await editor({ op: 'load' })).json();
+  assert.deepEqual(visible.poll.counts, [1, 0]);
+  assert.equal(visible.poll.mine, null);
+  assert.doesNotMatch(JSON.stringify(visible), /reader|partner|host|Private|traveler|ballot|membership/);
+  assert.equal((await editor({ op: 'close', id })).status, 403);
+  await access.revoke('host', trip.tripId, 'reader');
+  assert.equal((await viewer(input)).status, 403);
+  assert.deepEqual((await (await owner({ op: 'close', id })).json()).poll.counts, [0, 0]);
+  assert.equal((await editor(input)).status, 409);
 });

@@ -111,8 +111,21 @@ try {
     const target = { id, expectedRevision: added.trip.revision };
     const { review } = await call({ ...target, action: 'previewItinerary' });
     await call({ ...target, action: 'restoreItinerary', review, key: 'restore' });
+    const saved = (await request('owner')).trip;
+    assert.equal(saved.revision, state.baseline.revision + 4);
+    const poll = (actor, input) => request(actor, { action: 'poll', scope: actor === 'owner' ? owner.scope : editor.scope, input });
+    const { poll: opened } = await poll('owner', { op: 'open', key: randomUUID(), previous: null,
+      kind: 'activity', expectedRevision: saved.revision, confirmed: true, labels: ['Garden', 'Square'] });
+    await poll('editor', { op: 'vote', id: opened.id, choice: 0, version: 0 });
+    await poll('owner', { op: 'close', id: opened.id });
+    const choice = { id: opened.id, expectedRevision: saved.revision, dayId: saved.days[1].dayId };
+    const outcome = await poll('owner', { op: 'preview', ...choice });
+    await poll('owner', { ...choice, op: 'apply', review: outcome.review, key: randomUUID(), confirmed: true });
     state.active = baseOf((await request('owner')).trip);
-    assert.equal(state.active.revision, state.baseline.revision + 4);
+    assert.equal(state.active.revision, state.baseline.revision + 5);
+    const { poll: active } = await poll('owner', { op: 'open', key: randomUUID(), previous: opened.id,
+      kind: 'destination', expectedRevision: state.active.revision, confirmed: true, labels: ['Cove', 'Bay'] });
+    await poll('editor', { op: 'vote', id: active.id, choice: 1, version: 0 });
     const backup = await request('owner', files(owner.scope, { op: 'saveRecovery', ttlMs: 86400000 }));
     state.fileId = backup.fileId;
     state.checksum = backup.sha256;
@@ -125,6 +138,8 @@ try {
       assert.deepEqual(trip.expenses.map(e => [e.expenseId, e.dayId, e.amountMinor]),
         [[state.payment.operation.expense.expenseId, dayId, 1200]]);
       assert.equal(trip.currency, 'EUR');
+      assert.equal(trip.days[1].visits[0].name, 'Garden');
+      assert.doesNotMatch(JSON.stringify(trip), /groupPoll|ballots|Cove|Square/);
     };
     const saved = await request('owner');
     verify(saved.trip);

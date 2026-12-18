@@ -20,6 +20,23 @@ the address yourself. The guest opens the shared day view. The owner can
 also choose **Open shared view** for live collaboration, then **My trips** to
 return to the library. Reopen a trip in the full planner to see fresh edits.
 
+### Choose together
+
+Open **Group poll** in a cloud trip. The owner can start a **New poll** about
+a destination, accommodation or activity. Use two to eight names that everyone
+on the trip may see. Keep private contact, price and booking details out.
+
+Each member, including guests who can only view the trip, can **Save vote**
+and **Change vote** until the owner chooses **Close poll**. Select **Refresh
+poll** to see other votes. The group sees totals, and you see your own choice
+while voting is open. A small group may be able to infer other choices.
+
+Closing the poll freezes the result. A tie or no votes needs another poll.
+For a clear winner, the owner can choose **Review outcome** and then **Apply
+to trip**. A destination joins the trip's destination list. Accommodation and
+activity choices become flexible stops on the selected day. No booking or
+payment is made. A new poll replaces the last result.
+
 ### Recover a deleted cloud trip
 
 Choose **Delete trip → Confirm deletion** to move a personal trip into your

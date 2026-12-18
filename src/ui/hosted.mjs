@@ -1,3 +1,4 @@
+import { mountPoll } from '../../cloud/sync/polls.mjs';
 import { mountActivity } from '../../cloud/sync/activity.mjs';
 import { owner } from '../i18n/owner.mjs';
 import { shared as messages } from '../i18n/shared.mjs';
@@ -41,7 +42,7 @@ function setup({ home }) {
     const workspace = document.getElementById('workspace');
     const current = workspace.dataset.active;
     if (requested && requested === current) return;
-    const editing = document.querySelector('dialog[open]') || workspace.querySelector('.sharing input[type=email]')?.value
+    const editing = document.querySelector('dialog[open], #group-poll:not([hidden])') || workspace.querySelector('.sharing input[type=email]')?.value
       || [...workspace.querySelectorAll('.leg input[type=url]')].some(input => input.value !== input.defaultValue);
     if (editing) {
       site.setTrip(current);
@@ -54,7 +55,8 @@ function setup({ home }) {
   window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
 }
 
-function sharing(container, tripId, revision, openTrip) {
+function sharing(container, trip, openTrip) {
+  const { tripId, revision } = trip;
   const controls = el('div', null, 'sharing');
   const shared = button(t('Open shared view'), async () => {
     shared.disabled = true;
@@ -77,7 +79,12 @@ function sharing(container, tripId, revision, openTrip) {
   const activity = el('div', null, 'history-control');
   mountActivity(activity, input => request({ action: 'history', tripId, input }));
   activity.prepend(versionsButton(request, tripId, revision, openTrip));
-  group.append(controls, activity);
+  const polls = el('div', null, 'history-control');
+  mountPoll(polls, {
+    role: 'owner', trip: () => trip, request: input => request({ action: 'poll', tripId, input }),
+    applied: () => openTrip(tripId),
+  });
+  group.append(controls, activity, polls);
   container.append(group);
 }
 

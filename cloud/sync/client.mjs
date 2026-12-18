@@ -278,6 +278,7 @@ export function createSyncClient({
       onPending(structuredClone(pending), state.scope);
       return synchronize();
     },
+    poll: input => auxiliary('poll', input),
     history: input => auxiliary('history', input),
     preview: proposal => auxiliary('preview', proposal),
     reviewSchedule: input => auxiliary('reviewSchedule', input),

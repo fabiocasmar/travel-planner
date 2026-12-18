@@ -189,3 +189,16 @@ main.access-restricted > .restricted-draft > :not(.owner-conflict, .actions) {
   .sharing, .sharing article, .sharing form { grid-template-columns: minmax(0, 1fr); }
   .sharing article .line { grid-area: auto; }
 }
+
+.group-poll { overflow-wrap: anywhere; }
+.group-poll fieldset { padding: 0; margin: 0; min-width: 0; border: none; }
+.group-poll [role=alert] { color: #872f21; font-weight: 600; }
+.group-poll p, .group-poll label, .group-poll button { margin-block: 8px; }
+.group-poll button { max-width: 100%; min-height: 44px; margin-right: 6px; }
+.group-poll .poll-choice { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
+.group-poll .poll-choice input { margin: 0; padding: 0; flex: 0 0 22px; width: 22px; height: 22px; min-height: 0; }
+.poll-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding-block: 6px; border-bottom: 1px solid #d1dcd5; }
+.poll-row small { color: #405d55; }
+.group-poll { padding: 16px; margin-top: 12px; border: 1px solid var(--line); border-radius: 16px; }
+.group-poll h2 { font-size: 1.5rem; }
+.group-poll input, .group-poll select { min-width: 0; max-width: 100%; }

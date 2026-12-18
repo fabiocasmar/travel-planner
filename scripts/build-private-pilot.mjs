@@ -13,16 +13,16 @@ const modules = (folder, names) => names.map(name => folder + '/' + name + '.mjs
 const files = [
   'cloud/package.json', 'cloud/package-lock.json', 'scripts/mcp-tools.mjs',
   ...modules('cloud', [
-    'access', 'activity', 'itineraries', 'files', 'pilot-host', 'pilot-login', 'pilot-runtime', 'pilot-sessions', 'plans',
+    'access', 'activity', 'polls', 'itineraries', 'files', 'pilot-host', 'pilot-login', 'pilot-runtime', 'pilot-sessions', 'plans',
     'private-host', 'manifest', 'records', 'remote-grants', 'remote-mcp', 'shared-delay', 'shared-itinerary', 'sync-handler',
   ]),
   ...modules('src/i18n', ['language', 'shared', 'domain', 'pilot']),
   ...modules('src/domain', [
-    'brief', 'checklist', 'delay', 'exchange', 'forecast', 'ledger', 'mcp-grant', 'money', 'preferences',
+    'brief', 'checklist', 'copy-template', 'template', 'delay', 'exchange', 'forecast', 'ledger', 'mcp-grant', 'money', 'preferences',
     'proposals', 'receipts', 'recovery', 'reserved-stops', 'route-data', 'routes', 'transport',
     'trips', 'validation', 'visits',
   ]),
-  'cloud/sync/index.html', 'cloud/sync/style.css', ...modules('cloud/sync', ['start', 'app', 'client', 'payments', 'activity', 'itinerary']),
+  'cloud/sync/index.html', 'cloud/sync/style.css', ...modules('cloud/sync', ['start', 'app', 'client', 'payments', 'activity', 'polls', 'itinerary']),
 ];
 
 const runtime = {
@@ -33,7 +33,7 @@ const runtime = {
 // Keep the browser's original path, including the slash on /shared/. The
 // host serves the offline UI stub. No static assets or query selectors.
 const routes = [
-  { src: '^/(?:shared/(?:(?:app|client|money|payments|activity|itinerary|transport|start|offline-ui|i18n/(?:language|shared|domain))[.]mjs|style[.]css)?)?$',
+  { src: '^/(?:shared/(?:(?:app|client|money|payments|activity|polls|itinerary|transport|start|offline-ui|i18n/(?:language|shared|domain))[.]mjs|style[.]css)?)?$',
     methods: ['GET'], caseSensitive: true, dest: '/pilot' },
   { src: '^/(?:session|logout|shared/api)$', methods: ['POST'], caseSensitive: true, dest: '/pilot' },
 ];
@@ -75,7 +75,7 @@ export function buildPrivatePilot(directory, { remote = false, google = false, p
     if (remote) inputs.push('cloud/pilot-consent.mjs', 'cloud/sync/remote-chat.mjs');
     if (google) inputs.push('cloud/google-login.mjs', 'cloud/google-roster.mjs', 'cloud/sync/invitations.mjs');
     if (planner) inputs.push('cloud/guest.html', ...modules('cloud', ['guest', 'workspace', 'library', 'trash', 'options', 'outings']),
-      ...modules('src/domain', ['wishlist', 'shortlist', 'scenarios', 'quotes', 'weather', 'ideas', 'copy-template', 'template']));
+      ...modules('src/domain', ['wishlist', 'shortlist', 'scenarios', 'quotes', 'weather', 'ideas']));
     for (const name of inputs) {
       const source = join(root, name);
       if (realpathSync(source) !== source) throw new Error('Linked pilot input.');

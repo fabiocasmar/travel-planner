@@ -133,7 +133,8 @@ function differences(before, next, operation, reviewedVisitId) {
   }
   const routeAction = { approve: 'approved', approveDelay: 'approved', undo: 'undone',
     reschedule: 'rescheduled', restoreItinerary: 'restored' }[operation];
-  if (changed(before, next, tripFields) || before.days.length !== next.days.length
+  if (changed(before, next, tripFields) || (operation === 'applyPoll' && changed(before, next, ['destinations']))
+      || before.days.length !== next.days.length
       || before.days.some((day, index) => day.dayId !== next.days[index].dayId)) {
     add('trip', 'edited');
   }

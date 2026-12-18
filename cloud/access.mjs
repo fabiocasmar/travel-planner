@@ -110,7 +110,7 @@ function adapter(app, verifyIdToken, now) {
       const owner = access.get('ownerUid');
       const role = membership.get('role');
       requireAccess(validUid(owner) && (owner === uid ? role === 'owner' : shareable(role)));
-      requireAccess(permission === 'read' || permission === 'consent' || (permission === 'edit' && role !== 'viewer')
+      requireAccess(permission === 'read' || permission === 'vote' || permission === 'consent' || (permission === 'edit' && role !== 'viewer')
         || (permission === 'owner' && role === 'owner'));
       // A new invitation or a role change must invalidate older assistant grants.
       const version = membership.updateTime;
@@ -118,7 +118,7 @@ function adapter(app, verifyIdToken, now) {
       const permissions = role === 'owner' ? { spending: true, reservations: true }
         : storedPermissions(membership.get('permissions'));
       return work({ db, tx, trip, uid, role, ownerUid: owner, now, membershipVersion, permissions,
-        activity: access.get('activity'), itineraries: access.get('itineraries'),
+        groupPoll: access.get('groupPoll'), activity: access.get('activity'), itineraries: access.get('itineraries'),
         tripRevision: marker.get('revision'), guestUndoRevision: access.get('guestUndoRevision') });
     }, { readOnly: permission === 'read' });
   }

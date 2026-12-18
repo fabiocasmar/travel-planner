@@ -1254,3 +1254,74 @@ test('a Spanish owner compares version dates and literal stop data before preser
   await dialog.waitFor({ state: 'hidden' });
   assert.ok(await page.getByRole('button', { name: planner['Itinerary versions'] }).evaluate(node => document.activeElement === node));
 });
+
+test('poll approval stays locked through a lost reply and retries the exact review without a second choice', async t => {
+  const { page, url, click, trip } = await setup(t);
+  const start = Promise.withResolvers(), release = Promise.withResolvers();
+  const saves = [];
+  const winner = { status: 'closed', id: 'one', kind: 'destination', labels: ['Bay', 'Lake'], counts: [1, 0], leaders: [0] };
+  await page.route('**/planner/api', async route => {
+    const body = route.request().postDataJSON();
+    if (body.action !== 'poll') return route.fallback();
+    const { input } = body;
+    if (input.op === 'load') return route.fulfill({ json: { poll: winner } });
+    if (input.op === 'preview') {
+      return route.fulfill({ json: { kind: 'destination', label: 'Bay', review: 'approved', day: null } });
+    }
+    saves.push(input);
+    if (saves.length === 1) {
+      start.resolve();
+      await release.promise;
+      return route.abort();
+    }
+    return route.fulfill({ status: 409 });
+  });
+  await page.goto(url);
+  await click('Group poll');
+  await click('Review outcome');
+  await page.getByText('Add Bay to the trip destinations?').waitFor();
+  const apply = page.getByRole('button', { name: 'Apply to trip' });
+  await apply.click();
+  await start.promise;
+  const locked = await page.getByRole('button', { name: 'Group poll' }).isDisabled();
+  await page.locator('#language').selectOption('es');
+  release.resolve();
+  assert.ok(locked);
+  await page.locator('#group-poll [role=alert]').waitFor();
+  await click(planner['Apply to trip']);
+  await page.getByText(planner['The poll or trip changed. Refresh the poll or reopen the trip.']).waitFor();
+  assert.deepEqual(saves[0], saves[1]);
+  assert.equal(saves.length, 2);
+  assert.equal(saves[1].expectedRevision, trip.revision);
+  assert.equal(await page.getByRole('button', { name: planner['Apply to trip'] }).count(), 0);
+});
+
+test('poll publication needs fresh confirmation after an edit and leaves invalid choices available for correction', async t => {
+  const { page, click, url } = await setup(t);
+  let submissions = 0;
+  await page.route('**/planner/api', async route => {
+    const body = route.request().postDataJSON();
+    if (body.action !== 'poll') return route.fallback();
+    if (body.input.op === 'load') return route.fulfill({ json: { poll: null } });
+    submissions++;
+    return route.fulfill({ status: 422 });
+  });
+  await page.goto(url);
+  await click('Group poll');
+  await click('New poll');
+  const first = page.getByLabel('Option 1', { exact: true });
+  const second = page.getByLabel('Option 2', { exact: true });
+  await first.fill('A');
+  await second.fill('B');
+  const share = page.getByLabel('These choices are safe to share with everyone on this trip.');
+  await share.check();
+  await second.fill('a');
+  assert.ok(!await share.isChecked());
+  await click('Open poll');
+  assert.equal(submissions, 0);
+  await share.check();
+  await click('Open poll');
+  await page.getByText('Use distinct public options without contact or booking details.').waitFor();
+  assert.equal(await second.inputValue(), 'a');
+  assert.equal(submissions, 1);
+});

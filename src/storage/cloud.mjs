@@ -66,6 +66,7 @@ export async function request(body, { deferSignIn = false } = {}) {
       : 'This itinerary is unavailable. Check your access and reopen the trip.';
     throw failure(message);
   }
+  if (body.action === 'poll') throw failure('The planner could not confirm this request. Reload before trying again.');
   if (response.status === 403) throw failure('Access denied. Check your Google account and reopen the planner.');
   if (response.status === 507) throw new Error('Trash is full. Go to My trips and open Trash to restore a trip or delete one forever.');
   if (response.status === 410 && body.action === 'duplicate') {

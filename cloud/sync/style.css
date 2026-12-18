@@ -74,3 +74,13 @@ input[aria-invalid=true], select[aria-invalid=true] { border-color: #872f21; }
 #draft label:has(.full-value) { display: grid; }
 #draft .full-value { order: 1; font-weight: 400; }
 .full-value::after { content: attr(data-value); }
+
+.group-poll { overflow-wrap: anywhere; }
+.group-poll fieldset { padding: 0; margin: 0; min-width: 0; border: none; }
+.group-poll [role=alert] { color: #872f21; font-weight: 600; }
+.group-poll p, .group-poll label, .group-poll button { margin-block: 8px; }
+.group-poll button { max-width: 100%; min-height: 44px; margin-right: 6px; }
+.group-poll .poll-choice { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
+.group-poll .poll-choice input { margin: 0; padding: 0; flex: 0 0 22px; width: 22px; height: 22px; min-height: 0; }
+.poll-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding-block: 6px; border-bottom: 1px solid #d1dcd5; }
+.poll-row small { color: #405d55; }
