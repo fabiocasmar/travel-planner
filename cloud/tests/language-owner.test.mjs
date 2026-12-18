@@ -1004,3 +1004,72 @@ test('an archived trip replaces an old list when private settings finish after t
     settings.resolve();
   }
 });
+
+for (const pending of [false, true]) {
+  test('an archive error survives translation on the same trip · pending ' + pending, async t => {
+    const { page, url, click, button, errors } = await setup(t);
+    await page.goto(url);
+    const entered = Promise.withResolvers(), release = Promise.withResolvers();
+    let attempts = 0;
+    await page.route('**/planner/api', async route => {
+      if (route.request().postDataJSON().action !== 'save' || ++attempts > 1) return route.fallback();
+      entered.resolve();
+      await release.promise;
+      return route.fulfill({ status: 503, body: 'Private response' });
+    });
+    const message = 'The planner could not confirm this request. Reload before trying again.';
+    const alert = page.locator('.idea-panel > [role=alert]');
+    const menu = page.locator('#language');
+    try {
+      await click('Archive');
+      await entered.promise;
+      if (pending) await menu.selectOption('es');
+      release.resolve();
+      await alert.waitFor({ timeout: 3000 });
+      if (!pending) await menu.selectOption('es');
+      assert.equal(await alert.innerText(), planner[message]);
+      assert.equal(await alert.isVisible(), true);
+      await menu.selectOption('en');
+      assert.equal(await alert.innerText(), message);
+      assert.equal(attempts, 1);
+      await click('Archive');
+      await button('Unarchive').waitFor();
+      assert.equal(await alert.isVisible(), false);
+      assert.equal(attempts, 2);
+      assert.deepEqual(errors, []);
+    } finally { release.resolve(); }
+  });
+}
+
+test('translation keeps independent operator, travel mode and file review alerts on one trip', async t => {
+  const { page, url, db, trip, button, errors } = await setup(t);
+  const day = trip.days[0].dayId;
+  const first = addVisit(trip, day, { name: 'Hill', location: 'Top', timeZone: 'Europe/Paris' });
+  const next = addVisit(first, day, { name: 'Port', location: 'Bay', city: 'City', mode: 'train', timeZone: 'Asia/Tokyo' });
+  const original = await db.saveTrip(next, trip.revision);
+  await page.goto(url);
+  await button('Edit trip').waitFor();
+  await page.route('**/planner/api', route => route.request().postDataJSON().action === 'save'
+    ? route.fulfill({ status: 503 }) : route.fallback());
+  await page.locator('.leg summary').click();
+  await page.locator('.leg input[type=url]').fill('http://example.invalid');
+  await button('Save link').click();
+  await page.getByLabel('Travel mode to Port').selectOption('walking');
+  await page.locator('#proposal-file').setInputFiles({
+    name: 'invalid.json', mimeType: 'application/json', buffer: Buffer.from('{'),
+  });
+  const keys = [
+    'Enter a public HTTPS link without credentials.',
+    'Could not save this travel mode. Reopen the trip and try again.',
+    'Cannot review this proposal. Check the trip, permissions, format and revision.',
+  ];
+  for (const lang of ['en', 'es', 'en']) {
+    await page.locator('#language').selectOption(lang);
+    for (const key of keys) {
+      const alert = page.getByRole('alert').filter({ hasText: lang === 'es' ? planner[key] : key });
+      await alert.waitFor({ timeout: 1800 });
+    }
+  }
+  assert.deepEqual(await db.loadTrip(trip.tripId), original);
+  assert.deepEqual(errors, []);
+});

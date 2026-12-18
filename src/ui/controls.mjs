@@ -1,4 +1,28 @@
-import { decimalInput, feedback, t } from '../i18n/language.mjs';
+import { bindText, decimalInput, feedback, t } from '../i18n/language.mjs';
+
+// A language change rebuilds the controls for the same in-memory trip.
+// Keep only its alert nodes, so a pending request can still report its
+// result. Reloads and saved revisions receive separate trip objects.
+const alerts = new WeakMap();
+export function tripAlert(trip, key, tag = 'p') {
+  if (!alerts.has(trip)) alerts.set(trip, new Map());
+  const nodes = alerts.get(trip);
+  if (!nodes.has(key)) {
+    const node = el(tag, null, 'error');
+    node.role = 'alert';
+    node.hidden = true;
+    nodes.set(key, node);
+  }
+  const node = nodes.get(key);
+  return {
+    node,
+    show(read) {
+      bindText(node, read);
+      node.hidden = false;
+    },
+  };
+}
+
 // DOM helpers keep labels, file contents and user data out of HTML strings.
 export function el(tag, text, className) {
   const node = document.createElement(tag);
