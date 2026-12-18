@@ -1,5 +1,5 @@
 import { syncRequest } from './client.mjs';
-import { daysCache, daysKey, deviceDays, lifetime, reconcileDays } from './offline.mjs';
+import { daysCache, daysKey, deviceDays, lifetime, reconcileDays, sameEditor } from './offline.mjs';
 
 const files = ['saved.html', 'saved.mjs', 'offline.mjs', 'client.mjs', 'style.css',
   'domain/today.mjs', 'ui/today.mjs',
@@ -74,7 +74,8 @@ export function dayControls({ t, locale, calendarDate, bindText }, planner = fal
         panel.append(label('p', () => t('Another trip is selected. Open saved days to resume.')), link);
         return;
       }
-      if (saved && (saved.snapshot.scope !== state.scope || saved.snapshot.role !== state.role)) {
+      if (saved && (saved.snapshot.scope !== state.scope || saved.snapshot.role !== state.role)
+          && !(planner && sameEditor(saved, state))) {
         forget();
         notice = saved.sealed ? 'Access ended. Sent visits may already be saved on the trip.'
           : 'Access ended. Saved days and unsent visits were removed.';
@@ -86,6 +87,7 @@ export function dayControls({ t, locale, calendarDate, bindText }, planner = fal
     }
     if (!saved) {
       const expired = store.expiry();
+      if (expired === 'clock') notice = 'The device clock moved back. Saved days and unsent visits were removed. Sent visits may already be saved.';
       if (expired === 'expired-sealed') notice = 'Saved days expired. Sent visits may already be saved. Check the live trip.';
       if (expired === 'expired-pending') notice = 'Unsent visits expired. Check the live trip before recording them again.';
       if (notice) {
@@ -98,7 +100,7 @@ export function dayControls({ t, locale, calendarDate, bindText }, planner = fal
       notice = undefined;
       const count = saved.snapshot.trip.days.length;
       const age = () => t('{0} saved days · {1} min ago · Expires {2}', count,
-        Math.floor((Date.now() - saved.savedAt) / 60000), new Date(saved.savedAt + lifetime).toLocaleString(locale()));
+        Math.max(0, Math.floor((Date.now() - saved.savedAt) / 60000)), new Date(saved.savedAt + lifetime).toLocaleString(locale()));
       const stamp = label('small', age);
       const link = label('a', () => t('Open saved days'));
       link.href = '/shared/saved.html';
@@ -110,7 +112,9 @@ export function dayControls({ t, locale, calendarDate, bindText }, planner = fal
         panel.querySelector('summary')?.focus();
       };
       panel.append(stamp, link, remove);
-      if (saved.pending) {
+      if (saved.pending && saved.snapshot.scope !== state.scope) {
+        panel.append(label('p', () => t('Permissions changed. Review the saved visits before sending.')));
+      } else if (saved.pending) {
         panel.append(label('p', () => t(saved.conflict
           ? 'The trip changed. Review your saved visits before removing this copy.'
           : 'Open saved days to check queued visits. Removing this copy discards them.')));
@@ -139,7 +143,7 @@ export function dayControls({ t, locale, calendarDate, bindText }, planner = fal
       row.append(box);
       group.append(row);
     }
-    const note = label('p', () => t('Personal devices only. Anyone using this browser can see saved locations for 24 hours. Access changes take effect on reconnect. Removal also discards unsent visits.'));
+    const note = label('p', () => t('Personal devices only. Access changes are verified online after a successful sign-in. Otherwise anyone using this browser can see saved locations for up to 24 hours. Removing the copy discards unsent visits.'));
     const save = label('button', () => t('Save selected days'));
     const status = document.createElement('p');
     status.role = 'alert';

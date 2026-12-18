@@ -83,6 +83,7 @@ export function createSyncClient({
   function accept(result, discarded = false) {
     const { scope, trip, role } = result;
     const snapshot = { scope, trip, role, features: result.features ?? [],
+      ...(result.continuity && { continuity: result.continuity }),
       traveler: result.traveler, travelerVersion: result.travelerVersion };
     const pending = state.pending;
     // A resume read cannot acknowledge a write. With read-only access even

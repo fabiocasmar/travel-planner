@@ -8,7 +8,7 @@ const reader = document.getElementById('reader');
 const message = document.getElementById('message');
 let store, active, syncing = false, status = 'Checking access…';
 const hosted = document.documentElement.dataset.readerHost === 'planner';
-let offer;
+let offer, offlinePause;
 const dates = new Map();
 const foreign = saved => location.hash.startsWith('#trip=') && location.hash.slice(6) !== saved.snapshot.trip.tripId;
 try { store = deviceDays(localStorage); } catch { /* Access can be disabled after saving. */ }
@@ -104,9 +104,10 @@ function render() {
   if (document.hidden) return;
   const saved = active && read();
   const exit = button(t('Sign out'), signOut);
-  if (saved && active === saved.selection && !foreign(saved) && saved.paused === 'different') {
+  if (saved && active === saved.selection && !foreign(saved)
+      && ['different', 'elsewhere', 'permissions'].includes(saved.paused) && saved.paused !== offlinePause) {
     dates.clear();
-    if (saved.paused === 'different' && hosted) {
+    if (saved.paused === 'elsewhere' && hosted) {
       reader.append(button(t('Return to saved trip'), () => returnToSavedTrip(saved.selection)));
     }
     const signIn = element('a', t('Reopen the planner'));
@@ -129,7 +130,7 @@ function render() {
   const age = element('small');
   age.id = 'saved-age';
   reader.append(element('h2', trip.title), age,
-    element('p', t('This copy can stay visible until it expires or reconnects, even if access changes.')));
+    element('p', t('Access is rechecked online after a successful sign-in. Otherwise this copy can stay visible for up to 24 hours, even if access changes.')));
   updateAge(saved);
   const queuedVisits = conflict ? [] : pending?.operation.completions ?? [];
   reader.append(todayCard({ ...trip, offlineDay: true, visitFacts: [...trip.visitFacts, ...queuedVisits] }, {
@@ -192,7 +193,7 @@ function render() {
     }
     reader.append(section);
   }
-  if (conflict) {
+  if (conflict && !syncing) {
     const review = element('section');
     review.append(element('h2', t('Review queued visits')));
     if (offer && offer.selection === saved.selection && offer.key === pending.key && !saved.paused) {
@@ -225,12 +226,13 @@ function render() {
 
 function expired() {
   const reason = store?.expiry();
+  if (reason === 'clock') return 'The device clock moved back. Saved days and unsent visits were removed. Sent visits may already be saved.';
   if (reason === 'expired-pending') return 'Unsent visits expired. Check the live trip before recording them again.';
   if (reason === 'expired-sealed') return 'Saved days expired. Sent visits may already be saved. Check the live trip.';
   return 'No unexpired saved days on this device.';
 }
 
-async function check(focus = false, approved) {
+async function check(focus = false, approved, retry = true) {
   if (syncing || document.hidden) return;
   const saved = read();
   if (!saved) return forget(expired());
@@ -242,6 +244,9 @@ async function check(focus = false, approved) {
   }
   const selection = saved.selection;
   syncing = true;
+  offlinePause = undefined;
+  status = 'Checking access and queued visits…';
+  render();
   const current = saved.pending;
   const review = { approved };
   let result;
@@ -258,9 +263,15 @@ async function check(focus = false, approved) {
     : result === 'confirmed-removed' ? 'Visits confirmed. The saved dates changed, so the local copy was removed.'
     : result === 'removed' ? 'The saved dates changed. The local copy was removed.' : 'Saved days removed');
   if (selection !== latest.selection || foreign(latest)) return check();
+  if (result === 'changed' && retry && !approved) return check(focus, undefined, false);
   active = selection;
-  status = latest.paused === 'signin' ? 'Sign in again to sync saved days. Your queued visits are still on this device.'
-    : latest.paused === 'different' ? 'Another trip is selected. Open saved days to resume.'
+  if (result === 'offline-saved' && saved.paused === latest.paused) offlinePause = latest.paused;
+  status = offlinePause ? 'Offline · using the verified saved copy. Reconnect and select this trip to sync.'
+    : latest.paused === 'permissions' ? 'Permissions changed. Sign in again to check the saved visits.'
+    : latest.paused === 'signin' ? 'Sign in again to sync saved days. Your queued visits are still on this device.'
+    : ['different', 'elsewhere'].includes(latest.paused) ? 'Another trip is selected. Open saved days to resume.'
+    : result === 'changed' ? 'The queue changed in another tab. Check the saved visits and sync again.'
+    : latest.conflict && offer && offer.scope !== latest.snapshot.scope ? 'Permissions changed. Review the saved visits before sending.'
     : latest.conflict ? 'The trip changed. Nothing was resubmitted. Check the live trip before recording these visits again.'
     : result === 'confirmed' ? 'Visits confirmed'
     : result === 'ready' ? 'Saved days checked'
@@ -275,7 +286,7 @@ function updateAge(saved) {
   if (!age) return;
   const { savedAt, snapshot: { trip } } = saved;
   age.textContent = t('{0} saved days · {1} min ago · Expires {2}', trip.days.length,
-    Math.floor((Date.now() - savedAt) / 60000), new Date(savedAt + lifetime).toLocaleString(locale()));
+    Math.max(0, Math.floor((Date.now() - savedAt) / 60000)), new Date(savedAt + lifetime).toLocaleString(locale()));
 }
 
 installLanguage(shared, render);

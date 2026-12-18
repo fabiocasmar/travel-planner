@@ -4,8 +4,10 @@ Use this feature only on a **personal device**. It requires HTTPS or a
 loopback test origin, service workers, browser storage and Web Locks.
 The installed shortcut alone saves no trip. Someone with access to this
 browser profile can read the saved itinerary without your password.
-**Revocation cannot reach a disconnected device.** The reader checks
-access on reconnection and stops displaying a copy after 24 hours.
+**Revocation cannot reach a disconnected device.** Access is checked
+online after a successful sign-in. Reconnecting with an expired session
+does not establish whether membership changed. The selection may remain
+visible until the original 24-hour deadline, even after revocation.
 Clearing site data also removes any unsent changes.
 
 ## Choose the days
@@ -34,8 +36,16 @@ Clearing site data also removes any unsent changes.
    The personal device reader can still show the chosen days and queue
    visits within the original 24 hours. When a different trip is active,
    choose **Open saved days** and **Return to saved trip**. A verified
-   account or membership mismatch clears the old record. An explicit
-   sign-out discards the queue.
+   account change, role loss or replaced invitation clears the old
+   record. An explicit sign-out discards the queue. If the owner changes
+   only spending or reservation visibility while keeping you an editor,
+   sign in again and review your saved visits against the live trip.
+   A queued batch cannot automatically use the new permissions.
+   If the host verified that your original access continues, the reader
+   remains usable without a connection after a trip switch or permission
+   change. New visits join the same local queue. The check must succeed
+   again on the saved trip before a visit can sync. An unverified account
+   switch or a link to a different trip keeps the selection hidden.
 6. When a conflict appears, open the live trip to check the latest facts.
    The reader does not silently apply visits to a different revision.
    For unsent visits that still match, check the dates and use
@@ -60,7 +70,7 @@ Clearing site data also removes any unsent changes.
 
 The copy is unencrypted. It includes the trip title, day positions and
 dates, activity names, locations, times, zones, fixed status, visit dates,
-record identifiers, the revision, an opaque membership scope, local age
+record identifiers, the revision, opaque trip membership identifiers, local age
 and any pending completion request. It excludes unselected days, notes,
 participant details, payment and booking records, attachments, chat,
 account credentials and access tokens. The worker keeps a fixed set of
@@ -74,6 +84,11 @@ and the reader cache when it next checks them. The self-hosted one-day
 option can then be used again. A device with a closed browser can
 retain stored bytes beyond expiry. Remove the copy or clear site data
 before lending the device to someone else.
+
+Keep automatic time settings enabled. The reader tolerates a clock
+correction up to five minutes before the save time. A larger reversal can
+defeat the deadline, so the reader removes the copy, including unsent
+visits, and warns that transmitted visits may already be on the trip.
 
 ## Earlier self-hosted one-day option
 

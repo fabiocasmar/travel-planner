@@ -2889,6 +2889,140 @@ test('offline edge expires the reader cache at login and reconnects the installe
   await page.getByRole('heading', { name: 'Sign in' }).waitFor();
 });
 
+async function editDeviceGrant({ member, guest }, role, spending) {
+  const { members } = await member({ action: 'list' });
+  const email = address(guest);
+  const { version } = members.find(row => row.email === email);
+  return member({ action: 'update', email, role, expectedVersion: version, permissions: { spending, reservations: false } });
+}
+
+test('device grant keeps an unsent batch through editor permission changes and rechecks on explicit review', async t => {
+  const device = await queuedDevice(t);
+  const { page, proxy, read, editor, saved, guest, advance, load } = device;
+  await editDeviceGrant(device, 'editor', true);
+  await page.getByRole('button', { name: 'Sync now' }).click();
+  await page.getByText(/Permissions changed. Sign in/).waitFor();
+  assert.deepEqual((await read()).pending, saved.pending);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Seaside|Pier|Private expense/);
+  advance();
+  await editor.login(guest);
+  await page.goto(proxy.origin + '/shared/');
+  await page.getByText(/Permissions changed. Review/).waitFor();
+  assert.equal((await load()).visitFacts?.length ?? 0, 0);
+  await page.getByRole('link', { name: 'Open saved days' }).click();
+  await page.getByRole('button', { name: 'Confirm visits on revision 1' }).waitFor();
+  assert.deepEqual((await read()).pending, saved.pending);
+  await page.getByRole('button', { name: 'Confirm visits on revision 1' }).click();
+  await page.getByText('Visits confirmed', { exact: true }).waitFor();
+  assert.equal((await read()).pending, null);
+  assert.notEqual((await read()).snapshot.scope, saved.snapshot.scope);
+  assert.equal((await load()).visitFacts.length, 1);
+});
+
+for (const change of ['role', 'reinvite']) test('device grant refuses old queue after editor access is lost and restored by ' + change, async t => {
+  const device = await queuedDevice(t);
+  const { page, proxy, editor, guest, member, revoke, advance, load, read } = device;
+  await editDeviceGrant(device, 'editor', true);
+  if (change === 'role') {
+    await editDeviceGrant(device, 'viewer', false);
+    await editDeviceGrant(device, 'editor', true);
+  } else {
+    await revoke();
+    await member({ action: 'invite', role: 'editor', email: address(guest) });
+  }
+  advance();
+  await editor.login(guest);
+  await page.goto(proxy.origin + '/planner/');
+  await page.getByText(/Access ended. Saved days/).waitFor();
+  assert.equal(await read(), null);
+  assert.equal((await load()).visitFacts?.length ?? 0, 0);
+});
+
+test('device grant explains the sign-in limit and disables completion during a live sync', async t => {
+  const { page, read, load } = await queuedDevice(t);
+  const loaded = Promise.withResolvers(), hold = Promise.withResolvers();
+  await page.route('**/shared/api', async route => {
+    if (route.request().postDataJSON().action === 'load') {
+      loaded.resolve();
+      await hold.promise;
+    }
+    await route.continue();
+  });
+  await page.getByRole('button', { name: 'Sync now' }).click();
+  await loaded.promise;
+  try {
+    assert.equal(await page.getByRole('button', { name: 'Complete Seaside' }).count(), 0);
+    assert.ok(await page.getByRole('button', { name: 'Sync now' }).isDisabled());
+    assert.match(await page.locator('body').innerText(), /successful sign-in.*24 hours/);
+  } finally { hold.resolve(); }
+  await page.getByText('Visits confirmed', { exact: true }).waitFor();
+  assert.equal((await read()).pending, null);
+  assert.equal((await load()).visitFacts.length, 1);
+});
+
+for (const cause of ['selection', 'permissions']) test('offline return keeps the verified original days after ' + cause + ' and stops on revocation', async t => {
+  const device = await queuedDevice(t);
+  const { page, proxy, editor, owner, guest, read, saved, load, revoke, advance } = device;
+  if (cause === 'selection') {
+    const other = await guestTrip(owner, 'Other destination');
+    await owner.json({ action: 'invitations', tripId: other.tripId, input: { action: 'invite', role: 'editor', email: address(guest) } });
+    advance();
+    await editor.json({ action: 'select', tripId: other.tripId });
+  } else await editDeviceGrant(device, 'editor', true);
+  await page.getByRole('button', { name: 'Sync now' }).click();
+  await page.getByText(cause === 'selection' ? /Another trip is selected/ : /Permissions changed. Sign in/).waitFor();
+  assert.doesNotMatch(await page.locator('body').innerText(), /Seaside|Pier|Other destination/);
+  proxy.disconnected = true;
+  await page.goto(proxy.origin + '/');
+  await page.getByRole('button', { name: 'Complete Seaside' }).click();
+  await page.getByText('Visit queued on this device', { exact: true }).waitFor();
+  const stored = await read();
+  assert.equal(stored.pending.key, saved.pending.key);
+  assert.equal(stored.pending.operation.completions.length, 2);
+  assert.equal(stored.snapshot.scope, saved.snapshot.scope);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Other destination|Third day secret|Private expense/);
+  await revoke();
+  proxy.disconnected = false;
+  await page.getByRole('button', { name: 'Sync now' }).click();
+  await page.getByText(/Access ended/).waitFor();
+  assert.equal(await read(), null);
+  assert.deepEqual((await load()).visitFacts ?? [], []);
+});
+
+test('offline return never unlocks a copy when the selected trip changes and its access probe fails', async t => {
+  const { page, proxy, owner, read, load } = await queuedDevice(t);
+  const other = await guestTrip(owner, 'Foreign destination');
+  await owner.json({ action: 'select', tripId: other.tripId });
+  proxy.identity = owner;
+  await page.route('**/planner/api', route => route.abort());
+  await page.getByRole('button', { name: 'Sync now' }).click();
+  await page.getByText(/Another trip is selected/).waitFor();
+  proxy.disconnected = true;
+  await page.goto(proxy.origin + '/');
+  await page.getByText(/Another trip is selected/).waitFor();
+  assert.doesNotMatch(await page.locator('body').innerText(), /Seaside|Pier|Foreign destination/);
+  assert.ok((await read()).pending);
+  assert.deepEqual((await load()).visitFacts ?? [], []);
+});
+
+for (const screen of ['reader', 'login']) test('offline return reports clock reversal and protects queued data on ' + screen, async t => {
+  const { page, proxy, read, advance, load } = await queuedDevice(t);
+  await page.goto('about:blank');
+  await page.addInitScript(key => {
+    const saved = JSON.parse(localStorage.getItem(key));
+    if (!saved) return;
+    saved.savedAt += 3600000;
+    localStorage.setItem(key, JSON.stringify(saved));
+  }, daysKey);
+  if (screen === 'login') advance(31 * 60000);
+  else proxy.disconnected = true;
+  await page.goto(proxy.origin + '/');
+  await page.getByText(/clock moved back.*unsent visits/i).waitFor();
+  assert.equal(await read(), null);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Seaside|Pier/);
+  if (screen === 'reader') assert.deepEqual((await load()).visitFacts ?? [], []);
+});
+
 async function todayCase(t, proxy) {
   const root = fileURLToPath(new URL('../../', import.meta.url));
   const { client, ownerUid, guest, outsider, advance } = await setup(t, await buildClient(root, { hosted: true }), proxy);

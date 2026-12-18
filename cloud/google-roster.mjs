@@ -1,6 +1,7 @@
 // Authentication records alone never grant access. The owner invites a
 // specific email and Firebase UID. Only a fresh Google sign-in activates it.
 import { randomUUID } from 'node:crypto';
+import { FieldValue } from 'firebase-admin/firestore';
 import { guestPermissions } from './access.mjs';
 import { digest } from './records.mjs';
 import { previewGuest, travelerChoices } from './plans.mjs';
@@ -198,7 +199,7 @@ export function createGoogleRoster({ auth, db, access, ownerUid, tripId, now = D
       // The invitation and the live membership can change independently.
       // Read only the invited accounts, before enqueuing any writes.
       const memberships = entries.length ? await tx.getAll(...entries.map(doc => members.doc(doc.id)),
-        { fieldMask: ['role', 'permissions'] }) : [];
+        { fieldMask: ['role', 'permissions', 'offlineOrigin'] }) : [];
       const rows = entries.map((doc, index) => {
         const { email, role, status } = doc.data();
         check(doc.id !== ownerUid && uidOK(doc.id) && guestRole(role)
@@ -248,7 +249,15 @@ export function createGoogleRoster({ auth, db, access, ownerUid, tripId, now = D
         tx.update(guest.ref, change);
         // A changed membership timestamp invalidates old watches, sessions,
         // approval receipts and delegated tokens even if the role is unchanged.
-        if (member.exists) tx.update(member.ref, change);
+        if (member.exists) {
+          // Preserve only the original editor epoch across permission-only
+          // updates. A role change, repair or reinvitation breaks continuity.
+          const previous = member.get('offlineOrigin');
+          const sameEditor = !row.blocked && row.role === 'editor' && role === 'editor';
+          const offlineOrigin = sameEditor ? previous ?? changedAt(member)
+            : previous ? FieldValue.delete() : null;
+          tx.update(member.ref, { ...change, ...(offlineOrigin && { offlineOrigin }) });
+        }
         Object.assign(row, change);
         delete row.blocked;
       }

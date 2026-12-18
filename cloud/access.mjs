@@ -115,7 +115,10 @@ function adapter(app, verifyIdToken, now) {
       const membershipVersion = version.seconds + ':' + version.nanoseconds;
       const permissions = role === 'owner' ? { spending: true, reservations: true }
         : storedPermissions(membership.get('permissions'));
-      return work({ db, tx, trip, uid, role, ownerUid: owner, now, membershipVersion, permissions, tripRevision: marker.get('revision') });
+      const epoch = membership.get('offlineOrigin');
+      const offlineOrigin = role === 'editor' && typeof epoch === 'string' && /^\d+:\d+$/.test(epoch) ? epoch : null;
+      return work({ db, tx, trip, uid, role, ownerUid: owner, now, membershipVersion, permissions,
+        offlineOrigin, tripRevision: marker.get('revision') });
     }, { readOnly: permission === 'read' });
   }
 

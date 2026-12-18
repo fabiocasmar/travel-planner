@@ -286,8 +286,16 @@ test('selected days keep only chosen dated visits for 24 hours and reject untrus
   values.set(daysKey, values.get(daysKey).replace('Tower', 'Tower","note":"secret'));
   assert.equal(store.read(), null);
   store.save(snapshot, ['day0']);
+  store.confirm('visit0', '2038-03-20');
+  const pending = store.read();
+  advance(-1);
+  assert.deepEqual(store.read(), pending);
+  advance(-299999);
+  assert.deepEqual(store.read(), pending);
   advance(-1);
   assert.equal(store.read(), null);
+  assert.equal(store.expiry(), 'clock');
+  assert.equal(values.size, 0);
 });
 
 test('selected days seal one batch after a fresh scope check and recover the exact receipt after a lost response', async () => {
@@ -615,4 +623,67 @@ test('sealing waits for a concurrent append and never sends a partial batch unde
   assert.equal(store.read().sealed, false);
   assert.equal(store.read().pending.key, key);
   assert.deepEqual(store.read().pending.operation.completions.map(row => row.visitId), ['visit0', 'visit1']);
+});
+
+test('changed editor permissions require a reviewed fresh scope, including a second change before approval', async () => {
+  const { store, snapshot } = personalDays();
+  const original = snapshot.scope;
+  store.save(snapshot, ['day0']);
+  store.confirm('visit0', '2038-03-20');
+  const before = store.read();
+  const writes = [];
+  const request = async (action, { scope, input }) => {
+    if (action === 'apply') {
+      writes.push({ scope, input });
+      snapshot.trip.visitFacts.push(...input.operation.completions);
+      snapshot.trip.revision++;
+    }
+    return snapshot;
+  };
+  snapshot.continuity = original;
+  snapshot.scope = 'b'.repeat(64);
+  const first = {};
+  assert.equal(await reconcileDays(store, request, true, false, first), 'conflict');
+  assert.equal(first.offer.scope, snapshot.scope);
+  assert.deepEqual(store.read().pending, before.pending);
+  const second = { approved: first.offer };
+  snapshot.scope = 'c'.repeat(64);
+  assert.equal(await reconcileDays(store, request, true, false, second), 'conflict');
+  assert.equal(second.offer.scope, snapshot.scope);
+  assert.equal(writes.length, 0);
+  assert.equal(await reconcileDays(store, request, true, false, { approved: second.offer }), 'confirmed');
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].scope, snapshot.scope);
+  assert.notEqual(writes[0].input.key, before.pending.key);
+  assert.equal(store.read().snapshot.continuity, original);
+  assert.equal(store.read().savedAt, before.savedAt);
+});
+
+test('a fresh editor grant cannot replay a sealed request or bypass role, account or invitation loss', async () => {
+  for (const reason of ['sealed', 'viewer', 'account', 'reinvite']) {
+    const { store, snapshot } = personalDays();
+    snapshot.continuity = 'c'.repeat(64);
+    store.save(snapshot, ['day0']);
+    store.confirm('visit0', '2038-03-20');
+    const before = store.read();
+    if (reason === 'sealed') store.replace(before, { ...before, sealed: true });
+    if (reason === 'viewer') snapshot.role = 'viewer';
+    if (reason === 'account') snapshot.continuity = 'd'.repeat(64);
+    if (reason === 'reinvite') delete snapshot.continuity;
+    snapshot.scope = 'b'.repeat(64);
+    const review = {};
+    const status = await reconcileDays(store, async action => {
+      assert.equal(action, 'load');
+      return snapshot;
+    }, true, false, review);
+    assert.equal(review.offer, undefined);
+    if (reason === 'sealed') {
+      assert.equal(status, 'conflict');
+      assert.equal(store.read().sealed, true);
+      assert.deepEqual(store.read().pending, before.pending);
+    } else {
+      assert.equal(status, 'denied');
+      assert.equal(store.read(), null);
+    }
+  }
 });
