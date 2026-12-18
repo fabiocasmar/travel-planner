@@ -1628,3 +1628,42 @@ test('the owner preview and spending guest agree before and after private bookin
   assert.deepEqual(after.spending, before.spending);
   assert.deepEqual(after.expenses, before.expenses);
 });
+
+test('shared schedule with Google invitations updates the full owner planner without replacing private records', async t => {
+  const { client, ownerUid, guest, advance } = await setup(t);
+  const owner = client(), editor = client();
+  await owner.login(ownerUid);
+  const original = createTrip({ title: 'Lighthouse', startDate: '2034-04-08', endDate: '2034-04-09',
+    currency: 'EUR', planning: { stage: 'Planning', notes: 'Private notebook', timeWindow: '', archived: false } });
+  const initial = addVisit(original, original.days[0].dayId,
+    { name: 'Beacon', note: 'Private route', estimateMinor: 9321, location: 'Cliff', time: '10:00', timeZone: 'UTC' });
+  const { trip } = await owner.json({ action: 'save', trip: initial, expectedRevision: null });
+  const { tripId } = trip;
+  await owner.json({ action: 'invitations', tripId, input: { action: 'invite', email: address(guest), role: 'editor' } });
+  advance();
+  await editor.login(guest);
+  await editor.json({ action: 'select', tripId });
+  const send = async (action, scope, input) => {
+    const response = await editor.send('/shared/api', { action, scope, input });
+    assert.equal(response.status, 200);
+    const value = await response.json();
+    assert.doesNotMatch(JSON.stringify(value), /Private notebook|Private route|9321|estimateMinor|planning|participant|@/);
+    return value;
+  };
+  const { scope } = await send('load');
+  const [source, destination] = trip.days;
+  const [visit] = source.visits;
+  const changes = { time: '13:40', durationMinutes: 45, mode: 'bus', location: 'Hill', city: 'Bay' };
+  const base = baseOf(trip);
+  const { operation } = await send('reviewSchedule', scope, { base, visitId: visit.visitId, dayId: destination.dayId, changes });
+  const request = { key: 'reschedule', operation: { ...operation, confirmed: true }, base };
+  assert.equal((await send('apply', scope, request)).trip.revision, trip.revision + 1);
+  assert.equal((await send('apply', scope, request)).replayed, true);
+  assert.equal((await editor.api({ action: 'save', trip, expectedRevision: trip.revision + 1 })).status, 403);
+  const { trip: saved } = await owner.json({ action: 'load', tripId });
+  assert.equal(saved.revision, trip.revision + 1);
+  assert.deepEqual(saved.planning, trip.planning);
+  assert.deepEqual(saved.days[0].visits, []);
+  assert.deepEqual(saved.days[1].visits, [{ ...visit, ...changes }]);
+  assert.equal((await owner.json({ action: 'list' })).trips.find(row => row.tripId === tripId).revision, saved.revision);
+});

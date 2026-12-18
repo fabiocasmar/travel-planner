@@ -255,6 +255,7 @@ export function createSyncClient({
       return synchronize();
     },
     preview: proposal => auxiliary('preview', proposal),
+    reviewSchedule: input => auxiliary('reviewSchedule', input),
     reviewExpense: input => auxiliary('reviewExpense', input),
     delay: (base, query) => auxiliary('delay', { base, query }),
     extension: (name, input) => auxiliary('extension', { name, input }),

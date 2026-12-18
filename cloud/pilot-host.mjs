@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { requireFields, validateId } from '../src/domain/validation.mjs';
 import { createPrivateHost } from './private-host.mjs';
 
-const assets = new Set(['', 'style.css', 'start.mjs', 'app.mjs', 'client.mjs', 'money.mjs', 'payments.mjs', 'offline-ui.mjs']
+const assets = new Set(['', 'style.css', 'start.mjs', 'app.mjs', 'client.mjs', 'money.mjs', 'payments.mjs', 'itinerary.mjs', 'transport.mjs', 'offline-ui.mjs']
   .map(file => '/shared/' + file));
 const cookie = '__Host-pilot=';
 const attributes = '; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=';

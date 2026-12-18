@@ -7,6 +7,7 @@ import { legKey } from '../src/domain/route-data.mjs';
 import { confirmVisit, editVisit, moveVisit, undoRoute, visitWarnings } from '../src/domain/visits.mjs';
 import { approveProposal, previewProposal, undoProposal } from '../src/domain/proposals.mjs';
 import { approveDelay, delayReport, delaySettings } from './shared-delay.mjs';
+import { editableVisit, reviewSchedule } from './shared-itinerary.mjs';
 import { activeReservation } from '../src/domain/reserved-stops.mjs';
 import { allocationsOf, ledgerSummary, reviewSharedExpense } from '../src/domain/ledger.mjs';
 import { forecast } from '../src/domain/forecast.mjs';
@@ -137,7 +138,8 @@ function undoPreservesPrices(value) {
 async function canUndo({ tx, trip, role, permissions }, value) {
   if (role === 'owner' || (!value.routeUndo && !value.proposalUndo)) return true;
   const version = await tx.get(trip.collection('versions').doc(value.currentVersionId));
-  return ['move', 'edit', 'add', 'approveDelay', 'approve'].includes(version.get('operation'))
+  if (value.routeUndo && activeReservation(value, value.routeUndo.visitId)) return false;
+  return ['move', 'edit', 'reschedule', 'add', 'approveDelay', 'approve'].includes(version.get('operation'))
     && (permissions.spending || undoPreservesPrices(value));
 }
 
@@ -284,6 +286,20 @@ function movePreview(impact, revision, { permissions }) {
   };
 }
 
+function prepareSchedule(scope, trip, { dayId, visitId, changes }) {
+  const source = trip.days.find(day => day.visits.some(visit => visit.visitId === visitId));
+  const destination = trip.days.find(day => day.dayId === dayId);
+  // Repeated checks against a private booking could reveal its time.
+  check(source && destination && [source, destination].every(day =>
+    canUseReservationTiming(trip, scope.permissions.reservations, day)), 'Choose an editable activity.');
+  const { next, warnings, blockers } = reviewSchedule(trip, { dayId, visitId, changes }, scope.permissions);
+  check(scope.permissions.spending || sameRoutePrices(trip, next), 'Choose an editable activity.');
+  const review = digest(['shared-schedule', scope.uid, scope.membershipVersion,
+    trip.tripId, baseOf(trip), dayId, visitId, changes, warnings, blockers]);
+  const operation = blockers.length ? null : { type: 'reschedule', dayId, visitId, changes, review };
+  return { next, result: { operation, warnings, blockers } };
+}
+
 function paymentReview(scope, trip, dayId, expense, assignment) {
   return digest(['shared-payment', scope.uid, scope.membershipVersion, scope.travelerVersion ?? null,
     trip.tripId, baseOf(trip), dayId, expense, assignment]);
@@ -291,12 +307,24 @@ function paymentReview(scope, trip, dayId, expense, assignment) {
 
 async function applyOperation(trip, op, scope) {
   switch (op?.type) {
+    case 'reschedule': {
+      fields(op, ['visitId', 'dayId', 'changes', 'review', 'confirmed']);
+      const { next, result } = prepareSchedule(scope, trip, op);
+      check(result.operation && op.confirmed === true && result.operation.review === op.review,
+        'Schedule changed. Review a fresh preview.');
+      return next;
+    }
     case 'move':
       fields(op, ['visitId', 'dayId'], ['index', 'confirmed']);
+      if (scope.role !== 'owner') editableVisit(trip, op.visitId);
       return moveVisit(trip, op.visitId, op.dayId, { index: op.index, confirmed: op.confirmed });
     case 'edit':
       fields(op, ['visitId', 'changes'], ['confirmed']);
       validateVisitInput(op.changes);
+      if (scope.role !== 'owner') {
+        editableVisit(trip, op.visitId);
+        check(!Object.hasOwn(op.changes, 'fixed'));
+      }
       return editVisit(trip, op.visitId, op.changes, { confirmed: op.confirmed });
     case 'add': {
       fields(op, ['dayId', 'visit'], ['confirmed']);
@@ -400,6 +428,17 @@ export function createCloudTrips(access) {
       });
     },
 
+    async reviewSchedule(token, id, input, expectedScope) {
+      return access.withTrip(token, id, 'read', async scope => {
+        verifyScope(scope, expectedScope);
+        check(scope.role !== 'viewer', 'Trip access denied.');
+        requireFields(input, ['base', 'dayId', 'visitId', 'changes']);
+        const { value } = await readSharedPlan(scope);
+        check(digest(input.base) === digest(baseOf(value)), 'Shared trip changed. Review the latest plan.');
+        return prepareSchedule(scope, value, input).result;
+      });
+    },
+
     async reviewExpense(token, id, input, expectedScope, googleGuests = false) {
       return access.withTrip(token, id, 'read', async scope => {
         verifyScope(scope, expectedScope);
@@ -445,7 +484,7 @@ export async function applySharedRequest(scope, input) {
     check(scope.permissions.spending, 'Trip access denied.');
   }
   validateId(request.key);
-  const hash = digest(request);
+  const hash = digest(type === 'reschedule' ? [request, scope.membershipVersion] : request);
   const { tx, trip, role, uid } = scope;
   const receipt = trip.collection('requests').doc(digest([uid, request.key]));
   const previous = await tx.get(receipt);

@@ -1,0 +1,95 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { addVisit, createTrip } from '../../src/domain/trips.mjs';
+import { saveReservation } from '../../src/domain/reservations.mjs';
+import { confirmVisit, postponeVisit, undoRoute } from '../../src/domain/visits.mjs';
+import { reviewSchedule } from '../shared-itinerary.mjs';
+
+function weekend() {
+  let trip = createTrip({ title: 'Old port', startDate: '2030-03-09', endDate: '2030-03-10', currency: 'EUR' });
+  trip = addVisit(trip, trip.days[0].dayId, {
+    name: 'Library', time: '09:00', timeZone: 'UTC', durationMinutes: 30,
+    note: 'Private directions', location: 'Beach', city: 'Port', mode: 'walking', estimateMinor: 5432,
+  });
+  trip = addVisit(trip, trip.days[1].dayId, {
+    name: 'Ferry', time: '11:00', timeZone: 'UTC', durationMinutes: 30,
+  });
+  const [first, second] = trip.days, [visit] = first.visits;
+  const input = { dayId: second.dayId, visitId: visit.visitId, changes: {
+    time: '11:10', durationMinutes: 15, timeZone: 'Europe/Lisbon', city: 'Bay', location: 'South', mode: 'train',
+  } };
+  return { trip, first, second, visit, input };
+}
+
+test('one reviewed change moves and edits the same visit, retaining private fields and a single inverse', () => {
+  const { trip, visit, input } = weekend();
+  const before = structuredClone(trip);
+  const { next, warnings, blockers } = reviewSchedule(trip, input);
+  assert.deepEqual(trip, before);
+  assert.deepEqual(blockers, []);
+  assert.ok(warnings.some(text => /overlap/.test(text)));
+  assert.ok(warnings.some(text => /time zone/.test(text)));
+  assert.ok(warnings.some(text => /destination/.test(text)));
+  assert.deepEqual(next.days[1].visits[1], { ...visit, ...input.changes });
+  assert.equal(next.days[0].visits.length, 0);
+  assert.equal(next.routeRevision, trip.routeRevision + 1);
+  assert.deepEqual(undoRoute(next).days, before.days);
+  assert.deepEqual(reviewSchedule(trip, { ...input, changes: {} }).next.days[1].visits[1], visit);
+});
+
+test('reviews reject unavailable or protected targets without mentioning hidden booking data', () => {
+  const { trip, visit, first, input } = weekend();
+  const booked = saveReservation(trip, {
+    visitId: visit.visitId, dayId: first.dayId, date: first.date, time: '12:00', timeZone: 'UTC',
+    attendeeIds: [trip.participants[0].id], status: 'confirmed', deadline: '2030-03-01T12:00',
+    amountMinor: 6789, depositMinor: 0, penaltyMinor: 0, feeMinor: 0, providerReference: 'Private code', paymentIds: [],
+  });
+  const locked = structuredClone(trip);
+  locked.days[0].visits[0].fixed = true;
+  for (const plan of [locked, booked, confirmVisit(trip, visit.visitId, { actualDate: first.date }), postponeVisit(trip, visit.visitId)]) {
+    assert.throws(() => reviewSchedule(plan, input), /Choose an editable activity/);
+  }
+  assert.throws(() => reviewSchedule(trip, { ...input, dayId: 'missing' }));
+  assert.throws(() => reviewSchedule(trip, { ...input, visitId: 'missing' }));
+});
+
+test('the schedule contract rejects private, malformed, unknown and ineffective edits', () => {
+  const { trip, first, input } = weekend();
+  for (const changes of [null, [], true, { note: 'Private' }, { fixed: true }, { estimateMinor: 0 },
+    { placeId: 'place' }, { time: '25:00' }, { timeZone: '+0300' }, { timeZone: 'Not/AZone' }, { location: 2 },
+    { city: [] }, { mode: 'flight' }, { durationMinutes: 0 }, { durationMinutes: '60' }, { durationMinutes: 1441 }]) {
+    assert.throws(() => reviewSchedule(trip, { ...input, changes }), TypeError);
+  }
+  assert.throws(() => reviewSchedule(trip, { ...input, dayId: first.dayId, changes: { time: '09:00' } }));
+  const { next } = reviewSchedule(trip, { ...input, changes: { time: '', timeZone: '', durationMinutes: null, mode: '' } });
+  assert.equal(next.days[1].visits[1].durationMinutes, null);
+  assert.equal(next.days[1].visits[1].time, '');
+});
+
+test('schedule review blocks impossible local clocks and protected conflicts, including across midnight', () => {
+  const { trip, input, first, second } = weekend();
+  const gap = reviewSchedule(trip, { ...input, changes: { time: '02:30', timeZone: 'America/New_York' } });
+  assert.ok(gap.blockers.some(text => /local time/.test(text)));
+  second.visits[0].fixed = true;
+  const clash = reviewSchedule(trip, input);
+  assert.ok(clash.blockers.length);
+  second.visits[0].time = '00:05';
+  const midnight = reviewSchedule(trip, { ...input, dayId: first.dayId, changes: { time: '23:55' } });
+  assert.ok(midnight.blockers.length);
+  assert.doesNotMatch(JSON.stringify([clash.blockers, midnight.blockers]), /Private|5432|11:00|00:05/);
+});
+
+test('an adjacent private booking cannot be inferred from detailed overnight overlap probes', () => {
+  const { trip, first, second, visit } = weekend();
+  const plan = saveReservation(trip, {
+    visitId: second.visits[0].visitId, dayId: second.dayId, date: second.date, time: '00:05', timeZone: 'UTC',
+    attendeeIds: [trip.participants[0].id], status: 'confirmed', deadline: '2030-03-01T12:00',
+    amountMinor: 6789, depositMinor: 0, penaltyMinor: 0, feeMinor: 0, providerReference: 'Private code', paymentIds: [],
+  });
+  const input = { visitId: visit.visitId, dayId: first.dayId, changes: { time: '23:55' } };
+  const hidden = reviewSchedule(plan, input, { reservations: false });
+  const visible = reviewSchedule(plan, input, { reservations: true });
+  assert.deepEqual(hidden.blockers, reviewSchedule(trip, input).blockers);
+  assert.deepEqual(hidden.warnings, reviewSchedule(trip, input).warnings);
+  assert.ok(visible.blockers.some(message => /protected stop/.test(message)));
+});

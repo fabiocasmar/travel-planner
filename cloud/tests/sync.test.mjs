@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import test, { after } from 'node:test';
-import { chromium } from 'playwright-core';
+import { chromium, webkit } from 'playwright-core';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { createEmulatorAccess } from '../access.mjs';
@@ -75,9 +75,9 @@ async function fixture(t, { files = false, invitations, remoteMcp, local = museu
     method: 'POST', headers: { 'Content-Type': 'application/json', Origin: source, Cookie: 'session=' + uid },
     body: JSON.stringify(body),
   });
-  const phone = async (uid, isolatedBrowser) => {
+  const phone = async (uid, isolatedBrowser, width = 360) => {
     const engine = isolatedBrowser ?? (browser ??= await chromium.launch());
-    const context = await engine.newContext({ viewport: { width: 360, height: 800 }, hasTouch: true });
+    const context = await engine.newContext({ viewport: { width, height: 800 }, hasTouch: true });
     await context.addCookies([{ name: 'session', value: uid, httpOnly: true, sameSite: 'Strict', url: origin }]);
     const page = await context.newPage();
     const errors = [];
@@ -528,8 +528,9 @@ test('opt in to one day, restart without a network, replay one completion and cl
     const cache = await caches.open('travel-planner-shared-shell-v1');
     return (await cache.keys()).map(r => new URL(r.url).pathname);
   });
-  assert.equal(shell.length, 9);
+  assert.equal(shell.length, 11);
   assert.ok(shell.includes('/shared/payments.mjs') && shell.includes('/shared/money.mjs'));
+  assert.ok(shell.includes('/shared/itinerary.mjs') && shell.includes('/shared/transport.mjs'));
   assert.ok(!shell.some(file => /api|private|files/.test(file)));
   await a.context.setOffline(true);
   await a.page.close();
@@ -1400,4 +1401,332 @@ test('another day’s booking permits a scoped delay preview and approval withou
   const owner = (await plans.load('host', trip.tripId)).trip;
   assert.deepEqual(owner.reservations, trip.reservations);
   assert.deepEqual(owner.days.slice(1), trip.days.slice(1));
+});
+
+function scheduleTrip() {
+  let trip = museumWeekend();
+  const [first, second] = trip.days;
+  Object.assign(first.visits[0], { time: '09:00', timeZone: 'UTC', city: 'Harbor', location: 'Green pier',
+    mode: 'walking', durationMinutes: 30 });
+  return addVisit(trip, second.dayId, { name: 'Park', time: '11:00', timeZone: 'UTC', durationMinutes: 60 });
+}
+
+function scheduleInput(trip, patch = {}) {
+  return {
+    base: baseOf(trip), dayId: trip.days[1].dayId, visitId: trip.days[0].visits[0].visitId,
+    changes: { time: '11:10', timeZone: 'Europe/London', durationMinutes: 30, location: 'South pier',
+      city: 'Town', mode: 'bus' }, ...patch,
+  };
+}
+
+test('shared schedule review binds the caller, membership, trip, exact patch, warnings and revision', async t => {
+  const { trip, post, sessions } = await fixture(t, { local: scheduleTrip() });
+  const { tripId } = trip;
+  const input = scheduleInput(trip);
+  const scopeFor = async uid => (await (await post(uid, { action: 'load' })).json()).scope;
+  const scope = await scopeFor('partner');
+  const review = (input, identity = 'partner', token = scope) =>
+    post(identity, { action: 'reviewSchedule', scope: token, input });
+  const response = await review(input);
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.deepEqual(result.blockers, []);
+  assert.ok(result.warnings.some(text => /time zone/.test(text)));
+  assert.doesNotMatch(JSON.stringify(result), /note|participant|Private|budget|revision|estimateMinor|expenseId/i);
+  const operation = { ...result.operation, confirmed: true };
+  const apply = (op, uid = 'partner', token = scope, key = 'schedule') => post(uid, {
+    action: 'apply', scope: token, input: { key, base: input.base, operation: op },
+  });
+  assert.equal((await review(input, 'reader', await scopeFor('reader'))).status, 403);
+  assert.equal((await apply(operation, 'reader', await scopeFor('reader'))).status, 403);
+  assert.equal((await apply(operation, 'host', await scopeFor('host'))).status, 409);
+  for (const changes of [{ fixed: false }, { note: 'New note' }, { estimateMinor: 1 }, { trip }, { mode: 'space' }]) {
+    assert.ok([400, 422].includes((await review({ ...input, changes })).status));
+  }
+  for (const altered of [
+    { ...operation, dayId: trip.days[0].dayId },
+    { ...operation, changes: { ...operation.changes, city: 'Village' } },
+    { ...operation, confirmed: false }, { ...operation, review: '' }, { ...operation, trip },
+    { type: 'edit', visitId: input.visitId, changes: { time: '22:00' }, confirmed: true },
+  ]) assert.ok([400, 409, 422].includes((await apply(altered)).status));
+  assert.deepEqual((await plans.load('host', tripId)).trip, trip);
+  const saved = await (await apply(operation)).json();
+  assert.equal(saved.trip.revision, trip.revision + 1);
+  assert.equal(saved.trip.days[1].visits[1].visitId, input.visitId);
+  assert.equal(saved.trip.days[1].visits[1].mode, 'bus');
+  assert.equal(saved.trip.undo, 'edit');
+  const again = await (await apply(operation)).json();
+  assert.equal(again.replayed, true);
+  assert.deepEqual(again.trip, saved.trip);
+  assert.equal((await apply(operation, 'partner', scope, 'new-key')).status, 409);
+  assert.equal((await review(input)).status, 409);
+  assert.equal((await apply({ ...operation, dayId: trip.days[0].dayId })).status, 409);
+  const original = await plans.load('host', tripId);
+  assert.deepEqual(original.trip.days[1].visits[1], { ...trip.days[0].visits[0], ...input.changes });
+  const undo = await post('partner', { action: 'apply', scope, input: {
+    key: 'undo-schedule', base: baseOf(saved.trip), operation: { type: 'undo' },
+  } });
+  assert.equal(undo.status, 200);
+  assert.deepEqual((await plans.load('host', tripId)).trip.days, trip.days);
+  const nextTrip = (await plans.migrate('host', scheduleTrip())).trip;
+  const grant = await access.issueInvitation('host', nextTrip.tripId, { recipientUid: 'partner', role: 'editor' });
+  await access.redeemInvitation('partner', nextTrip.tripId, grant.code);
+  sessions.get('partner').tripId = nextTrip.tripId;
+  assert.equal((await apply(operation)).status, 403);
+  assert.equal((await review(input, 'partner', await scopeFor('partner'))).status, 409);
+  assert.deepEqual((await plans.load('host', nextTrip.tripId)).trip, nextTrip);
+});
+
+test('shared schedule previews, writes and replays fail after downgrade, replacement and revocation', async t => {
+  const { trip, post } = await fixture(t, { local: scheduleTrip() });
+  const { tripId } = trip;
+  const input = scheduleInput(trip);
+  const load = async () => (await (await post('partner', { action: 'load' })).json()).scope;
+  const scope = await load();
+  const review = current => post('partner', { action: 'reviewSchedule', scope: current, input });
+  const operation = { ...(await (await review(scope)).json()).operation, confirmed: true };
+  const apply = current => post('partner', {
+    action: 'apply', scope: current, input: { key: 'update', base: input.base, operation },
+  });
+  for (const role of ['viewer', 'editor']) {
+    const grant = await access.issueInvitation('host', tripId, { recipientUid: 'partner', role });
+    await access.redeemInvitation('partner', tripId, grant.code);
+    const current = await load();
+    assert.notEqual(scope, current);
+    assert.equal((await review(scope)).status, 403);
+    assert.equal((await apply(scope)).status, 403);
+    assert.equal((await apply(current)).status, role === 'viewer' ? 403 : 409);
+  }
+  const current = await load();
+  const next = await (await review(current)).json();
+  const save = () => post('partner', { action: 'apply', scope: current,
+    input: { key: 'new', base: input.base, operation: { ...next.operation, confirmed: true } } });
+  assert.equal((await save()).status, 200);
+  await access.revoke('host', tripId, 'partner');
+  assert.equal((await save()).status, 403);
+  assert.equal((await review(current)).status, 403);
+  assert.equal((await plans.load('host', tripId)).trip.revision, trip.revision + 1);
+});
+
+test('shared schedule protects locked and reserved visits and keeps private costs out of reviews', async t => {
+  const local = dinnerTrip();
+  const booked = local.reservations[0];
+  const day = local.days.find(row => row.dayId === booked.dayId);
+  const other = day.visits.find(item => item.visitId !== booked.visitId);
+  Object.assign(other, { fixed: true, time: '08:00', durationMinutes: 15 });
+  const { trip, post } = await fixture(t, { local });
+  const grant = await access.issueInvitation('host', trip.tripId, { recipientUid: 'partner', role: 'editor' });
+  await access.redeemInvitation('partner', trip.tripId, grant.code);
+  const { scope } = await (await post('partner', { action: 'load' })).json();
+  for (const visitId of [booked.visitId, other.visitId]) {
+    const input = { base: baseOf(trip), dayId: day.dayId, visitId, changes: { time: '16:20' } };
+    const reply = await post('partner', { action: 'reviewSchedule', scope, input });
+    assert.equal(reply.status, 422);
+    assert.deepEqual(await reply.json(), {});
+    for (const operation of [
+      { type: 'edit', visitId, changes: { name: 'Replacement' }, confirmed: true },
+      { type: 'move', visitId, dayId: day.dayId, confirmed: true },
+    ]) await assert.rejects(plans.apply('partner', trip.tripId, { key: crypto.randomUUID(), base: input.base, operation }));
+  }
+  assert.deepEqual((await plans.load('host', trip.tripId)).trip, trip);
+});
+
+test('shared schedule denies a restricted venue edit that would discard a protected zero fare', async t => {
+  const local = scheduleTrip();
+  const { dayId, visits: [visit] } = local.days[0];
+  const { trip, post } = await fixture(t, { local: configureRoute(local, {
+    days: [{ dayId, origin: 'Harbor' }],
+    legs: [{ dayId, fromId: null, toId: visit.visitId, mode: 'walking', minutes: 10, estimateMinor: 0 }],
+  }) });
+  const grant = await access.issueInvitation('host', trip.tripId, { recipientUid: 'partner', role: 'editor' });
+  await access.redeemInvitation('partner', trip.tripId, grant.code);
+  const { scope } = await (await post('partner', { action: 'load' })).json();
+  const reply = await post('partner', { action: 'reviewSchedule', scope,
+    input: scheduleInput(trip, { dayId, changes: { location: 'South' } }) });
+  assert.equal(reply.status, 422);
+  assert.deepEqual(await reply.json(), {});
+  assert.deepEqual((await plans.load('host', trip.tripId)).trip, trip);
+});
+
+async function confirmSchedule(device) {
+  await device.tap('Review schedule');
+  await device.page.getByLabel('I reviewed the scheduling warnings.').check();
+  await device.tap('Save schedule');
+}
+
+test('shared schedule on a narrow WebKit phone reaches the owner and viewer once after a lost reply', async t => {
+  const { trip, phone } = await fixture(t, { local: scheduleTrip() });
+  const browser = await webkit.launch();
+  t.after(() => browser.close());
+  const editor = await phone('partner', browser, 320);
+  const { page, tap, fill } = editor;
+  const owner = await phone('host'), reader = await phone('reader');
+  const writes = [];
+  await page.route('**/shared/api', async route => {
+    const body = route.request().postDataJSON();
+    if (body.action !== 'apply') return route.continue();
+    writes.push(body);
+    const response = await route.fetch();
+    if (writes.length === 1) return route.abort();
+    return route.fulfill({ response });
+  });
+  await tap('Edit schedule Lookout');
+  await page.getByLabel('Trip day').selectOption(trip.days[1].dayId);
+  await fill('Local time', '12:10');
+  await fill('Time zone', 'Europe/London');
+  await fill('Duration in minutes', '25');
+  await fill('Destination', 'South pier');
+  await fill('City', 'Bay');
+  await page.getByLabel('Transport').selectOption('bus');
+  await tap('Review schedule');
+  await editor.text('This activity overlaps another visit.');
+  await editor.text('The time zone changed. Check the local time.');
+  const draft = page.locator('#draft');
+  assert.match(await draft.innerText(), /Green pier/);
+  assert.match(await draft.innerText(), /South pier/);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  const save = draft.getByRole('button', { name: 'Save schedule' });
+  assert.ok(await save.isDisabled());
+  assert.equal(writes.length, 0);
+  await page.getByLabel('I reviewed the scheduling warnings.').check();
+  await save.evaluate(element => { element.click(); element.click(); });
+  await editor.text('Revision 2');
+  assert.equal(writes.length, 2);
+  assert.deepEqual(writes[0], writes[1]);
+  for (const device of [owner, editor, reader]) {
+    await device.text('Revision 2');
+    const section = device.page.locator('#plan section').filter({ hasText: 'Day 2' }).first();
+    const details = await section.locator('article').filter({ hasText: 'Lookout' }).innerText();
+    for (const part of ['12:10', '25 min', 'Europe/London', 'South pier', 'Bay', 'Bus']) assert.ok(details.includes(part), part);
+    assert.ok(await device.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+  assert.equal(await reader.page.getByRole('button', { name: /Edit schedule|Move |Rename / }).count(), 0);
+  assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
+  await owner.page.reload();
+  await owner.text('Revision 2');
+  const { trip: current } = await plans.load('host', trip.tripId);
+  assert.equal(current.days[1].visits.at(-1).visitId, trip.days[0].visits[0].visitId);
+  assert.equal(current.revision, 2);
+});
+
+test('shared schedule compares a stale preview with newer time zones and preserves untouched fields', async t => {
+  const { trip, phone } = await fixture(t, { local: scheduleTrip() });
+  const editor = await phone('partner'), owner = await phone('host');
+  await editor.tap('Edit schedule Lookout');
+  await editor.page.getByLabel('Transport').selectOption('cycling');
+  await editor.tap('Review schedule');
+  await editor.page.getByLabel('I reviewed the scheduling warnings.').check();
+  await owner.tap('Edit schedule Lookout');
+  await owner.fill('Time zone', 'Europe/Paris');
+  await owner.fill('Destination', 'North pier');
+  await confirmSchedule(owner);
+  await editor.text('Revision 2');
+  await editor.text('The saved schedule changed. Compare before reviewing again.');
+  assert.equal(await editor.page.getByRole('button', { name: 'Save schedule' }).count(), 0);
+  await editor.tap('Compare with latest');
+  assert.equal(await editor.page.getByLabel('Time zone').inputValue(), 'Europe/Paris');
+  assert.equal(await editor.page.getByLabel('Destination').inputValue(), 'North pier');
+  assert.equal(await editor.page.getByLabel('Transport').inputValue(), 'cycling');
+  await editor.tap('Review schedule');
+  const consent = editor.page.getByLabel('I reviewed the scheduling warnings.');
+  assert.ok(!await consent.isChecked());
+  await consent.check();
+  await editor.tap('Save schedule');
+  await owner.text('Revision 3');
+  const { trip: current } = await plans.load('host', trip.tripId);
+  const visit = current.days[0].visits[0];
+  assert.deepEqual([visit.location, visit.timeZone, visit.mode], ['North pier', 'Europe/Paris', 'cycling']);
+});
+
+test('shared schedule cannot recreate a removed stop, edit a fixed visit or submit after revocation', async t => {
+  const local = scheduleTrip();
+  Object.assign(local.days[0].visits[1], { fixed: true, time: '13:00', durationMinutes: 20 });
+  const { phone, trip } = await fixture(t, { local });
+  const editor = await phone('partner'), owner = await phone('host');
+  assert.equal(await editor.page.getByRole('button', { name: /Edit schedule Gallery|Move Gallery|Rename Gallery/ }).count(), 0);
+  await owner.tap('Add activity for day 2');
+  await owner.fill('Activity name', 'Market');
+  await owner.tap('Save activity');
+  await editor.tap('Edit schedule Market');
+  await editor.fill('City', 'East');
+  await editor.tap('Review schedule');
+  await editor.page.getByRole('button', { name: 'Save schedule' }).waitFor();
+  await owner.tap('Undo last edit');
+  await owner.tap('Confirm undo');
+  await editor.text('This activity is no longer editable. Cancel and check the latest itinerary.');
+  assert.equal(await editor.page.getByRole('button', { name: /Save schedule|Compare with latest/ }).count(), 0);
+  await editor.tap('Cancel draft');
+  await editor.tap('Edit schedule Lookout');
+  await editor.fill('Destination', 'Another pier');
+  await editor.tap('Review schedule');
+  await editor.page.getByRole('button', { name: 'Save schedule' }).waitFor();
+  await access.revoke('host', trip.tripId, 'partner');
+  await editor.text('Access ended');
+  assert.doesNotMatch(await editor.page.locator('body').innerText(), /Another pier|Lookout|Market|Save schedule/);
+  assert.equal((await plans.load('host', trip.tripId)).trip.revision, trip.revision + 2);
+});
+
+test('shared schedule can repair an invalid draft after a connection failure and cannot override a locked stop', async t => {
+  const local = scheduleTrip();
+  local.days[1].visits[0].fixed = true;
+  const { trip, phone } = await fixture(t, { local });
+  const editor = await phone('partner');
+  let fail = true;
+  await editor.page.route('**/shared/api', route => {
+    if (fail && route.request().postDataJSON().action === 'reviewSchedule') {
+      fail = false;
+      return route.fulfill({ status: 503, body: '{}' });
+    }
+    return route.continue();
+  });
+  await editor.tap('Edit schedule Lookout');
+  await editor.fill('Time zone', 'Wrong/Zone');
+  await editor.tap('Review schedule');
+  await editor.text('Could not review the schedule. Reconnect and try again.');
+  await editor.tap('Review schedule');
+  await editor.text('Check your details or ask the owner about protected stops.');
+  await editor.fill('Time zone', 'UTC');
+  await editor.fill('Local time', '11:10');
+  await editor.page.getByLabel('Trip day').selectOption(trip.days[1].dayId);
+  await editor.tap('Review schedule');
+  await editor.text('This schedule conflicts with a protected stop.');
+  assert.equal(await editor.page.getByRole('button', { name: 'Save schedule' }).count(), 0);
+  await editor.tap('Edit details');
+  await editor.fill('Local time', '13:10');
+  await confirmSchedule(editor);
+  await editor.text('Revision 2');
+  const current = (await plans.load('host', trip.tripId)).trip;
+  assert.equal(current.days[1].visits[1].time, '13:10');
+  assert.deepEqual(current.days[1].visits[0], trip.days[1].visits[0]);
+});
+
+test('shared schedule reconnect clears stale approval and a role downgrade clears the draft', async t => {
+  const { phone, trip } = await fixture(t, { local: scheduleTrip() });
+  const editor = await phone('partner'), owner = await phone('host');
+  await editor.tap('Edit schedule Lookout');
+  await editor.fill('Destination', 'Old jetty');
+  await editor.tap('Review schedule');
+  await editor.page.getByLabel('I reviewed the scheduling warnings.').check();
+  await editor.context.setOffline(true);
+  await editor.text('Reconnect to review or save this schedule.');
+  assert.ok(await editor.page.getByRole('button', { name: 'Save schedule' }).isDisabled());
+  await owner.tap('Rename Lookout');
+  await owner.fill('Activity name', 'Upper deck');
+  await owner.tap('Save activity');
+  await owner.text('Revision 2');
+  await editor.context.setOffline(false);
+  await editor.text('The saved schedule changed. Compare before reviewing again.');
+  await editor.tap('Compare with latest');
+  assert.equal(await editor.page.getByLabel('Destination').inputValue(), 'Old jetty');
+  await editor.tap('Review schedule');
+  const consent = editor.page.getByLabel('I reviewed the scheduling warnings.');
+  assert.ok(!await consent.isChecked());
+  const grant = await access.issueInvitation('host', trip.tripId, { recipientUid: 'partner', role: 'viewer' });
+  await access.redeemInvitation('partner', trip.tripId, grant.code);
+  await editor.text('Access ended');
+  assert.doesNotMatch(await editor.page.locator('body').innerText(), /Old jetty|Upper deck|Save schedule/);
+  await editor.page.reload({ waitUntil: 'domcontentloaded' });
+  await editor.text('viewer');
+  assert.equal(await editor.page.getByRole('button', { name: /Edit schedule|Move |Rename / }).count(), 0);
+  assert.equal((await plans.load('host', trip.tripId)).trip.revision, 2);
 });
