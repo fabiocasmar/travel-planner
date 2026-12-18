@@ -3610,12 +3610,13 @@ test('reader logout closes the other shared tab even if disconnected without a b
   assert.doesNotMatch(await live.locator('body').innerText(), /Coast|Seaside|Pier|Third day secret/);
 });
 
-async function queuedDevice(t) {
+async function queuedDevice(t, now) {
   const proxy = {};
   const fixture = await deviceCase(t, proxy);
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 320, height: 700 } });
+  if (now) await page.clock.setFixedTime(new Date(now));
   await keepTwo(page, proxy);
   proxy.disconnected = true;
   await page.goto(proxy.origin + '/shared/saved.html');
@@ -3933,7 +3934,7 @@ test('device grant explains the sign-in limit and disables completion during a l
 });
 
 for (const cause of ['selection', 'permissions']) test('offline return keeps the verified original days after ' + cause + ' and stops on revocation', async t => {
-  const device = await queuedDevice(t);
+  const device = await queuedDevice(t, '2039-01-11T08:00Z');
   const { page, proxy, editor, owner, guest, read, saved, load, revoke, advance } = device;
   if (cause === 'selection') {
     const other = await guestTrip(owner, 'Other destination');
@@ -3946,6 +3947,19 @@ for (const cause of ['selection', 'permissions']) test('offline return keeps the
   assert.doesNotMatch(await page.locator('body').innerText(), /Seaside|Pier|Other destination/);
   proxy.disconnected = true;
   await page.goto(proxy.origin + '/');
+  const card = page.locator('#mobile-today');
+  const prompt = cause === 'permissions' ? 'Visits queued. Sign in to sync.' : 'Visits queued. Open the saved trip to sync.';
+  await card.getByRole('status').waitFor();
+  await page.getByRole('button', { name: 'Complete Seaside' }).waitFor();
+  assert.equal(await card.getByRole('status').innerText(), prompt);
+  if (cause === 'permissions') {
+    assert.match(await page.locator('#message').innerText(), /Permissions changed. Sign in again/);
+    assert.doesNotMatch(await page.locator('body').innerText(), /select this trip|Open the saved trip to sync/);
+    await page.getByRole('link', { name: 'Sign in to sync' }).waitFor();
+  }
+  await page.locator('#language').selectOption('es');
+  assert.equal(await card.getByRole('status').innerText(), sharedMessages[prompt]);
+  await page.locator('#language').selectOption('en');
   await page.getByRole('button', { name: 'Complete Seaside' }).click();
   await page.getByText('Visit queued on this device', { exact: true }).waitFor();
   const stored = await read();
@@ -4029,6 +4043,45 @@ async function todayCase(t, proxy, firstMode = 'walking') {
   }
   if (proxy) proxy.identity = editor;
   return { owner, editor, viewer, tripId, load: async () => (await owner.json({ action: 'load', tripId })).trip };
+}
+
+for (const result of ['conflict', 'invalid', 'response lost']) {
+  test('Today handles a hosted planner visit save · ' + result, async t => {
+    const { owner, tripId, load } = await todayCase(t);
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 320, height: 720 }, hasTouch: true });
+    page.setDefaultTimeout(6000);
+    await page.clock.setFixedTime(new Date('2030-03-01T06:40Z'));
+    await routeSession(page, owner, data => data?.action === 'save' && result === 'response lost');
+    await page.goto(origin + '/planner/#trip=' + tripId);
+    const card = page.locator('#mobile-today');
+    await card.getByRole('heading', { name: 'Plaza' }).waitFor();
+    if (result === 'conflict') {
+      const trip = await load();
+      await owner.json({ action: 'save', trip: updateTrip(trip, { title: 'Another title' }), expectedRevision: trip.revision });
+    }
+    if (result === 'invalid') {
+      await page.route(origin + '/planner/api', route => route.request().postDataJSON().action === 'save'
+        ? route.fulfill({ status: 422, json: {} }) : route.fallback(), { times: 1 });
+    }
+    const mark = card.locator('#today-done');
+    await mark.tap();
+    const alert = card.getByRole('alert');
+    await alert.waitFor();
+    assert.equal(await mark.isEnabled(), result !== 'response lost');
+    const message = result === 'conflict' ? 'This trip changed elsewhere. Reopen the trip and try again.'
+      : result === 'invalid' ? 'The planner could not accept this change. Check the details and try again.'
+      : 'Visit not confirmed. Reopen the trip to check before trying again.';
+    assert.equal(await alert.innerText(), message);
+    assert.equal((await load()).visitFacts?.length ?? 0, result === 'response lost' ? 1 : 0);
+    if (result === 'invalid') await mark.tap();
+    else await page.reload();
+    await card.getByRole('heading', { name: result === 'conflict' ? 'Plaza' : 'Quay' }).waitFor();
+    if (result === 'conflict') await mark.tap();
+    await card.getByRole('heading', { name: 'Quay' }).waitFor();
+    assert.equal((await load()).visitFacts.length, 1);
+  });
 }
 
 test('Today respects booking and spending grants while the owner, viewer and editor follow three stops', async t => {

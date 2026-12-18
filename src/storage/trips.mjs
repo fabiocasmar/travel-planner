@@ -10,7 +10,7 @@ function guard(current, expectedRevision) {
     throw new Error('This trip already exists. Restore canceled to protect the saved trip.');
   }
   if ((current?.revision ?? null) !== expectedRevision) {
-    throw new Error('This trip changed elsewhere. Reopen the trip and try again.');
+    throw Object.assign(new Error('This trip changed elsewhere. Reopen the trip and try again.'), { code: 'TRIP_CHANGED' });
   }
 }
 

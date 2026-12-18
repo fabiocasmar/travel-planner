@@ -250,6 +250,17 @@ export function showTrip(container, trip, index, { home, save, duplicate, remove
   container.append(todayCard(trip, {
     weather: (plan, now) => todayWeather(trip, plan, now),
     complete: ({ stop, clock }) => save(confirmVisit(trip, stop.visitId, { actualDate: clock.date }), index),
+    completionFailure(error) {
+      if (error?.code === 'TRIP_CHANGED' || error?.status === 409) {
+        return { retry: true, message: t('This trip changed elsewhere. Reopen the trip and try again.') };
+      }
+      if (site.mode === 'local') {
+        return { retry: true, message: t('Visit not saved. Check your device storage and try again.') };
+      }
+      if ([403, 413, 422].includes(error?.status)) {
+        return { retry: error.status !== 403, message: feedback(error.message) };
+      }
+    },
   }));
   const overview = tripOverview(trip);
   container.append(renderOverview(trip, overview, {
