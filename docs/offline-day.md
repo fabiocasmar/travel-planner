@@ -91,24 +91,27 @@ Clearing site data also removes any unsent changes.
 ## What stays on the device
 
 The copy is unencrypted. It includes the trip title, day positions and
-dates, activity names, locations, times, zones, fixed status, visit dates,
-a saved approach duration of up to one day when available,
-record identifiers, the revision, opaque trip membership identifiers, local age
-and any pending completion request. It excludes unselected days, notes,
-participant details, payment and booking records, attachments, chat,
-account credentials and access tokens. The worker keeps a fixed set of
-reader interface files after opt-in. It never caches an API response or
-a personalized page. No background service sends visits while the reader
-and planner are closed.
+dates, activity names, locations, times, explicit stop time zones, fixed
+status, visit dates, record identifiers, the revision, opaque trip
+membership identifiers, local age and any pending completion request.
+It excludes unselected days, notes, participant details, payment and
+booking records, attachments, chat, account credentials and access tokens.
+The worker keeps a fixed set of reader interface files after opt-in.
+It never caches an API response or a personalized page. No background
+service sends visits while the reader and planner are closed.
 
-Today uses saved times and the permitted travel and entry duration to
-show an itinerary estimate. Check live booking times before leaving.
+Today uses saved times and travel duration for an itinerary estimate.
+Only owners and guests with permission to see reservations receive
+estimates that include an entry buffer. Check live booking times before
+leaving.
 The copy contains no departure origin, fare or reservation record.
-Timing estimates use an optional entry alongside the saved copy so an
-older reader can still open the original visit queue. The entry holds
-durations, validated route time zones, a revision and a local selection
-identifier or save time. It contains no trip or stop names, street
-addresses or coordinates.
+The browser keeps timing estimates in a separate, unencrypted entry so
+an older reader can still open the original visit queue. The one-day
+reader uses `travel-planner:single-day:v1:approach`. The multi-day
+reader uses `travel-planner:selected-days:v2:approach`. This optional
+entry holds approach durations of up to one day, validated route time
+zones, the revision and a local selection identifier or save time.
+It contains no trip or stop names, street addresses or coordinates.
 A missing or unreadable estimate never deletes a pending visit or
 blocks review of a route-only edit. Open the live trip for directions.
 
