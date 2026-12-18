@@ -94,7 +94,10 @@ export function readField(input, label, trip) {
   if (prefix) label = prefix + label.slice(t(prefix).length);
   const value = input.type === 'checkbox' ? input.checked : input.value;
   const field = { name, label, value, choice: choiceOf(input, trip) };
-  if (name === 'destinations' && input.type === 'textarea') field.onePerLine = true;
+  if (name === 'destinations' && input.type === 'textarea') {
+    field.onePerLine = true;
+    if (input.hasAttribute('data-review-destinations')) field.reviewDestinations = true;
+  }
   if (isAmount(name)) {
     // Canonical text keeps unfinished input exact. Never reinterpret grouping
     // as a decimal after the owner chooses a different language.
@@ -105,11 +108,43 @@ export function readField(input, label, trip) {
   return field;
 }
 
+// Older editors joined the saved list with commas. Match whole known
+// names before treating a comma as a separator for new entries.
+function legacyDestinations(value, original) {
+  const saved = original.split('\n');
+  if (value === saved.join(', ')) return { value: original };
+  const known = [...new Set(saved)].sort((a, b) => b.length - a.length);
+  const lines = [];
+  let rest = value.trim(), ambiguous = false;
+  while (rest) {
+    const matches = known.filter(name => rest.startsWith(name) && /^\s*(,|$)/.test(rest.slice(name.length)));
+    const entry = matches[0] ?? rest.split(',', 1)[0];
+    ambiguous ||= matches.length > 1 || !entry.trim();
+    if (entry.trim()) lines.push(entry.trim());
+    rest = rest.slice(entry.length).trimStart().slice(1).trimStart();
+  }
+  // A changed or removed compound name no longer identifies its boundary.
+  const reviewDestinations = ambiguous || known.some(name => name.includes(',') && !lines.includes(name));
+  return { value: lines.join('\n'), reviewDestinations };
+}
+
 export function restoreField(input, field) {
-  // An older, unchanged draft joined all destinations with commas.
-  // Keep the original list from this revision when the text matches.
-  if (field.name === 'destinations' && !field.onePerLine && input.type === 'textarea'
-      && field.value === input.value.replaceAll('\n', ', ')) return;
+  if (field.name === 'destinations' && input.type === 'textarea') {
+    // The second pass restores dependent controls. Only the first pass
+    // has the original list of authoritative names for this revision.
+    if (!field.onePerLine && input.hasAttribute('data-legacy-restored')) return;
+    const restored = field.onePerLine ? field : legacyDestinations(field.value, input.value);
+    if (!field.onePerLine) input.dataset.legacyRestored = '';
+    input.value = restored.value;
+    if (restored.reviewDestinations && !input.hasAttribute('data-review-destinations')) {
+      input.dataset.reviewDestinations = '';
+      const label = el('label', null, 'wide choice');
+      label.append(Object.assign(el('input'), { type: 'checkbox', required: true }),
+        el('span', t('I checked the recovered destinations, one per line.')));
+      input.closest('label').after(label);
+    }
+    return;
+  }
   if (input.type === 'checkbox') input.checked = field.value;
   else if (!isAmount(field.name)) input.value = field.value;
   else if (field.invalidSeparator || field.value.includes(',')) {
