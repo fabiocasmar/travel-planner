@@ -136,3 +136,12 @@ test('quote fields, route states, directions and booking warnings use catalog ke
     for (const key of keys) assert.ok(catalog[key]?.trim(), key);
   }
 });
+
+test('scenario assumption prefixes translate without changing the attached values', () => {
+  chooseLanguage('es', planner);
+  for (const prefix of ['Planned pace · ', 'Estimated travel time · ']) {
+    assert.equal(feedback(prefix + 'Café · 25 min'), planner[prefix] + 'Café · 25 min');
+  }
+  chooseLanguage('en', planner);
+  assert.equal(feedback('Planned pace · Café'), 'Planned pace · Café');
+});

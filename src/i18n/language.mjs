@@ -263,7 +263,8 @@ export function feedback(message) {
   if (late) return t('Late for ') + late[1] + t(' by ') + late[2] + t(' min.');
   for (const prefix of ['Enter the travel mode and minutes to ', 'Enter a duration for ', 'Check opening hours for ',
     'Confirm accessibility for ', 'This activity overlaps ', 'Late return by ', 'What would you allow for one meal in ',
-    'Each lunch uses your estimate in ', 'Add dated rates to compare in ']) {
+    'Each lunch uses your estimate in ', 'Add dated rates to compare in ',
+    'Planned pace · ', 'Estimated travel time · ']) {
     if (message.startsWith(prefix)) return t(prefix) + message.slice(prefix.length);
   }
   const different = ' differs from the reference.';
