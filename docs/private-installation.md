@@ -1,24 +1,45 @@
-# Private installation rehearsal
+# Install Travel Planner on free personal accounts
 
-Start with a full checkout and a disposable project owned by your group. Use
-fictional people and trips throughout the rehearsal. You can verify the
-software on loopback before creating any real project. Keep the stand-alone
-[file client](../README.md#open-the-local-client) as the fallback.
+For a single device, use the [standalone file client](../README.md#open-the-local-client).
+It needs no sign-in or hosting. The optional hosted owner planner uses one
+personal Google login, a private Firebase Spark project and a personal,
+non-commercial Vercel Hobby project. A separate chat issuer is optional.
+Use fictional people and trips for installation and recovery tests.
 
-The repository provides a shared page, a Node request handler and an optional
-MCP resource. You supply the HTTPS host, account sign-in, session lifecycle,
-private invitation channel and, if needed, an OAuth authorization server.
-None of these services is provisioned by installation or testing.
+**Stop if a step requires billing, a paid trial or an upgrade.** Check the
+current [Firebase plans](https://firebase.google.com/pricing) and
+[Vercel Hobby terms](https://vercel.com/docs/plans/hobby) before proceeding.
+Free quotas can interrupt service. No check can promise future availability
+or cost. Keep the offline package and an owner backup in separate private
+locations. Never upload a backup with an application build.
 
 ## 1. Verify a clean workstation
 
-Use Git, the Node version in `.nvmrc`, npm and Java 21. Keep the tracked source
-clean. From the repository root run
+Start from a full clean checkout of the reviewed commit. Match the exact
+Node version in `.nvmrc`. From its root, prepare the default offline build.
 
 ```sh
+git status --short
 node --version
-java --version
 npm ci --no-audit --no-fund
+npm run build
+node scripts/preflight-private.mjs
+npm run audit:distribution
+```
+
+The preflight checks the clean source bytes, tool versions, license inventory
+and default `dist/` against a fresh in-memory build. It does not repair files.
+The separate [distribution audit](privacy.md#private-distribution-audit)
+adds history and reference checks. Open `dist/index.html` offline, create a
+fictional trip and reopen it. Stop here for offline-only use. Keep the whole
+directory together. A build replaces `dist/`, so retain the checked package
+elsewhere before running other build variants.
+
+For the hosted planner, install Java 21 and the locked cloud dependencies.
+Run the tests in a disposable checkout with the same revision.
+
+```sh
+java --version
 npm ci --prefix cloud --ignore-scripts --no-audit --no-fund
 npx --no-install playwright-core install chromium webkit
 npm run verify
@@ -91,37 +112,185 @@ copies no production data and uses no provider credentials. A pass covers
 these operations and the chosen revisions only. Keep the independent
 installation, real account and phone results in the field checklist below.
 
-## 2. Prepare an operator-owned environment
+## 2. Prepare the personal projects
 
-1. Create an isolated Firebase project for this test with no connection to a
-   personal or production guide. Choose the data location and retention policy
-   with your group. Create the default Firestore database in native mode.
-2. Select a sign-in provider that can verify email addresses. Set the precise
-   trusted sign-in origins and return URLs. Use dedicated owner, editor and
-   uninvited test accounts. The server rejects anonymous, unverified, revoked
-   and tenant-scoped identities. See [trip access](cloud-access.md).
-3. Review [the rules](../cloud/firestore.rules) and install them on the
-   disposable database before connecting a browser. Use the Firebase console
-   Rules tab or the group's existing reviewed deployment pipeline. Record the
-   previous rules and project identifier privately and verify the target again
-   before applying changes. See the
-   [official Firestore rules guide](https://firebase.google.com/docs/firestore/security/get-started).
-4. Give the server a dedicated runtime identity with only the Firestore data
-   and Firebase Authentication access it requires. Admin libraries bypass
-   client rules. Keep the membership and validation checks on the server.
-   Use [Application Default Credentials](https://firebase.google.com/docs/admin/setup)
-   from the hosting platform. Keep private keys out of the client and repository.
-   The production adapter refuses emulator settings.
-5. Review [Firestore pricing](https://firebase.google.com/docs/firestore/pricing).
-   Account for record reads, writes, deletes, storage and listener reconnects.
-   Each full validation reads the trip parts. There are also hosting, network,
-   identity provider, observability and optional OAuth costs. Monitor usage,
-   set quotas where supported and configure
-   [budget alerts](https://firebase.google.com/docs/projects/billing/avoid-surprise-bills)
-   before tests. An alert alone does not cap spend. No fixed monthly cost is
-   guaranteed.
+These are operator actions. The preflight never creates projects, enables
+APIs, signs in, writes Firestore data, sets variables, links repositories
+or changes traffic. Start with the planner alone.
 
-## 3. Connect the trusted host
+1. In an isolated Firebase project, choose an ID consisting of
+   `travel-planner-qa-` plus six lowercase letters or digits. Record the
+   project number privately. Leave Cloud Billing unlinked. Create the
+   default Standard Firestore database in Native mode, confirm its free
+   allocation and keep point-in-time recovery, TTL, scheduled backups
+   and paid extensions off. Review and install [the rules](../cloud/firestore.rules)
+   before connecting clients. Record the deployed rules and reviewed revision.
+2. In an isolated personal Vercel Hobby team, reserve a planner project and
+   exact production HTTPS alias. Leave Git integration off, use Node 24
+   and keep development, preview and custom environments empty. Add only
+   the intended production hostname to the required Firebase Authentication
+   authorized domains. Enable Google and disable anonymous and password
+   sign-in. Check the OAuth return address, disable self-registration and
+   account deletion, and use one user per email.
+3. Follow [Google owner enrollment](google-sign-in.md#configure-an-isolated-installation).
+   Verify the actual Google subject, then bind that verified identity to
+   one Firebase UID. Have the trusted operator seed a fictional pilot
+   itinerary through the [shared trip migration](shared-trips.md). Verify
+   the owner field on its private registry and the corresponding owner
+   membership. Existing test installations need an explicit membership
+   review. Never assign ownership based on the first browser sign-in.
+4. Bind the dedicated `planner-qa` runtime with the
+   [restricted workload identity](private-pilot.md#bind-the-runtime-to-one-project).
+   Match the exact team, planner project, immutable IDs, production subject,
+   audience and issuer. Permit the minimal Firestore data and Firebase
+   user lookup and invitation operations. Admin libraries bypass client
+   rules. Never upload a service account key or share the identity with
+   the optional issuer.
+5. Configure production variables in the dashboard. Keep values out of
+   Git, shell arguments, screenshots and build directories. Check the
+   following names against the trusted installation record.
+
+| Planner variables | Operator check |
+| --- | --- |
+| `PILOT_ORIGIN` | Exact HTTPS planner origin without path or trailing slash |
+| `PILOT_PROJECT_ID`, `PILOT_PROJECT_NUMBER` | Same Firebase project ID and numeric project number |
+| `PILOT_AUTH`, `PILOT_UIDS`, `PILOT_TRIP_ID` | `google`, one verified owner UID and the seeded trip ID |
+| `PILOT_WEB_KEY` | Web app key for this project only, with the intended API restrictions |
+| `PILOT_SESSION_KEY`, `CRON_SECRET` | Two independent random 32-byte unpadded base64url values, each marked Sensitive |
+| `NODE_OPTIONS` | `--experimental-require-module` for the locked planner runtime |
+
+Check the [daily cleanup](validation/r05.md#daily-cleanup) schedule after
+deployment. Changing environment settings requires a new deployment.
+
+### Optional remote chat
+
+Leave every chat-specific variable absent on a planner-only installation.
+No issuer account or chat login is needed in that mode. For an approved
+opt-in, use a second isolated Hobby project in the same personal team with
+its own origin and rollback target. Give it no Google access. Follow the
+[issuer configuration](claude-pilot.md#operator-setup) and verify the
+binding and exchange keys are independent of all other secrets.
+
+- Both projects use the same `PILOT_ORIGIN`, `PILOT_ISSUER` and Sensitive
+  `PILOT_EXCHANGE_KEY`.
+- Only the planner has `PILOT_REMOTE` set to `claude`, `PILOT_PUBLIC_JWK`
+  and the Sensitive `PILOT_BINDING_KEY`.
+- Only the issuer has the Sensitive `PILOT_SIGNING_JWK`. Independently
+  verify its public counterpart and any key ID. Use the traveler's own
+  account and quota. Enabling the endpoint does not grant trip access.
+
+## 3. Check an existing installation before changing traffic
+
+Use personal, previously authenticated gcloud and Vercel CLI profiles on
+a trusted workstation. Select the intended gcloud account and project
+before running. Use a Vercel CLI with `api`, `--raw` and `--global-config`
+support. Do not run an on-demand installer with credentials. Keep shell
+tracing off. Use an approved private file outside the checkout, accessible
+only to its owner. Replace every null in this example with a quoted string.
+The gcloud account is the operator's sign-in email. The Firebase UID belongs
+to the planner owner. They are checked independently.
+
+```json
+{
+  "google": {
+    "account": null, "projectId": null, "projectNumber": null,
+    "ownerUid": null, "tripId": null
+  },
+  "vercel": {
+    "userId": null, "teamId": null,
+    "planner": { "projectId": null, "origin": null, "rollbackId": null }
+  }
+}
+```
+
+Use the immutable personal user ID and Vercel IDs beginning with `team_`,
+`prj_` and `dpl_`. The rollback ID identifies the **current known-good
+production deployment** serving the alias before the candidate rollout.
+For chat only, add `issuer` alongside `planner` with the same three fields
+for the second project. Never supply credentials, keys or access tokens.
+
+```sh
+node scripts/preflight-private.mjs --hosted < "${private_settings:?}"
+```
+
+The command honors an existing `CLOUDSDK_CONFIG`. For separate profiles,
+set the following shell variables to absolute paths. Omit `--with-remote`
+and the issuer section for the planner alone. Omit `--vercel-cli` if
+`vercel` is already on the trusted executable path.
+
+```sh
+CLOUDSDK_CONFIG="${google_profile:?}" node scripts/preflight-private.mjs \
+  --hosted --with-remote --global-config "${vercel_profile:?}" \
+  --vercel-cli "${vercel_binary:?}" < "${private_settings:?}"
+```
+
+The hosted check repeats the offline audit and checks the installed cloud
+packages. It uses a short-lived gcloud credential in memory and sends
+`X-Goog-User-Project` for the selected project. The Vercel CLI performs
+GET requests using its own profile. The checks compare both accounts,
+project and billing metadata, team ownership, Node runtime, production
+aliases, ready rollback deployments and production-only variable metadata.
+Only after those checks does the script inspect Firestore and Firebase Auth.
+It checks the exact authorized hostname, Google sign-in and the individual
+owner identity through an account lookup. Two masked Firestore reads check
+the pilot registry and owner role. This uses provider quotas and can refresh
+local CLI sessions. It does not enumerate people or download itinerary data.
+
+**On STOP, do not deploy.** Check the indicated stage privately. Correct
+missing packages or settings, renew the intended personal login, or obtain
+read access to the named metadata. Never enable billing or print tokens to
+diagnose a failure. If the CLI or a provider returns an unknown shape, keep
+the change blocked until the adapter and fixtures are checked.
+
+**A pass still needs manual review.** Encrypted and Sensitive values are
+never decrypted. Verify their actual values, independent randomness and
+production deployment binding in the trusted provisioning records. Check
+the OAuth subject, private access list, IAM policies, Firestore rules,
+quota and add-on settings, and old/new data compatibility separately.
+The preflight can check a serving rollback target but cannot prove that it
+reads the new data. Rehearse the rollback between commits first.
+
+On the very first installation there is no rollback target. Keep the
+installation isolated with only its synthetic owner. Complete the manual
+checks before an authorized initial deployment. Establish a known-good
+baseline using the checks below, record its deployment ID, and rerun the
+hosted preflight before inviting another person or upgrading. If the first
+installation fails, block access and repair it privately.
+
+### Package and verify the authorized candidate
+
+Build from the tested checkout. Inspect the new directory under `.private/`.
+It must contain only the prebuilt output, without source control metadata,
+operator settings, credentials, backups or a static copy of the planner.
+
+```sh
+node scripts/build-private-pilot.mjs --with-google --with-planner
+```
+
+For chat add `--with-remote` to the planner build and verification commands.
+Build the separate issuer with `node scripts/build-pilot-issuer.mjs`. Use
+[prebuilt deployment](private-pilot.md#build-deploy-and-check) only with
+explicit authorization and the already checked personal account, project
+and team. Link only the printed staging directory. Decline environment
+downloads. Never upload the repository root. Confirm each alias actually
+serves the recorded candidate. Verify the issuer first when enabled.
+
+```sh
+node scripts/check-private-pilot.mjs "${pilot_origin:?}" --with-google --with-planner
+```
+
+Expect the Google sign-in page and denial of anonymous planner, guest
+and shared data requests. With chat off, the MCP route must be absent.
+With chat on, verify the anonymous challenge and issuer discovery. In a
+fresh browser, sign in as the approved owner, create a fictional trip,
+close it and reopen it from **My trips**. Compare the saved dates and
+payment count. Sign out and repeat the denial checks. Keep results private.
+Do not attach the expectation file or provider payloads to the report.
+
+### Alternative integration for an existing self-managed host
+
+The following adapter notes apply only if you maintain your own server.
+The packaged personal planner already supplies its host and session code.
 
 Use the server source from the pinned revision. The Node runtime needs
 `cloud/` with its locked production dependencies, `src/` and
@@ -211,9 +380,13 @@ for accessibility, task times and the traveler workflows.
    a member also removes that person's private files. Check retention
    obligations before removing test memberships.
 3. Send traffic to the previous **schema-compatible** immutable application
-   revision. With Cloud Run, see the
-   [traffic rollback procedure](https://cloud.google.com/run/docs/rollouts-rollbacks-traffic-migration).
-   Use the matching reviewed rules only if they preserve access restrictions.
+   revision. For the personal installation follow the
+   [Vercel rollback procedure](private-pilot.md#rehearse-a-traffic-rollback)
+   for the recorded deployment. Verify the serving alias and repeat the
+   anonymous checks with that revision's script and flags. Keep password
+   sign-in disabled. If chat was enabled, verify the separate issuer and
+   grant revocation before restoring access. Use the matching reviewed
+   rules only if they preserve access restrictions.
    If compatibility is unknown, stay read-only and rehearse against an isolated
    copy. Never replace a newer ledger with an older backup.
 4. Check owner, editor, revoked and uninvited access in fresh sessions. Compare active
