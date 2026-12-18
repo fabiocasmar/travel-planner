@@ -5,12 +5,14 @@ import { pathToFileURL } from 'node:url';
 import { chromium, webkit } from 'playwright-core';
 import { buildClient } from '../../scripts/build.mjs';
 import { focused } from '../accessibility.mjs';
+import { domain } from '../../src/i18n/domain.mjs';
 import { planner } from '../../src/i18n/planner.mjs';
 import { exportHeader } from '../import-calendar-fixture.mjs';
 import { workspace } from '../client-fixture.mjs';
 import { createTrip, addVisit, toBackup } from '../../src/domain/trips.mjs';
 
-async function fileFixture(t, engine, schedule = [[0, 'Ridge', '11:00', 'UTC'], [1, 'Harbor', '11:00', 'UTC']]) {
+async function fileFixture(t, engine, schedule = [[0, 'Ridge', '11:00', 'UTC'], [1, 'Harbor', '11:00', 'UTC']],
+  startDate = '2031-04-18', endDate = '2031-04-19') {
   const { root, dist } = workspace(t);
   await buildClient(root);
   const browser = await engine.launch();
@@ -22,7 +24,7 @@ async function fileFixture(t, engine, schedule = [[0, 'Ridge', '11:00', 'UTC'], 
   await page.route('**/*', route => route.request().url().startsWith('file:') ? route.continue() : route.abort());
   page.setDefaultTimeout(3500);
   await page.goto(pathToFileURL(join(dist, 'index.html')).href);
-  let trip = createTrip({ title: 'Summit', startDate: '2031-04-18', endDate: '2031-04-19',
+  let trip = createTrip({ title: 'Summit', startDate, endDate,
     participants: ['River'], currency: 'USD' });
   for (const [offset, name, time, timeZone] of schedule) {
     trip = addVisit(trip, trip.days[offset].dayId, { name, time, timeZone });
@@ -271,6 +273,50 @@ test('Spanish file errors identify empty entries, large entries and hidden cance
 });
 
 for (const [engine, language] of [[chromium, 'es'], [webkit, 'en']]) {
+  test(engine.name() + ' offers only safe zones and requires an explicit activity for an unmatched title · ' + language, async t => {
+    const text = key => language === 'es' ? planner[key] ?? domain[key] : key;
+    const { page, button, dialog, errors } = await fileFixture(t, engine, [
+      [0, 'Brunch', '11:00', 'America/New_York'], [0, 'Tower', '06:30', 'Europe/Madrid'],
+    ], '2030-11-03', '2030-11-03');
+    await page.locator('#language').selectOption(language);
+    await page.getByText(text('Reservations'), { exact: true }).click();
+    await button(text('Import reservations')).click();
+    const read = async label => {
+      const data = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VEVENT', 'SUMMARY:' + label, 'DTSTART:20301103T053000Z',
+        'DESCRIPTION:Guests: River\\nTotal: USD 5\\nDeposit: USD 0\\nPenalty: USD 0\\nCancel by: 2030-11-03 04:30Z',
+        'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+      await dialog.getByLabel(text('Booking file')).setInputFiles({ name: 'visits.ics', mimeType: 'text/calendar',
+        buffer: Buffer.from(data) });
+      await button(text('Read file')).click();
+    };
+    await read('Brunch');
+    await focused(dialog.getByRole('alert'));
+    assert.equal(await dialog.getByRole('alert').innerText(),
+      text('Check the date, local time, time zone and cancellation deadline. Ambiguous times cannot be imported.'));
+    await read('Tower tickets');
+    await dialog.locator('[name=entry-0-selected]').check();
+    const picker = dialog.getByRole('combobox', { name: text('Activity') });
+    assert.deepEqual(await picker.locator('option').allTextContents(), [text('Choose an activity'), 'Tower']);
+    assert.equal(await picker.inputValue(), '');
+    const review = button(text('Review selection'));
+    const submit = button(text('Save selected reservations'));
+    await review.click();
+    assert.ok(await submit.isDisabled());
+    await picker.selectOption({ label: 'Tower' });
+    await review.click();
+    const date = language === 'es' ? '03/11/2030' : '2030-11-03';
+    const status = await dialog.getByRole('status').innerText();
+    assert.ok(status.includes('Tower · ' + date + ' · 06:30 · Europe/Madrid'));
+    assert.ok(status.includes(date + ' 05:30 Europe/Madrid'));
+    assert.ok(await submit.isDisabled());
+    await dialog.locator('[name=verified]').check();
+    await submit.click();
+    await focused(page.locator('#trip-bookings summary'));
+    await page.getByText(text('Reservations'), { exact: true }).click();
+    assert.equal(await button(text('Edit reservation')).count(), 1);
+    assert.deepEqual(errors, []);
+  });
+
   test(engine.name() + ' previews a named-zone calendar and UTC text on the activities’ local days · ' + language, async t => {
     const text = key => language === 'es' ? planner[key] : key;
     const { page, button, dialog, errors } = await fileFixture(t, engine, [

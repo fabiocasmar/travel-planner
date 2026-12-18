@@ -317,6 +317,69 @@ const localEntry = (label, stamp, zone, cancel = '') => {
   return fields.join('\n');
 };
 
+test('an unmatched title keeps a safe local choice when another zone repeats the start', () => {
+  const visits = [[0, 'Brunch', '11:00', 'America/New_York'], [0, 'Tower', '06:30', 'Europe/Madrid']];
+  for (const order of [visits, [...visits].reverse()]) {
+    const plan = scheduled(order, '2030-11-03', '2030-11-03');
+    const id = name => plan.days[0].visits.find(visit => visit.name === name).visitId;
+    const rows = imported(plan, timedEvent('Tower tickets', ':20301103T053000Z', ''),
+      timedEvent('Brunch', ':20301103T160000Z', ''));
+    assert.deepEqual(rows.map(row => row.visitId), ['', id('Brunch')]);
+    assert.deepEqual(rows[0].choices.map(c => c.visitId), [id('Tower')]);
+    for (const invalid of ['', id('Brunch')]) {
+      assert.throws(() => reviewBookings(plan, rows, [pick(plan, invalid)]), /matching dated activity/);
+    }
+    const review = reviewBookings(plan, rows, [pick(plan, id('Tower')), { ...pick(plan, id('Brunch')), index: 1 }]);
+    assert.throws(() => review.approve(false));
+    assert.deepEqual(review.approve(true).reservations.map(r => [r.visitId, r.time, r.timeZone]),
+      [[id('Tower'), '06:30', 'Europe/Madrid'], [id('Brunch'), '11:00', 'America/New_York']]);
+    assert.equal(plan.reservations, undefined);
+    assert.throws(() => imported(plan, timedEvent('Brunch', ':20301103T053000Z', '')), /Ambiguous/);
+  }
+});
+
+test('a repeated cancellation removes that zone without preselecting a surviving namesake', () => {
+  const plan = scheduled([[0, 'Show', '03:30', 'America/New_York'], [0, 'Show', '09:30', 'Europe/Madrid']],
+    '2030-11-03', '2030-11-03');
+  const [unsafe, safe] = plan.days[0].visits;
+  for (const title of ['Show', 'Ticket']) {
+    const rows = read(localEntry(title, '2030-11-03 08:30', 'UTC', '2030-11-03 06:30'), plan);
+    assert.equal(rows[0].visitId, '');
+    assert.deepEqual(rows[0].choices.map(c => c.visitId), [safe.visitId]);
+    assert.throws(() => reviewBookings(plan, rows, [pick(plan, unsafe.visitId)]), /matching dated activity/);
+    const [saved] = reviewBookings(plan, rows, [pick(plan, safe.visitId)]).approve(true).reservations;
+    assert.deepEqual([saved.time, saved.deadline, saved.timeZone], ['09:30', '2030-11-03T07:30', 'Europe/Madrid']);
+  }
+  const onlyUnsafe = scheduled([[0, 'Show', '03:30', 'America/New_York']], '2030-11-03', '2030-11-03');
+  assert.throws(() => read(localEntry('Ticket', '2030-11-03 08:30', 'UTC', '2030-11-03 06:30'), onlyUnsafe), /Ambiguous/);
+});
+
+test('two remaining local dates keep the source clock until an activity is chosen', () => {
+  const plan = scheduled([[0, 'Luau', '19:30', 'Pacific/Honolulu'], [1, 'Brunch', '11:00', 'America/New_York'],
+    [1, 'Tower', '06:30', 'Europe/Madrid']], '2030-11-02', '2030-11-03');
+  const rows = imported(plan, timedEvent('Ticket', ':20301103T053000Z', ''));
+  const [row] = rows;
+  assert.deepEqual([row.visitId, row.dayId, row.time, row.timeZone], ['', '', '05:30', 'UTC']);
+  assert.deepEqual(row.choices.map(c => c.date), ['2030-11-02', '2030-11-03']);
+  for (const choice of row.choices) {
+    const [saved] = reviewBookings(plan, rows, [pick(plan, choice.visitId)]).approve(true).reservations;
+    assert.deepEqual([saved.date, saved.timeZone], [choice.date, choice.timeZone]);
+  }
+});
+
+test('review rechecks the chosen start and deadline against both original instants', () => {
+  const plan = scheduled([[0, 'Breakfast', '03:30', 'America/New_York']], '2030-11-03', '2030-11-03');
+  const rows = imported(plan, timedEvent('Breakfast', ':20301103T083000Z', '2030-11-03 04:30Z'));
+  const selected = pick(plan, rows[0].visitId);
+  for (const override of [{ time: '01:30' }, { time: '03:35' }, { deadline: '2030-11-03T01:30' },
+    { deadline: '2030-11-03T00:35' }, { deadline: '' }]) {
+    const changed = structuredClone(rows);
+    Object.assign(changed[0].choices[0], override);
+    assert.throws(() => reviewBookings(plan, changed, [selected]), /Ambiguous/);
+  }
+  assert.equal(plan.reservations, undefined);
+});
+
 const showSources = plan => [
   read(localEntry('Show', '2031-04-18 22:30', 'UTC', '2031-04-17 22:15'), plan),
   read(localEntry('Show', '2031-04-18 18:30', 'America/New_York', '2031-04-17 18:15'), plan),
