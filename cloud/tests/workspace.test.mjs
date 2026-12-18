@@ -4583,6 +4583,40 @@ test('Today omits a cleared origin from the shared and saved departure estimates
   assert.equal((await owner.json({ action: 'load', tripId })).trip.routeData.legs.length, 1);
 });
 
+test('Today identifies an omitted date in the saved reader in both languages', async t => {
+  const proxy = {};
+  await deviceCase(t, proxy);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 720 }, hasTouch: true });
+  page.setDefaultTimeout(6500);
+  await page.clock.setFixedTime(new Date('2039-01-09T12:00Z'));
+  await page.goto(proxy.origin + '/shared/');
+  const card = page.locator('#mobile-today');
+  const status = card.getByRole('status');
+  await card.getByText('No stops scheduled for today.', { exact: true }).waitFor();
+  await page.clock.setFixedTime(new Date('2039-01-10T12:00Z'));
+  await card.dispatchEvent('minute');
+  await card.getByRole('heading', { name: 'Seaside' }).waitFor();
+  await page.getByText('Keep days on this device', { exact: true }).tap();
+  await page.getByRole('checkbox', { name: /^Day 2 ·/ }).check();
+  await page.getByRole('button', { name: 'Save selected days' }).tap();
+  await page.getByRole('link', { name: 'Open saved days' }).waitFor();
+  proxy.disconnected = true;
+  await page.goto(proxy.origin + '/shared/saved.html');
+  const message = 'This copy doesn’t include today. Open the live trip to check for stops.';
+  assert.equal(await status.innerText(), message);
+  await page.locator('#language').selectOption('es');
+  assert.equal(await status.innerText(), sharedMessages[message]);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Seaside|Third day secret/);
+  assert.equal(await card.getByRole('button').count(), 0);
+  assert.ok(await card.evaluate(node => node.scrollWidth <= node.clientWidth));
+  await page.clock.setFixedTime(new Date('2039-01-11T08:00Z'));
+  await card.dispatchEvent('minute');
+  await card.getByRole('heading', { name: 'Pier' }).waitFor();
+  assert.equal(await status.innerText(), sharedMessages['Next stop']);
+});
+
 test('Today checks pending visits against the displayed saved day when dates differ or the clock advances', async t => {
   const proxy = {};
   await deviceCase(t, proxy);
