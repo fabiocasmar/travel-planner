@@ -4960,6 +4960,48 @@ test('Today respects booking and spending grants while the owner, viewer and edi
   assert.deepEqual(errors, []);
 });
 
+test('Today shows a completed trip with unfinished stops in the planner, shared views and saved reader', async t => {
+  const proxy = {};
+  const { owner, editor, viewer, tripId, load } = await todayCase(t, proxy);
+  const initial = await load();
+  const planning = { stage: 'Completed', notes: 'Private notes', timeWindow: 'Private window', archived: false };
+  const trip = updateTrip(initial, { planning });
+  await owner.json({ action: 'save', trip, expectedRevision: initial.revision });
+  await owner.json({ action: 'select', tripId });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 720 }, hasTouch: true });
+  page.setDefaultTimeout(6500);
+  await page.clock.setFixedTime(new Date('2030-03-01T06:40Z'));
+  const card = page.locator('#mobile-today');
+  async function check() {
+    assert.equal(await card.getByRole('status').innerText(), 'This trip is complete.');
+    assert.equal(await card.getByRole('button').count(), 0);
+  }
+  proxy.identity = owner;
+  await page.goto(proxy.origin + '/planner/#trip=' + tripId);
+  await check();
+  for (const identity of [owner, viewer, editor]) {
+    proxy.identity = identity;
+    const view = await (await identity.send('/shared/api', { action: 'load' })).json();
+    assert.equal(view.trip.revision, initial.revision + 1);
+    assert.doesNotMatch(JSON.stringify(view.trip), /planning|Private notes|Private window/);
+    await page.goto(proxy.origin + '/shared/');
+    await check();
+  }
+  await page.getByText('Keep days on this device', { exact: true }).tap();
+  await page.getByRole('checkbox', { name: /^Day 1 ·/ }).check();
+  await page.getByRole('button', { name: 'Save selected days' }).tap();
+  await page.getByRole('link', { name: 'Open saved days' }).waitFor();
+  proxy.disconnected = true;
+  await page.goto(proxy.origin + '/');
+  await page.locator('#reader #mobile-today').waitFor({ timeout: 12000 });
+  await check();
+  await page.locator('#language').selectOption('es');
+  await card.getByText(sharedMessages['This trip is complete.'], { exact: true }).waitFor();
+  assert.deepEqual((await load()).visitFacts ?? [], []);
+});
+
 test('Today advances an opted-in offline copy and reconnects once without exposing private summaries', async t => {
   const proxy = {};
   const { load } = await todayCase(t, proxy);

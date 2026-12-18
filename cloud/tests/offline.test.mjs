@@ -4,6 +4,7 @@ import { deviceDays, daysKey, offlineStore, reconcileDays } from '../sync/offlin
 import { sharedView } from '../plans.mjs';
 import { addVisit, createTrip } from '../../src/domain/trips.mjs';
 import { configureRoute } from '../../src/domain/routes.mjs';
+import { todayPlan } from '../../src/domain/today-plan.mjs';
 
 function setup() {
   const values = new Map();
@@ -698,6 +699,44 @@ test('a fresh editor grant cannot replay a sealed request or bypass role, accoun
   }
 });
 
+for (const multiple of [false, true]) test('Today keeps trip completion outside the strict ' +
+  (multiple ? 'selected-days record' : 'single-day record'), () => {
+  const { storage, values, snapshot } = personalDays();
+  const slot = multiple ? daysKey : 'travel-planner:single-day:v1';
+  const timing = slot + ':approach';
+  const day = multiple ? ['day0'] : 'day0';
+  const now = Date.parse('2038-03-20T06:30Z');
+  const reopen = () => (multiple ? deviceDays : offlineStore)(storage, () => now);
+  const state = () => todayPlan(reopen().read().snapshot.trip, now).state;
+  const cache = reopen();
+  cache.save(snapshot, day);
+  const original = values.get(slot);
+  assert.equal(state(), 'next');
+  snapshot.trip.completed = true;
+  cache.refresh(snapshot);
+  assert.equal(state(), 'completed');
+  assert.equal(values.get(slot), original);
+  const saved = JSON.parse(values.get(timing));
+  assert.equal(saved.completed, true);
+  assert.doesNotMatch(values.get(timing), /hidden|Tower|day0|planning/);
+  for (const patch of [{ completed: 'true' }, { selection: 'other' }, { revision: 0 }]) {
+    values.set(timing, JSON.stringify({ ...saved, ...patch }));
+    assert.equal(state(), 'next');
+    assert.equal(values.get(slot), original);
+  }
+  values.delete(timing);
+  cache.refresh(snapshot);
+  assert.equal(state(), 'completed');
+  delete snapshot.trip.completed;
+  cache.refresh(snapshot);
+  assert.equal(state(), 'next');
+  assert.ok(!values.has(timing));
+  const invalid = JSON.parse(original);
+  invalid.snapshot.trip.completed = true;
+  values.set(slot, JSON.stringify(invalid));
+  assert.equal(reopen().read(), null);
+});
+
 test('saved days preserve bounded transfer durations without importing route details', () => {
   for (const lead of [0, 25, 1440, -1, 1441, 2.5, '20', null]) {
     const { snapshot, cache } = setup();
@@ -960,9 +999,10 @@ test('absent selection after another tab removes a copy does not imply the saved
 test('starting either reader removes only orphaned estimates left by a previous cached release', () => {
   const oldKey = 'travel-planner:single-day:v1';
   for (const active of [oldKey, daysKey]) {
-    const { storage, values, snapshot } = personalDays();
+    const { storage, values, snapshot, reopen } = personalDays();
     Object.assign(snapshot.trip.days[0].visits[0], { lead: 15, timeZone: '', zone: 'Europe/Paris' });
-    const open = () => active === oldKey ? offlineStore(storage) : deviceDays(storage);
+    // Use the fixture clock so a later millisecond cannot create an age record.
+    const open = active === oldKey ? () => offlineStore(storage) : reopen;
     const other = active === oldKey ? daysKey : oldKey;
     if (active === oldKey) open().save(snapshot, 'day0');
     else open().save(snapshot, ['day0']);
