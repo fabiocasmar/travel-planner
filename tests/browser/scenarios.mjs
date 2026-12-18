@@ -1,3 +1,4 @@
+import { planner } from '../../src/i18n/planner.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
@@ -148,4 +149,47 @@ test('manual itemization distinguishes missing from zero and only ranks converte
   await click('Save scenario');
   await card('Ferry').getByText(/Cost rank 2.*1,020.00/).waitFor();
   await card('Rail').getByText(/Cost rank 1.*850.00/).waitFor();
+});
+
+test('a Spanish offline promotion saves localized notes, travelers and commitments once', async t => {
+  const { root, dist } = workspace(t);
+  await buildClient(root);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ offline: true, hasTouch: true, viewport: { width: 320, height: 760 } });
+  page.setDefaultTimeout(4000);
+  await page.goto(pathToFileURL(join(dist, 'index.html')).href);
+  await page.locator('#language').selectOption('es');
+  const click = (key, root = page) => root.getByRole('button', { name: planner[key], exact: true }).tap();
+  const fill = (key, value) => page.getByLabel(planner[key], { exact: true }).fill(value);
+  const backup = async name => {
+    const download = page.waitForEvent('download');
+    await page.getByRole('button', { name, exact: true }).tap();
+    return JSON.parse(readFileSync(await (await download).path(), 'utf8')).trip;
+  };
+  await click('Save an idea');
+  await fill('Trip name', 'Old town');
+  await click('Save idea');
+  await click('Compare scenarios');
+  await click('New scenario');
+  for (const [key, value] of [
+    ['Scenario name', 'Café'], ['Destination', 'Bay'], ['Scenario currency', 'EUR'], ['Pace', 'Meals'],
+    ['Travel time in minutes', '65'], ['Travelers in group', '2'], ['Flights', '12,34'],
+  ]) await fill(key, value);
+  await click('Save scenario');
+  const source = page.getByRole('article', { name: 'Café', exact: true });
+  await click('Promote', source);
+  await click('Create independent trip');
+  await page.getByRole('heading', { level: 1, name: 'Café', exact: true }).waitFor();
+  const trip = await backup(planner['Download backup']);
+  assert.ok(trip.planning.notes.startsWith(planner['Planned pace · '] + 'Meals\n' + planner['Estimated travel time · '] + '65 min'));
+  assert.equal(await page.locator('.notes').first().textContent(), trip.planning.notes);
+  assert.equal(trip.forecastSettings.items[0].label, planner.Flights);
+  assert.equal(trip.forecastSettings.items[0].estimateMinor, 1234);
+  assert.ok((await page.locator('.row strong').allTextContents()).some(text => text.startsWith(planner.Flights + ' · ')));
+  assert.equal(trip.participants[1].name, planner['Traveler '] + '2');
+  await page.locator('#language').selectOption('en');
+  await page.reload();
+  await page.getByRole('button', { name: 'Café', exact: true }).tap();
+  assert.deepEqual(await backup('Download backup'), trip);
 });

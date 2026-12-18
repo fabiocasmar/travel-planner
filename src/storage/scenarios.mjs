@@ -1,9 +1,10 @@
+import { domainTranslator } from '../i18n/domain.mjs';
 import { approveEstimate, emptyScenarios, scenarioTrip, validateScenarios } from '../domain/scenarios.mjs';
 import { openDatabase, prepareTrip, scenariosKey, shortlistKey } from './trips.mjs';
 
 // A promotion changes the selection and inserts an independent trip in the same
 // transaction. Resolve the source from persisted data after both revision checks.
-async function transact(tripId, tripRevision, draft, { promoteId, sourceRevision, approval } = {}) {
+async function transact(tripId, tripRevision, draft, { promoteId, sourceRevision, approval, language } = {}) {
   const key = scenariosKey(tripId);
   const db = await openDatabase();
   try {
@@ -40,7 +41,7 @@ async function transact(tripId, tripRevision, draft, { promoteId, sourceRevision
           if (promoteId) {
             const chosen = current.scenarios.find(s => s.scenarioId === promoteId);
             if (!chosen) throw new Error('Choose an active saved scenario.');
-            const trip = prepareTrip(scenarioTrip(chosen), null);
+            const trip = prepareTrip(scenarioTrip(chosen, domainTranslator(language)), null);
             trip.revision = (sequence.result ?? 0) + 1;
             trips.add(trip);
             metadata.put(trip.revision, 'revision');
@@ -72,9 +73,9 @@ export function saveScenarios(list, tripRevision, sourceRevision) {
   return transact(list.tripId, tripRevision, structuredClone(validateScenarios(list)), { sourceRevision });
 }
 
-export function promoteScenario(list, tripRevision, scenarioId) {
+export function promoteScenario(list, tripRevision, scenarioId, language) {
   if (!scenarioId) throw new Error('Choose a scenario.');
-  return transact(list.tripId, tripRevision, structuredClone(validateScenarios(list)), { promoteId: scenarioId });
+  return transact(list.tripId, tripRevision, structuredClone(validateScenarios(list)), { promoteId: scenarioId, language });
 }
 
 export function saveApprovedEstimate(list, tripRevision, approval) {

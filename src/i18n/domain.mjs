@@ -498,4 +498,14 @@ export const domain = Object.fromEntries([
   ["Enter a value of at least {0}.", "Introduce un valor de al menos {0}."],
   ["Enter a value of at most {0}.", "Introduce un valor de {0} como máximo."],
   ["Enter a valid web address.", "Introduce una dirección web válida."],
+  [" min", " min"],
+  ["Accommodation", "Alojamiento"],
+  ["Flights", "Vuelos"],
+  ["Traveler ", "Viajero "],
 ]);
+
+// Capture the requested language once, including across transaction retries.
+// This catalog has no dependency on the browser or another request's locale.
+export function domainTranslator(language) {
+  return key => language === 'es' && Object.hasOwn(domain, key) ? domain[key] : key;
+}
