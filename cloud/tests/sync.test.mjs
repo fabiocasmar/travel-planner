@@ -3690,6 +3690,60 @@ test('shared print preview follows current permissions and closes during revocat
   assert.doesNotMatch(await page.locator('body').innerText(), /Private|Print itinerary|8\.95/);
 });
 
+test('shared print keeps the same preview, focused choice, warning and scroll positions during a different day edit', async t => {
+  let local = createTrip({ title: 'Long route', startDate: '2038-04-01', endDate: '2038-04-16', currency: 'EUR' });
+  for (let i = 0; i < 12; i++) {
+    local = addVisit(local, local.days[0].dayId, { name: 'Gallery ' + (i + 1), location: 'Public square' });
+  }
+  const { phone, trip } = await fixture(t, { local });
+  const { page, tap, text } = await phone('partner', undefined, 320);
+  await page.evaluate(() => { window.open = () => null; });
+  await tap('Print itinerary');
+  const dialog = page.getByRole('dialog', { name: 'Print preview' });
+  await dialog.getByLabel('Addresses and time zones').check();
+  await tap('Print or save PDF');
+  const warning = 'Allow a new window to print, then try again.';
+  assert.equal(await dialog.getByRole('alert').innerText(), warning);
+  const positions = await dialog.evaluate(node => {
+    const list = node.querySelector('.print-days');
+    const focus = node.querySelectorAll('fieldset')[1].querySelector('input');
+    focus.focus({ preventScroll: true });
+    node.scrollTop = 110;
+    list.scrollTop = 180;
+    window.review = { node, list, focus, day: list.querySelector('input'), paper: node.querySelector('.itinerary-paper'), updates: 0 };
+    new MutationObserver(() => window.review.updates++).observe(node.querySelector('[role=status]'), { childList: true });
+    return [node.scrollTop, list.scrollTop];
+  });
+  assert.ok(positions.every(value => value > 0));
+  const add = (version, index, key, name) => plans.apply('host', trip.tripId, {
+    key, base: baseOf(version), operation: { type: 'add', dayId: trip.days[index].dayId, visit: { name } },
+  });
+  const { trip: second } = await add(trip, 1, 'another-day', 'Second day stop');
+  await text('Revision 2');
+  const snapshot = () => dialog.evaluate(node => {
+    const { node: original, list, focus, day, paper, updates } = window.review;
+    return { same: original === node, focus: document.activeElement === focus, day: node.querySelector('.print-days input') === day,
+      positions: [node.scrollTop, list.scrollTop], paper: node.querySelector('.itinerary-paper') === paper, updates };
+  });
+  assert.deepEqual(await snapshot(), { same: true, focus: true, day: true, positions, paper: true, updates: 0 });
+  assert.equal(await dialog.getByRole('alert').innerText(), warning);
+  assert.doesNotMatch(await dialog.locator('.itinerary-paper').innerText(), /Second day stop/);
+  const { trip: third } = await add(second, 0, 'selected-day', 'Latest stop');
+  await text('Revision 3');
+  assert.deepEqual(await snapshot(), { same: true, focus: true, day: true, positions, paper: false, updates: 0 });
+  assert.match(await dialog.getByRole('alert').innerText(), /selected itinerary changed/);
+  assert.match(await dialog.locator('.itinerary-paper').innerText(), /Latest stop/);
+  await add(third, 2, 'third-day', 'Third day stop');
+  await text('Revision 4');
+  assert.match(await dialog.getByRole('alert').innerText(), /selected itinerary changed/);
+  await tap('Close preview');
+  await focused(page.locator('#print-itinerary'));
+  await tap('Print itinerary');
+  await tap('Select all');
+  const fresh = await dialog.locator('.itinerary-paper').innerText();
+  for (const name of ['Latest stop', 'Second day stop', 'Third day stop']) assert.ok(fresh.includes(name));
+});
+
 test('shared print survives a tab return, unrelated edits and cancellation without exposing a stale preview', async t => {
   const base = museumWeekend();
   const local = addExpense(base, base.days[0].dayId, { description: 'Hidden purchase', amountMinor: 950 });
