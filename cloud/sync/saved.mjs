@@ -289,7 +289,8 @@ function updateAge(saved) {
   const age = document.getElementById('saved-age');
   if (!age) return;
   const { savedAt, snapshot: { trip } } = saved;
-  age.textContent = t('{0} saved days · {1} min ago · Expires {2}', trip.days.length,
+  age.textContent = t(trip.days.length === 1 ? '{0} saved day · {1} min ago · Expires {2}'
+    : '{0} saved days · {1} min ago · Expires {2}', trip.days.length,
     Math.max(0, Math.floor((Date.now() - savedAt) / 60000)), new Date(savedAt + lifetime).toLocaleString(locale()));
 }
 

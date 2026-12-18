@@ -12,6 +12,7 @@ export const shared = Object.fromEntries([
   ["Discard queued visits","Descartar visitas pendientes"],
   ["Confirm discard","Confirmar descarte"],
   ["Offline storage is unavailable on this device.","No se puede guardar contenido sin conexión en este dispositivo."],
+  ["{0} saved day · {1} min ago · Expires {2}","{0} día guardado · Hace {1} min · Vence el {2}"],
   ["{0} saved days · {1} min ago · Expires {2}","{0} días guardados · Hace {1} min · Vence el {2}"],
   ["Permissions changed. Sign in again to check the saved visits.","Cambiaron los permisos. Vuelve a iniciar sesión para comprobar las visitas guardadas."],
   ["Permissions changed. Review the saved visits before sending.","Cambiaron los permisos. Revisa las visitas guardadas antes de enviarlas."],
