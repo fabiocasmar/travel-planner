@@ -120,6 +120,10 @@ export function mapButton(trip, day, { navigate, streets }) {
       const lon = view.x * 360 - 180;
       center.textContent = t('Center · {0}° / {1}°', degrees.format(lat), degrees.format(lon));
       summary.textContent = t('Zoom {0} · {1} mapped · {2} without pins', view.zoom, pins.length - missing, missing);
+      // Keep arrow-key navigation available when the focused zoom
+      // button reaches its limit and leaves the tab order.
+      if ((view.zoom === 0 && document.activeElement === zoomOut)
+          || (view.zoom === 18 && document.activeElement === zoomIn)) canvas.focus();
       zoomOut.disabled = view.zoom === 0;
       zoomIn.disabled = view.zoom === 18;
       // Screen-space clusters can split or merge as the map moves.
@@ -149,6 +153,8 @@ export function mapButton(trip, day, { navigate, streets }) {
       drag = null;
       background.hidden = false;
       view = canDraw && fitView(pins, frame.clientWidth, frame.clientHeight);
+      if (!view && ([zoomOut, zoomIn, fit].includes(document.activeElement)
+          || background.contains(document.activeElement))) choice.focus();
       zoomOut.disabled = zoomIn.disabled = fit.disabled = !view;
       background.hidden = !view;
       if (!view) {

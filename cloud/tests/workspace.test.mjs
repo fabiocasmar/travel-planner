@@ -5072,3 +5072,72 @@ test('itinerary restore previews a changed day in both languages and saves only 
   assert.equal(restored.revision, changed.revision + 1);
   assert.equal((await shared()).trip.revision, restored.revision);
 });
+
+for (const engine of [chromium, webkit]) {
+  test(engine.name() + ' geographic map keyboard focus follows street consent and leaves other controls alone', async t => {
+    const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+    const { client, ownerUid } = await setup(t, assets);
+    const owner = client();
+    await owner.login(ownerUid);
+    const { trip } = await owner.json({ action: 'save', trip: oceanRoute(), expectedRevision: null });
+    const browser = await engine.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 320, height: 740 }, hasTouch: true, serviceWorkers: 'block' });
+    page.setDefaultTimeout(6000);
+    await routeSession(page, owner);
+    const release = Promise.withResolvers();
+    t.after(() => release.resolve());
+    let attempts = 0;
+    await page.route('https://tile.openstreetmap.org/**', async route => {
+      attempts++;
+      await release.promise;
+      await route.fulfill({ status: 503, body: '' }).catch(() => {});
+    });
+    await page.goto(origin + '/planner/#trip=' + trip.tripId);
+    await page.getByRole('button', { name: 'Geographic map' }).press('Enter');
+    const dialog = page.getByRole('dialog', { name: 'Route map' });
+    const consent = dialog.getByRole('checkbox', { name: 'Allow street tiles for this map' });
+    const start = dialog.getByRole('button', { name: 'Load street map' });
+    const stop = dialog.getByRole('button', { name: 'Turn off street map' });
+    const focused = locator => locator.evaluate(node => document.activeElement === node);
+    const optIn = async () => {
+      const before = attempts;
+      await consent.focus();
+      await page.keyboard.press('Space');
+      // With default keyboard settings on macOS, Option-Tab includes buttons.
+      await page.keyboard.press(engine === webkit && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab');
+      assert.ok(await focused(start));
+      assert.equal(attempts, before);
+      await page.keyboard.press('Enter');
+      await stop.waitFor();
+      assert.ok(await focused(stop), 'Turn off receives focus when Load disappears');
+    };
+    await optIn();
+    await page.keyboard.press('Enter');
+    await consent.waitFor();
+    assert.ok(await focused(consent));
+    assert.equal(await consent.isChecked(), false);
+    assert.ok(await start.isDisabled());
+    await optIn();
+    const canvas = dialog.locator('canvas');
+    await canvas.focus();
+    release.resolve();
+    await dialog.getByText(/Street map unavailable/).waitFor();
+    assert.ok(await focused(canvas), 'A tile failure must not take focus from the map');
+    assert.equal(await consent.isChecked(), false);
+    await optIn();
+    await dialog.getByText(/Street map unavailable/).waitFor();
+    assert.ok(await focused(consent), 'A hidden Turn off button must not lose focus');
+    assert.equal(await consent.isChecked(), false);
+    await consent.press('Space');
+    await start.focus();
+    await dialog.getByLabel('Map day').evaluate((picker, id) => {
+      picker.value = id;
+      picker.dispatchEvent(new Event('change', { bubbles: true }));
+    }, trip.days[2].dayId);
+    assert.ok(await start.isDisabled());
+    assert.ok(await focused(consent), 'Load became disabled on a day without map points');
+    assert.ok(attempts > 0);
+    assert.deepEqual((await owner.json({ action: 'load', tripId: trip.tripId })).trip, trip);
+  });
+}

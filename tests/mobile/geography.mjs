@@ -210,3 +210,40 @@ test('zoom, drag and keyboard panning keep the selected visit IDs across cluster
   assert.deepEqual((await state()).pressed, []);
   assert.deepEqual((await state()).picked, []);
 });
+
+for (const engine of [chromium, webkit]) {
+  test(engine.name() + ' keyboard zoom limits keep focus on the map and an unmappable day returns it to the picker', async t => {
+    const { page, trip, control, dialog, canvas } = await mapSession(t, engine);
+    const focused = locator => locator.evaluate(node => document.activeElement === node);
+    const status = dialog.locator('.map-status');
+    for (const [label, end] of [['Zoom in', 18], ['Zoom out', 0]]) {
+      const zoom = control(label);
+      await zoom.focus();
+      for (let step = 0; step < 18 && await zoom.isEnabled(); step++) {
+        assert.ok(await focused(zoom), label);
+        await page.keyboard.press('Enter');
+      }
+      assert.ok(await zoom.isDisabled(), label);
+      assert.ok((await status.innerText()).startsWith('Zoom ' + end + ' ·'));
+      assert.ok(await focused(canvas), 'Keep keyboard navigation at zoom ' + end);
+      const center = await dialog.locator('.map-center').textContent();
+      await page.keyboard.press('ArrowRight');
+      assert.notEqual(await dialog.locator('.map-center').textContent(), center);
+      assert.ok(await focused(canvas));
+    }
+    const picker = dialog.getByLabel('Map day', { exact: true });
+    const fit = control('Fit route');
+    await fit.focus();
+    // A day change can be dispatched without first moving focus to the picker.
+    await picker.evaluate((node, id) => {
+      node.value = id;
+      node.dispatchEvent(new Event('change', { bubbles: true }));
+    }, trip.days[2].dayId);
+    assert.ok(await fit.isDisabled());
+    assert.ok(await focused(picker), 'The map is unavailable on this day');
+    await picker.selectOption(trip.days[0].dayId);
+    assert.ok(await fit.isEnabled());
+    await page.keyboard.press('Escape');
+    assert.ok(await focused(control('Geographic map')));
+  });
+}
