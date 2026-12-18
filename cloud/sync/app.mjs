@@ -444,7 +444,18 @@ function renderDraft() {
       restart() {
         const day = state.trip.days.find(item => item.dayId === dayId);
         const { description, amount, invalidSeparator } = current;
-        draft = { ...expenseDraft(state, dayId, day.offset + 1), base: baseOf(state.trip), description, amount, invalidSeparator };
+        const fresh = expenseDraft(state, dayId, day.offset + 1);
+        const sameCurrency = fresh.currency === current.currency;
+        const unchanged = sameCurrency && current.travelerVersion === fresh.travelerVersion
+          && current.travelerIds.every(id => fresh.travelerIds.includes(id));
+        // A rename or completion does not invalidate traveler identities.
+        // Carry the choices over, never a review or authorization to write.
+        const keep = unchanged ? {
+          payerId: current.payerId, split: current.split, equal: current.equal, exact: current.exact,
+          invalidShares: current.invalidShares, benefits: current.benefits, reimburse: current.reimburse,
+        } : {};
+        draft = { ...fresh, ...keep, base: baseOf(state.trip), description,
+          ...(sameCurrency && { amount, invalidSeparator }) };
         renderDraft();
         focusDraft();
       },
@@ -844,7 +855,11 @@ export function mountSharedTrip({
       if (draft && next.phase === 'rejected') {
         reportDraftError(draft, next.protectedDetails ? 'This change affects protected details. Ask the owner to review it.'
           : 'The change was rejected. Check your draft.', false);
-        if (draft.type === 'delay' || draft.type === 'expense') draft.conflict = true;
+        if (draft.type === 'delay') draft.conflict = true;
+        if (draft.type === 'expense') {
+          draft.review = null;
+          draft.rejected = true;
+        }
       }
       // A rejected edit triggers a scoped re-read. Keep the owner inputs
       // suspended until it succeeds, unless access itself has changed.

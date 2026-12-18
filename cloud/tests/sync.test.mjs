@@ -810,14 +810,17 @@ test('shared drafts normalize surrounding whitespace without accepting ambiguous
   const { phone, trip } = await fixture(t, { local });
   const { page, tap } = await phone('partner');
   const menu = page.locator('#language');
-  const amount = page.locator('#draft input').last();
-  const description = page.locator('#draft input').first();
+  const amount = page.locator('#draft [name=amount]');
+  const description = page.locator('#draft [name=description]');
+  const share = page.locator('#draft [name^="exact-"]').first();
   const writes = [];
   page.on('request', request => {
     if (request.method() === 'POST' && request.postDataJSON().action === 'apply') writes.push(request.postDataJSON());
   });
   await tap('Add expense for day 1');
   await description.fill('Café');
+  await page.getByRole('combobox', { name: 'Paid by' }).selectOption({ index: 1 });
+  await page.getByRole('combobox', { name: 'Split' }).selectOption('exact');
   await amount.fill(' 1,234 ');
   await menu.selectOption('es');
   assert.equal(await amount.inputValue(), ' 1,234 ');
@@ -825,17 +828,25 @@ test('shared drafts normalize surrounding whitespace without accepting ambiguous
   assert.equal(writes.length, 0);
   assert.ok(await page.locator('#draft .notice').isVisible());
   await amount.fill(' 12,500 ');
+  await share.fill(' 12,500 ');
   await menu.selectOption('en');
   assert.equal(await amount.inputValue(), '12.500');
+  assert.equal(await share.inputValue(), '12.500');
   await amount.fill(' 12.50 ');
+  await share.fill(' 12.50 ');
   await menu.selectOption('es');
   assert.equal(await amount.inputValue(), '12,50');
   assert.equal(await description.inputValue(), 'Café');
+  assert.equal(await share.inputValue(), '12,50');
   await page.locator('#draft button.primary').click();
-  await page.getByText('Café', { exact: true }).waitFor();
+  await page.getByRole('button', { name: shared['Save expense'], exact: true }).waitFor();
+  assert.equal(writes.length, 0);
+  await tap(shared['Save expense']);
+  await page.locator('#plan').getByText('Café', { exact: true }).waitFor();
   assert.equal(writes.length, 1);
   const stored = (await plans.load('partner', trip.tripId)).trip;
   assert.deepEqual(stored.expenses.map(row => row.amountMinor), [12500]);
+  assert.deepEqual(stored.expenses[0].allocations.map(row => row.amountMinor), [12500]);
 });
 
 test('Spanish shared amounts reject ambiguous KWD and mixed separators without sending a payment', async t => {
@@ -2875,3 +2886,65 @@ test('invalid proposal files expose one translated error through background revi
   assert.equal(await file.getAttribute('aria-describedby'), 'shared-proposal-error');
   assert.equal((await plans.load('host', trip.tripId)).trip.revision, trip.revision + 1);
 });
+
+for (const scenario of ['background rename', 'stale review', 'rejected write']) {
+  test('an expense preserves choices and requires fresh review after ' + scenario, async t => {
+    const local = updateTrip(museumWeekend(), { participants: ['Sky', 'River'] });
+    const { phone, trip } = await fixture(t, { local });
+    const { page, tap, fill } = await phone('partner');
+    const calls = [];
+    let interrupted = false;
+    await page.route('**/shared/api', route => {
+      const action = sharedAction(route.request());
+      calls.push(action);
+      if (!interrupted && ((scenario === 'stale review' && action === 'reviewExpense')
+          || (scenario === 'rejected write' && action === 'apply'))) {
+        interrupted = true;
+        return route.fulfill({ status: action === 'apply' ? 422 : 409 });
+      }
+      return route.continue();
+    });
+    await tap('Add expense for day 1');
+    const input = key => page.locator('#draft [name="' + key + '"]');
+    const [first, second] = trip.participants;
+    await fill('Description', 'Botanical garden');
+    await fill('Amount', '12.34');
+    await input('payerId').selectOption(second.id);
+    await input('split').selectOption('exact');
+    await input('exact-' + first.id).fill('4.34');
+    await input('exact-' + second.id).fill('8');
+    await input('benefits-' + first.id).check();
+    await input('reimburse').check();
+    if (scenario === 'background rename') {
+      await renameInBackground(trip, page);
+    } else {
+      await tap('Review expense');
+      if (scenario === 'rejected write') await tap('Save expense');
+    }
+    if (scenario === 'rejected write') {
+      await page.locator('#draft-error').waitFor({ timeout: 2500 });
+      assert.equal(await page.locator('#draft-error').innerText(), 'The change was rejected. Check your draft.');
+      assert.doesNotMatch(await page.locator('#draft').innerText(), /traveler link changed/);
+    } else {
+      await tap('Review latest travelers');
+      if (scenario === 'stale review') {
+        assert.ok(calls.lastIndexOf('load') > calls.indexOf('reviewExpense'));
+      }
+    }
+    assert.equal(await input('payerId').inputValue(), second.id);
+    assert.equal(await input('split').inputValue(), 'exact');
+    assert.equal(await input('exact-' + first.id).inputValue(), '4.34');
+    assert.equal(await input('exact-' + second.id).inputValue(), '8');
+    assert.equal(await input('benefits-' + first.id).isChecked(), true);
+    assert.equal(await input('reimburse').isChecked(), true);
+    assert.equal(await page.getByRole('button', { name: 'Save expense' }).count(), 0);
+    assert.equal((await plans.load('host', trip.tripId)).trip.expenses.length, trip.expenses.length);
+    await tap('Review expense');
+    await tap('Save expense');
+    await page.locator('#plan').getByText('Botanical garden', { exact: true }).waitFor();
+    const saved = (await plans.load('host', trip.tripId)).trip.expenses;
+    assert.equal(saved.length, trip.expenses.length + 1);
+    assert.equal(saved.at(-1).payerId, second.id);
+    assert.deepEqual(saved.at(-1).allocations.map(item => item.amountMinor), [434, 800]);
+  });
+}
