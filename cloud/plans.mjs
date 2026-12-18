@@ -7,7 +7,7 @@ import { legKey } from '../src/domain/route-data.mjs';
 import { confirmVisit, editVisit, moveVisit, undoRoute, visitWarnings } from '../src/domain/visits.mjs';
 import { approveProposal, previewProposal, undoProposal } from '../src/domain/proposals.mjs';
 import { approveDelay, delayReport, delaySettings } from './shared-delay.mjs';
-import { editableVisit, reviewSchedule, scheduleBlockers } from './shared-itinerary.mjs';
+import { approvalScheduleAllowed, editableVisit, reviewSchedule, scheduleBlockers } from './shared-itinerary.mjs';
 import { activeReservation } from '../src/domain/reserved-stops.mjs';
 import { allocationsOf, groupBalances, ledgerSummary, recordSettlement, reverseSettlement, reviewSharedExpense } from '../src/domain/ledger.mjs';
 import { forecast, paymentTargets } from '../src/domain/forecast.mjs';
@@ -145,14 +145,55 @@ async function guestUndoSource({ tx, trip, guestUndoRevision }, value) {
   return ['move', 'edit', 'reschedule', 'add', 'approveDelay', 'approve'].includes(operation) ? operation : null;
 }
 
+// A delay can change just the departure. Include route settings, legs
+// and venue details when identifying days touched by a bulk approval.
+function approvalDays(trip) {
+  const days = new Map(trip.days.map(day => [day.dayId, { day, details: [] }]));
+  const visits = new Map(), locked = new Map();
+  const protectedIds = new Set((trip.visitFacts ?? []).map(row => row.visitId));
+  for (const row of trip.reservations ?? []) if (row.status === 'confirmed') protectedIds.add(row.visitId);
+  for (const { dayId, visits: items } of [...trip.days, { dayId: null, visits: trip.pendingVisits ?? [] }]) {
+    for (const visit of items) {
+      visits.set(visit.visitId, dayId);
+      if (visit.fixed || protectedIds.has(visit.visitId)) locked.set(visit.visitId, { dayId, visit });
+    }
+  }
+  for (const row of [...(trip.routeData?.days ?? []), ...(trip.routeData?.legs ?? [])]) {
+    days.get(row.dayId)?.details.push(row);
+  }
+  for (const row of trip.routeData?.stops ?? []) days.get(visits.get(row.visitId))?.details.push(row);
+  return { days, locked };
+}
+
+function canUndoApproval(value, permissions) {
+  // Check the prior prices before an expense link can retain an added
+  // visit in the pending list. Validate the actual inverse with all facts.
+  if (!permissions.spending && !sameRoutePrices(value, value.proposalUndo.previous)) return false;
+  const next = undoProposal(value, { canEdit: true });
+  const current = approvalDays(value), restored = approvalDays(next);
+  // A later completion can lock an approved stop. Restoring a skipped
+  // neighbor may shift its position but must leave the stop and day intact.
+  if (current.locked.size !== restored.locked.size) return false;
+  for (const [id, prior] of current.locked) {
+    if (!restored.locked.has(id) || digest(prior) !== digest(restored.locked.get(id))) return false;
+  }
+  const affected = new Set();
+  for (const id of new Set([...current.days.keys(), ...restored.days.keys()])) {
+    const before = current.days.get(id), after = restored.days.get(id);
+    if (before && after && digest(before) === digest(after)) continue;
+    if (before && !canUseReservationTiming(value, permissions.reservations, before.day)) return false;
+    if (after && !canUseReservationTiming(next, permissions.reservations, after.day)) return false;
+    affected.add(id);
+  }
+  return approvalScheduleAllowed(next, affected, permissions);
+}
+
 function canUndo({ role, permissions }, value, operation) {
   if (role === 'owner' || (!value.routeUndo && !value.proposalUndo)) return true;
   if (role !== 'editor' || !operation) return false;
-  // Compare against the original snapshot even if a later payment or
-  // fact would retain a newly added priced visit off the route.
-  if (value.proposalUndo) return permissions.spending || sameRoutePrices(value, value.proposalUndo.previous);
-  const { visitId, dayId, previous } = value.routeUndo;
   try {
+    if (value.proposalUndo) return canUndoApproval(value, permissions);
+    const { visitId, dayId, previous } = value.routeUndo;
     // Apply the same visible locks as a forward rename to every inverse,
     // including removal of an activity added by the owner.
     const { day: source } = editableVisit(guestPlanningView(value, permissions), visitId);

@@ -22,12 +22,21 @@ function dayLabel(day) {
   return ['Day ' + (day.offset + 1), day.date].filter(Boolean).join(' · ');
 }
 
+// Compare the value that would actually be sent. A trailing space or
+// a leading zero in the duration must not win over a newer saved value.
+function fieldValue(key, raw) {
+  const value = String(raw ?? '').trim();
+  return key === 'durationMinutes' ? (value ? Number(value) : null) : value;
+}
+
+function changed(draft, key) {
+  return fieldValue(key, draft[key]) !== fieldValue(key, draft.original[key]);
+}
+
 function changes(draft) {
   const patch = {};
   for (const key of keys) {
-    const value = draft[key].trim();
-    if (value === draft.original[key]) continue;
-    patch[key] = key === 'durationMinutes' ? (value ? Number(value) : null) : value;
+    if (changed(draft, key)) patch[key] = fieldValue(key, draft[key]);
   }
   return patch;
 }
@@ -63,7 +72,7 @@ export function renderSchedule(panel, {
     button('Compare with latest', () => {
       // Rebase only the edited fields. Always require another server review.
       for (const key of Object.keys(latest)) {
-        if (draft[key] === draft.original[key]) draft[key] = latest[key];
+        if (!changed(draft, key)) draft[key] = latest[key];
       }
       if (!trip.days.some(day => day.dayId === draft.dayId)) draft.dayId = source.dayId;
       draft.title = 'Edit schedule ' + visit.name;

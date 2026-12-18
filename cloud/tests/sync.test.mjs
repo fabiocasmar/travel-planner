@@ -2406,3 +2406,163 @@ test('rename undo respects a visible booking or later completion even for an oth
   assert.deepEqual((await plans.load('host', tripId)).trip, done.trip);
   assert.deepEqual(done.trip.reservations, trip.reservations);
 });
+
+for (const departureOnly of [false, true]) {
+  test('approved delay undo checks the current editor’s booking scope · departure only ' + departureOnly, async t => {
+    let local = dinnerTrip();
+    if (departureOnly) {
+      local = moveVisit(local, local.days[0].visits[2].visitId, null, { confirmed: true });
+    }
+    const { trip, post, phone } = await fixture(t, { local });
+    const { tripId } = trip;
+    const grant = await access.issueInvitation('host', tripId, { recipientUid: 'reader', role: 'editor',
+      permissions: { reservations: false, spending: true } });
+    await access.redeemInvitation('reader', tripId, grant.code);
+    const scope = async uid => (await (await post(uid, { action: 'load' })).json()).scope;
+    const limited = await scope('reader'), allowed = await scope('partner');
+    const base = baseOf(trip);
+    const query = { dayId: trip.days[0].dayId, baseTime: '17:20', delayMinutes: 50 };
+    const compare = (uid, scope) => post(uid, { action: 'delay', scope, input: { base, query } });
+    assert.equal((await compare('reader', limited)).status, 422);
+    const { options } = await (await compare('partner', allowed)).json();
+    const candidateId = options.find(item => item.kind === 'keep').candidateId;
+    const operation = { type: 'approveDelay', candidateId, query };
+    const request = { action: 'apply', scope: allowed, input: { key: 'approved', base, operation } };
+    const result = await post('partner', request);
+    assert.equal(result.status, 200);
+    const saved = (await result.json()).trip;
+    assert.equal(saved.undo, 'approval');
+    const before = (await plans.load('host', tripId)).trip;
+    if (departureOnly) assert.deepEqual(before.days, trip.days);
+    assert.notEqual(before.routeData.days[0].startTime, trip.routeData.days[0].startTime);
+    const undo = (uid, scope) => post(uid, { action: 'apply', scope,
+      input: { base: baseOf(saved), key: 'undo-approved', operation: { type: 'undo' } } });
+    const rejected = await undo('reader', limited);
+    assert.equal(rejected.status, 409);
+    assert.deepEqual(await rejected.json(), {});
+    assert.deepEqual((await plans.load('host', tripId)).trip, before);
+    const narrow = (await plans.load('reader', tripId)).trip;
+    assert.equal(narrow.undo, null);
+    assert.doesNotMatch(JSON.stringify(narrow), /reservation|providerReference|Not a shared reference/i);
+    const preview = await access.withTrip('host', tripId, 'owner', context =>
+      previewGuest(context, 'editor', { reservations: false, spending: true }));
+    assert.deepEqual(preview.trip, narrow);
+    const { page } = await phone('reader');
+    assert.equal(await page.getByRole('button', { name: 'Undo approved change' }).count(), 0);
+    assert.equal((await (await post('partner', request)).json()).trip.undo, 'approval');
+    assert.equal((await undo('partner', allowed)).status, 200);
+    const restored = (await plans.load('host', tripId)).trip;
+    assert.deepEqual(restored.days, trip.days);
+    assert.deepEqual(restored.routeData, trip.routeData);
+    assert.deepEqual(restored.reservations, trip.reservations);
+  });
+}
+
+test('multi-day approval undo checks each touched day and leaves an unrelated private booking alone', async t => {
+  for (const booked of [0, 1, 2]) {
+    let local = scheduleTrip();
+    local = updateTrip(local, { endDate: endDateFor(local.startDate, 3) });
+    local = addVisit(local, local.days[2].dayId, { name: 'Bridge', time: '13:00', timeZone: 'UTC', durationMinutes: 15 });
+    const day = local.days[booked], stop = day.visits.at(-1);
+    local = reserveSlot(local, day, stop, stop.time || '13:00');
+    const { trip } = await fixture(t, { local });
+    const { tripId, days: [first, second] } = trip;
+    const grant = await access.issueInvitation('host', tripId, { recipientUid: 'basic', role: 'editor' });
+    await access.redeemInvitation('basic', tripId, grant.code);
+    const visitId = first.visits[0].visitId;
+    const proposal = makeProposal(trip, [
+      { type: 'editVisit', visitId, changes: { name: 'Viewpoint' } },
+      { type: 'moveVisit', visitId, dayId: second.dayId },
+    ], 'move-two-days');
+    const preview = await plans.preview('host', tripId, proposal);
+    assert.deepEqual(preview.blockers, []);
+    const { trip: saved } = await plans.apply('host', tripId, { key: 'approve', base: baseOf(trip),
+      operation: { type: 'approve', preview } });
+    const load = async uid => (await plans.load(uid, tripId)).trip;
+    const undo = uid => plans.apply(uid, tripId, { key: 'undo', base: baseOf(saved), operation: { type: 'undo' } });
+    const narrow = await load('basic');
+    assert.equal(narrow.undo, booked === 2 ? 'approval' : null);
+    assert.doesNotMatch(JSON.stringify(narrow), /reservation|Private slot|providerReference/i);
+    if (booked !== 2) {
+      await assert.rejects(undo('basic'), /Undo is unavailable/);
+      assert.deepEqual(await load('host'), saved);
+    }
+    assert.equal((await load('partner')).undo, 'approval');
+    await undo(booked === 2 ? 'basic' : 'partner');
+    assert.deepEqual((await load('host')).days, trip.days);
+    assert.deepEqual((await load('host')).reservations, trip.reservations);
+  }
+});
+
+for (const reason of ['protected overlap', 'closing time']) {
+  test('approval inverse refuses to restore a ' + reason + ' conflict', async t => {
+    let local = scheduleTrip();
+    const first = local.days[0];
+    const [target, other] = first.visits;
+    if (reason === 'protected overlap') {
+      Object.assign(other, { fixed: true, time: '09:00', timeZone: 'UTC', durationMinutes: 20 });
+      first.visits.reverse();
+    } else {
+      local = configureRoute(local, { stops: [{ visitId: target.visitId, opens: '07:00', closes: '09:15' }] });
+    }
+    const { trip } = await fixture(t, { local });
+    const { tripId } = trip;
+    const proposal = makeProposal(trip, [{ type: 'editVisit', visitId: target.visitId,
+      changes: { time: reason === 'protected overlap' ? '10:00' : '08:00' } }], 'repair');
+    const preview = await plans.preview('host', tripId, proposal);
+    assert.deepEqual(preview.blockers, []);
+    const { trip: result } = await plans.apply('host', tripId, { key: 'approve', base: baseOf(trip),
+      operation: { type: 'approve', preview } });
+    const input = { key: 'undo-approval', base: baseOf(result), operation: { type: 'undo' } };
+    await assert.rejects(plans.apply('partner', tripId, input), /Undo is unavailable/);
+    assert.equal((await plans.load('partner', tripId)).trip.undo, null);
+    assert.deepEqual((await plans.load('host', tripId)).trip, result);
+    assert.deepEqual((await plans.apply('host', tripId, input)).trip.days, trip.days);
+  });
+}
+
+test('whitespace-only schedule edits preserve newer fields when comparing and resubmitting a stale draft', async t => {
+  const { trip, phone } = await fixture(t, { local: scheduleTrip() });
+  const editor = await phone('partner'), owner = await phone('host');
+  await editor.tap('Edit schedule Lookout');
+  await editor.fill('Destination', ' Green pier ');
+  await editor.fill('City', 'Harbor ');
+  await editor.fill('Time zone', ' UTC ');
+  await editor.fill('Duration in minutes', '030');
+  await editor.fill('Local time', '10:15');
+  await owner.tap('Edit schedule Lookout');
+  await owner.fill('Destination', 'North pier');
+  await owner.fill('City', 'New port');
+  await owner.fill('Time zone', 'Europe/Paris');
+  await owner.fill('Duration in minutes', '45');
+  await confirmSchedule(owner);
+  await editor.text('The saved schedule changed. Compare before reviewing again.');
+  await editor.tap('Compare with latest');
+  for (const [name, value] of [['Destination', 'North pier'], ['City', 'New port'], ['Time zone', 'Europe/Paris'],
+    ['Duration in minutes', '45'], ['Local time', '10:15']]) {
+    assert.equal(await editor.page.getByLabel(name, { exact: true }).inputValue(), value);
+  }
+  const review = editor.page.waitForRequest(req => sharedAction(req) === 'reviewSchedule');
+  await confirmSchedule(editor);
+  assert.deepEqual((await review).postDataJSON().input.changes, { time: '10:15' });
+  await owner.text('Revision 3');
+  const visit = (await plans.load('host', trip.tripId)).trip.days[0].visits[0];
+  assert.deepEqual([visit.location, visit.city, visit.timeZone, visit.durationMinutes, visit.time],
+    ['North pier', 'New port', 'Europe/Paris', 45, '10:15']);
+});
+
+test('approval inverse cannot move a completed stop but an unrelated completion still permits undo', async t => {
+  for (const completeTarget of [true, false]) {
+    const { trip, changed, load, undo, owner, replay } = await undoFixture(t, { kind: 'approve' });
+    const day = changed.days[completeTarget ? 1 : 0];
+    const target = day.visits.at(-1);
+    const { trip: completed } = await plans.apply('host', trip.tripId, { base: baseOf(changed),
+      key: 'late-visit', operation: { type: 'complete', visitId: target.visitId, actualDate: day.date } });
+    assert.equal((await load()).undo, completeTarget ? null : 'approval');
+    assert.deepEqual(await replay(), await load());
+    assert.equal((await undo(completed)).status, completeTarget ? 409 : 200);
+    const retained = await owner();
+    assert.deepEqual(retained.days, completeTarget ? completed.days : trip.days);
+    assert.deepEqual(retained.visitFacts, completed.visitFacts);
+  }
+});
