@@ -2595,3 +2595,23 @@ test('device days refuse a foreign deep link and visibly reconcile from the inst
   await page.getByRole('link', { name: 'Abrir días guardados' }).waitFor();
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 });
+
+test('reader logout closes the other shared tab even if disconnected without a broadcast channel', async t => {
+  const proxy = {};
+  await deviceCase(t, proxy);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const context = await browser.newContext({ viewport: { width: 320, height: 700 } });
+  await context.addInitScript(() => { delete window.BroadcastChannel; });
+  const live = await context.newPage();
+  await keepTwo(live, proxy);
+  const reader = await context.newPage();
+  reader.setDefaultTimeout(7000);
+  proxy.disconnected = true;
+  await reader.goto(proxy.origin + '/shared/saved.html');
+  await reader.getByRole('button', { name: 'Sign out' }).click();
+  await reader.getByText(/Sign out of the host again/).waitFor();
+  assert.equal(await reader.evaluate(key => localStorage.getItem(key), daysKey), null);
+  await live.getByText('Closed', { exact: true }).waitFor();
+  assert.doesNotMatch(await live.locator('body').innerText(), /Coast|Seaside|Pier|Third day secret/);
+});

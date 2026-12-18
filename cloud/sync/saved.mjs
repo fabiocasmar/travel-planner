@@ -39,12 +39,28 @@ function forget(reason) {
   message.focus();
   return removed;
 }
+// Removal alone leaves a live session intact. Only explicit logout
+// closes other shared tabs, including browsers without BroadcastChannel.
+function signalExit(name) {
+  try {
+    const channel = new BroadcastChannel(name);
+    channel.postMessage('signedOut');
+    channel.close();
+  } catch {
+    try {
+      localStorage.setItem(name, 'signedOut');
+      localStorage.removeItem(name);
+    } catch { /* Local storage can be disabled after opt-in. */ }
+  }
+}
 async function signOut() {
-  const scope = read()?.snapshot.scope;
+  const { scope, role } = read()?.snapshot ?? {};
   const removed = forget('Saved days removed');
+  signalExit('travel-planner:shared-session');
   try {
     const result = await syncRequest('signOut', { scope }, AbortSignal.timeout(8000));
     if (result.ended !== true) throw new Error();
+    if (role === 'owner') signalExit('planner-owner-sign-out');
     if (removed) status = 'Signed out';
   } catch {
     status = removed ? 'Local copy removed. Sign out of the host again when connected.'

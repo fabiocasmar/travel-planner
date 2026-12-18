@@ -49,7 +49,7 @@ export function hostedDays(language) {
 export function dayControls({ t, locale, calendarDate, bindText }, planner = false, changed = () => {}) {
   const label = (tag, read) => bindText(document.createElement(tag), read);
   const panel = document.createElement('div');
-  let state, loading = false, closed = false, timer;
+  let state, client, loading = false, closed = false, timer;
   let store;
   try { store = deviceDays(localStorage); }
   catch { /* The online planner remains usable when storage is blocked. */ }
@@ -160,13 +160,16 @@ export function dayControls({ t, locale, calendarDate, bindText }, planner = fal
 
   panel.className = 'device-days';
   window.addEventListener('storage', event => {
-    if (!closed && (event.key === daysKey || event.key === null)) render();
+    if (closed) return;
+    if (event.key === 'travel-planner:shared-session' && event.newValue === 'signedOut') return client?.close();
+    if (event.key === daysKey || event.key === null) render();
   });
   return {
     planner,
     refresh: render,
     mountOffline(container, context) {
       state = context.state;
+      client = context.client;
       if (!panel.isConnected) container.append(panel);
       render();
     },
