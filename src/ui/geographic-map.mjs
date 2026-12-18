@@ -68,7 +68,6 @@ export function mapButton(trip, day, { navigate, streets }) {
       // Scrollbars, tools and rotation can resize the canvas while a
       // visit link has focus. Keep its node and the user's current view.
       view = { ...view, width, height };
-      if (drag) drag.origin = { ...drag.origin, width, height };
       draw();
     });
     resize.observe(frame);
@@ -200,11 +199,15 @@ export function mapButton(trip, day, { navigate, streets }) {
     canvas.onpointerdown = event => {
       if (event.button || drag) return;
       canvas.setPointerCapture(event.pointerId);
-      drag = { id: event.pointerId, x: event.clientX, y: event.clientY, origin: view };
+      drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
     };
     canvas.onpointermove = event => {
       if (drag?.id !== event.pointerId) return;
-      view = moveView(drag.origin, drag.x - event.clientX, drag.y - event.clientY);
+      // Apply only the pointer delta. The keyboard, zoom controls or
+      // resize observer may have changed the view during this gesture.
+      view = moveView(view, drag.x - event.clientX, drag.y - event.clientY);
+      drag.x = event.clientX;
+      drag.y = event.clientY;
       draw();
     };
     canvas.onlostpointercapture = event => {
