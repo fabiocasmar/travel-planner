@@ -35,7 +35,7 @@ export function publicChoices(values) {
     const text = requiredText(value, 80);
     check(!/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value));
     const plain = fingerprint(text);
-    check(!/@|[a-z]+:\/\/|https?:|www\.|mailto:|tel:|\b[\w-]+[.][a-z]{2,}\b/i.test(plain)
+    check(!/@|[a-z]+:\/\/|https?:|www\.|mailto:|(?<![\p{L}\p{N}])tel:|\b[\w-]+[.][a-z]{2,}\b/iu.test(plain)
       && plain.replace(/\D/g, '').length < 7);
     publicLabel(plain);
     return text;
