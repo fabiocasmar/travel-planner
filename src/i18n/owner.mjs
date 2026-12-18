@@ -24,7 +24,7 @@ export const owner = Object.fromEntries([
   ["Travel Planner converts the time and adapts the forecast into clothing and pace suggestions.","Travel Planner convierte la hora y adapta el pronóstico para sugerir ropa y ritmo de viaje."],
   ["Forecast for {0} · {1}","Pronóstico para {0} · {1}"],
   ["Fetched {0} min ago","Consultado hace {0} min"],
-  ["Manual entry takes priority. Update it or remove it to use forecast suggestions.","Los datos manuales tienen prioridad. Actualízalos o elimínalos para ver sugerencias del pronóstico."],
+  ["Manual entry takes priority for clothing and pace while it is current.","Los datos manuales tienen prioridad para las sugerencias de ropa y ritmo mientras estén vigentes."],
   ["Forget forecast","Descartar pronóstico"],
   ["Forecast forgotten.","Se descartó el pronóstico."],
   ["Forecast expired. Request another forecast or enter weather manually.","El pronóstico venció. Consulta otro o ingresa los datos manualmente."],
