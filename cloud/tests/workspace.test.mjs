@@ -6153,3 +6153,80 @@ test('an unconfirmed delivery needs a separate removal decision and keeps its wa
   assert.deepEqual(await read(), sealed);
   assert.equal((await load()).visitFacts.length, 1);
 });
+
+for (const outcome of ['lost approval', 'delayed approval', 'delayed decline']) {
+  test('guided shared proposal expiry cannot overwrite a decision · ' + outcome, { timeout: 30000 }, async t => {
+    const { page, tap, start, consentPreview, grant, assistant, calls, trip, load, owner, advance } = await guidedPhone(t, chromium);
+    await start();
+    await consentPreview();
+    const token = await grant();
+    await tap('Close');
+    await assistant.submit(token);
+
+    const action = outcome === 'delayed decline' ? 'decline' : 'approve';
+    const lost = outcome === 'lost approval';
+    const committed = Promise.withResolvers(), deliver = Promise.withResolvers();
+    const refresh = Promise.withResolvers();
+    let deciding = false;
+    // Delay the reread triggered by the real loopback listener so it cannot
+    // detach the panel before the proposal timer fires.
+    await page.route(origin + '/shared/api', async route => {
+      const body = route.request().postDataJSON();
+      if (deciding && body.action === 'load') await refresh.promise;
+      if (body.input?.input?.action !== action) return route.fallback();
+      deciding = true;
+      const result = await owner.send('/shared/api', body);
+      const reply = await result.text();
+      committed.resolve(result.status);
+      if (lost) return route.abort();
+      await deliver.promise;
+      return route.fulfill({ status: result.status, contentType: 'application/json', body: reply }).catch(() => {});
+    });
+    try {
+      await tap('Open shared view');
+      await tap('Remote chat');
+      await page.clock.install({ time: Date.now() });
+      await tap('Use this trip');
+      await page.getByRole('combobox', { name: 'Assistant provider' }).selectOption('claude-pilot');
+      await tap('Review chat proposal');
+      const button = page.getByRole('button', { name: action === 'approve' ? 'Approve chat proposal' : 'Decline chat proposal' });
+      await button.tap();
+      assert.equal(await committed.promise, 200);
+      const chat = page.locator('#extensions');
+      if (lost) await chat.getByText(/Approval unconfirmed/).waitFor();
+      else assert.ok(await button.isDisabled());
+      advance(125000);
+      await page.clock.fastForward(125000);
+      assert.doesNotMatch(await chat.innerText(), /proposal expired|request a fresh proposal/i);
+      const reply = !lost && page.waitForResponse(response => response.url() === origin + '/shared/api'
+        && response.request().postDataJSON()?.input?.input?.action === action);
+      deliver.resolve();
+      if (reply) assert.equal((await reply).status(), 200);
+      if (lost) {
+        assert.match(await chat.innerText(), /Approval unconfirmed. Check the latest itinerary first/);
+        assert.ok(await chat.getByRole('button', { name: 'Check for proposals' }).isVisible());
+        assert.ok(await chat.getByRole('button', { name: 'Revoke chat access' }).isVisible());
+        assert.equal(await chat.getByRole('button', { name: 'Approve chat proposal' }).count(), 0);
+      } else if (action === 'approve') {
+        refresh.resolve();
+        await page.getByText('Revision ' + (trip.revision + 1), { exact: true }).waitFor();
+        assert.doesNotMatch(await chat.innerText(), /unconfirmed|proposal expired/i);
+      } else {
+        await chat.getByRole('button', { name: 'Check for proposals' }).waitFor();
+        advance(800000);
+        await page.clock.fastForward(800000);
+        await chat.getByText(/Chat access expired/).waitFor();
+      }
+      assert.equal(calls.filter(name => name === action).length, 1);
+      const latest = await load();
+      if (action === 'approve') {
+        assert.equal(latest.revision, trip.revision + 1);
+        assert.deepEqual(latest.days.map(day => day.visits.map(item => item.visitId)), [[], [trip.days[0].visits[0].visitId]]);
+        assert.deepEqual(latest.expenses, trip.expenses);
+      } else assert.deepEqual(latest, trip);
+    } finally {
+      deliver.resolve();
+      refresh.resolve();
+    }
+  });
+}
