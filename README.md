@@ -205,8 +205,10 @@ rounded coordinates and forecast hour. To request this stop once, check
 **Allow one request to Open-Meteo** and choose **Get forecast**. The
 provider can see your IP address and the site origin. Use this option only
 for personal, noncommercial trips. The forecast stays in the open panel
-for up to one hour. **Forget forecast** removes it. A manual entry keeps
-priority. See [weather consent, timing and validation](docs/validation/r24.md).
+for up to one hour. **Forget forecast** removes it. A current manual entry
+takes priority for clothing and pace. When it expires, an available fresh
+forecast can supply those suggestions without changing your saved entry.
+See [weather consent, timing and validation](docs/validation/r24.md).
 
 Choose **Trip** → **Export calendar** to review dated activities and download
 the selected events as an iCalendar file. Check the names, locations and
