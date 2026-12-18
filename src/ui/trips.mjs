@@ -266,10 +266,10 @@ export function showTrip(container, trip, index, { home, save, duplicate, remove
       if (error?.code === 'TRIP_CHANGED' || error?.status === 409) {
         return { reopen: reopen(), message: t('This trip changed elsewhere. Reopen the trip and try again.') };
       }
-      if (site.mode === 'local') {
+      if (site.mode === 'local' && error?.code === 'TRIP_STORAGE_ABORT') {
         return { retry: true, message: t('Visit not saved. Check your device storage and try again.') };
       }
-      if ([403, 413, 422].includes(error?.status)) {
+      if ((site.mode === 'local' || [403, 413, 422].includes(error?.status)) && error?.message?.trim()) {
         return { reopen: reopen(), message: feedback(error.message) };
       }
       return { reopen: reopen() };
