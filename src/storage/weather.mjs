@@ -42,9 +42,11 @@ export function clearWeather(tripId, store = privateStore ?? localStorage, scope
 // manual record, local storage, a backup, a URL history or a trip write.
 const oneHour = 3600000;
 const forecastKey = stop => JSON.stringify([stop.tripId, stop.visitId, stop.time, ...context(stop)]);
+// Only the cooldown timestamp is shared across this page. Language,
+// trip and stop switches must not reset a provider's rate limit.
+let retryAt = 0;
 export function forecastSession(request, clock = Date.now, timeout = 8000) {
   let approved, current, cached;
-  let retryAt = 0;
   function read(stop) {
     if (!cached || cached.key !== forecastKey(stop)) return null;
     const { entry, target, checkedAt } = cached;
@@ -86,7 +88,10 @@ export function forecastSession(request, clock = Date.now, timeout = 8000) {
       if (response.status === 429) {
         const retry = response.headers.get('Retry-After');
         const seconds = /^\d+$/.test(retry) ? Number(retry) : (Date.parse(retry) - clock()) / 1000;
-        retryAt = clock() + Math.max(60, Number.isFinite(seconds) ? seconds : 60) * 1000;
+        // Cross-origin responses often hide Retry-After. Fall back to
+        // fifteen minutes when it is missing, hidden or malformed.
+        const delay = Number.isFinite(seconds) ? Math.max(60, seconds) : 15 * 60;
+        retryAt = Math.max(retryAt, clock() + delay * 1000);
         return 'limited';
       }
       if (!response.ok) return 'failed';

@@ -57,7 +57,7 @@ export function renderWeather(trip, day, preferences) {
   panel.id = 'trip-weather';
   const stops = weatherStops(trip, day);
   if (!stops.length) {
-    if (site.hostedWeather && day.visits.length) {
+    if (site.hostedWeather && day?.visits?.length) {
       panel.append(el('summary', t('Weather & clothing')),
         el('p', t('Add a date, coordinates and a time zone to an upcoming stop to check its weather.')));
     } else panel.hidden = true;

@@ -2374,3 +2374,44 @@ test('weather consent is dropped on a stop switch and a failed second request pr
   assert.equal(requests.length, 2);
   assert.deepEqual(errors, []);
 });
+
+test('weather consent shares a conservative cooldown across stop and language changes when CORS hides Retry-After', async t => {
+  const { page, panel, forecast, allow, requests, manual } = await forecastClient(t, chromium, route =>
+    route.fulfill({ status: 429, headers: { ...forecastHeaders, 'Retry-After': '600' }, body: '' }));
+  await allow();
+  await forecast.getByText(/request limit/).waitFor();
+  await page.locator('#language').selectOption('es');
+  await panel.getByText(/límite de consultas/).waitFor();
+  await page.locator('#language').selectOption('en');
+  await panel.getByRole('combobox', { name: 'Weather stop' }).selectOption({ index: 1 });
+  await page.clock.fastForward(11 * 60000);
+  await forecast.getByText(/request limit/).waitFor();
+  assert.equal(await panel.getByRole('button', { name: 'Review forecast request' }).count(), 0);
+  await manual();
+  await page.clock.fastForward(5 * 60000);
+  await panel.getByRole('button', { name: 'Review forecast request' }).waitFor();
+  assert.equal(requests.length, 1);
+});
+
+test('weather consent honors a longer exposed retry interval without polling the provider', async t => {
+  const { page, panel, forecast, allow, requests } = await forecastClient(t, chromium, route =>
+    route.fulfill({ status: 429, headers: { ...forecastHeaders, 'Retry-After': '1200',
+      'Access-Control-Expose-Headers': 'Retry-After' }, body: '' }));
+  await allow();
+  await forecast.getByText(/request limit/).waitFor();
+  await page.clock.fastForward(16 * 60000);
+  assert.equal(await panel.getByRole('button', { name: 'Review forecast request' }).count(), 0);
+  await page.clock.fastForward(5 * 60000);
+  await panel.getByRole('button', { name: 'Review forecast request' }).waitFor();
+  assert.equal(requests.length, 1);
+});
+
+test('weather consent cannot retry after one minute when the browser cannot read the provider wait', async t => {
+  const { page, panel, forecast, allow, requests } = await forecastClient(t, chromium, route =>
+    route.fulfill({ status: 429, headers: { ...forecastHeaders, 'Retry-After': '600' }, body: '' }));
+  await allow();
+  await forecast.getByText(/request limit/).waitFor();
+  await page.clock.fastForward(2 * 60000);
+  assert.equal(await panel.getByRole('button', { name: 'Review forecast request' }).count(), 0);
+  assert.equal(requests.length, 1);
+});

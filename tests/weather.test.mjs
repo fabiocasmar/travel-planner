@@ -268,3 +268,19 @@ test('rate limits, provider failures, timeout and revocation leave manual weathe
   assert.deepEqual(loadWeather(stop, storage, 'planner'), reading);
   assert.equal(records.size, 1);
 });
+
+test('a hidden retry header applies a fifteen-minute page-wide wait without retaining consent or a location', async () => {
+  const { forecastSession } = await import('../src/storage/weather.mjs');
+  let now = providerClock + 180000;
+  const stop = forecastStop();
+  const initial = forecastSession(async () => new Response(null, { status: 429 }), () => now);
+  assert.equal(await initial.send(stop, initial.review(stop)), 'limited');
+  initial.forget();
+  const replacement = forecastSession(() => assert.fail('No automatic retry'), () => now);
+  assert.equal(replacement.read(stop), null);
+  now += 14 * 60000;
+  assert.equal(replacement.review(stop), null);
+  assert.equal(initial.review(stop), null);
+  now += 60000;
+  assert.ok(replacement.review(stop));
+});

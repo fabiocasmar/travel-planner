@@ -16,13 +16,21 @@ export function localClock(time, timeZone) {
 }
 
 export function weatherStops(trip, day) {
-  const active = trip.days.find(item => item.dayId === day?.dayId);
+  if (!day?.dayId || !Array.isArray(trip?.days)) return [];
+  const active = trip.days.find(item => item.dayId === day.dayId);
   if (!active?.date || !trip.routeData) return [];
   const coords = new Map(trip.routeData.stops.map(stop => [stop.visitId, stop]));
   const stops = [];
+  const zones = new Map();
   for (const visit of upcomingVisits(trip, active)) {
     const point = coords.get(visit.visitId);
     if (!visit.timeZone || !Number.isFinite(point?.latitude) || !Number.isFinite(point?.longitude)) continue;
+    // Imported trips can use a newer IANA zone than this browser knows.
+    if (!zones.has(visit.timeZone)) {
+      try { new Intl.DateTimeFormat('en', { timeZone: visit.timeZone }); zones.set(visit.timeZone, true); }
+      catch { zones.set(visit.timeZone, false); }
+    }
+    if (!zones.get(visit.timeZone)) continue;
     stops.push({
       tripId: trip.tripId, dayId: active.dayId, date: active.date, visitId: visit.visitId,
       name: visit.name, city: visit.city, timeZone: visit.timeZone, latitude: point.latitude, longitude: point.longitude,
