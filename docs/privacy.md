@@ -86,7 +86,12 @@ npm run build -- --with-example
 npm run audit:distribution -- --with-example
 ```
 
-The example run requires the reviewed example. The audit reads the staged
+The report includes the exact source commit, Node and esbuild versions and,
+for the optional variant, the reviewed example source digest. The audit rejects
+a different Node or esbuild version, a changed example and a dirty checkout.
+The example digest must be reviewed again when the fictional template changes.
+Use a dedicated clean checkout and keep the output in the ignored dist folder.
+The audit reads the staged
 directory without replacing any files. It compares every byte to an independent
 in-memory build with the same options, rejects unexpected entries, checks the
 project license and both lockfiles, and reports the exact file list, byte counts

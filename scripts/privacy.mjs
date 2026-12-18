@@ -146,10 +146,11 @@ try {
   auditReferences(strict);
   if (args.includes('--distribution')) {
     if (args.some(arg => !['--metadata', '--distribution', '--with-example'].includes(arg))) throw new Error();
-    if (process.exitCode) throw new Error();
-    const { auditDistribution } = await import('./distribution.mjs');
-    const summary = await auditDistribution(process.cwd(), args.includes('--with-example'));
-    console.log(JSON.stringify(summary));
+    if (!process.exitCode) {
+      const { auditDistribution } = await import('./distribution.mjs');
+      const summary = await auditDistribution(process.cwd(), args.includes('--with-example'));
+      console.log(JSON.stringify(summary));
+    }
   } else {
     for (const directory of args.filter(arg => arg !== '--metadata')) auditPackage(directory);
   }

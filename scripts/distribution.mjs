@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { version as esbuild } from 'esbuild';
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildClient } from './build.mjs';
@@ -70,9 +72,25 @@ export function inventory(root) {
   return rows.join('\n');
 }
 
+function sourceRevision(root) {
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: 'pipe' }).trim();
+  check(!git('rev-parse', '--show-prefix'));
+  check(!git('status', '--porcelain', '--untracked-files=all', '--ignore-submodules=none'));
+  return git('rev-parse', '--verify', 'HEAD');
+}
+
 export async function auditDistribution(root, withExample) {
+  const revision = sourceRevision(root);
+  const node = process.versions.node;
+  check(node === regular(join(root, '.nvmrc')).toString().trim());
+  const lock = JSON.parse(regular(join(root, 'package-lock.json')));
+  check(esbuild === lock.packages['node_modules/esbuild'].version);
+  const exampleSha256 = withExample ? digest(regular(join(root, 'examples/new-york/template.json'))) : null;
+  if (withExample) check(exampleSha256 === 'fc342dd1c20244e00d968e72df3fd42f843aeaf338a6838d2dde2a5197073780');
   const report = inventory(root);
   check(regular(join(root, 'docs/dependencies.md')).equals(Buffer.from(report)));
   const result = await inspectDistribution(root, join(root, 'dist'), withExample);
-  return { ...result, inventorySha256: digest(report), scope: 'Standalone client only', publicationApproved: false };
+  check(sourceRevision(root) === revision);
+  return { ...result, inventorySha256: digest(report), revision, node, esbuild, exampleSha256,
+    scope: 'Standalone client only', publicationApproved: false };
 }

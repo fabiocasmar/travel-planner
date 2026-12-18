@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -63,15 +64,72 @@ test('dependency licenses cover both lockfiles, include the reviewed exception a
   const name = join(directory, 'cloud/package-lock.json');
   const text = readFileSync(name, 'utf8');
   for (const [dependency, key, value] of [
-    ['limiter', 'version', '1.1.6'], ['limiter', 'integrity', 'changed'], ['jose', 'license', null],
+    ['limiter', 'version', '1.1.6'], ['limiter', 'integrity', 'sha512-' + 'A'.repeat(86) + '=='],
+    ['limiter', 'license', null], ['jose', 'license', undefined], ['jose', 'license', null],
     ['jose', 'license', 'unreviewed'], ['jose', 'resolved', 'file:local'],
   ]) {
     const lock = JSON.parse(text);
-    lock.packages['node_modules/' + dependency][key] = value;
+    const item = lock.packages['node_modules/' + dependency];
+    if (key === 'version') item.resolved = item.resolved.replace(item.version, value);
+    item[key] = value;
     writeFileSync(name, JSON.stringify(lock));
     assert.throws(() => inventory(directory));
   }
   writeFileSync(name, text);
   writeFileSync(join(directory, 'LICENSE'), 'MIT License');
   assert.throws(() => inventory(directory));
+});
+
+test('the CLI binds the exact private package to source and tools separately from publishing Git history', async t => {
+  const cwd = temporary(t);
+  const git = (...args) => execFileSync('git', args, { cwd, stdio: 'pipe' }).toString().trim();
+  const put = (path, text) => writeFileSync(join(cwd, path), text);
+  git('init', '-q');
+  git('config', 'user.name', 'Fixture');
+  git('config', 'user.email', ['fixture', 'users.noreply.github.com'].join('@'));
+  git('config', 'commit.gpgsign', 'false');
+  for (const path of ['LICENSE', 'src', 'cloud/package-lock.json', 'package-lock.json', 'docs/dependencies.md']) {
+    cpSync(join(root, path), join(cwd, path), { recursive: true });
+  }
+  put('.gitignore', 'dist/\n');
+  put('.nvmrc', process.versions.node);
+  git('add', '.');
+  git('commit', '-qm', 'Baseline');
+  git('tag', '-a', 'reviewed', '-m', 'Fictional package');
+  await buildClient(cwd);
+  const privateEmail = ['other', 'example.invalid'].join('@');
+  const audit = (...args) => {
+    const result = spawnSync(process.execPath, [join(root, 'scripts/privacy.mjs'), '--distribution', ...args],
+      { cwd, encoding: 'utf8' });
+    assert.ok(!((result.stdout + result.stderr).includes(privateEmail)));
+    return result;
+  };
+  const first = audit('--metadata');
+  assert.equal(first.status, 0, first.stderr);
+  assert.equal(first.stderr, '');
+  const report = JSON.parse(first.stdout.trim().split('\n').at(-1));
+  assert.equal(report.revision, git('rev-parse', 'HEAD'));
+  assert.equal(report.node, process.versions.node);
+  assert.equal(report.esbuild, JSON.parse(readFileSync(join(cwd, 'package-lock.json'))).packages['node_modules/esbuild'].version);
+  assert.equal(report.exampleSha256, null);
+  assert.equal(report.publicationApproved, false);
+  git('commit', '-qm', 'Historical author', '--allow-empty', '--author', 'Other <' + privateEmail + '>');
+  assert.equal(audit('--metadata').status, 1);
+  const advisory = audit();
+  assert.equal(advisory.status, 0);
+  assert.match(advisory.stderr, /identity review/);
+  assert.notEqual(audit('--unknown').status, 0);
+  assert.notEqual(audit('--with-example').status, 0);
+  put('src/ui/styles.css', 'body { background: white }');
+  await buildClient(cwd);
+  assert.notEqual(audit().status, 0);
+  git('restore', 'src/ui/styles.css');
+  await buildClient(cwd);
+  put('docs/dependencies.md', 'Out of date');
+  git('commit', '-qam', 'Outdated report');
+  assert.notEqual(audit().status, 0);
+  git('restore', '--source=HEAD^', 'docs/dependencies.md');
+  put('.nvmrc', '1.2.3');
+  git('commit', '-qam', 'Wrong tool version');
+  assert.notEqual(audit().status, 0);
 });
