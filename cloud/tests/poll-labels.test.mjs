@@ -42,3 +42,11 @@ test('poll labels stay in the online catalog and include states, review and reco
   assert.equal(shared['Option {0}'], 'Opción {0}');
   assert.equal(planner['Option {0}'], shared['Option {0}']);
 });
+
+test('accommodation labels ending in tel keep the colon while contact schemes stay private', () => {
+  const choices = ['Hotel: Marina', 'Hostel: Garden', 'Motel: Blue', 'Hôtel: Port', 'Castel: Lake'];
+  assert.deepEqual(publicChoices(choices), choices);
+  for (const label of ['tel:1234', 'Info (TEL:1234)', 'Call tel：1234', 'mailto:local', 'Desk: https:example']) {
+    assert.throws(() => publicChoices(['A', label]), TypeError);
+  }
+});
