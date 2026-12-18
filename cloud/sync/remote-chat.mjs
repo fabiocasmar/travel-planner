@@ -101,6 +101,17 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
     } catch (error) {
       if (!panel.isConnected) return;
       clearTimeout(timer);
+      if (guided && !ownerSetup && error.assistantConflict === 'revision') {
+        // Grant status cannot refresh the trip captured when this panel opened.
+        previewClient = confirmedGrant = undefined;
+        clientLabel.remove();
+        // An older tab can load this module after an update. Its scoped
+        // reload was originally exposed only for stale expense reviews.
+        body.replaceChildren(button(() => t('Reload trip'), client.refreshTrip ?? client.refreshExpense));
+        bindText(message, () => t('The selected trip changed. Reload before sharing.'));
+        if (document.activeElement === document.body || panel.contains(document.activeElement)) focusStep(message);
+        return;
+      }
       if (guided && error.assistantConflict === 'consent') {
         return expired('The consent preview expired or was replaced. Check access and choose the data again.', false);
       }

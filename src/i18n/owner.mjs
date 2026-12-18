@@ -10,7 +10,6 @@ export const owner = Object.fromEntries([
   ["This site supports remote MCP and OAuth. Use your own assistant account.", "Este sitio admite MCP remoto y OAuth. Usa tu propia cuenta de asistente."],
   ["Selecting this trip changes the shared view in this browser. Other tabs may need to reconnect.", "Al elegir este viaje cambiará la vista compartida en este navegador. Es posible que otras pestañas deban volver a conectarse."],
   ["When you grant access and connect your account, the assistant can read the data you select.", "Cuando concedes acceso y conectas tu cuenta, el asistente puede leer los datos que elijas."],
-  ["The selected trip changed. Reload before sharing.", "El viaje seleccionado cambió. Vuelve a cargarlo antes de compartirlo."],
   ["Approval unconfirmed. Check the latest itinerary before trying again.", "Aprobación sin confirmar. Revisa el último itinerario antes de volver a intentarlo."],
   ["The proposal is unavailable or the trip changed. Reload before approving.", "La propuesta no está disponible o el viaje cambió. Vuelve a cargarlo antes de aprobar."],
   ["Optional forecast","Pronóstico opcional"],

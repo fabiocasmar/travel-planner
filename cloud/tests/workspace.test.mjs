@@ -6997,6 +6997,80 @@ async function openGuidedChat({ page, tap }) {
   return panel;
 }
 
+for (const [step, engine, switched] of [['preview', chromium], ['grant', webkit], ['preview', chromium, true]]) {
+  test('guided shared revision conflict requires reloading before new consent · ' + step
+    + (switched ? ' after a trip switch' : ''), async t => {
+    const env = await guidedPhone(t, engine);
+    const { page, tap, owner, trip, calls, load } = env;
+    // Hold the listener before its first response. A reload must be able
+    // to replace that read without waiting for a second notification.
+    const release = Promise.withResolvers();
+    await page.route(origin + '/shared/api', async route => {
+      if (route.request().postDataJSON().action === 'watch') await release.promise;
+      return route.fallback().catch(() => {});
+    });
+    try {
+      const panel = await openGuidedChat(env);
+      const choose = async () => {
+        await panel.getByLabel('I will use my own Claude account').check();
+        await panel.getByLabel(/My client supports remote MCP/).check();
+        await panel.getByLabel('Share anonymous itinerary order and fixed status').check();
+      };
+      await choose();
+      if (step === 'grant') {
+        await tap('Preview chat access');
+        await panel.locator('pre').waitFor();
+      }
+      const revised = addVisit(updateTrip(trip, { title: 'Revised shore' }), trip.days[1].dayId,
+        { name: 'Private lookout', timeZone: 'UTC', durationMinutes: 25 });
+      const { trip: latest } = await owner.json({ action: 'save', trip: revised, expectedRevision: trip.revision });
+      const spanish = engine === webkit;
+      const label = key => spanish ? sharedMessages[key] : key;
+      if (spanish) await page.locator('#language').selectOption('es');
+      const reply = page.waitForResponse(response => response.url() === origin + '/shared/api'
+        && response.request().postDataJSON()?.input?.input?.action === step);
+      await tap(label(step === 'grant' ? 'Grant chat access' : 'Preview chat access'));
+      assert.equal((await reply).status(), 409);
+      assert.deepEqual(await (await reply).json(), { reason: 'revision' });
+      const reload = panel.getByRole('button', { name: label('Reload trip'), exact: true });
+      const check = panel.getByRole('button', { name: label('Check access') });
+      await reload.or(check).first().waitFor();
+      assert.equal(await check.count(), 0, 'A status request cannot update the selected revision');
+      assert.match(await panel.innerText(), spanish ? /viaje seleccionado cambió/ : /selected trip changed/);
+      assert.doesNotMatch(await panel.innerText(), /unconfirmed|sin confirmar|Private lookout/);
+      assert.equal(await panel.locator('pre, select, input').count(), 0);
+      assert.equal((await owner.json({ action: 'assistantStatus', tripId: trip.tripId })).grant, null);
+      if (switched) await owner.json({ action: 'select', tripId: env.tripId });
+      const result = page.waitForResponse(response => response.url() === origin + '/shared/api'
+        && response.request().postDataJSON()?.action === 'load');
+      await reload.tap();
+      assert.equal((await result).status(), switched ? 403 : 200);
+      if (switched) {
+        await page.getByText('Access ended', { exact: true }).waitFor();
+        assert.doesNotMatch(await page.locator('body').innerText(), /Hidden shore|Revised shore|Original trip|Harbor museum/);
+        assert.ok(!calls.includes('grant'));
+        return;
+      }
+      await page.getByRole('heading', { name: latest.title, exact: true }).waitFor();
+      if (spanish) await page.locator('#language').selectOption('en');
+      await tap('Remote chat');
+      await tap('Use this trip');
+      await panel.getByLabel('Assistant provider').selectOption('claude-pilot');
+      const preview = panel.getByRole('button', { name: 'Preview chat access' });
+      await preview.waitFor();
+      assert.ok(await preview.isDisabled());
+      await choose();
+      await preview.tap();
+      await panel.locator('pre').waitFor();
+      const text = await panel.locator('pre').innerText();
+      assert.equal(JSON.parse(text).days[1].visits.length, 1);
+      assert.doesNotMatch(text, /Private lookout|Revised shore|Harbor museum/);
+      assert.equal(calls.filter(action => action === 'grant').length, step === 'grant' ? 1 : 0);
+      assert.deepEqual(await load(), latest);
+    } finally { release.resolve(); }
+  });
+}
+
 for (const failure of ['preview', 'protected choice', 'lost grant reply', 'missing reference']) {
   test('guided shared revoke waits for a confirmed status after ' + failure, async t => {
     const drop = (input, reply) => failure === 'lost grant reply' && input?.input?.input?.action === 'grant' && reply.ok;
