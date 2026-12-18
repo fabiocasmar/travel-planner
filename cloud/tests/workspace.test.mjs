@@ -3938,7 +3938,7 @@ for (const screen of ['reader', 'login']) test('offline return reports clock rev
   if (screen === 'reader') assert.deepEqual((await load()).visitFacts ?? [], []);
 });
 
-async function todayCase(t, proxy) {
+async function todayCase(t, proxy, firstMode = 'walking') {
   const root = fileURLToPath(new URL('../../', import.meta.url));
   const { client, ownerUid, guest, outsider, advance } = await setup(t, await buildClient(root, { hosted: true }), proxy);
   const owner = client(), editor = client(), viewer = client();
@@ -3947,7 +3947,7 @@ async function todayCase(t, proxy) {
   const { dayId, date } = trip.days[0];
   for (const [index, name] of ['Plaza', 'Quay', 'Tower'].entries()) {
     trip = addVisit(trip, dayId, { name, location: index === 2 ? '' : 'Road ' + index, timeZone: 'Europe/Paris',
-      time: '0' + (7 + index) + ':00', durationMinutes: 10, mode: 'walking', note: 'Owner note' });
+      time: '0' + (7 + index) + ':00', durationMinutes: 10, mode: index === 0 ? firstMode : 'walking', note: 'Owner note' });
   }
   const [first, next] = trip.days[0].visits;
   trip = configureRoute(trip, { days: [{ dayId, origin: 'Private origin' }],
@@ -4762,3 +4762,76 @@ for (const delayed of [false, true]) {
     assert.deepEqual(restored.expenses, paid.expenses);
   });
 }
+
+test('Today gives guests the empty day clock across local calendar dates and keeps spending out of the saved reader', async t => {
+  const proxy = {};
+  const { owner, editor, viewer, load } = await todayCase(t, proxy);
+  const initial = await load();
+  const [first, second] = initial.days;
+  let trip = configureRoute(initial, { days: [
+    { dayId: first.dayId, timeZone: 'Europe/London' },
+    { dayId: second.dayId, timeZone: 'Europe/Paris', origin: 'Private departure', returnTo: 'Private arrival' },
+  ] });
+  for (const stop of first.visits) trip = confirmVisit(trip, stop.visitId, { actualDate: first.date });
+  await owner.json({ action: 'save', trip, expectedRevision: initial.revision });
+  for (const session of [editor, viewer]) {
+    const { trip: limited } = await (await session.send('/shared/api', { action: 'load' })).json();
+    assert.equal(limited.days[1].timeZone, 'Europe/Paris');
+    assert.equal(limited.days[0].timeZone, undefined);
+    assert.doesNotMatch(JSON.stringify(limited), /Private|routeData|Owner note|07:15/);
+    if (session === editor) assert.equal(limited.expenses, undefined);
+  }
+  proxy.identity = viewer;
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 740 }, hasTouch: true, timezoneId: 'Pacific/Honolulu' });
+  page.setDefaultTimeout(7000);
+  await page.clock.setFixedTime(new Date('2030-03-02T07:00:00Z'));
+  await page.goto(proxy.origin + '/shared/');
+  const card = page.getByRole('region', { name: 'Today', exact: true });
+  const checkClock = async () => {
+    await card.getByText('No stops planned for today.', { exact: true }).waitFor();
+    assert.match(await card.innerText(), /08:00 · Europe\/Paris/);
+    assert.doesNotMatch(await card.innerText(), /7\.15|Private|Google Maps|Mark visited/);
+  };
+  await checkClock();
+  assert.match(await card.innerText(), /9\.09/);
+  await page.getByText('Keep days on this device', { exact: true }).tap();
+  await page.getByRole('checkbox', { name: /^Day 2 ·/ }).check();
+  await page.getByRole('button', { name: 'Save selected days' }).tap();
+  await page.getByRole('link', { name: 'Open saved days' }).waitFor();
+  proxy.disconnected = true;
+  await page.goto(proxy.origin + '/');
+  await checkClock();
+  assert.doesNotMatch(await page.locator('body').innerText(), /Day payments|Plaza|Private|9\.09/);
+  await page.reload();
+  await checkClock();
+});
+
+test('Today opens destination-only transit directions after a guest taps the button', async t => {
+  const proxy = {};
+  await todayCase(t, proxy, 'rail');
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 740 }, hasTouch: true });
+  page.setDefaultTimeout(7000);
+  await page.clock.setFixedTime(new Date('2030-03-01T06:40Z'));
+  await page.addInitScript(() => {
+    window.opened = [];
+    window.open = (...args) => window.opened.push(args);
+  });
+  await page.goto(proxy.origin + '/shared/');
+  const directions = page.getByRole('region', { name: 'Today', exact: true })
+    .getByRole('button', { name: 'Directions in Google Maps' });
+  await directions.waitFor();
+  await directions.evaluate(button => button.click());
+  assert.deepEqual(await page.evaluate(() => window.opened), []);
+  await directions.tap();
+  const opened = await page.evaluate(() => window.opened);
+  assert.equal(opened.length, 1);
+  const [[link, target, protections]] = opened;
+  const url = new URL(link);
+  assert.equal(url.origin + url.pathname, 'https://www.google.com/maps/dir/');
+  assert.deepEqual(Object.fromEntries(url.searchParams), { api: '1', destination: 'Road 0', travelmode: 'transit' });
+  assert.deepEqual([target, protections], ['_blank', 'noopener,noreferrer']);
+});
