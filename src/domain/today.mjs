@@ -87,7 +87,7 @@ export function todayPlan(trip, now = Date.now()) {
     }
     return calendar.get(zone);
   };
-  let inactive, early;
+  let inactive, early, previous;
   let unknown = false;
   const considered = new Set(), unresolved = new Set();
   const itineraryOnly = trip.itineraryOnly || trip.offlineDay;
@@ -115,17 +115,20 @@ export function todayPlan(trip, now = Date.now()) {
         }
         continue;
       }
-      const tomorrow = date !== clock.date;
+      const difference = Date.parse(date) - Date.parse(clock.date);
+      const yesterday = difference === -86400000;
+      const tomorrow = difference === 86400000;
+      if (difference !== 0 && !yesterday && !tomorrow) continue;
       // Do not skip an unresolved earlier visit on this local date.
       if (unresolved.has(date)) {
-        if (!tomorrow) return { state: 'unknown' };
+        if (difference === 0) return { state: 'unknown' };
         continue;
       }
-      if (tomorrow && (early || considered.has(date) || Date.parse(date) - Date.parse(clock.date) !== 86400000)) continue;
+      if (tomorrow && (early || considered.has(date))) continue;
       const scheduled = day.date === clock.date ? day : trip.days.find(d => d.date === clock.date);
       const common = { clock, zone, ...(scheduled && spending(trip, scheduled)) };
       if (done.has(visit.visitId)) {
-        if (!tomorrow) inactive ??= { ...common, state: 'finished' };
+        if (difference === 0) inactive ??= { ...common, state: 'finished' };
         continue;
       }
       // Only the first unfinished visit tomorrow can supply an overnight
@@ -136,8 +139,8 @@ export function todayPlan(trip, now = Date.now()) {
       const active = { ...common, state: 'next', stop, dayId: day.dayId, offset: day.offset, time, departure: null };
       const start = zone && /^([01]\d|2[0-3]):[0-5]\d$/.test(time) ? calendarClock(date, zone).at(time) : null;
       if (start === null) {
-        if (tomorrow) continue;
-        return { ...active, problem: !zone ? 'zone' : !time ? 'time' : 'clock' };
+        if (tomorrow || yesterday) continue;
+        return previous?.plan ?? { ...active, problem: !zone ? 'zone' : !time ? 'time' : 'clock' };
       }
       const instant = Date.parse(date + 'T00:00:00Z') + start * 60000;
       if (itineraryOnly) active.problem = 'itinerary';
@@ -147,12 +150,20 @@ export function todayPlan(trip, now = Date.now()) {
         active.departure = localClock(instant - lead * 60000, zone);
         if (!itineraryOnly) active.departure.remaining = active.minutesUntil - lead;
       }
-      if (!tomorrow) return active;
+      if (yesterday) {
+        // Give the latest late arrival two elapsed hours across midnight.
+        // The completion and permitted spending still use today's date.
+        if (now >= instant && now - instant <= 7200000 && (!previous || previous.instant < instant)) {
+          previous = { instant, plan: { ...active, previousDate: date } };
+        }
+        continue;
+      }
+      if (!tomorrow) return previous?.plan ?? active;
       if (active.departure?.date === clock.date) early = { ...active, upcomingDate: date };
     }
   }
   if (inactive && unresolved.has(inactive.clock.date)) return { state: 'unknown' };
-  return early ?? inactive ?? { state: unknown ? 'unknown' : trip.days.some(day => day.date) ? 'outside' : 'undated' };
+  return previous?.plan ?? early ?? inactive ?? { state: unknown ? 'unknown' : trip.days.some(day => day.date) ? 'outside' : 'undated' };
 }
 
 // Construct the destination URL only on the traveler's explicit command.

@@ -136,3 +136,29 @@ test('Today shows an overnight departure before midnight and enables completion 
   await panel.getByRole('button', { name: 'Mark visited' }).tap();
   await panel.getByRole('heading', { name: 'Garden' }).waitFor();
 });
+
+test('Today keeps the previous night’s stop available after local midnight and records the new date', async t => {
+  const trip = tour();
+  trip.days[0].visits[2].time = '23:30';
+  const { root, dist } = workspace(t);
+  await buildClient(root);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ offline: true, viewport: { width: 320, height: 720 }, hasTouch: true, timezoneId: 'Pacific/Honolulu' });
+  page.setDefaultTimeout(4000);
+  await page.clock.install({ time: new Date('2030-03-01T23:10:00Z') });
+  await page.goto(pathToFileURL(join(dist, 'index.html')).href);
+  await page.locator('#restore-file').setInputFiles({
+    name: 'trip.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(toBackup(trip))),
+  });
+  const panel = page.locator('#mobile-today');
+  await panel.getByRole('heading', { name: 'Ferry' }).waitFor();
+  assert.match(await panel.innerText(), /Yesterday.*23:30.*40 min late/s);
+  await panel.getByRole('button', { name: 'Mark visited' }).tap();
+  await panel.getByText('No stops scheduled for today.', { exact: true }).waitFor();
+  const [file] = await Promise.all([page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Download backup', exact: true }).tap()]);
+  const { readFile } = await import('node:fs/promises');
+  const backup = JSON.parse(await readFile(await file.path(), 'utf8'));
+  assert.equal(backup.trip.visitFacts[0].actualDate, '2030-03-02');
+});

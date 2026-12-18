@@ -54,6 +54,7 @@
           const backwards = record.savedAt - Date.now() > 300000;
           if (revoked || backwards || !Number.isSafeInteger(record.savedAt) || Date.now() - record.savedAt >= 86400000) {
             localStorage.removeItem(key);
+            try { localStorage.removeItem(key + ':approach'); } catch { /* Optional display estimates. */ }
             if (window.caches) void caches.delete('travel-planner-reader-v2').catch(() => {});
             if (revoked) return report(record.sealed ? 'denied-sealed' : 'denied', false);
             if (backwards) return report('clock', false);

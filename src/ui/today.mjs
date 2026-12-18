@@ -94,7 +94,8 @@ export function todayCard(trip, { complete, weather, offline = false, queued = f
     notice.hidden = !active || !directions.hidden;
     if (active) {
       stop.textContent = plan.stop.name;
-      const date = plan.upcomingDate && t('Tomorrow · {0}', calendarDate(plan.upcomingDate));
+      const date = plan.previousDate ? t('Yesterday · {0}', calendarDate(plan.previousDate))
+        : plan.upcomingDate && t('Tomorrow · {0}', calendarDate(plan.upcomingDate));
       place.textContent = [date, plan.time, plan.stop.location].filter(Boolean).join(' · ');
       leave.textContent = guidance(plan);
       conditions.textContent = weather?.(plan, now) || t('Weather unavailable in this view.');

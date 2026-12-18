@@ -193,3 +193,25 @@ test('itinerary-only timing carries no late or leave countdown when current book
     assert.equal(plan.departure.time, '06:50');
   }
 });
+
+test('a recent unfinished stop remains actionable past midnight in its own zone and expires after two hours', () => {
+  const trip = tour();
+  const yesterday = trip.days[0];
+  yesterday.visits[1].time = '22:55';
+  yesterday.visits[2].time = '23:30';
+  trip.days.push({ dayId: 'other', date: '2030-03-02', offset: 1,
+    visits: [{ visitId: 'v3', name: 'Cafe', time: '09:10', timeZone: 'Europe/Paris' }] });
+  const now = Date.parse('2030-03-01T23:10Z');
+  const plan = todayPlan(trip, now);
+  assert.equal(plan.stop.visitId, 'v2');
+  assert.equal(plan.previousDate, '2030-03-01');
+  assert.equal(plan.minutesUntil, -40);
+  assert.equal(plan.paidMinor, 700);
+  assert.equal(plan.clock.date, '2030-03-02');
+  assert.equal(todayPlan({ ...trip, itineraryOnly: true }, now).minutesUntil, undefined);
+  assert.equal(todayPlan(trip, Date.parse('2030-03-02T00:31Z')).stop.visitId, 'v3');
+  trip.visitFacts.push({ visitId: 'v2', actualDate: '2030-03-02' });
+  assert.equal(todayPlan(trip, now).stop.visitId, 'v1');
+  trip.visitFacts.push({ visitId: 'v1', actualDate: '2030-03-02' });
+  assert.equal(todayPlan(trip, now).stop.visitId, 'v3');
+});

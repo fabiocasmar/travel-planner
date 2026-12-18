@@ -3223,3 +3223,63 @@ test('reader safeguards preserve the open picker, selected dates and a visible f
   await page.getByRole('link', { name: 'Open saved days' }).waitFor();
   assert.equal(await page.evaluate(key => JSON.parse(localStorage.getItem(key)).snapshot.trip.days.length, daysKey), 2);
 });
+
+test('Today upgrade keeps a queued visit through a cached v2 reader, refresh and offline restart', async t => {
+  const proxy = {};
+  const { load, owner } = await todayCase(t, proxy);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 720 }, hasTouch: true });
+  page.setDefaultTimeout(7000);
+  await page.clock.setFixedTime(new Date('2030-03-01T06:40Z'));
+  await page.goto(proxy.origin + '/shared/');
+  await page.getByText('Keep days on this device', { exact: true }).tap();
+  await page.getByRole('checkbox', { name: /^Day 1 ·/ }).check();
+  await page.getByRole('button', { name: 'Save selected days' }).tap();
+  await page.getByRole('link', { name: 'Open saved days' }).waitFor();
+  // Reproduce the previous reader's strict stop projection on every offline
+  // launch. Extra fields cause its canonical comparison to drop the copy.
+  await page.evaluate(async key => {
+    const cache = await caches.open('travel-planner-reader-v2');
+    const record = JSON.parse(localStorage.getItem(key));
+    for (const stop of record.snapshot.trip.days[0].visits) {
+      delete stop.lead;
+      delete stop.zone;
+    }
+    localStorage.setItem(key, JSON.stringify(record));
+    const legacy = `
+      const record = JSON.parse(localStorage.getItem('${key}'));
+      const expected = record.snapshot.trip.days[0].visits.map(({ visitId, name, location, time, timeZone, fixed }) =>
+        ({ visitId, name, location, time, timeZone, fixed }));
+      if (JSON.stringify(expected) !== JSON.stringify(record.snapshot.trip.days[0].visits)) localStorage.removeItem('${key}');
+      document.documentElement.dataset.legacy = 'checked';`;
+    const script = await cache.match('/shared/offline.mjs');
+    await cache.put('/shared/offline.mjs', new Response(legacy + '\n' + await script.text(), {
+      headers: { 'Content-Type': 'text/javascript' },
+    }));
+  }, daysKey);
+  const trip = await load();
+  const next = addExpense(trip, trip.days[0].dayId, { description: 'Water', amountMinor: 135 });
+  await owner.json({ action: 'save', trip: next, expectedRevision: trip.revision });
+  await page.waitForFunction(key => JSON.parse(localStorage.getItem(key))?.snapshot.trip.revision === 2, daysKey, { timeout: 20000 });
+  proxy.disconnected = true;
+  await page.goto(proxy.origin + '/');
+  await page.waitForSelector('html[data-legacy=checked]');
+  await page.locator('#mobile-today').getByRole('button', { name: 'Mark visited' }).tap();
+  const read = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)), daysKey);
+  await page.locator('#mobile-today').getByRole('heading', { name: 'Quay' }).waitFor();
+  const { pending } = await read();
+  assert.ok(pending?.key);
+  await page.reload();
+  await page.waitForSelector('html[data-legacy=checked]');
+  assert.deepEqual((await read()).pending, pending);
+  proxy.disconnected = false;
+  await page.getByRole('button', { name: 'Sync now' }).tap();
+  await page.getByText('Visits confirmed', { exact: true }).waitFor();
+  assert.equal((await load()).visitFacts.length, 1);
+  proxy.disconnected = true;
+  await page.reload();
+  await page.waitForSelector('html[data-legacy=checked]');
+  assert.equal((await read()).pending, null);
+  assert.equal((await read()).snapshot.trip.revision, 3);
+});
