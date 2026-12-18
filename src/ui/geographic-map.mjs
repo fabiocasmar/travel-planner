@@ -56,11 +56,20 @@ export function mapButton(trip, day, { navigate, streets }) {
     dialog.showModal();
 
     let view, pins, drag, stopped = false;
+    const picked = new Set();
+    const markerGroups = new WeakMap();
     const canDraw = typeof Path2D === 'function' && canvas.getContext('2d') !== null;
     const degrees = new Intl.NumberFormat(locale(), { minimumFractionDigits: 4, maximumFractionDigits: 4 });
     const street = canDraw ? streets?.(provider, background, () => draw(false)) : null;
     const resize = new ResizeObserver(() => {
-      if (view && (frame.clientWidth !== view.width || frame.clientHeight !== view.height)) reset();
+      if (!view || stopped) return;
+      const width = frame.clientWidth, height = frame.clientHeight;
+      if (!width || !height || (width === view.width && height === view.height)) return;
+      // Scrollbars, tools and rotation can resize the canvas while a
+      // visit link has focus. Keep its node and the user's current view.
+      view = { ...view, width, height };
+      if (drag) drag.origin = { ...drag.origin, width, height };
+      draw();
     });
     resize.observe(frame);
     const observe = new MutationObserver(() => {
@@ -94,6 +103,8 @@ export function mapButton(trip, day, { navigate, streets }) {
     }
 
     function choose(group, marker) {
+      picked.clear();
+      for (const pin of group.pins) picked.add(pin.visitId);
       for (const node of markers.children) node.setAttribute('aria-pressed', String(marker === node));
       selected.hidden = false;
       selected.replaceChildren(el('strong', t('Show in itinerary')), ...group.pins.map(item));
@@ -111,6 +122,11 @@ export function mapButton(trip, day, { navigate, streets }) {
       summary.textContent = t('Zoom {0} · {1} mapped · {2} without pins', view.zoom, pins.length - missing, missing);
       zoomOut.disabled = view.zoom === 0;
       zoomIn.disabled = view.zoom === 18;
+      // Screen-space clusters can split or merge as the map moves.
+      // Selection and keyboard focus follow the original visits.
+      const focus = markerGroups.get(document.activeElement);
+      const focusedIds = focus && new Set(focus.pins.map(pin => pin.visitId));
+      let focusTarget;
       markers.replaceChildren();
       for (const group of clusters(pins, view)) {
         const [pin] = group.pins;
@@ -121,15 +137,16 @@ export function mapButton(trip, day, { navigate, streets }) {
         marker.className = multiple ? 'map-marker cluster' : 'map-marker';
         marker.style.left = group.x + 'px';
         marker.style.top = group.y + 'px';
-        marker.setAttribute('aria-pressed', 'false');
+        marker.setAttribute('aria-pressed', String(group.pins.some(pin => picked.has(pin.visitId))));
+        markerGroups.set(marker, group);
+        if (focusedIds && !focusTarget && group.pins.some(pin => focusedIds.has(pin.visitId))) focusTarget = marker;
         markers.append(marker);
       }
+      if (focusedIds) (focusTarget ?? canvas).focus({ preventScroll: true });
     }
 
     function reset() {
       drag = null;
-      selected.hidden = true;
-      selected.replaceChildren();
       background.hidden = false;
       view = canDraw && fitView(pins, frame.clientWidth, frame.clientHeight);
       zoomOut.disabled = zoomIn.disabled = fit.disabled = !view;
@@ -144,6 +161,9 @@ export function mapButton(trip, day, { navigate, streets }) {
     }
 
     function showDay() {
+      picked.clear();
+      selected.hidden = true;
+      selected.replaceChildren();
       pins = mapPins(trip, choice.value);
       directory.replaceChildren(el('summary', t('All stops ({0})', pins.length)), ...pins.map(item));
       directory.open = !canDraw || !pins.some(pin => pin.point);
