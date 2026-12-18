@@ -123,6 +123,12 @@ test('the CLI binds the exact private package to source and tools separately fro
   put('src/ui/styles.css', 'body { background: white }');
   await buildClient(cwd);
   assert.notEqual(audit().status, 0);
+  for (const flag of ['assume-unchanged', 'skip-worktree']) {
+    git('update-index', '--' + flag, 'src/ui/styles.css');
+    assert.equal(git('status', '--porcelain'), '');
+    assert.notEqual(audit().status, 0);
+    git('update-index', '--no-' + flag, 'src/ui/styles.css');
+  }
   git('restore', 'src/ui/styles.css');
   await buildClient(cwd);
   put('docs/dependencies.md', 'Out of date');

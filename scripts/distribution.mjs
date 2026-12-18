@@ -76,7 +76,20 @@ function sourceRevision(root) {
   const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: 'pipe' }).trim();
   check(!git('rev-parse', '--show-prefix'));
   check(!git('status', '--porcelain', '--untracked-files=all', '--ignore-submodules=none'));
-  return git('rev-parse', '--verify', 'HEAD');
+  const revision = git('rev-parse', '--verify', 'HEAD');
+  // Git status may trust index flags or local filters. Verify the actual
+  // bytes of each tracked input directly against its committed blob.
+  const entries = git('ls-tree', '-rz', revision).split('\0').filter(Boolean);
+  for (const entry of entries) {
+    const split = entry.indexOf('\t');
+    const [mode, kind, oid] = entry.slice(0, split).split(' ');
+    check(kind === 'blob' && mode.startsWith('100'));
+    const data = regular(join(root, entry.slice(split + 1)));
+    const blob = createHash(oid.length === 64 ? 'sha256' : 'sha1')
+      .update('blob ' + data.length + '\0').update(data).digest('hex');
+    check(blob === oid);
+  }
+  return revision;
 }
 
 export async function auditDistribution(root, withExample) {

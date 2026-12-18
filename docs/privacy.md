@@ -75,24 +75,37 @@ history and package rejection. Use a full repository for the final audit.
 ## Private distribution audit
 
 Prepare the exact standalone client in a clean checkout with full local history,
-the pinned Node version and locked build tools. Keep each successful report
-outside the client directory. Run these commands before promoting either variant.
+the pinned Node version and locked build tools. Use a separate clean checkout
+of the same revision for each variant. A build replaces that checkout's dist
+directory. Run only the selected variant there. Preserve each directory
+in place until handoff. Keep its report in a separate private location.
+
+For the standard client, run the following in the first checkout.
 
 ```sh
 npm ci --no-audit --no-fund
 npm run build
 npm run audit:distribution
+```
+
+For the example client, run the following in the second checkout.
+
+```sh
+npm ci --no-audit --no-fund
 npm run build -- --with-example
 npm run audit:distribution -- --with-example
 ```
+
+At handoff rerun only the matching audit command in each checkout. Compare
+each distribution digest and file list with that variant's original report.
 
 The report includes the exact source commit, Node and esbuild versions and,
 for the optional variant, the reviewed example source digest. The audit rejects
 a different Node or esbuild version, a changed example and a dirty checkout.
 The example digest must be reviewed again when the fictional template changes.
-Use a dedicated clean checkout and keep the output in the ignored dist folder.
-The audit reads the staged
-directory without replacing any files. It compares every byte to an independent
+Every tracked file is compared directly with its Git object, including
+entries with index flags that can hide edits from the usual status check.
+The audit reads the staged client directory without replacing any files. It compares every byte to an independent
 in-memory build with the same options, rejects unexpected entries, checks the
 project license and both lockfiles, and reports the exact file list, byte counts
 and SHA-256 digests. Its distribution digest covers the UTF-8 JSON serialization
