@@ -49,6 +49,17 @@ export function gallery() {
   return { trip, dayId: day.dayId, second, done, lookout, book, dinner, museum, leg };
 }
 
+export function transitWalks({ original = 5, skip = null, direct = 0 } = {}) {
+  const fixture = gallery();
+  const { trip, lookout, book, dinner, leg } = fixture;
+  const route = configureRoute(editVisit(trip, dinner, { mode: 'transit' }), { legs: [
+    { ...leg(book, dinner, 15), mode: 'transit', walkingMinutes: original },
+    { ...leg(lookout, dinner, 20), mode: 'transit', walkingMinutes: skip },
+    { ...leg(null, dinner, 40), mode: 'transit', walkingMinutes: direct },
+  ] });
+  return { ...fixture, trip: route };
+}
+
 export function longerWalks(directMinutes = 20) {
   const fixture = gallery();
   const { trip, lookout, book, dinner, leg } = fixture;

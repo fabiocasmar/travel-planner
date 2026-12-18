@@ -40,6 +40,10 @@ function gapLabel(candidate) {
   return t('Day ') + candidate.dayNumber + ' · ' + (calendarDate(candidate.date) || t('No date')) + ' · ' + item.start;
 }
 
+function walkingTime(minutes) {
+  return minutes == null ? t('Walking time unknown') : minutes + t(' min walking');
+}
+
 function card(trip, candidate, onReview, close) {
   const result = el('section', null, 'panel');
   const { index, timeline, dayId, adjustment, forecast, slackMinutes } = candidate;
@@ -47,7 +51,7 @@ function card(trip, candidate, onReview, close) {
   const rules = dayRules(trip, day);
   const before = timeline[index - 1]?.name || rules.origin || t('Start of day');
   const after = timeline[index + 1]?.name || rules.returnTo || t('End of day');
-  const metrics = [candidate.extraTravelMinutes + t(' min travel'), candidate.extraWalkingMinutes + t(' min walking'),
+  const metrics = [candidate.extraTravelMinutes + t(' min travel'), walkingTime(candidate.extraWalkingMinutes),
     candidate.extraElapsedMinutes + t(' min elapsed')];
   const margin = slackMinutes == null ? t('No fixed deadline ahead') : slackMinutes + t(' min left');
   const price = value => trip.currency ? money(value, trip.currency) : t('Currency unknown');
@@ -172,7 +176,10 @@ function reasonFor(report, query) {
   note.append(el('strong', t('Start at ') + report.startTime + ' · ' + report.zone));
   if (query.reason === 'cancel') note.append(el('p', t('No reservation is canceled. Skipped stops go to Pending.')));
   if (query.reason === 'delay') note.append(el('p', t('Extra time before departure · {0} min', query.delayMinutes)));
-  if (query.reason === 'fatigue') note.append(el('p', t('Less walking first. All protected breaks stay in place.')));
+  if (query.reason === 'fatigue') {
+    note.append(el('p', t('Less walking first. All protected breaks stay in place.')));
+    if (report.original.walkingMinutes == null) note.append(el('p', t('Walking time on the original route is unknown.')));
+  }
   if (report.weather?.source === 'observed') note.append(el('p', t('Observed rain')));
   else if (report.weather) {
     const name = report.weather.source === 'manual' ? t('Manual weather') : query.weather.name;
@@ -193,7 +200,7 @@ function optionSummary(trip, option) {
     : t('Change in forecast · ') + price(day.deltaMinor);
   panel.append(el('p', (day.incomplete ? t('Known subtotal') : t('Day forecast')) + ' · '
     + price(day.before.knownMinor) + ' → ' + price(day.after.knownMinor)));
-  panel.append(el('p', route.elapsedMinutes + t(' min elapsed') + ' · ' + route.walkingMinutes + t(' min walking')),
+  panel.append(el('p', route.elapsedMinutes + t(' min elapsed') + ' · ' + walkingTime(route.walkingMinutes)),
     el('p', amount));
   if (replacement) panel.append(el('p', t('From Pending · {0}', replacement.name)));
   panel.append(el('p', skipped.length ? t('Pending · ') + skipped.map(stop => stop.name).join(', ')

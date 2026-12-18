@@ -21,7 +21,8 @@ const titles = new Map([
 const sharePrefix = name => name.startsWith('exact-') ? 'Share for ' : name.startsWith('equal-') ? 'Share with ' : '';
 const isAmount = name => ['budget', 'estimate', 'amount'].includes(name) || name.startsWith('exact-');
 
-export function fieldLabel({ name, label }) {
+export function fieldLabel({ name, label, onePerLine }) {
+  if (name === 'destinations' && onePerLine) return t('Destinations · one per line');
   if (titles.has(name)) return t(titles.get(name));
   if (name === 'estimate') return t('Estimate · ') + label.slice(-3);
   const prefix = sharePrefix(name);
@@ -93,6 +94,7 @@ export function readField(input, label, trip) {
   if (prefix) label = prefix + label.slice(t(prefix).length);
   const value = input.type === 'checkbox' ? input.checked : input.value;
   const field = { name, label, value, choice: choiceOf(input, trip) };
+  if (name === 'destinations' && input.type === 'textarea') field.onePerLine = true;
   if (isAmount(name)) {
     // Canonical text keeps unfinished input exact. Never reinterpret grouping
     // as a decimal after the owner chooses a different language.
@@ -104,6 +106,10 @@ export function readField(input, label, trip) {
 }
 
 export function restoreField(input, field) {
+  // An older, unchanged draft joined all destinations with commas.
+  // Keep the original list from this revision when the text matches.
+  if (field.name === 'destinations' && !field.onePerLine && input.type === 'textarea'
+      && field.value === input.value.replaceAll('\n', ', ')) return;
   if (input.type === 'checkbox') input.checked = field.value;
   else if (!isAmount(field.name)) input.value = field.value;
   else if (field.invalidSeparator || field.value.includes(',')) {
