@@ -46,8 +46,6 @@ const rollback = rehearsal(root, process.argv.slice(2));
 if (rollback) {
   console.log('Previous, candidate and rollback', rollback.before, rollback.after, rollback.before);
   console.log('Previous and candidate trees', rollback.beforeTree, rollback.afterTree);
-  console.log('Previous and candidate runtime SHA-256', rollback.beforeRuntime, rollback.afterRuntime);
-  console.log('Changed runtime modules', ...rollback.changedModules);
 }
 await install();
 const socket = createServer();
@@ -92,7 +90,12 @@ try {
   // CI keeps its browser binaries outside HOME. Forward just this path
   // to the test process. Keep the emulator and tests isolated from secrets.
   const browsers = !rollback && process.env.PLAYWRIGHT_BROWSERS_PATH;
-  const testEnv = browsers ? { ...env, PLAYWRIGHT_BROWSERS_PATH: browsers } : env;
+  const testEnv = { ...env };
+  if (browsers) testEnv.PLAYWRIGHT_BROWSERS_PATH = browsers;
+  if (rollback) {
+    const { beforeFiles, afterFiles } = rollback;
+    testEnv.PLANNER_ROLLBACK_FILES = JSON.stringify({ beforeFiles, afterFiles });
+  }
   const suite = rollback ? 'cloud/rehearsal/verify.mjs' : 'cloud/tests/*.test.mjs';
   tests = spawn(process.execPath, ['--test', '--test-concurrency=1', '--test-reporter=tap', suite],
     { cwd: root, env: testEnv, stdio: ['ignore', 'pipe', 'inherit'] });

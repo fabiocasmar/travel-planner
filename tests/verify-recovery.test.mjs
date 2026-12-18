@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { verify } from '../scripts/verify.mjs';
 
@@ -31,4 +32,18 @@ test('only the verification command enforces the pinned Node patch version', () 
     'scripts/verify.mjs', '--rollback'], options);
   assert.equal(command.status, 1);
   assert.match(command.stderr, /Use Node.js/);
+});
+
+test('the runbook requires isolated verification of hosted records before switching versions', () => {
+  const guide = readFileSync(new URL('../docs/private-installation.md', import.meta.url), 'utf8');
+  const section = guide.split('## 5. Roll back and clean up')[1];
+  const switchAt = section.indexOf('Send traffic');
+  assert.ok(switchAt > 0);
+  const gate = section.slice(0, switchAt).replace(/\s+/g, ' ');
+  assert.match(gate, /private database backup/i);
+  assert.match(gate, /restore.{0,80}isolated/i);
+  for (const data of ['registry', 'access grants', 'versions', 'Trash', 'receipts', 'preferences']) {
+    assert.ok(gate.includes(data), data);
+  }
+  assert.match(gate, /stop.{0,80}read-only/i);
 });

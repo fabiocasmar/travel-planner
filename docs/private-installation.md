@@ -101,23 +101,33 @@ Install the entire lock, including development and optional dependencies.
 The comparison does not authenticate package contents. Start from trusted
 installs and keep both checkouts unchanged during the trial.
 
-The [checkout check](../cloud/rehearsal/checkouts.mjs) also compares eight
-modules exercised by both servers. It reads each file, checks the bytes
-against the committed Git blob and computes a SHA-256 fingerprint over
-the ordered module names and their SHA-256 digests. At least one of those
-modules must differ. Documentation, tests, the rehearsal harness and
-client-only changes cannot supply this evidence. Inspect the reported
-differences for meaningful behavior changes. A fingerprint alone cannot
-distinguish an implementation change from an edited comment.
+The [checkout check](../cloud/rehearsal/checkouts.mjs) compares every
+tracked JavaScript module (`.mjs`) under `cloud`, `src` and `scripts` with
+its committed Git blob, including files skipped by Git status. It checks
+the rules, cloud package manifest and lock as well. A [loader
+hook](../cloud/rehearsal/runtime.mjs) checks each imported application
+module against that checkout's recorded bytes before Node runs it. This
+includes indirect and dynamic imports. Built-ins, installed packages and
+the rehearsal tools are outside the application fingerprint.
 
-Record both commit IDs, both tree IDs, the two runtime fingerprints and the
-changed module names. Require both backup reader checks, five successful
-phases, zero skips and a successful exit. The [driver](../cloud/rehearsal/verify.mjs)
-starts a new Node process and HTTP server on loopback for each phase.
-The selected checkout supplies the actual host, library, access adapter,
-backup reader, serializer, validators and dependencies. All phases use one disposable Firestore
-emulator, isolated home directory, simulated verified identities and
-synthetic records. No live authentication or hosting is tested.
+For each release the driver combines its phases' loaded modules and
+computes SHA-256 over a sorted list of paths and content digests.
+At least one module loaded in either release must differ in the two
+checkouts. Different phase coverage, documentation, unused code, tests
+and rehearsal changes alone cannot establish a distinct runtime.
+Inspect the reported changes for meaningful behavior. Loading a module
+does not prove every branch executed, and a fingerprint cannot tell a
+behavior change from an edited comment.
+
+Record both commit IDs, both tree IDs, the two module counts and runtime
+fingerprints, and the changed module names. Require both backup reader
+checks, five successful phases, zero skips and a successful exit.
+The [driver](../cloud/rehearsal/verify.mjs) starts a new Node process and
+HTTP server on loopback for each phase. The selected checkout supplies the
+actual host, library, access adapter, backup reader, serializer, validators
+and dependencies. All phases use one disposable Firestore emulator, an
+isolated home directory, simulated verified identities and synthetic
+records. No live authentication or hosting is tested.
 
 | Phase | Required evidence |
 | --- | --- |
@@ -572,6 +582,20 @@ for accessibility, task times and the traveler workflows.
    and rules version. Verify the [owner backups and loss inventory](#choose-the-recovery-source)
    in isolation before switching versions. Preserve required private files
    separately. Keep backups out of the software.
+
+   **Stop and stay read-only** until the operator has created a current
+   private database backup or export and verified that it can be restored.
+   Restore it into an isolated, access-restricted environment with no
+   live traffic or outbound integrations. Compare the trip registry,
+   membership and access grants, active revisions, saved itinerary versions,
+   history, request receipts and Trash against the paused source. Include
+   account settings, preferences, comparisons and wishlist records. Check
+   representative payments and refunds, denied reads and revoked access.
+   Keep verification results private. Protect the copy under the approved
+   retention plan. Never use restored credentials or re-enable old grants.
+   If an approved backup or isolated restore is unavailable, keep traffic
+   on the current revision. The owner files and the synthetic rehearsal
+   cannot recover hosted-only state.
 2. While the controls are still available, revoke each planner chat grant
    and end external client sessions. Sign out of the shared page. Invalidate
    any remaining sessions directly at the host, including accounts that

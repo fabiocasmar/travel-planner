@@ -2,18 +2,29 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { runtimeEvidence } from './runtime.mjs';
 
 const phase = fileURLToPath(new URL('phase.mjs', import.meta.url));
 const old = process.env.PLANNER_ROLLBACK_ROOT;
 test('the previous server reopens the restored library without replaying payments or guest access', t => {
-  let input = '{}';
+  const { PLANNER_ROLLBACK_FILES, ...env } = process.env;
+  const { beforeFiles, afterFiles } = JSON.parse(PLANNER_ROLLBACK_FILES);
+  const before = [], after = [];
+  let state = {};
   for (const name of ['seed', 'upgrade', 'interrupt', 'restore', 'rollback']) {
-    const cwd = name === 'seed' || name === 'rollback' ? old : process.cwd();
+    const previous = name === 'seed' || name === 'rollback';
+    const cwd = previous ? old : process.cwd();
+    const manifest = previous ? beforeFiles : afterFiles;
     try {
-      input = execFileSync(process.execPath, [phase, name], {
-        cwd, input, encoding: 'utf8', timeout: 45000, maxBuffer: 2_000_000, stdio: 'pipe',
+      const output = execFileSync(process.execPath, [phase, name], {
+        cwd, env, input: JSON.stringify({ state, manifest }),
+        encoding: 'utf8', timeout: 45000, maxBuffer: 2_000_000, stdio: 'pipe',
       });
-      const { recovery } = JSON.parse(input);
+      const result = JSON.parse(output);
+      assert.ok(result.loaded.includes('cloud/private-host.mjs') && result.loaded.includes('src/domain/trips.mjs'));
+      (previous ? before : after).push(...result.loaded);
+      state = result.state;
+      const { recovery } = state;
       if (name === 'interrupt' || name === 'rollback') {
         assert.equal(recovery.readerChecked, name);
         const release = name === 'interrupt' ? 'candidate' : 'previous';
@@ -36,4 +47,8 @@ test('the previous server reopens the restored library without replaying payment
     }
     t.diagnostic(name + ' passed');
   }
+  const proof = runtimeEvidence(beforeFiles, afterFiles, before, after);
+  t.diagnostic('Previous and candidate module counts ' + new Set(before).size + ' ' + new Set(after).size);
+  t.diagnostic('Previous and candidate runtime SHA-256 ' + proof.beforeRuntime + ' ' + proof.afterRuntime);
+  t.diagnostic('Changed runtime modules ' + proof.changedModules.join(' '));
 });
