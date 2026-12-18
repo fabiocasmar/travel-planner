@@ -15,6 +15,7 @@ function fixture(t) {
   git('config', 'user.name', 'Fixture');
   git('config', 'user.email', ['fixture', 'users.noreply.github.com'].join('@'));
   git('config', 'commit.gpgsign', 'false');
+  git('config', 'tag.gpgsign', 'false');
   const write = (name, value) => writeFileSync(join(cwd, name), value);
   write('notes.md', 'Review the booking process.');
   git('add', 'notes.md');

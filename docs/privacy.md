@@ -116,12 +116,25 @@ Use only a successful run. Keep the artifact unchanged and compare the digests
 again at handoff. These digests describe the unpacked standalone files.
 A private hosting package has its own separate digest and dependency inventory.
 
-Only the listed client files belong in this distribution. Git history, author
-addresses, tags, server configuration, credentials, screenshots, host dependencies,
-issue text and Actions logs remain outside the artifact. This preserves private
-author history in place. The owner's selected GitHub handle remains in the
-MIT notice. A private distribution audit may succeed with historical identity
-advisories. The strict source publication check still fails for those identities.
+### Distribution exclusions
+
+Only the listed client files belong in this distribution. The JSON report
+records these exclusions.
+
+- Git history
+- Git metadata
+- Hosting configuration
+- Server dependencies
+- Documentation images
+- Credentials
+- Issue and PR text
+- Actions logs
+
+Git metadata includes author addresses and tags. Documentation images
+include screenshots. The owner's selected GitHub handle remains in the
+MIT notice. The audit leaves private history in place. A private distribution
+audit may succeed with historical identity advisories. The strict source
+publication check still fails for those identities.
 
 ### Review before any visibility change
 

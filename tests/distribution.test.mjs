@@ -88,6 +88,7 @@ test('the CLI binds the exact private package to source and tools separately fro
   git('config', 'user.name', 'Fixture');
   git('config', 'user.email', ['fixture', 'users.noreply.github.com'].join('@'));
   git('config', 'commit.gpgsign', 'false');
+  git('config', 'tag.gpgsign', 'false');
   for (const path of ['LICENSE', 'src', 'cloud/package-lock.json', 'package-lock.json', 'docs/dependencies.md']) {
     cpSync(join(root, path), join(cwd, path), { recursive: true });
   }
@@ -114,7 +115,12 @@ test('the CLI binds the exact private package to source and tools separately fro
   assert.equal(report.exampleSha256, null);
   assert.equal(report.publicationApproved, false);
   assert.deepEqual(report.identityAdvisories, { commits: 0, tags: 0 });
-  assert.ok(report.exclusions.includes('Git history'));
+  for (const name of ['Git history', 'Credentials', 'Issue and PR text', 'Actions logs']) {
+    assert.ok(report.exclusions.includes(name), name);
+  }
+  const guide = readFileSync(join(root, 'docs/privacy.md'), 'utf8');
+  const section = guide.split('### Distribution exclusions')[1].split('### ')[0];
+  assert.deepEqual(report.exclusions, [...section.matchAll(/^- (.+)$/gm)].map(match => match[1]));
   git('commit', '-qm', 'Historical author', '--allow-empty', '--author', 'Other <' + privateEmail + '>');
   assert.equal(audit('--metadata').status, 1);
   const advisory = audit();

@@ -151,7 +151,8 @@ try {
     if (!process.exitCode) {
       const { auditDistribution } = await import('./distribution.mjs');
       const summary = await auditDistribution(process.cwd(), args.includes('--with-example'));
-      const exclusions = ['Git history', 'Git metadata', 'Hosting configuration', 'Server dependencies', 'Documentation images'];
+      const exclusions = ['Git history', 'Git metadata', 'Hosting configuration', 'Server dependencies',
+        'Documentation images', 'Credentials', 'Issue and PR text', 'Actions logs'];
       console.log(JSON.stringify({ ...summary, identityAdvisories, exclusions }));
     }
   } else {
