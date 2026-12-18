@@ -145,6 +145,71 @@ async function stagedPackage(t) {
   return { cwd, git, put, audit, privateEmail };
 }
 
+for (const name of [
+  '.nvmrc', 'LICENSE', 'package-lock.json', 'cloud/package-lock.json', 'docs/dependencies.md',
+  'src/ui/landscape.svg', 'src/app.mjs', 'src/integrations/browser-uuid.mjs', 'src/ui/calendar.mjs',
+]) {
+  test('source binding rejects an ignored replacement for ' + name, async t => {
+    const { cwd, git, put, audit } = await stagedPackage(t);
+    if (name === 'src/ui/calendar.mjs') put('src/app.mjs', "void import('./ui/calendar.mjs');\n");
+    put('.gitignore', 'dist/\n' + name + '\n');
+    git('rm', '--cached', '--', name);
+    git('commit', '-qam', 'Leave a required input outside the revision');
+    await buildClient(cwd);
+    assert.equal(git('status', '--porcelain', '--untracked-files=all'), '');
+    assert.ok(existsSync(join(cwd, name)));
+    const revision = git('rev-parse', 'HEAD');
+    await assert.rejects(auditDistribution(cwd, false, revision));
+    if (name === 'src/ui/landscape.svg') {
+      const result = audit();
+      assert.equal(result.status, 2);
+      assert.match(result.stderr, /Privacy review incomplete/);
+      assert.doesNotMatch(result.stdout, /"revision"|"sha256"/);
+    }
+  });
+}
+
+test('source binding ignores unrelated files and ambient compiler or package settings', async t => {
+  const { cwd, git, put } = await stagedPackage(t);
+  put('.gitignore', 'dist/\n*.log\nsrc/extra.mjs\nsrc/tsconfig.json\nsrc/package.json\n');
+  git('commit', '-qam', 'Ignore unrelated local inputs');
+  const baseline = await auditDistribution(cwd, false);
+  put('src/extra.mjs', 'throw new Error();');
+  put('src/ui/notes.log', 'local');
+  assert.deepEqual(await auditDistribution(cwd, false), baseline);
+  put('src/package.json', JSON.stringify({ browser: { './ui/trips.mjs': './ui/site.mjs' } }));
+  await buildClient(cwd);
+  assert.deepEqual(await auditDistribution(cwd, false), baseline);
+  put('src/tsconfig.json', '{');
+  await buildClient(cwd);
+  assert.deepEqual(await auditDistribution(cwd, false), baseline);
+});
+
+test('catalog inputs must be tracked even when each digest matches the approved example', async t => {
+  const { cwd, git, put } = await stagedPackage(t);
+  const paths = ['new-york', 'harbor', 'highlands'].map(name => 'examples/' + name + '/template.json');
+  if (!existsSync(join(root, paths[0]))) {
+    await assert.rejects(auditDistribution(cwd, true));
+    return;
+  }
+  for (const path of paths) {
+    mkdirSync(dirname(join(cwd, path)), { recursive: true });
+    copyFileSync(join(root, path), join(cwd, path));
+  }
+  put('.gitignore', 'dist/\nexamples/\n');
+  git('commit', '-qam', 'Keep local examples outside the source revision');
+  await buildClient(cwd, { withExample: true });
+  for (const path of paths) {
+    await assert.rejects(auditDistribution(cwd, true));
+    git('add', '-f', path);
+    git('commit', '-qm', 'Include a reviewed example in the source revision');
+  }
+  const report = await auditDistribution(cwd, true);
+  assert.equal(report.exampleSha256, sha(readFileSync(join(cwd, paths[0]))));
+  assert.deepEqual(report.examples, paths.map(path => ({ path, sha256: sha(readFileSync(join(cwd, path))) })));
+  assert.equal(report.revision, git('rev-parse', 'HEAD'));
+});
+
 test('the CLI binds the exact private package to source and tools separately from publishing Git history', async t => {
   const { cwd, git, put, audit, privateEmail } = await stagedPackage(t);
   const first = audit('--metadata');
@@ -213,11 +278,12 @@ test('a harmless Git replacement or graft still blocks a distribution report and
   }
 });
 
-for (const kind of ['commit', 'tag']) test('the distribution CLI refuses a late ' + kind + ' after metadata review', async t => {
+for (const kind of ['commit', 'tag', 'shared stash update']) test('the distribution CLI refuses a late ' + kind + ' after metadata review', async t => {
   const { cwd, put, git } = await stagedPackage(t);
   // Interleave a real Git update exactly after the reference walk. Both
   // checkouts still have identical source bytes and clean working trees.
-  const args = kind === 'commit' ? ['commit', '-qm', 'Late revision', '--allow-empty'] : ['tag', 'late'];
+  const args = kind === 'commit' ? ['commit', '-qm', 'Late revision', '--allow-empty']
+    : kind === 'tag' ? ['tag', 'late'] : ['update-ref', 'refs/stash', 'HEAD'];
   put('.git/interleave.mjs', [
     "import { execFileSync } from 'node:child_process';",
     "const log = console.log;",

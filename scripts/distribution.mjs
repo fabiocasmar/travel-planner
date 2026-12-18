@@ -22,9 +22,9 @@ function regular(path) {
 }
 
 // Verify an already staged package. Never repair or replace the bytes under review.
-export async function inspectDistribution(root, directory, withExample) {
+export async function inspectDistribution(root, directory, withExample, verifyInput) {
   check(lstatSync(directory).isDirectory());
-  const expected = await buildClient(root, { withExample, write: false });
+  const expected = await buildClient(root, { withExample, write: false, verifyInput });
   check(expected.has('example.js') === withExample);
   const names = readdirSync(directory).sort();
   check(names.length === expected.size);
@@ -40,14 +40,14 @@ export async function inspectDistribution(root, directory, withExample) {
   return { files, sha256: digest(JSON.stringify(files)) };
 }
 
-export function inventory(root) {
-  check(digest(regular(join(root, 'LICENSE'))) === licenseHash);
+export function inventory(root, read = name => regular(join(root, name))) {
+  check(digest(read('LICENSE')) === licenseHash);
   const rows = ['# Locked dependency licenses', '',
     'Generated from both npm lockfiles. Each row identifies a locked install location. ' +
     'Optional platform variants are included. The standalone planner contains no installed npm packages.',
     '', 'See [attribution](attribution.md) for reviewed notices and the limiter exception.', ''];
   for (const [path, section] of [['package-lock.json', 'Build and test'], ['cloud/package-lock.json', 'Private host']]) {
-    const bytes = regular(join(root, path));
+    const bytes = read(path);
     const lock = JSON.parse(bytes);
     check(lock.lockfileVersion === 3 && lock.packages[''].license === 'MIT');
     const paths = Object.keys(lock.packages).filter(Boolean).sort();
@@ -81,20 +81,27 @@ function sourceRevision(root) {
   const revision = git('rev-parse', '--verify', 'HEAD');
   // Git status may trust index flags or local filters. Verify the actual
   // bytes of each tracked input directly against its committed blob.
+  const blobs = new Map();
+  function verifyInput(name, data) {
+    const oid = blobs.get(name);
+    check(oid);
+    const blob = createHash(oid.length === 64 ? 'sha256' : 'sha1')
+      .update('blob ' + data.length + '\0').update(data).digest('hex');
+    check(blob === oid);
+  }
   const entries = git('ls-tree', '-rz', revision).split('\0').filter(Boolean);
   for (const entry of entries) {
     const split = entry.indexOf('\t');
     const [mode, kind, oid] = entry.slice(0, split).split(' ');
     check(kind === 'blob' && mode.startsWith('100'));
-    const data = regular(join(root, entry.slice(split + 1)));
-    const blob = createHash(oid.length === 64 ? 'sha256' : 'sha1')
-      .update('blob ' + data.length + '\0').update(data).digest('hex');
-    check(blob === oid);
+    const name = entry.slice(split + 1);
+    blobs.set(name, oid);
+    verifyInput(name, regular(join(root, name)));
   }
-  return revision;
+  return { revision, verifyInput };
 }
 
-export function reviewedExamples(root) {
+export function reviewedExamples(root, read = name => regular(join(root, name))) {
   const reviewed = new Map([
     ['examples/new-york/template.json', 'fc342dd1c20244e00d968e72df3fd42f843aeaf338a6838d2dde2a5197073780'],
     ['examples/harbor/template.json', '53bf1e0c52015bddeaeb5da07a34413552febdbaed5e1d0a397907513e222f22'],
@@ -102,25 +109,32 @@ export function reviewedExamples(root) {
   ]);
   check(examplePaths.length === reviewed.size && new Set(examplePaths).size === reviewed.size);
   return examplePaths.map(path => {
-    const sha256 = digest(regular(join(root, path)));
+    const sha256 = digest(read(path));
     check(sha256 === reviewed.get(path));
     return { path, sha256 };
   });
 }
 
 export async function auditDistribution(root, withExample, expectedRevision) {
-  const revision = sourceRevision(root);
+  const { revision, verifyInput } = sourceRevision(root);
+  // A clean status alone misses ignored replacements for files no longer
+  // in HEAD. Verify the raw bytes actually consumed, including lazy imports.
+  function read(name) {
+    const bytes = regular(join(root, name));
+    verifyInput(name, bytes);
+    return bytes;
+  }
   if (expectedRevision !== undefined) check(revision === expectedRevision);
   const node = process.versions.node;
-  check(node === regular(join(root, '.nvmrc')).toString().trim());
-  const lock = JSON.parse(regular(join(root, 'package-lock.json')));
+  check(node === read('.nvmrc').toString().trim());
+  const lock = JSON.parse(read('package-lock.json'));
   check(esbuild === lock.packages['node_modules/esbuild'].version);
-  const examples = withExample ? reviewedExamples(root) : [];
+  const examples = withExample ? reviewedExamples(root, read) : [];
   const exampleSha256 = examples[0]?.sha256 ?? null;
-  const report = inventory(root);
-  check(regular(join(root, 'docs/dependencies.md')).equals(Buffer.from(report)));
-  const result = await inspectDistribution(root, join(root, 'dist'), withExample);
-  check(sourceRevision(root) === revision);
+  const report = inventory(root, read);
+  check(read('docs/dependencies.md').equals(Buffer.from(report)));
+  const result = await inspectDistribution(root, join(root, 'dist'), withExample, verifyInput);
+  check(sourceRevision(root).revision === revision);
   return { ...result, inventorySha256: digest(report), revision, node, esbuild, exampleSha256, examples,
     scope: 'Standalone client only', publicationApproved: false };
 }

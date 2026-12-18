@@ -2,13 +2,11 @@ import { assistantCapabilities, selectedAssistantTrip } from '../domain/assistan
 import { bindText, t } from '../i18n/language.mjs';
 import { library } from '../storage/cloud-cache.mjs';
 import { request, requestedTrip } from '../storage/cloud.mjs';
-import { mountRemoteChat } from '../../cloud/sync/remote-chat.mjs';
+import { mountRemoteChat, validGrant } from '../../cloud/sync/remote-chat.mjs';
 import { syncRequest } from '../../cloud/sync/client.mjs';
 import { button, el } from './controls.mjs';
 
 const unavailable = 'Assistant setup is unavailable. Continue planning manually or check your connection.';
-
-const validGrant = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 
 export function assistantButton(tripId, readTrip, openTrip) {
   const name = () => t('Assistant setup');

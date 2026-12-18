@@ -147,6 +147,7 @@ function openComparison(trip, { storage, preferences, openTrip, reportCopy }) {
   source.disabled = settings.disabled = true;
   const option = select(t('Add a saved plan'), 'alternative', []).lastChild;
   const currency = select(t('Comparison currency'), 'comparison-currency', []).lastChild;
+  currency.parentElement.hidden = true;
   const available = [];
   const revisions = new Map();
   const add = button(t('Add plan'), () => {
