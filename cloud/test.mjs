@@ -81,9 +81,13 @@ try {
     await wait(200);
   }
   if (!started) throw new Error('Firestore did not start. Check Java 21 and the rules file.');
+  // CI keeps its browser binaries outside HOME. Forward just this path
+  // to the test process. Keep the emulator and tests isolated from secrets.
+  const browsers = process.env.PLAYWRIGHT_BROWSERS_PATH;
+  const testEnv = browsers ? { ...env, PLAYWRIGHT_BROWSERS_PATH: browsers } : env;
   const suite = rollback ? 'cloud/rehearsal/verify.mjs' : 'cloud/tests/*.test.mjs';
   tests = spawn(process.execPath, ['--test', '--test-concurrency=1', '--test-reporter=tap', suite],
-    { cwd: root, env, stdio: ['ignore', 'pipe', 'inherit'] });
+    { cwd: root, env: testEnv, stdio: ['ignore', 'pipe', 'inherit'] });
   let report = '';
   tests.stdout.on('data', chunk => { report += chunk; process.stdout.write(chunk); });
   const [status] = await once(tests, 'exit');
