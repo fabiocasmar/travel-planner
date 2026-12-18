@@ -1,4 +1,6 @@
-import { bindText, calendarDate, money, t } from './i18n/language.mjs';
+import { paymentDetails, spendingSummary } from './payments.mjs';
+import { travelDetails } from './itinerary.mjs';
+import { bindText, calendarDate, t } from './i18n/language.mjs';
 
 // The server independently checks the current owner on every operation.
 // Keep addresses in the open panel only. The link carries no invitation data.
@@ -48,6 +50,7 @@ export function mountInvitations(container, { client, state }) {
   panel.onkeydown = event => {
     if (event.key === 'Escape' && !event.defaultPrevented) {
       event.preventDefault();
+      if (toggle.disabled) return;
       close();
       toggle.focus();
     }
@@ -121,6 +124,7 @@ export function mountInvitations(container, { client, state }) {
     controls.append(edit, remove);
     const labels = [label, permission, 'Itinerary', permissions?.spending && 'Spending', permissions?.reservations && 'Reservations'];
     row.append(el('strong', email), el('small', () => labels.filter(Boolean).map(key => t(key)).join(' · ')), controls);
+    if (member.reviewSpending) row.append(el('small', () => t('Spending is hidden. Review the new details under Change access before sharing again.')));
     if (blocked) row.append(el('small', () => member.reinvite ? t('Remove this guest and invite them again.')
       : t('Repair access by reviewing the permissions under Change access and saving them.')));
     else if (travelers) row.append(travelerPicker(member, travelers, rosterVersion));
@@ -161,7 +165,8 @@ export function mountInvitations(container, { client, state }) {
     const spending = toggle('Share spending', member?.permissions?.spending);
     const reservations = toggle('Share reservations', member?.permissions?.reservations);
     const rights = () => ({ role: role.value,
-      permissions: { spending: spending.checked, reservations: reservations.checked } });
+      permissions: { spending: spending.checked, reservations: reservations.checked,
+        ...(spending.checked && { spendingVersion: 2 }) } });
     const hint = el('small');
     const content = el('div');
     const controls = el('div');
@@ -173,7 +178,9 @@ export function mountInvitations(container, { client, state }) {
       content.replaceChildren();
       const edit = role.value === 'editor';
       bindText(hint, () => [edit ? t('Can edit the itinerary.') : t('Can view the itinerary.'),
+        edit && !reservations.checked && t('Editors see which days allow schedule changes. Restrictions may suggest a private commitment.'),
         spending.checked && (edit ? t('Can see spending and add payments.') : t('Can see spending.')),
+        spending.checked && t('Includes previous payments, traveler labels, payers, splits, beneficiaries, reimbursements, balances and the forecast.'),
         reservations.checked && t('Can view reservation times and status.')].filter(Boolean).join(' '));
     }
     const preview = button(() => t('Preview guest view'), async () => {
@@ -226,7 +233,7 @@ export function mountInvitations(container, { client, state }) {
     const editable = role === 'editor';
     function sample(label, prefix = label, suffix = '') {
       const control = button('', null);
-      bindText(control, () => t(label), () => t(prefix) + suffix);
+      bindText(control, () => t(label), typeof prefix === 'function' ? prefix : () => t(prefix) + suffix);
       control.disabled = true;
       return control;
     }
@@ -234,6 +241,7 @@ export function mountInvitations(container, { client, state }) {
     view.append(el('h2', trip.title), el('small', () => [t('Revision ') + trip.revision, t('Route ') + trip.routeRevision,
       t('Visits ') + trip.factsRevision, t(role)].join(' · ')), el('small', () => t('Active version ') + trip.currentVersionId));
     view.append(el('small', () => traveler ? t('Your traveler · ') + travelerLabel(traveler) : t('Your traveler is unresolved.')));
+    if (trip.currency && trip.spending) view.append(spendingSummary(trip));
     if (scenario) view.append(el('small', () => t('Scenario ') + scenario.scenarioId + ' · ' + scenario.revisionId));
     if (editable) {
       const file = el('input');
@@ -246,6 +254,8 @@ export function mountInvitations(container, { client, state }) {
     }
     for (const day of trip.days) {
       view.append(el('h3', () => [t('Day ') + (day.offset + 1), calendarDate(day.date)].filter(Boolean).join(' · ')));
+      if (day.scheduleEditable === false) view.append(el('small', () => t('Schedule changes are unavailable on this day.')));
+      const target = trip.days.some(d => d.dayId !== day.dayId && d.scheduleEditable !== false);
       const reorder = day.visits.filter(visit => !trip.visitFacts.some(fact => fact.visitId === visit.visitId)).length > 1;
       for (const visit of day.visits) {
         const fact = trip.visitFacts.find(item => item.visitId === visit.visitId);
@@ -253,11 +263,15 @@ export function mountInvitations(container, { client, state }) {
         else {
           view.append(el('strong', visit.name), el('small',
             () => [visit.time, visit.location, visit.fixed && t('Fixed')].filter(Boolean).join(' · ')));
+          if (travelDetails(visit)) view.append(el('small', () => travelDetails(visit)));
           if (editable) {
             const tools = el('div');
             tools.className = 'line';
-            tools.append(sample('Rename', 'Rename ', visit.name));
-            if ((trip.days.length > 1 || reorder) && !visit.fixed) tools.append(sample('Move', 'Move ', visit.name));
+            if (!visit.fixed) {
+              if (day.scheduleEditable !== false) tools.append(sample('Edit schedule', () => t('Edit schedule {0}', visit.name)));
+              tools.append(sample('Rename', 'Rename ', visit.name));
+            }
+            if (day.scheduleEditable !== false && (target || reorder) && !visit.fixed) tools.append(sample('Move', 'Move ', visit.name));
             if (day.date) tools.append(sample('Complete', 'Complete ', visit.name));
             view.append(tools);
           }
@@ -268,17 +282,14 @@ export function mountInvitations(container, { client, state }) {
       for (const r of bookings) view.append(el('p', () => [r.name, t(r.status), calendarDate(r.date), r.time, r.timeZone].join(' · ')));
       const payments = trip.expenses?.filter(item => item.dayId === day.dayId) ?? [];
       if (payments.length) view.append(el('h3', () => t('Paid')));
-      for (const item of payments) {
-        view.append(el('p', () => item.description + ' · ' + (trip.currency && item.amountMinor != null
-          ? money(item.amountMinor, trip.currency) : t('Unknown'))));
-      }
+      for (const item of payments) view.append(paymentDetails(trip, item));
       if (editable) {
         const number = day.offset + 1;
         const tools = el('div');
         tools.className = 'line';
-        tools.append(sample('Add activity', 'Add activity for day ', number));
+        if (day.scheduleEditable !== false) tools.append(sample('Add activity', 'Add activity for day ', number));
         if (day.delay) tools.append(sample('Compare after a delay', 'Compare after a delay on day ', number));
-        if (day.date && trip.currency) tools.append(sample('Add expense', 'Add expense for day ', number));
+        if (day.date && trip.currency && trip.travelers) tools.append(sample('Add expense', 'Add expense for day ', number));
         view.append(tools);
       }
     }
@@ -318,6 +329,9 @@ export function mountInvitations(container, { client, state }) {
   async function run(input) {
     const current = ++sequence;
     const listing = input.action === 'list';
+    // Closing invalidates a pending response. Let the owner dismiss a
+    // read, but keep the result of an invite or removal reachable.
+    toggle.disabled = !listing;
     const message = el('p');
     message.tabIndex = -1;
     message.role = 'status';
@@ -354,6 +368,8 @@ export function mountInvitations(container, { client, state }) {
           : t('Could not confirm the change. Check access before trying again.'));
       panel.replaceChildren(message, button(() => t('Refresh access'), () => run({ action: 'list' })));
       if (here) message.focus();
+    } finally {
+      if (sequence === current) toggle.disabled = false;
     }
   }
 

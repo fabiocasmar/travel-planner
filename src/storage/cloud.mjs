@@ -60,6 +60,12 @@ export async function request(body, { deferSignIn = false } = {}) {
     throw error;
   }
   const failure = message => Object.assign(new Error(message), { status: response.status });
+  if (['previewItinerary', 'restoreItinerary'].includes(body.action) && [403, 409, 413, 422].includes(response.status)) {
+    const message = response.status === 409
+      ? 'The trip or itinerary history changed. Reopen the trip and compare again.'
+      : 'This itinerary is unavailable. Check your access and reopen the trip.';
+    throw failure(message);
+  }
   if (response.status === 403) throw failure('Access denied. Check your Google account and reopen the planner.');
   if (response.status === 507) throw new Error('Trash is full. Go to My trips and open Trash to restore a trip or delete one forever.');
   if (response.status === 410 && body.action === 'duplicate') {

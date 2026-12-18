@@ -217,3 +217,26 @@ test('the clock flags nonexistent and repeated local times on daylight saving ch
     assert.equal(validateRoute(trip, day).status, 'unverified');
   }
 });
+
+test('route diagnostics identify inaccessible stops and transfers and measure overruns without changing the route report', () => {
+  const { trip, day, museum, leg } = fixture();
+  const delayed = configureRoute(trip, {
+    days: [{ dayId: day.dayId, accessible: true, startTime: '10:45', walkingLimit: 10,
+      returnTo: 'Hotel', returnBy: '11:25', returnMode: 'walking' }],
+    stops: [{ visitId: museum, accessible: false, opens: '09:00', closes: '10:00' }],
+    legs: [{ ...leg(null, museum, 12), accessible: false }, leg(museum, null, 11)],
+  });
+  const issues = [];
+  const report = validateRoute(delayed, day, { onBlocker: issue => issues.push(issue) });
+  assert.deepEqual(report, validateRoute(delayed, day));
+  assert.equal(issues.length, report.blockers.length);
+  assert.deepEqual(issues, [
+    { kind: 'travelAccess', targets: [null, museum], amount: 1 },
+    { kind: 'stopAccess', targets: [museum], amount: 1 },
+    { kind: 'late', targets: [museum], amount: 30 },
+    { kind: 'closed', targets: [museum], amount: 80 },
+    { kind: 'walking', targets: [], amount: 13 },
+    { kind: 'lateReturn', targets: [], amount: 6 },
+  ]);
+  assert.doesNotMatch(JSON.stringify(issues), /Museum|Hotel|Café|10:45/);
+});

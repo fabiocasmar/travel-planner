@@ -1,3 +1,4 @@
+import { domainTranslator } from '../src/i18n/domain.mjs';
 import { requireFields, validateId } from '../src/domain/validation.mjs';
 import { emptyShortlist, validateShortlist } from '../src/domain/shortlist.mjs';
 import { approveEstimate, emptyScenarios, scenarioTrip, validateScenarios } from '../src/domain/scenarios.mjs';
@@ -27,10 +28,12 @@ export function createOptions({ db, access, ownerUid }) {
     const fields = {
       loadShortlist: [], saveShortlist: ['list'], loadScenarios: [],
       saveScenarios: ['list', ...(Object.hasOwn(input, 'sourceRevision') ? ['sourceRevision'] : [])],
-      approve: ['revision', 'approval'], promote: ['revision', 'scenarioId'],
+      approve: ['revision', 'approval'],
+      promote: ['revision', 'scenarioId', ...(Object.hasOwn(input, 'language') ? ['language'] : [])],
     };
     check(input.action === 'options' && typeof operation === 'string' && Object.hasOwn(fields, operation));
     requireFields(input, ['action', 'operation', 'tripId', 'tripRevision', ...fields[operation]]);
+    if (Object.hasOwn(input, 'language')) check(input.language === 'en' || input.language === 'es');
     validateId(tripId);
     check(Number.isSafeInteger(tripRevision) && tripRevision > 0);
     if (Object.hasOwn(input, 'sourceRevision')) validateId(sourceRevision);
@@ -62,7 +65,7 @@ export function createOptions({ db, access, ownerUid }) {
         const id = validateId(input.scenarioId);
         const chosen = current.scenarios.find(item => item.scenarioId === id);
         check(chosen);
-        const value = await insertTrip({ db, tx, uid }, scenarioTrip(chosen));
+        const value = await insertTrip({ db, tx, uid }, scenarioTrip(chosen, domainTranslator(input.language)));
         write(tx, ref, { ...current, selected: value.selectedScenario });
         return { value };
       }

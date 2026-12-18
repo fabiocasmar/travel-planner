@@ -284,6 +284,10 @@ button.trip-link {
   #page-heading .primary button { font-size: 0.875rem; }
 }
 
+.settlements { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 8px; overflow-wrap: anywhere; }
+.settlements h3 { margin: 12px 0 6px; }
+.settlements .row { margin: 8px 0; }
+
 header .wrap { min-height: 80px; height: auto; gap: 8px; flex-wrap: wrap; padding-block: 10px; }
 header .mode { margin-left: auto; flex-wrap: wrap; }
 #language {

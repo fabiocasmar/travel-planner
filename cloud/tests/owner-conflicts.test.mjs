@@ -81,6 +81,8 @@ test('a moved activity cannot be recreated by a stale edit, and reload discards 
   const moved = await db.saveTrip(moveVisit(original, original.days[0].visits[0].visitId, trip.days[1].dayId), original.revision);
   await click('Save activity');
   await page.getByText(/moved, removed or completed/).waitFor();
+  assert.equal(await comparison(page).locator('tbody').count(), 1);
+  assert.equal(await comparison(page).locator('tbody th').first().innerText().then(text => text.split('Originally')[0].trim()), 'Activity name');
   await page.getByText('Old square', { exact: true }).waitFor();
   assert.equal(await button('Reapply reviewed changes').count(), 0);
   await click('Discard draft and reload');
@@ -218,11 +220,21 @@ test('a temporary foreground check failure leaves the original inputs available'
   await page.goto(url);
   await click('Edit trip');
   await field('Notes').fill('Still here');
+  await field('Notes').evaluate(node => node.setSelectionRange(2, 6));
+  const selection = () => field('Notes').evaluate(node => [document.activeElement === node, node.selectionStart, node.selectionEnd]);
+  assert.deepEqual(await selection(), [true, 2, 6]);
   control.interrupt = true;
   await foreground(page);
   await page.getByText(/Could not check the latest trip/).waitFor();
   assert.ok(await field('Notes').isVisible());
   assert.equal(await field('Notes').inputValue(), 'Still here');
+  assert.deepEqual(await selection(), [true, 2, 6]);
+  assert.ok(await page.getByRole('button', { name: 'Save changes' }).isVisible());
+  const second = page.waitForEvent('requestfailed', req => req.postDataJSON()?.action === 'load');
+  await foreground(page);
+  await second;
+  assert.deepEqual(await selection(), [true, 2, 6]);
+  assert.equal(await page.getByText(/Could not check the latest trip/).count(), 1);
   control.interrupt = false;
   await click('Check again');
   await page.getByText(/Could not check the latest trip/).waitFor({ state: 'hidden' });
@@ -755,15 +767,24 @@ test('denial during nested date confirmation hides the comparison and leaves onl
 });
 
 test('date review stays open at the same revision and yields to a newer foreground version before applying', async t => {
-  const { page, db, trip, url, click, field, button, writes } = await setup(t);
+  const { page, db, trip, url, click, field, button, writes, control } = await setup(t);
   await page.goto(url);
   await click('Edit trip');
   await field('Start date').fill('2030-09-08');
   await click('Save changes');
   await button('Apply dates').waitFor();
+  control.interrupt = true;
+  const failed = page.waitForEvent('requestfailed', req => req.postDataJSON()?.action === 'load');
+  await foreground(page);
+  await failed;
+  await page.locator('[data-date-review] [role=status]').filter({ hasText: 'Could not check' }).waitFor({ timeout: 2000 });
+  assert.ok(await button('Apply dates').isVisible());
+  assert.equal(writes().length, 0);
+  control.interrupt = false;
   const checked = page.waitForResponse(r => r.request().postDataJSON()?.action === 'load');
   await foreground(page);
   await (await checked).finished();
+  await page.locator('[data-date-review] [role=status]').filter({ hasText: 'Could not check' }).waitFor({ state: 'hidden' });
   assert.ok(await button('Apply dates').isVisible());
   await db.saveTrip(updateTrip(trip, { title: 'Latest' }), trip.revision);
   await foreground(page);
@@ -943,8 +964,15 @@ for (const exit of ['Cancel', 'Escape']) {
         await failure;
         await page.getByText(/Could not check the latest trip/).waitFor();
       }
-      if (exit === 'Escape') await page.keyboard.press('Escape');
-      else await button('Cancel').evaluate(node => node.click());
+      if (exit === 'Escape') {
+        await page.keyboard.press('Escape');
+        await page.keyboard.press('Escape');
+        assert.ok(await button('Check again').isVisible());
+        // Model a platform dismissal that skipped the cancel event.
+        await page.locator('dialog[open]').evaluate(node => node.close());
+        await page.locator('dialog[open]').waitFor();
+        assert.equal(await field('Description').inputValue(), 'River crossing');
+      } else await button('Cancel').evaluate(node => node.click());
       assert.equal(await page.locator('dialog[open]').count(), 1);
       assert.ok(await button('Cancel').isDisabled());
       assert.ok(await button('Reopen planner').isVisible());
@@ -1059,7 +1087,12 @@ test('a lost activity reply followed by remote undo requires fresh consent on ev
   const confirm = field('Add this activity again');
   await page.getByText(/may have been saved and then removed/).waitFor();
   await confirm.check();
+  await confirm.focus();
+  await interruptReview(page, control);
+  assert.ok(await confirm.isChecked());
+  assert.ok(await confirm.evaluate(node => document.activeElement === node));
   assert.ok(await apply.isEnabled());
+  assert.match(await page.locator('.owner-conflict [role=status]').innerText(), /Could not check/);
   await page.reload();
   await click('Compare changes');
   await confirm.waitFor();
@@ -1195,7 +1228,8 @@ async function returnToTab(page) {
 for (const kind of ['trip', 'activity', 'expense']) {
   test('a passive 401 preserves only the edited ' + kind + ' values until explicit sign-in', async t => {
     const { page, control, field, url, trip, click, button, storage, writes, errors } =
-      await setup(t, kind === 'expense' ? webkit : undefined);
+      await setup(t, kind === 'expense' ? { engine: webkit } : undefined);
+    if (kind === 'expense') assert.equal(page.context().browser().browserType().name(), 'webkit');
     control.draftKey = null;
     await page.goto(url);
     await click(kind === 'trip' ? 'Edit trip' : 'Add ' + kind);
@@ -1504,5 +1538,163 @@ test('an expired reload protects a form opened while the explicit read was pendi
     await field('Activity name').fill(text);
   } finally { hold.resolve(); }
   await expectExpiredEditor(page, url, text);
+  assert.equal(writes().length, 0);
+});
+
+for (const failure of ['denied', 'expired']) {
+  test('manual text recovery masks partial edits with blocked storage when ' + failure, async t => {
+    const { page, db, trip, url, control, field, click, button, writes, clear } = await setup(t);
+    const day = trip.days[0].dayId;
+    const latest = await db.saveTrip(addVisit(trip, day, {
+      name: 'Private tour', note: 'Entry 4821, meet at lobby',
+    }), trip.revision);
+    control.draftKey = null;
+    await page.goto(url);
+    await click('Edit activity');
+    await field('Note').fill('Entry 4821, meet at gate');
+    await field('Location').fill('New place');
+    if (failure === 'expired') await expiredReads(page);
+    else control.denied = true;
+    await foreground(page);
+    const copy = await copyOfInput(page).inputValue();
+    assert.doesNotMatch(copy, /Entry|4821|lobby|Private tour/);
+    assert.match(copy, /New place/);
+    assert.match(copy, /Edited \(saved text hidden\)/);
+    await clear();
+    if (failure === 'expired') assert.ok(await button('Sign in again').isVisible());
+    else {
+      control.denied = false;
+      await click('Check again');
+      await button('Save activity').waitFor();
+      assert.equal(await field('Note').inputValue(), 'Entry 4821, meet at gate');
+      assert.equal(await field('Location').inputValue(), 'New place');
+    }
+    assert.equal(writes().length, 0);
+    assert.deepEqual(await db.loadTrip(trip.tripId), latest);
+  });
+}
+
+test('a restricted selection and its focus survive repeated returns until an explicit retry', async t => {
+  const { page, url, field, click, button, control, requests } = await setup(t);
+  control.draftKey = null;
+  await page.goto(url);
+  await click('Edit trip');
+  await field('Notes').fill('Select this input');
+  control.denied = true;
+  await foreground(page);
+  const copy = await copyOfInput(page).elementHandle();
+  await copy.focus();
+  await copy.evaluate(node => node.setSelectionRange(2, 10));
+  const before = requests.length;
+  for (const denied of [true, false]) {
+    control.denied = denied;
+    await returnToTab(page);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(requests.length, before);
+    assert.ok(await copy.evaluate(node => node.isConnected && node === document.activeElement));
+    assert.deepEqual(await copy.evaluate(node => [node.selectionStart, node.selectionEnd]), [2, 10]);
+  }
+  await click('Check again');
+  await button('Save changes').waitFor();
+  assert.equal(await field('Notes').inputValue(), 'Select this input');
+});
+
+async function interruptReview(page, control) {
+  control.interrupt = true;
+  const failure = page.waitForEvent('requestfailed', tripLoad);
+  await foreground(page);
+  await failure;
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  control.interrupt = false;
+}
+
+test('an offline review keeps selected changes, focus and the current revision', async t => {
+  const { page, url, trip, db, field, button, click, control, writes } = await setup(t);
+  await page.goto(url);
+  await click('Edit trip');
+  await field('Trip name').fill('Local change');
+  const latest = await db.saveTrip(updateTrip(trip, { title: 'Another change' }), trip.revision);
+  await foreground(page);
+  const choice = field('Use mine for Trip name');
+  await choice.check();
+  await choice.focus();
+  const original = await choice.elementHandle();
+  const warning = page.locator('.owner-conflict [role=status]');
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await interruptReview(page, control);
+    assert.ok(await original.evaluate(node => node === document.activeElement && node.checked));
+    assert.ok(await button('Reapply reviewed changes').isEnabled());
+    assert.match(await warning.innerText(), /Could not check/);
+  }
+  await foreground(page);
+  await warning.waitFor({ state: 'hidden' });
+  assert.ok(await original.evaluate(node => node === document.activeElement && node.checked));
+  await db.saveTrip(updateTrip(latest, { title: 'Another version' }), latest.revision);
+  await foreground(page);
+  await comparison(page).getByText('Another version').waitFor();
+  assert.equal(await choice.isChecked(), false);
+  assert.equal(writes().length, 0);
+});
+
+test('a failed reload cannot undo a confirmed payment or send the owner back to a stale ledger', async t => {
+  const { page, db, trip, url, click, field, button, control, writes } = await setup(t);
+  await page.goto(url);
+  await click('Add expense');
+  await field('Description').fill('Toll booth');
+  await field('Amount').fill('9');
+  control.lostAck = true;
+  await click('Save expense');
+  await page.getByText(/already saved/).waitFor();
+  assert.ok(await button('Cancel').isEnabled());
+  control.interrupt = true;
+  await click('Discard draft and reload');
+  await page.getByText(/Could not check the latest trip/).waitFor();
+  assert.ok(await button('Cancel').isEnabled());
+  assert.equal(await button('Reopen planner').count(), 0);
+  assert.doesNotMatch(await page.getByRole('dialog').innerText(), /save may have completed/);
+  await page.keyboard.press('Escape');
+  await page.locator('#workspace').getByText('Toll booth', { exact: true }).first().waitFor();
+  assert.equal(writes().length, 1);
+  assert.equal((await db.loadTrip(trip.tripId)).expenses.length, 1);
+});
+
+test('a passive expiry keeps new text in an open task dialog without the previously saved details', async t => {
+  const { page, url, click, field, button, storage, writes } = await setup(t);
+  await page.goto(url);
+  await page.getByText('Prepare for departure', { exact: true }).click();
+  await click('Add task');
+  await field('Task').fill('Bring the ferry pass');
+  const initial = await field('Deadline time zone').inputValue();
+  await field('Deadline time zone').fill(initial + ' updated');
+  await expiredReads(page);
+  await foreground(page);
+  await button('Sign in again').waitFor({ timeout: 2500 });
+  assert.equal(page.url(), url);
+  assert.equal(await page.getByRole('dialog').count(), 1);
+  const copy = await copyOfInput(page).inputValue();
+  assert.match(copy, /Bring the ferry pass/);
+  assert.ok(!copy.includes(initial));
+  assert.doesNotMatch(await page.locator('body').innerText(), /Harbor|One|Two/);
+  assert.doesNotMatch(await storage(), /Bring the ferry pass/);
+  assert.equal(writes().length, 0);
+  await click('Sign in again');
+  await page.getByText('Sign in', { exact: true }).waitFor();
+});
+
+test('a shifted activity date blocks reapply but compares only the changed note with the authorized record', async t => {
+  const { page, db, trip, url, click, field, button, writes } = await setup(t);
+  const before = await db.saveTrip(addVisit(trip, trip.days[0].dayId, { name: 'Garden', note: 'Original' }), trip.revision);
+  await page.goto(url);
+  await click('Edit activity');
+  await field('Note').fill('Picnic');
+  const id = before.days[0].visits[0].visitId;
+  const changed = editVisit(before, id, { note: 'Walk' });
+  await db.saveTrip(updateTrip(changed, { startDate: '2030-09-10', endDate: '2030-09-11' }), before.revision);
+  await foreground(page);
+  await page.getByText(/The day changed/).waitFor();
+  const rows = comparison(page).locator('tbody');
+  assert.equal(await rows.count(), 1);
+  assert.deepEqual(await rows.locator('td').allTextContents(), ['Picnic', 'Walk']);
+  assert.equal(await button('Reapply reviewed changes').count(), 0);
   assert.equal(writes().length, 0);
 });

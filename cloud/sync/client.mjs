@@ -18,11 +18,19 @@ export async function syncRequest(action, { input, scope } = {}, signal) {
   return response.json();
 }
 
+export const changeMessages = Object.freeze({
+  route: 'Route changed',
+  visit: 'Visit record changed',
+  records: 'Shared records changed',
+  viewer: 'You now have view-only access. Your queued change was not retried. Check the latest plan.',
+  expired: 'Offline copy expired or removed. Review the latest trip.',
+});
+
 function change(before, after) {
   if (!before) return '';
-  if (after.routeRevision !== before.routeRevision) return 'Route changed';
-  if (after.factsRevision !== before.factsRevision) return 'Visit record changed';
-  return after.revision !== before.revision ? 'Shared records changed' : '';
+  if (after.routeRevision !== before.routeRevision) return changeMessages.route;
+  if (after.factsRevision !== before.factsRevision) return changeMessages.visit;
+  return after.revision !== before.revision ? changeMessages.records : '';
 }
 
 const denied = error => [401, 403].includes(error?.status);
@@ -90,12 +98,12 @@ export function createSyncClient({
     const keepPending = state.refreshing && Boolean(pending) && !discarded;
     if (keepPending && role === 'viewer') {
       update({ ...snapshot, refreshing: false, showSavedDay: false, phase: 'confirmed', skippedEdit: true, pending: null,
-        change: 'You now have view-only access. Your queued change was not retried. Check the latest plan.' });
+        change: changeMessages.viewer });
       onPending(null, scope, pending.key);
       onConfirmed(snapshot);
       return;
     }
-    const changeLabel = discarded ? 'Offline copy expired or removed. Review the latest trip.'
+    const changeLabel = discarded ? changeMessages.expired
       : change(state.trip, trip) || state.change;
     update({ ...snapshot, refreshing: false, showSavedDay: false, change: changeLabel, skippedEdit: false,
       phase: keepPending ? 'pending' : 'confirmed', pending: keepPending ? pending : null });
@@ -178,6 +186,18 @@ export function createSyncClient({
       if (snapshot) accept(snapshot, discarded);
       if (signal.aborted) return;
       if (!snapshot || state.pending) {
+        if (state.pending?.operation.type === 'expense' && state.pending.operation.offlineInput) {
+          // Never submit if the current server review differs from what was
+          // approved offline. Keep the reviewed request across lost replies.
+          const { offlineInput, ...approved } = state.pending.operation;
+          const { operation } = await rpc('reviewExpense', offlineInput, signal);
+          if (signal.aborted) return;
+          const { review, ...verified } = operation;
+          if (!review || JSON.stringify(approved) !== JSON.stringify(verified)) {
+            throw Object.assign(new Error('Payment changed.'), { status: 409 });
+          }
+          update({ pending: { ...state.pending, operation } });
+        }
         const result = state.pending ? await rpc('apply', state.pending, signal) : await rpc('load', undefined, signal);
         if (signal.aborted) return;
         accept(result);
@@ -258,7 +278,18 @@ export function createSyncClient({
       onPending(structuredClone(pending), state.scope);
       return synchronize();
     },
+    history: input => auxiliary('history', input),
     preview: proposal => auxiliary('preview', proposal),
+    reviewSchedule: input => auxiliary('reviewSchedule', input),
+    reviewExpense: input => auxiliary('reviewExpense', input),
+    refreshExpense() {
+      // A stale review has no write to replay. Stop the old watch and
+      // check this session before offering the current traveler choices.
+      if (lifetime.signal.aborted || hidden || state.refreshing || state.pending || !state.scope) return;
+      cancel();
+      update({ refreshing: true, showSavedDay: false, phase: 'loading' });
+      return synchronize();
+    },
     delay: (base, query) => auxiliary('delay', { base, query }),
     extension: (name, input) => auxiliary('extension', { name, input }),
     close: () => stop('closed'),
