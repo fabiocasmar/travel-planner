@@ -15,6 +15,14 @@ export function checkTrip(value) {
   return trip;
 }
 
+// Comparisons and delegated previews use the same valid planning copy.
+// A private reminder cannot outlive its booking in that copy. Approval
+// still checks the complete, original trip.
+export function guestPlanningView(trip, permissions) {
+  return permissions.reservations || !trip.reservations?.length
+    ? trip : { ...trip, reservations: [], checklist: [] };
+}
+
 // Initial sharing is an explicit copy. Undo history, personal checklists and
 // local records do not start a new collaboration. Never mutate the source.
 export function sharedCopy(trip) {
@@ -37,7 +45,7 @@ export function sharedCopy(trip) {
 // undo snapshot uses the same day partitions as the active route.
 const fields = [
   ['day', 'days', 'dayId'], ['pending', 'pendingVisits', 'visitId'],
-  ['expense', 'expenses', 'expenseId'], ['fact', 'visitFacts', 'visitId'],
+  ['expense', 'expenses', 'expenseId'], ['settlement', 'settlements', 'settlementId'], ['fact', 'visitFacts', 'visitId'],
   ['reserved', 'reservations', 'reservationId'], ['receipt', 'proposalReceipts', 'key'],
   ['commitment', 'forecastSettings.items', 'itemId'],
   ['earlierDay', 'proposalUndo.previous.days', 'dayId'],

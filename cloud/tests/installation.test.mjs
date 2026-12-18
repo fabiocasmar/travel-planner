@@ -53,7 +53,10 @@ test('rehearse a host upgrade and rollback, two granted sessions and a third den
   const owner = await (await request('owner')).json();
   const guest = await (await request('guest')).json();
   assert.equal(guest.role, 'editor');
-  assert.deepEqual(guest.trip, owner.trip);
+  assert.deepEqual(guest.trip.days, owner.trip.days);
+  assert.equal(guest.trip.currency, undefined);
+  assert.equal(guest.trip.expenses, undefined);
+  assert.equal(guest.trip.reservations, undefined);
   assert.doesNotMatch(JSON.stringify(guest.trip), /Private draft/);
   assert.deepEqual(owner.features, []);
   assert.equal((await request('outside')).status, 403);

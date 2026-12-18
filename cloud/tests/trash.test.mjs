@@ -208,7 +208,8 @@ test('transaction failure preserves the active trip, grant and settings or the c
   const { code } = await access.issueInvitation(uid, tripId, { recipientUid: 'guest', role: 'viewer' });
   await access.redeemInvitation('guest', tripId, code);
   await assert.rejects(abort(remove(trip)), /Interrupted/);
-  assert.deepEqual((await plans.load('guest', tripId)).trip, trip);
+  assert.deepEqual((await plans.load(uid, tripId)).trip, trip);
+  assert.equal((await plans.load('guest', tripId)).trip.title, trip.title);
   assert.deepEqual((await send({ action: 'private' })).entries, [setting]);
   assert.deepEqual((await send(trash)).entries, []);
   await send(remove(trip));

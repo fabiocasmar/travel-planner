@@ -1,0 +1,275 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { compareDelay, compareDisruption } from '../src/domain/delay.mjs';
+import { approveProposal, makeProposal, previewProposal, undoProposal } from '../src/domain/proposals.mjs';
+import { configureRoute, dayRules, routeClock } from '../src/domain/routes.mjs';
+import { addExpense, addVisit, createTrip, toBackup } from '../src/domain/trips.mjs';
+import { confirmVisit, pendingVisits, postponeVisit, upcomingVisits } from '../src/domain/visits.mjs';
+import { weatherStops } from '../src/domain/weather.mjs';
+import { clock, gallery, now } from './delay-fixture.mjs';
+import { dayInZone, zones } from './disruption-zones.mjs';
+
+const options = (report, query, time = now) => ({ canEdit: true, now: time, disruption: { proof: report.proof, query } });
+const action = (trip, choice) => makeProposal(trip, [choice.operation], crypto.randomUUID());
+
+function rainCase() {
+  const fixture = gallery();
+  const { book, dayId } = fixture;
+  const trip = configureRoute(fixture.trip, { stops: [{ visitId: book, latitude: 1, longitude: 2 }] });
+  const stop = weatherStops(trip, trip.days[0])[0];
+  const weather = { stop, source: 'manual', entry: {
+    checkedAt: now, period: 'afternoon', rain: 80, feelsLike: 11, wind: 20,
+    children: false, breaks: false, accessible: false, usePreferences: false, packed: [],
+  } };
+  return { ...fixture, trip, dayId, query: { ...clock, delayMinutes: 10, reason: 'rain', visitId: book, weather } };
+}
+
+test('reviewed rain replanning preserves a booking, a completed stop, payments, replay and undo', async () => {
+  const { trip, query, dayId, done, dinner, book, lookout } = rainCase();
+  const before = structuredClone(trip);
+  const report = compareDisruption(trip, dayId, query);
+  assert.equal(report.startTime, '17:30');
+  assert.equal(report.protected.find(row => row.visitId === dinner).kind, 'booked');
+  assert.ok(report.options.length > 1);
+  assert.equal(report.weather.rain, 80);
+  const choice = report.options.find(item => item.skipped.length === 1);
+  assert.deepEqual(choice.skipped.map(v => v.visitId), [book]);
+  assert.equal(choice.route.status, 'verified');
+  assert.ok(Number.isFinite(choice.route.elapsedMinutes));
+  assert.ok(Number.isFinite(choice.forecast.knownDeltaMinor));
+  assert.deepEqual(trip, before);
+  const proposal = action(trip, choice);
+  assert.doesNotMatch(JSON.stringify(proposal), /rain|weather|checkedAt|Private table|Gallery/);
+  const access = options(report, query);
+  await assert.rejects(previewProposal(trip, proposal, { canEdit: true, now }), /replan/i);
+  const preview = await previewProposal(trip, proposal, access);
+  assert.deepEqual(preview.blockers, []);
+  await assert.rejects(approveProposal(trip, preview, { ...access, canEdit: false }), /authorized/);
+  const approved = await approveProposal(trip, preview, access);
+  assert.deepEqual(approved.days[0].visits.map(v => v.visitId), [done, lookout, dinner]);
+  assert.equal(dayRules(approved, approved.days[0]).startTime, '17:30');
+  assert.equal(pendingVisits(approved)[0].visitId, book);
+  assert.deepEqual(approved.reservations, trip.reservations);
+  assert.deepEqual(approved.visitFacts, trip.visitFacts);
+  assert.equal(await approveProposal(approved, preview, access), approved);
+  const paid = addExpense(approved, dayId, { amountMinor: 637, description: 'Coffee' });
+  const restored = undoProposal(paid, { canEdit: true });
+  assert.deepEqual(restored.days, trip.days);
+  assert.deepEqual(restored.routeData, trip.routeData);
+  assert.deepEqual(restored.expenses, paid.expenses);
+  assert.deepEqual(restored.visitFacts, trip.visitFacts);
+  assert.equal(await approveProposal(restored, preview, access), restored);
+  assert.doesNotMatch(JSON.stringify(toBackup(restored)), /checkedAt|forecastSession/);
+});
+
+test('a missed fixed stop, unknown connection or protected rest cannot be skipped to invent a route', () => {
+  const { trip, dayId, dinner, book, done, lookout, leg } = gallery();
+  const query = { ...clock, reason: 'cancel', visitId: book };
+  const late = compareDisruption(trip, dayId, { ...query, delayMinutes: 140 });
+  assert.equal(late.options.length, 0);
+  assert.ok(late.blockers.some(reason => reason.includes('Dinner')));
+  for (const visitId of [dinner, done, 'outside']) {
+    assert.throws(() => compareDisruption(trip, dayId, { ...query, visitId }), /flexible/i);
+  }
+  const rest = configureRoute(trip, { stops: [{ visitId: book, breakMinutes: 15 }] });
+  assert.throws(() => compareDisruption(rest, dayId, query), /flexible/i);
+  const unknown = configureRoute(trip, { legs: [leg(null, dinner, null), leg(lookout, dinner, null)] });
+  assert.equal(compareDisruption(unknown, dayId, query).options.length, 0);
+});
+
+test('delay and fatigue rank only feasible alternatives and never shorten breaks', () => {
+  const { trip, dayId, book, dinner } = gallery();
+  const delayed = compareDisruption(trip, dayId, { ...clock, reason: 'delay' });
+  assert.equal(delayed.startTime, '18:10');
+  assert.ok(delayed.options.length >= 2);
+  assert.ok(delayed.options.every(item => item.route.status === 'verified' && item.route.order.includes(dinner)));
+  const tired = compareDisruption(trip, dayId, { ...clock, reason: 'fatigue' });
+  assert.ok(tired.options[0].route.walkingMinutes < tired.original.walkingMinutes);
+  assert.ok(tired.options.every(item => item.route.walkingMinutes <= tired.original.walkingMinutes));
+  const withBreak = configureRoute(trip, { stops: [{ visitId: book, breakMinutes: 5 }] });
+  const report = compareDisruption(withBreak, dayId, { ...clock, delayMinutes: 5, reason: 'fatigue' });
+  assert.ok(report.options.length);
+  assert.ok(report.options.every(item => item.route.timeline.some(row => row.visitId === book && row.breakMinutes === 5)));
+  assert.throws(() => compareDisruption(trip, dayId, { ...clock, reason: 'delay', delayMinutes: -1 }));
+  assert.throws(() => compareDisruption(trip, dayId, { ...clock, reason: 'delay', baseTime: '23:50' }));
+});
+
+test('an outdated manual override explains how to use a fresh rain forecast or confirm observed rain', () => {
+  const { trip, query, dayId } = rainCase();
+  for (const patch of [{ checkedAt: now - 21600000, rain: 0 }, { period: 'morning' }]) {
+    const weather = { ...query.weather, entry: { ...query.weather.entry, ...patch } };
+    assert.throws(() => compareDisruption(trip, dayId, { ...query, weather }), /Manual weather is outdated.*Update or remove.*fresh rain forecast/);
+    const rain = compareDisruption(trip, dayId, { ...query, weather, observed: true });
+    assert.equal(rain.weather.source, 'observed');
+  }
+});
+
+test('stale, mismatched, forgotten and superseded weather never authorizes the previous plan', async () => {
+  const { trip, query, dayId, lookout } = rainCase();
+  const report = compareDisruption(trip, dayId, query);
+  const preview = await previewProposal(trip, action(trip, report.options[0]), options(report, query));
+  for (const weather of [null, { ...query.weather, entry: { ...query.weather.entry, rain: 60 } },
+    { ...query.weather, stop: { ...query.weather.stop, visitId: lookout } },
+    { ...query.weather, entry: { ...query.weather.entry, checkedAt: now - 21600000 } }]) {
+    await assert.rejects(approveProposal(trip, preview, options(report, { ...query, weather })));
+  }
+  const online = { ...query, weather: { ...query.weather, source: 'online', expiresAt: now + 60000 } };
+  const live = compareDisruption(trip, dayId, online);
+  const current = await previewProposal(trip, action(trip, live.options[0]), options(live, online));
+  await assert.rejects(approveProposal(trip, current, options(live, online, now + 60000)), /weather|forecast/i);
+  await assert.rejects(approveProposal(confirmVisit(trip, lookout, { actualDate: trip.startDate }),
+    preview, options(report, query)), /changed/);
+  const observed = compareDisruption(trip, dayId, { ...query, observed: true, weather: undefined });
+  assert.equal(observed.weather.source, 'observed');
+});
+
+test('a cancellation can use an explicitly selected verified pending replacement without touching other days', async () => {
+  const fixture = gallery();
+  const { dayId, book, dinner, lookout, leg } = fixture;
+  let trip = addVisit(fixture.trip, dayId, { name: 'Workshop', durationMinutes: 10, timeZone: 'UTC', mode: 'walking', estimateMinor: 500 });
+  const alternate = trip.days[0].visits.at(-1).visitId;
+  trip = postponeVisit(trip, alternate);
+  trip = configureRoute(trip, { stops: [{ visitId: alternate, alwaysOpen: true }],
+    legs: [leg(lookout, alternate, 5), leg(alternate, dinner, 5)] });
+  const query = { ...clock, reason: 'cancel', visitId: book, replacementId: alternate };
+  const report = compareDisruption(trip, dayId, query);
+  const choice = report.options.find(item => item.replacement?.visitId === alternate);
+  assert.ok(choice);
+  const access = options(report, query);
+  const preview = await previewProposal(trip, action(trip, choice), access);
+  const revised = await approveProposal(trip, preview, access);
+  assert.deepEqual(upcomingVisits(revised, revised.days[0]).map(v => v.visitId), [lookout, alternate, dinner]);
+  assert.deepEqual(revised.days[1], trip.days[1]);
+  assert.deepEqual(pendingVisits(revised).map(v => v.visitId), [book]);
+  const forged = structuredClone(choice);
+  forged.operation.skipIds.push(dinner);
+  await assert.rejects(previewProposal(trip, action(trip, forged), access));
+  const noLegs = configureRoute(trip, { legs: [leg(alternate, dinner, null)] });
+  const missing = compareDisruption(noLegs, dayId, query);
+  assert.ok(missing.options.length && !missing.options.some(item => item.replacement));
+  assert.deepEqual(missing.blockers, []);
+  assert.ok(missing.replacementBlockers.includes('Enter the travel mode and minutes to Dinner.'));
+  assert.deepEqual(missing.replacementBlockers, [...new Set(missing.replacementBlockers)]);
+  const closed = configureRoute(trip, {
+    stops: [{ visitId: alternate, alwaysOpen: false, opens: '10:00', closes: '14:00' }],
+  });
+  assert.ok(compareDisruption(closed, dayId, query).replacementBlockers.includes('Workshop closes too early.'));
+  assert.deepEqual(report.replacementBlockers, []);
+  assert.deepEqual(compareDisruption(noLegs, dayId, { ...query, replacementId: '' }).replacementBlockers, []);
+});
+
+test('an empty itinerary cannot be offered as a verified alternative to a sole canceled stop', () => {
+  let trip = createTrip({ title: 'One stop', startDate: '2034-06-01', endDate: '2034-06-01', currency: 'EUR' });
+  const { dayId } = trip.days[0];
+  trip = addVisit(trip, dayId, { name: 'Park', durationMinutes: 30, timeZone: 'UTC', mode: 'walking' });
+  const { visitId } = trip.days[0].visits[0];
+  trip = configureRoute(trip, { days: [{ dayId, timeZone: 'UTC', origin: 'Station', startTime: '17:20' }],
+    stops: [{ visitId, alwaysOpen: true }],
+    legs: [{ dayId, mode: 'walking', fromId: null, toId: visitId, minutes: 5 }] });
+  const query = { ...clock, reason: 'cancel', visitId };
+  assert.equal(compareDisruption(trip, dayId, query).options.length, 0);
+  assert.equal(compareDisruption(trip, dayId, { ...query, reason: 'rain', observed: true }).options.length, 0);
+  const report = compareDisruption(trip, dayId, { ...clock, reason: 'delay' });
+  assert.equal(report.options.length, 1);
+  assert.deepEqual(report.options[0].route.order, [visitId]);
+  assert.equal(report.options[0].forecast.incomplete, true);
+});
+
+test('the comparison rejects a past departure, a finished day and a concurrent payment', async () => {
+  const { trip, dayId } = gallery();
+  const query = { ...clock, reason: 'delay' };
+  const report = compareDisruption(trip, dayId, query);
+  const proposal = action(trip, report.options[0]);
+  const access = options(report, query);
+  const preview = await previewProposal(trip, proposal, access);
+  await assert.rejects(approveProposal(trip, preview, options(report, query, now + 51 * 60000)), /passed/);
+  const paid = addExpense(trip, dayId, { description: 'Water', amountMinor: 200 });
+  await assert.rejects(approveProposal(paid, preview, access), /changed/);
+  let completed = trip;
+  for (const visit of upcomingVisits(trip, trip.days[0])) {
+    completed = confirmVisit(completed, visit.visitId, { actualDate: trip.startDate });
+  }
+  assert.throws(() => compareDisruption(completed, dayId, query), /unfinished/);
+});
+
+for (const example of zones) test('zoned departure and replacement · ' + example.zone + ' · ' + example.at, async () => {
+  const { zone, date, baseTime, delayMinutes, start, at, ambiguous } = example;
+  const { trip, dayId, visitId, fixed, replacementId } = dayInZone(example);
+  const query = { now: Date.parse(example.now), reason: 'cancel', baseTime, delayMinutes, visitId, replacementId };
+  const clock = routeClock(trip, trip.days[0], zone);
+  const elapsed = clock.at(baseTime) + delayMinutes;
+  assert.equal(Date.parse(date + 'T00:00:00Z') + elapsed * 60000, Date.parse(at));
+  assert.equal(clock.display(elapsed), start);
+  if (ambiguous) assert.throws(() => compareDisruption(trip, dayId, {
+    ...query, baseTime: ambiguous, delayMinutes: 0,
+  }), /missing or repeated/);
+  const report = compareDisruption(trip, dayId, query);
+  assert.equal(report.startTime, start);
+  const choice = report.options.find(item => item.replacement?.visitId === replacementId);
+  assert.deepEqual(choice?.route.order, [replacementId, fixed]);
+  const access = options(report, query, query.now);
+  const preview = await previewProposal(trip, action(trip, choice), access);
+  const changed = await approveProposal(trip, preview, access);
+  assert.equal(dayRules(changed, changed.days[0]).startTime, start);
+  assert.deepEqual(upcomingVisits(changed, changed.days[0]).map(item => item.visitId), [replacementId, fixed]);
+  const after = Date.parse(at) + 60000;
+  await assert.rejects(approveProposal(trip, preview, options(report, query, after)), /has passed/);
+  for (const reason of ['delay', 'rain', 'fatigue', 'cancel']) {
+    assert.throws(() => compareDisruption(trip, dayId, {
+      ...query, now: after, reason, observed: true, replacementId: undefined,
+    }), /has passed/);
+  }
+});
+
+test('18:00 in Tokyo has passed at 20:00 on the same local date', () => {
+  const example = zones.find(row => row.zone === 'Asia/Tokyo' && row.date === '2034-06-01');
+  const { trip, dayId, visitId, replacementId } = dayInZone(example);
+  assert.throws(() => compareDisruption(trip, dayId, {
+    reason: 'cancel', baseTime: '18:00', now: Date.parse('2034-06-01T11:00Z'), delayMinutes: 0, visitId, replacementId,
+  }), /has passed/);
+});
+
+for (const kind of ['replanDay', 'delayChoice']) test('a reviewed ' + kind + ' survives a later minute without losing stale-impact checks', async () => {
+  const { trip: input, dayId, dinner, book } = gallery();
+  const trip = configureRoute(input, { days: [{ dayId, startTime: '17:00' }] });
+  const query = { reason: 'delay', baseTime: '17:25', delayMinutes: 20, now: Date.parse('2034-06-01T17:25:49Z') };
+  const report = kind === 'replanDay' ? compareDisruption(trip, dayId, query) : compareDelay(trip, dayId, query);
+  const original = kind === 'replanDay' ? report.original : report.original.route;
+  const choice = report.options.find(row => row.route.order.length === 1);
+  const access = minute => ({ now: minute, canEdit: true,
+    ...(kind === 'replanDay' && { disruption: { query, proof: report.proof } }) });
+  const proposal = action(trip, choice);
+  const preview = await previewProposal(trip, proposal, access(query.now));
+  const later = access(query.now + 125000);
+  const approved = await approveProposal(trip, preview, later);
+  assert.equal(dayRules(approved, approved.days[0]).startTime, '17:45');
+  assert.deepEqual(upcomingVisits(approved, approved.days[0]).map(item => item.visitId), [dinner]);
+  assert.deepEqual(preview.days[0].before.timeline, original.timeline);
+  assert.deepEqual(preview.days[0].after.timeline, choice.route.timeline);
+  assert.equal(await approveProposal(approved, preview, later), approved);
+  const stale = access(Date.parse('2034-06-01T17:46:00Z'));
+  await assert.rejects(approveProposal(trip, preview, stale), /has passed/);
+  const changed = structuredClone(trip);
+  changed.routeData.legs.find(leg => leg.toId === book && leg.dayId === dayId).minutes++;
+  await assert.rejects(approveProposal(changed, preview, later), /impact changed/);
+  const blocked = structuredClone(trip);
+  blocked.routeData.days.find(day => day.dayId === dayId).walkingLimit = 5;
+  await assert.rejects(approveProposal(blocked, preview, later), /verified|changed/);
+  const tampered = structuredClone(preview);
+  tampered.days[0].before.timeline[0].arrival = '00:00';
+  await assert.rejects(approveProposal(trip, tampered, later), /impact changed/);
+});
+
+test('fresh manual weather below the rain threshold explains its priority without authorizing a replan', () => {
+  const { trip, dayId, query } = rainCase();
+  for (const rain of [0, 5, 39.9]) {
+    const weather = { ...query.weather, entry: { ...query.weather.entry, rain } };
+    assert.throws(() => compareDisruption(trip, dayId, { ...query, weather }),
+      /Manual weather.*40% rain.*Update or remove.*Weather & clothing.*confirm/);
+    assert.equal(compareDisruption(trip, dayId, { ...query, weather, observed: true }).weather.source, 'observed');
+    assert.throws(() => compareDisruption(trip, dayId, { ...query, weather: { ...weather,
+      source: 'online', expiresAt: now + 3600000 } }), /Use a fresh rain forecast/);
+  }
+  const weather = { ...query.weather, entry: { ...query.weather.entry, rain: 40 } };
+  assert.equal(compareDisruption(trip, dayId, { ...query, weather }).weather.rain, 40);
+});

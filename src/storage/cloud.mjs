@@ -4,7 +4,16 @@ import { createUsage } from './cloud-usage.mjs';
 
 export const plannerUsage = createUsage();
 
+// The independent planner can test cloud storage without shipping the
+// shared reader. Only its versioned storage keys cross this boundary.
+function forgetDeviceDays() {
+  try { localStorage.removeItem('travel-planner:selected-days:v2'); } catch { /* Continue server sign-out. */ }
+  try { localStorage.removeItem('travel-planner:selected-days:v2:approach'); } catch { /* Continue server sign-out. */ }
+  if (globalThis.caches) void caches.delete('travel-planner-reader-v2').catch(() => {});
+}
+
 export async function signOut() {
+  forgetDeviceDays();
   const result = await fetch('/logout', { method: 'POST', credentials: 'same-origin', redirect: 'error' });
   if (!result.ok) throw new Error('Could not sign out.');
   clearCollections();
@@ -60,6 +69,16 @@ export async function request(body, { deferSignIn = false } = {}) {
     throw error;
   }
   const failure = message => Object.assign(new Error(message), { status: response.status });
+  if (['previewItinerary', 'restoreItinerary'].includes(body.action)) {
+    if (response.status === 403) throw failure('This itinerary is unavailable. Check your access and reopen the trip.');
+    if (response.status === 409) throw failure('The trip or itinerary history changed. Reopen the trip and compare again.');
+    if (response.status === 413 || response.status === 422) {
+      const message = response.status === 413 ? 'This version is too large to restore. Choose another version.'
+        : 'This version cannot be restored. Choose another version.';
+      throw Object.assign(failure(message), { code: 'ITINERARY_VERSION' });
+    }
+  }
+  if (body.action === 'poll') throw failure('The planner could not confirm this request. Reload before trying again.');
   if (response.status === 403) throw failure('Access denied. Check your Google account and reopen the planner.');
   if (response.status === 507) throw new Error('Trash is full. Go to My trips and open Trash to restore a trip or delete one forever.');
   if (response.status === 410 && body.action === 'duplicate') {
@@ -70,6 +89,9 @@ export async function request(body, { deferSignIn = false } = {}) {
   }
   if (response.status === 410) {
     throw Object.assign(new Error('This Trash entry has expired or was already removed.'), { code: 'TRASH_GONE' });
+  }
+  if (response.status === 409 && body.action === 'invitations' && body.input?.action === 'link') {
+    throw Object.assign(new Error('The traveler list or invitation changed.'), { status: 409 });
   }
   if (response.status === 409 && body.action === 'restoreTrash') {
     throw new Error('A trip with this ID already exists. The deleted copy stays in Trash. Check My trips before trying again.');

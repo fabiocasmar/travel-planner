@@ -21,10 +21,19 @@ export function saveScenarios(list, tripRevision, sourceRevision) {
   return compare('saveScenarios', list.tripId, tripRevision, { list, sourceRevision });
 }
 
-export function promoteScenario({ tripId, revision }, tripRevision, scenarioId) {
-  return compare('promote', tripId, tripRevision, { revision, scenarioId });
+export function promoteScenario({ tripId, revision }, tripRevision, scenarioId, language) {
+  return compare('promote', tripId, tripRevision, { revision, scenarioId, language });
 }
 
 export function saveApprovedEstimate({ tripId, revision }, tripRevision, approval) {
   return compare('approve', tripId, tripRevision, { revision, approval });
+}
+
+export function loadAlternative(storage, tripId, tripRevision) {
+  return compare('loadAlternative', tripId, tripRevision);
+}
+
+export function startAlternative(selection) {
+  const { tripId, revision } = selection.choices[selection.winner];
+  return compare('branch', tripId, revision, { selection });
 }

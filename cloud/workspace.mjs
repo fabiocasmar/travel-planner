@@ -1,3 +1,4 @@
+import { groupPoll } from './polls.mjs';
 import { createHmac, randomUUID } from 'node:crypto';
 import { invalidate, refresh } from './manifest.mjs';
 import { requireFields, validateId } from '../src/domain/validation.mjs';
@@ -20,7 +21,7 @@ function allow(valid) {
 export function createWorkspace({ db, auth, access, ownerUid, tripId, now = Date.now, assets, draftSecret }) {
   const roster = id => createGoogleRoster({ db, auth, access, ownerUid, now, tripId: validateId(id) });
   const library = createLibrary({ db, access, ownerUid, pilotTripId: tripId, now });
-  const options = createOptions({ db, access, ownerUid });
+  const options = createOptions({ db, access, ownerUid, pilotTripId: tripId });
   const entries = db.collection('plannerPrivate').doc(ownerUid).collection('entries');
 
   async function candidates(uid) {
@@ -104,6 +105,9 @@ export function createWorkspace({ db, auth, access, ownerUid, tripId, now = Date
       return invited(identity);
     }
     switch (input?.action) {
+      case 'poll':
+        requireFields(input, ['action', 'tripId', 'input']);
+        return groupPoll(access, { token: identity.token, tripId: validateId(input.tripId), ownerUid }, input.input);
       case 'invitations':
         requireFields(input, ['action', 'tripId', 'input']);
         return extension({ token: identity.token, tripId: input.tripId, input: input.input });

@@ -71,3 +71,39 @@ test('mobile weather stays local, responds to fresh entries and hides stale or u
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   assert.deepEqual(errors, []);
 });
+
+test('owner weather rendering tolerates missing days, undated ideas and unsupported zones', async t => {
+  const source = await build({
+    stdin: { resolveDir: process.cwd(), contents: `
+      import { site } from './src/ui/site.mjs';
+      import { hostedWeather } from './src/ui/hosted-weather.mjs';
+      site.hostedWeather = hostedWeather;
+      export { renderWeather } from './src/ui/weather.mjs';` },
+    bundle: true, write: false, format: 'iife', globalName: 'weather',
+  });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ offline: true });
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.name));
+  await page.route('**/*', route => { errors.push('Unexpected request'); return route.abort(); });
+  await page.setContent('<main></main>');
+  await page.addScriptTag({ content: source.outputFiles[0].text });
+  const hidden = await page.evaluate(() => {
+    const empty = { days: [] };
+    const day = { dayId: 'idea', visits: [] };
+    const missing = [undefined, null].map(item => weather.renderWeather(empty, item).hidden);
+    missing.push(weather.renderWeather({ days: [day] }, day).hidden);
+    const stop = { visitId: 'stop', name: 'Walk', timeZone: 'Invalid/Zone', time: '10:00' };
+    const active = { ...day, date: '2040-08-10', visits: [stop] };
+    const trip = { days: [active], routeData: { stops: [{ visitId: 'stop', latitude: 1, longitude: 2 }] } };
+    const section = weather.renderWeather(trip, active);
+    document.querySelector('main').append(section);
+    section.open = true;
+    return missing;
+  });
+  assert.deepEqual(hidden, [true, true, true]);
+  await page.getByText(/Add a date, coordinates and a time zone/).waitFor({ timeout: 2000 });
+  assert.equal(await page.getByRole('button', { name: 'Review forecast request' }).count(), 0);
+  assert.deepEqual(errors, []);
+});

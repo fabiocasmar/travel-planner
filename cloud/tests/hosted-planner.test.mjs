@@ -129,7 +129,7 @@ test('the hosted bundle exposes the full planner and trip-specific invitations w
   await page.getByText(/Invitation saved/).waitFor();
   assert.deepEqual(changes, [
     { tripId, input: { action: 'list' } },
-    { tripId, input: { action: 'invite', email, role: 'editor' } },
+    { tripId, input: { action: 'invite', email, role: 'editor', permissions: { spending: false, reservations: false } } },
   ]);
   conflict = true;
   await click('Edit trip');

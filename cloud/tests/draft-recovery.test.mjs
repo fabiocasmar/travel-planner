@@ -627,7 +627,7 @@ for (const reason of ['discard', 'expiry']) {
 }
 
 test('WebKit pointer discard returns focus to the heading even if the button never took focus', async t => {
-  const { page, url, click, field, button, saved, clear, writes } = await setup(t, webkit);
+  const { page, url, click, field, button, saved, clear, writes } = await setup(t, { engine: webkit });
   await page.goto(url);
   await click('Add activity');
   await field('Activity name').fill('Pier');
