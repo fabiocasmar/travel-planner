@@ -56,9 +56,13 @@ and the [planner consent boundaries](remote-mcp.md) before testing.
    leaves a grant active. To revoke after closing, open **Assistant setup**
    for that trip and choose **Revoke chat access** directly. You can do
    this even if the site cannot check connector support. The shared trip
-   selection stays unchanged. If the reply is lost or another tab replaced
-   the grant, choose **Check access** to see whether a grant remains.
-   To resume a connection, choose **Use this trip** and **Claude**.
+   selection stays unchanged. In the open planner dialog, revocation
+   targets the grant shown for this trip even if another tab switches
+   trips. If you see **Revocation unconfirmed**, assume access may still
+   be active. Choose **Check access** to verify that same trip. If another
+   tab replaced the grant, choose **Revoke chat access** again only if
+   you intend to revoke the replacement. To resume a connection, choose
+   **Use this trip** and **Claude**.
    The owner can also use **Remote chat** in this trip's shared view.
 
 Access lasts up to 15 minutes. A proposal lasts at most two minutes and
