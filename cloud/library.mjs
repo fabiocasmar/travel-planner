@@ -136,11 +136,12 @@ async function prepareSummaryRepairs({ db, tx }, trips, cursor) {
         if (count === undefined || reservations.length === count) {
           row.openTasks = openTaskCount({ checklist: value.checklist, reservations });
           changes['summary.openTasks'] = row.openTasks;
-        } else retry = true;
+        }
       }
-      if (row.openTasks != null && !Array.isArray(row.destinations)) changes.summaryRepairRevision = row.revision;
-      // Persist independently verified fields, even if another field is
-      // temporarily unavailable. Bound writes and retry deferred updates.
+      // Counts and parts share a transaction snapshot. Repeating the
+      // query at this revision cannot repair a mismatch. Persist verified
+      // fields and leave the other facts unknown until the next trip edit.
+      if (incomplete(row)) changes.summaryRepairRevision = row.revision;
       if (Object.keys(changes).length) return { tripId: row.tripId, changes };
     }));
     for (const repair of verified.filter(Boolean)) {

@@ -75,7 +75,9 @@ export function editor(title, submitLabel, fields, save, watch) {
   const actions = el('div', null, 'actions');
   const submit = el('button', submitLabel);
   submit.type = 'submit';
+  let finished = false;
   function close() {
+    finished = true;
     draft?.clear();
     dialog.close();
   }
@@ -84,14 +86,32 @@ export function editor(title, submitLabel, fields, save, watch) {
   dialog.append(form);
   const cancel = actions.querySelector('button[type=button]');
   let retainDraft = false;
+  function lockCancel(locked) {
+    cancel.disabled = locked;
+    if (locked) dialog.setAttribute('closedby', 'none');
+    else dialog.removeAttribute('closedby');
+  }
   const draft = watch?.(form, retain => {
     retainDraft = retain;
-    cancel.disabled = submit.disabled || retainDraft;
+    lockCancel(submit.disabled || retainDraft);
+  });
+  // A second dismissal request may bypass the cancel event entirely.
+  dialog.addEventListener('keydown', event => {
+    if (cancel.disabled && event.key === 'Escape') event.preventDefault();
   });
   dialog.oncancel = event => {
     if (cancel.disabled) event.preventDefault();
     else draft?.clear();
   };
+  dialog.addEventListener('close', event => {
+    // Older engines may dismiss a modal with a system back gesture.
+    // Preserve the pending form and its original payment identity.
+    if (draft && !finished && cancel.disabled && dialog.isConnected) {
+      // Keep editor cleanup listeners attached until the real close.
+      event.stopImmediatePropagation();
+      if (!dialog.open) dialog.showModal();
+    }
+  }, true);
   dialog.onclose = () => {
     dialog.remove();
     if (document.querySelector('dialog[open]') || document.activeElement !== document.body) return;
@@ -104,7 +124,8 @@ export function editor(title, submitLabel, fields, save, watch) {
   form.onsubmit = async event => {
     event.preventDefault();
     if (submit.disabled || submit.hidden) return;
-    submit.disabled = cancel.disabled = true;
+    submit.disabled = true;
+    lockCancel(true);
     error.hidden = true;
     form.setAttribute('aria-busy', 'true');
     try {
@@ -134,7 +155,7 @@ export function editor(title, submitLabel, fields, save, watch) {
         grid.inert = false;
       }
       submit.disabled = false;
-      cancel.disabled = retainDraft;
+      lockCancel(retainDraft);
     }
   };
   document.body.append(dialog);

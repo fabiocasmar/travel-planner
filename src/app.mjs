@@ -81,6 +81,13 @@ function navigate(title, inTrip) {
 }
 
 let navigation = 0;
+function beginNavigation() {
+  // Keep late failures separate from the destination's status and errors.
+  // A pending load can finish without erasing the warning it just received.
+  byId('earlier-save').hidden = true;
+  return ++navigation;
+}
+
 function renderLibrary(trips) {
   showTrips(trips, {
     onFile: file => preview(() => readTemplate(file)),
@@ -111,7 +118,7 @@ function clearWorkspace() {
 
 async function home(requested) {
   byId('retry-library')?.remove();
-  const current = ++navigation;
+  const current = beginNavigation();
   site.disconnectChat?.();
   // A slow list refresh can outlive a language change. Once we leave a
   // trip, no redraw should offer its editor again, especially after delete.
@@ -146,7 +153,7 @@ async function home(requested) {
 }
 
 async function openTrip(id, prepare = false) {
-  const current = ++navigation;
+  const current = beginNavigation();
   storageStatus(() => site.loading ?? '');
   try {
     const trip = await storage.loadTrip(id);
@@ -175,12 +182,18 @@ async function save(next, index = 0, selected = {}, reuseExisting = false) {
   try {
     trip = await storage.saveTrip(next, next.revision || null);
   } catch (error) {
+    if (reuseExisting && next.revision === 0) {
+      let saved;
+      try { saved = await storage.loadTrip(next.tripId); }
+      catch (cause) { error = cause; }
+      if (saved) {
+        if (current === navigation) display(saved);
+        return;
+      }
+    }
     if (current === navigation) storageStatus(() => t('Save failed'));
-    if (!reuseExisting || next.revision !== 0) throw error;
-    const saved = await storage.loadTrip(next.tripId);
-    if (!saved) throw error;
-    if (current === navigation) display(saved);
-    return;
+    else byId('earlier-save').hidden = false;
+    throw error;
   }
   // An inline edit can complete during My trips or after another trip opens.
   // The write belongs to its source, but the new view owns focus and status.
