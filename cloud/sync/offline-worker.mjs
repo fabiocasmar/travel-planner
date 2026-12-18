@@ -21,8 +21,14 @@ self.addEventListener('install', event => {
   })());
 });
 
+const readerCache = 'travel-planner-reader-v2';
+const reader = '/shared/saved.html';
+const readerPrefix = '/shared/offline-reader/';
+const readerScripts = new Set(['saved.mjs', 'offline.mjs', 'client.mjs',
+  'i18n/language.mjs', 'i18n/shared.mjs', 'i18n/domain.mjs']);
+
 self.addEventListener('message', event => {
-  if (event.data === 'reader-version') event.ports[0]?.postMessage('travel-planner-reader-v2');
+  if (event.data === 'reader-version') event.ports[0]?.postMessage(readerCache);
 });
 
 self.addEventListener('activate', event => {
@@ -45,18 +51,41 @@ self.addEventListener('message', event => {
   })());
 });
 
+// The reader can outlive several shell releases. As in the hosted worker,
+// reconstruct each response so relative imports stay under the reader
+// prefix instead of resolving against the original live module URLs.
+async function readerCopy(path) {
+  const cached = await caches.match(path, { cacheName: readerCache }).catch(() => null);
+  if (!cached) return null;
+  const headers = new Headers(cached.headers);
+  headers.delete('content-encoding');
+  headers.delete('content-length');
+  const body = path === reader ? (await cached.text()).replaceAll('"/shared/', '"' + readerPrefix)
+    : await cached.arrayBuffer();
+  return new Response(body, { headers });
+}
+
 self.addEventListener('fetch', event => {
   const { request } = event;
-  const reader = new URL('./saved.html', self.registration.scope).href;
-  const home = new URL('./', self.registration.scope).href;
-  const savedScript = new URL('./saved.mjs', self.registration.scope).href;
-  if (request.method !== 'GET' || (!assets.has(request.url) && ![reader, savedScript].includes(request.url))) return;
+  if (request.method !== 'GET') return;
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin || url.search) return;
+  if (url.pathname.startsWith(readerPrefix)) {
+    const file = url.pathname.slice(readerPrefix.length);
+    const script = request.destination === 'script' && readerScripts.has(file);
+    const style = request.destination === 'style' && file === 'style.css';
+    if (!script && !style) return;
+    event.respondWith(readerCopy('/shared/' + file).then(copy => copy ?? Response.error()));
+    return;
+  }
+  const navigation = request.mode === 'navigate' && ['/shared/', reader].includes(url.pathname);
+  if (!navigation && !assets.has(request.url)) return;
   event.respondWith(fetch(request).catch(async error => {
-    if ([home, reader, savedScript].includes(request.url)) {
-      const copy = await caches.match(request.url === home ? reader : request.url, { cacheName: 'travel-planner-reader-v2' });
+    if (navigation) {
+      const copy = await readerCopy(reader);
       if (copy) return copy;
     }
-    const saved = await caches.match(request.url, { cacheName });
+    const saved = assets.has(request.url) && await caches.match(request.url, { cacheName });
     if (!saved) throw error;
     return saved;
   }));

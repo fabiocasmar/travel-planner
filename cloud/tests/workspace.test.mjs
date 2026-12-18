@@ -4569,8 +4569,7 @@ test('an unconfirmed delivery needs a separate removal decision and keeps its wa
 });
 
 for (const [entry, code] of [
-  ['login', 'auth/user-disabled'], ['reader', 'auth/id-token-revoked'],
-  ['login', 'auth/id-token-revoked'], ['reader', 'auth/user-disabled'],
+  ['login', 'auth/user-disabled'], ['reader', 'auth/user-disabled'],
   ['login', 'auth/user-not-found'], ['reader', 'auth/user-not-found'],
 ]) test('reader isolation clears days on ' + entry + ' after ' + code, async t => {
   const { page, proxy, read, load } = await queuedDevice(t);
@@ -4616,4 +4615,41 @@ test('reader isolation never supplies cached reader scripts to a live page after
   await page.goto(proxy.origin + '/');
   await page.getByRole('heading', { name: 'Seaside', exact: true }).waitFor();
   await page.getByText('Waiting to sync', { exact: true }).waitFor();
+});
+
+for (const entry of ['login', 'reader']) test('reader isolation requires a new session after a token reset on ' + entry, async t => {
+  const { page, proxy, read, saved, load, editor, guest, trip } = await queuedDevice(t);
+  // A token reset can require a new login while the membership remains valid.
+  proxy.accountError = 'auth/id-token-revoked';
+  if (entry === 'reader') await page.getByRole('button', { name: 'Sync now' }).click();
+  else await page.goto(proxy.origin + '/');
+  const status = page.getByText(/Access ended|Sign in again/).first();
+  await status.waitFor();
+  assert.match(await status.innerText(), /Sign in again.*queued visits/);
+  assert.deepEqual((await read()).pending, saved.pending);
+  assert.deepEqual((await load()).visitFacts ?? [], []);
+  proxy.accountError = null;
+  await editor.login(guest);
+  await editor.json({ action: 'select', tripId: trip.tripId });
+  await page.goto(proxy.origin + '/shared/saved.html');
+  await page.getByText('Visits confirmed', { exact: true }).waitFor();
+  assert.equal((await load()).visitFacts.length, 1);
+  assert.equal((await read()).pending, null);
+});
+
+for (const role of ['viewer', 'editor']) test('reader isolation login avoids inventing queued work for role ' + role, async t => {
+  const proxy = {};
+  const device = await deviceCase(t, proxy);
+  proxy.identity = device[role];
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await keepTwo(page, proxy);
+  device.advance(31 * 60000);
+  await page.goto(proxy.origin + '/');
+  const status = page.getByText(/Sign in again/);
+  await status.waitFor();
+  assert.equal(await status.innerText(), 'Sign in again to check saved days.');
+  assert.doesNotMatch(await page.locator('body').innerText(), /queued|Seaside|Pier/);
+  assert.equal(await page.evaluate(key => JSON.parse(localStorage.getItem(key)).pending, daysKey), null);
 });
