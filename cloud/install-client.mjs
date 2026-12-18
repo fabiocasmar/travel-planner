@@ -51,13 +51,15 @@
         const pause = () => {
           const record = JSON.parse(localStorage.getItem(key));
           if (!record || record.selection !== saved.selection) return;
-          if (revoked || !Number.isSafeInteger(record.savedAt) || Date.now() - record.savedAt >= 86400000) {
+          const backwards = record.savedAt - Date.now() > 300000;
+          if (revoked || backwards || !Number.isSafeInteger(record.savedAt) || Date.now() - record.savedAt >= 86400000) {
             localStorage.removeItem(key);
             if (window.caches) void caches.delete('travel-planner-reader-v2').catch(() => {});
             if (revoked) return report(record.sealed ? 'denied-sealed' : 'denied', false);
+            if (backwards) return report('clock', false);
             return report(!record.pending ? 'expired' : record.sealed ? 'expired-sealed' : 'expired-pending', false);
           }
-          const paused = updated ? 'permissions' : 'signin';
+          const paused = updated ? 'permissions' : ['different', 'elsewhere'].includes(record.paused) ? record.paused : 'signin';
           if (record.paused !== paused && navigator.locks) {
             localStorage.setItem(key, JSON.stringify({ ...record, paused }));
           }
@@ -107,7 +109,10 @@
     else if (outcome === 'signin') result.textContent = spanish
       ? 'Vuelve a iniciar sesión para sincronizar. Las visitas pendientes siguen en este dispositivo.'
       : 'Sign in again to sync saved days. Your queued visits are still on this device.';
-    else if (outcome === 'different') result.textContent = spanish
+    else if (outcome === 'clock') result.textContent = spanish
+      ? 'El reloj del dispositivo se atrasó. Se eliminaron la copia y las visitas sin enviar. Las visitas enviadas podrían estar guardadas.'
+      : 'The device clock moved back. Saved days and unsent visits were removed. Sent visits may already be saved.';
+    else if (outcome === 'different' || outcome === 'elsewhere') result.textContent = spanish
       ? 'Hay otro viaje seleccionado. Abre los días guardados para continuar.'
       : 'Another trip is selected. Open saved days to resume.';
     else if (outcome === 'denied-sealed') result.textContent = spanish

@@ -86,6 +86,7 @@ export function dayControls({ t, locale, calendarDate, bindText }, planner = fal
     }
     if (!saved) {
       const expired = store.expiry();
+      if (expired === 'clock') notice = 'The device clock moved back. Saved days and unsent visits were removed. Sent visits may already be saved.';
       if (expired === 'expired-sealed') notice = 'Saved days expired. Sent visits may already be saved. Check the live trip.';
       if (expired === 'expired-pending') notice = 'Unsent visits expired. Check the live trip before recording them again.';
       if (notice) {
@@ -98,7 +99,7 @@ export function dayControls({ t, locale, calendarDate, bindText }, planner = fal
       notice = undefined;
       const count = saved.snapshot.trip.days.length;
       const age = () => t('{0} saved days · {1} min ago · Expires {2}', count,
-        Math.floor((Date.now() - saved.savedAt) / 60000), new Date(saved.savedAt + lifetime).toLocaleString(locale()));
+        Math.max(0, Math.floor((Date.now() - saved.savedAt) / 60000)), new Date(saved.savedAt + lifetime).toLocaleString(locale()));
       const stamp = label('small', age);
       const link = label('a', () => t('Open saved days'));
       link.href = '/shared/saved.html';

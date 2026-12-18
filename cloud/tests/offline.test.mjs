@@ -286,8 +286,16 @@ test('selected days keep only chosen dated visits for 24 hours and reject untrus
   values.set(daysKey, values.get(daysKey).replace('Tower', 'Tower","note":"secret'));
   assert.equal(store.read(), null);
   store.save(snapshot, ['day0']);
+  store.confirm('visit0', '2038-03-20');
+  const pending = store.read();
+  advance(-1);
+  assert.deepEqual(store.read(), pending);
+  advance(-299999);
+  assert.deepEqual(store.read(), pending);
   advance(-1);
   assert.equal(store.read(), null);
+  assert.equal(store.expiry(), 'clock');
+  assert.equal(values.size, 0);
 });
 
 test('selected days seal one batch after a fresh scope check and recover the exact receipt after a lost response', async () => {

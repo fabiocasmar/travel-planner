@@ -17,6 +17,8 @@ export const shared = Object.fromEntries([
   ["Permissions changed. Review the saved visits before sending.","Cambiaron los permisos. Revisa las visitas guardadas antes de enviarlas."],
   ["Checking access and queued visits…","Comprobando acceso y visitas pendientes…"],
   ["The queue changed in another tab. Check the saved visits and sync again.","Otra pestaña modificó la lista. Revisa las visitas guardadas y vuelve a sincronizar."],
+  ["The device clock moved back. Saved days and unsent visits were removed. Sent visits may already be saved.","El reloj del dispositivo se atrasó. Se eliminaron la copia y las visitas sin enviar. Las visitas enviadas podrían estar guardadas."],
+  ["Offline · using the verified saved copy. Reconnect and select this trip to sync.","Sin conexión · usando la copia verificada. Vuelve a conectarte y selecciona este viaje para sincronizar."],
   ["Open saved days","Abrir días guardados"],
   ["Remove saved days","Eliminar días guardados"],
   ["The trip changed. Review your saved visits before removing this copy.","El viaje cambió. Revisa tus visitas guardadas antes de eliminar esta copia."],

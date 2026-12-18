@@ -41,6 +41,11 @@ Clearing site data also removes any unsent changes.
    only spending or reservation visibility while keeping you an editor,
    sign in again and review your saved visits against the live trip.
    A queued batch cannot automatically use the new permissions.
+   If the host verified that your original access continues, the reader
+   remains usable without a connection after a trip switch or permission
+   change. New visits join the same local queue. The check must succeed
+   again on the saved trip before a visit can sync. An unverified account
+   switch or a link to a different trip keeps the selection hidden.
 6. When a conflict appears, open the live trip to check the latest facts.
    The reader does not silently apply visits to a different revision.
    For unsent visits that still match, check the dates and use
@@ -79,6 +84,11 @@ and the reader cache when it next checks them. The self-hosted one-day
 option can then be used again. A device with a closed browser can
 retain stored bytes beyond expiry. Remove the copy or clear site data
 before lending the device to someone else.
+
+Keep automatic time settings enabled. The reader tolerates a clock
+correction up to five minutes before the save time. A larger reversal can
+defeat the deadline, so the reader removes the copy, including unsent
+visits, and warns that transmitted visits may already be on the trip.
 
 ## Earlier self-hosted one-day option
 

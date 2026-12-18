@@ -141,12 +141,14 @@ export function deviceDays(storage, clock = Date.now) {
       if (counter(savedAt) && elapsed >= dayMs) {
         expiry = !data.pending ? 'expired' : sealed ? 'expired-sealed' : 'expired-pending';
       }
-      check(id(selection) && counter(savedAt) && elapsed >= 0 && elapsed < dayMs);
+      // Allow small clock corrections without moving the original expiry.
+      if (counter(savedAt) && elapsed < -300000) expiry = 'clock';
+      check(id(selection) && counter(savedAt) && elapsed >= -300000 && elapsed < dayMs);
       const snapshot = selected(data.snapshot, data.snapshot.trip.days.map(day => day.dayId));
       const pending = data.pending ? batch(snapshot, data.pending.key, data.pending.operation.completions) : null;
       check(typeof sealed === 'boolean' && typeof conflict === 'boolean' && (pending || (!sealed && !conflict)));
       const value = { selection, savedAt, snapshot, pending, sealed, conflict };
-      if (['signin', 'different', 'permissions'].includes(data.paused)) value.paused = data.paused;
+      if (['signin', 'different', 'elsewhere', 'permissions'].includes(data.paused)) value.paused = data.paused;
       check(JSON.stringify(value) === raw);
       return value;
     } catch {
@@ -175,7 +177,7 @@ export function deviceDays(storage, clock = Date.now) {
     },
     confirm(visitId, actualDate, selection) {
       const current = read();
-      check(current && !['different', 'permissions'].includes(current.paused) && !current.sealed && !current.conflict && (!selection || current.selection === selection));
+      check(current && current.paused !== 'different' && !current.sealed && !current.conflict && (!selection || current.selection === selection));
       const entries = current.pending?.operation.completions ?? [];
       const pending = batch(current.snapshot, current.pending?.key ?? crypto.randomUUID(), [...entries, { visitId, actualDate }]);
       write({ ...current, pending });
@@ -259,20 +261,22 @@ export async function reconcileDays(store, request, hosted = false, inspectOnly 
         });
         if (response.status === 403) return revoke();
         if (response.status === 409) reason = 'permissions';
-        else if (response.ok && (await response.json()).selected === false) reason = 'different';
-        else reason = 'signin';
-      } catch { reason = 'signin'; }
+        else if (response.ok && (await response.json()).selected === false) reason = 'elsewhere';
+        else if (reason !== 'different') reason = 'signin';
+      } catch { /* Never infer matching accounts from an unreachable probe. */ }
     }
     return locked(() => {
       const latest = store.read();
       if (latest?.selection !== current.selection) return 'changed';
-      if (latest.paused === 'permissions' && reason === 'signin') reason = 'permissions';
+      if (['different', 'permissions', 'elsewhere'].includes(latest.paused) && reason === 'signin') reason = latest.paused;
       return store.replace(latest, { ...latest, paused: reason }) ? reason : 'changed';
     });
   }
   const conflict = async () => await replace({ ...current, conflict: true }) ? 'conflict' : 'changed';
+  let checked = false;
   try {
     let result = await request('load', {}, AbortSignal.timeout(8000));
+    checked = true;
     if (result.trip?.tripId !== trip.tripId) return pause('different');
     const updated = !sameMember(current, result);
     if (updated && (!hosted || !sameEditor(current, result))) return revoke();
@@ -317,6 +321,9 @@ export async function reconcileDays(store, request, hosted = false, inspectOnly 
     if (!await replace({ ...current, snapshot, pending: null, sealed: false })) return 'changed';
     return current.pending ? 'confirmed' : 'ready';
   } catch (error) {
+    // Only a verified same-account pause permits a disconnected read.
+    // A different trip with no identity proof remains hidden.
+    if (!checked && !error?.status && hosted && ['elsewhere', 'permissions'].includes(current.paused)) return 'offline-saved';
     if (error?.status === 401) return pause('signin');
     if (error?.status === 403) return hosted ? pause('signin') : revoke();
     if (current.pending && [400, 409, 422].includes(error?.status)) return conflict();

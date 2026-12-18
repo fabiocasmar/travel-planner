@@ -2958,3 +2958,66 @@ test('device grant explains the sign-in limit and disables completion during a l
   assert.equal((await read()).pending, null);
   assert.equal((await load()).visitFacts.length, 1);
 });
+
+for (const cause of ['selection', 'permissions']) test('offline return keeps the verified original days after ' + cause + ' and stops on revocation', async t => {
+  const device = await queuedDevice(t);
+  const { page, proxy, editor, owner, guest, read, saved, load, revoke, advance } = device;
+  if (cause === 'selection') {
+    const other = await guestTrip(owner, 'Other destination');
+    await owner.json({ action: 'invitations', tripId: other.tripId, input: { action: 'invite', role: 'editor', email: address(guest) } });
+    advance();
+    await editor.json({ action: 'select', tripId: other.tripId });
+  } else await editDeviceGrant(device, 'editor', true);
+  await page.getByRole('button', { name: 'Sync now' }).click();
+  await page.getByText(cause === 'selection' ? /Another trip is selected/ : /Permissions changed. Sign in/).waitFor();
+  assert.doesNotMatch(await page.locator('body').innerText(), /Seaside|Pier|Other destination/);
+  proxy.disconnected = true;
+  await page.goto(proxy.origin + '/');
+  await page.getByRole('button', { name: 'Complete Seaside' }).click();
+  await page.getByText('Visit queued on this device', { exact: true }).waitFor();
+  const stored = await read();
+  assert.equal(stored.pending.key, saved.pending.key);
+  assert.equal(stored.pending.operation.completions.length, 2);
+  assert.equal(stored.snapshot.scope, saved.snapshot.scope);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Other destination|Third day secret|Private expense/);
+  await revoke();
+  proxy.disconnected = false;
+  await page.getByRole('button', { name: 'Sync now' }).click();
+  await page.getByText(/Access ended/).waitFor();
+  assert.equal(await read(), null);
+  assert.deepEqual((await load()).visitFacts ?? [], []);
+});
+
+test('offline return never unlocks a copy when the selected trip changes and its access probe fails', async t => {
+  const { page, proxy, owner, read, load } = await queuedDevice(t);
+  const other = await guestTrip(owner, 'Foreign destination');
+  await owner.json({ action: 'select', tripId: other.tripId });
+  proxy.identity = owner;
+  await page.route('**/planner/api', route => route.abort());
+  await page.getByRole('button', { name: 'Sync now' }).click();
+  await page.getByText(/Another trip is selected/).waitFor();
+  proxy.disconnected = true;
+  await page.goto(proxy.origin + '/');
+  await page.getByText(/Another trip is selected/).waitFor();
+  assert.doesNotMatch(await page.locator('body').innerText(), /Seaside|Pier|Foreign destination/);
+  assert.ok((await read()).pending);
+  assert.deepEqual((await load()).visitFacts ?? [], []);
+});
+
+for (const screen of ['reader', 'login']) test('offline return reports clock reversal and protects queued data on ' + screen, async t => {
+  const { page, proxy, read, advance, load } = await queuedDevice(t);
+  await page.goto('about:blank');
+  await page.addInitScript(key => {
+    const saved = JSON.parse(localStorage.getItem(key));
+    if (!saved) return;
+    saved.savedAt += 3600000;
+    localStorage.setItem(key, JSON.stringify(saved));
+  }, daysKey);
+  if (screen === 'login') advance(31 * 60000);
+  else proxy.disconnected = true;
+  await page.goto(proxy.origin + '/');
+  await page.getByText(/clock moved back.*unsent visits/i).waitFor();
+  assert.equal(await read(), null);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Seaside|Pier/);
+  if (screen === 'reader') assert.deepEqual((await load()).visitFacts ?? [], []);
+});
