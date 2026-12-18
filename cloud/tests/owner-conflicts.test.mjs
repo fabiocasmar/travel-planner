@@ -1195,7 +1195,8 @@ async function returnToTab(page) {
 for (const kind of ['trip', 'activity', 'expense']) {
   test('a passive 401 preserves only the edited ' + kind + ' values until explicit sign-in', async t => {
     const { page, control, field, url, trip, click, button, storage, writes, errors } =
-      await setup(t, kind === 'expense' ? webkit : undefined);
+      await setup(t, kind === 'expense' ? { engine: webkit } : undefined);
+    if (kind === 'expense') assert.equal(page.context().browser().browserType().name(), 'webkit');
     control.draftKey = null;
     await page.goto(url);
     await click(kind === 'trip' ? 'Edit trip' : 'Add ' + kind);

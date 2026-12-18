@@ -175,6 +175,8 @@ test('WebKit owner creates a trip at 320 px and rechecks a Spanish invitation wi
   await ready.promise;
   const menu = page.locator('#language');
   try {
+    await page.keyboard.press('Escape');
+    assert.ok(await page.getByText(shared['Updating access…']).isVisible());
     await menu.selectOption('en');
     await menu.focus();
   } finally {
