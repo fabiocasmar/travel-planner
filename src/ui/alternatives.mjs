@@ -34,8 +34,8 @@ const amountPerDay = row => row.days ? new Intl.NumberFormat(locale(), { maximum
 
 function estimate(row) {
   if (!row.currency) return t('Currency not set');
-  if (row.empty) return t('No prices entered');
   const buffer = t('Buffer · ') + price(row, row.bufferMinor);
+  if (row.empty) return row.bufferMinor ? buffer : t('No prices entered');
   if (row.ref.scenarioId) return t('Scenario estimate · ') + price(row, row.knownMinor - row.bufferMinor) + ' · ' + buffer;
   return [t('Net paid · ') + price(row, row.paidMinor), t('Still committed · ') + price(row, row.committedMinor),
     t('Estimates · ') + price(row, row.estimatedMinor), buffer].join(' · ');
@@ -230,6 +230,7 @@ function openComparison(trip, { storage, preferences, openTrip, reportCopy }) {
     const id = row.ref.tripId;
     if (pendingCopies.has(id)) return;
     ++request;
+    message.textContent = '';
     clear();
     const copyId = crypto.randomUUID();
     const name = field(t('New trip name'), 'copy-title', copyName({ title: row.name }, t), { maxLength: 200, required: true });

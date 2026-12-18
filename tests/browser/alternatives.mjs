@@ -4,6 +4,8 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright-core';
 import { buildClient } from '../../scripts/build.mjs';
+import { createTrip } from '../../src/domain/trips.mjs';
+import { setForecastSettings } from '../../src/domain/forecast.mjs';
 import { emptyScenarios, upsertScenario } from '../../src/domain/scenarios.mjs';
 import { planner } from '../../src/i18n/planner.mjs';
 import { alternativesFixture, copyInSpanish, estimate, withPrivateEstimate } from '../alternatives-fixture.mjs';
@@ -173,3 +175,28 @@ for (const kind of ['scenario', 'manual']) {
     assert.deepEqual(errors, []);
   });
 }
+
+test('a blank plan discloses its buffer and missing itinerary in both comparison languages', async t => {
+  const input = alternativesFixture();
+  const blank = createTrip({ title: 'Blank', startDate: '2037-10-02', endDate: '2037-10-03', currency: 'EUR' });
+  input.first = setForecastSettings(blank, { bufferMinor: 1299 });
+  input.first.revision = 1;
+  input.list = emptyScenarios(blank.tripId);
+  const { page, errors } = await openFixture(t, input);
+  for (const language of ['en', 'es']) {
+    const label = key => language === 'es' ? planner[key] : key;
+    await page.locator('#language').selectOption(language);
+    await page.getByRole('button', { name: label('Compare trips'), exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: label('Compare trips') });
+    const cell = key => dialog.getByRole('rowheader', { name: label(key), exact: true })
+      .locator('..').getByRole('cell').first().textContent();
+    const amount = new Intl.NumberFormat(language === 'es' ? 'es-ES' : 'en-US',
+      { style: 'currency', currency: 'EUR', currencyDisplay: 'code' }).format(12.99);
+    const subtotal = label('{0} known · {1} missing').replace('{0}', amount).replace('{1}', '1');
+    assert.equal(await cell('Total with buffer'), subtotal + ' · ' + label('Itinerary'));
+    assert.equal(await cell('Price breakdown'), label('Buffer · ') + amount);
+    assert.equal(await cell('Cost per person'), label('Unknown'));
+    await dialog.getByRole('button', { name: label('Cancel'), exact: true }).click();
+  }
+  assert.deepEqual(errors, []);
+});
