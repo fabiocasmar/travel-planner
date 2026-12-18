@@ -50,6 +50,10 @@ export function assistantButton(trip, openTrip) {
     document.body.append(dialog);
     dialog.showModal();
 
+    function staleSelection() {
+      if (current()) problem('The selected trip changed. Reload before sharing.', true);
+    }
+
     async function useTrip(capabilities) {
       if (!current() || busy) return;
       lock(true);
@@ -62,11 +66,17 @@ export function assistantButton(trip, openTrip) {
         if (!current()) return;
         const state = await syncRequest('load', {}, AbortSignal.timeout(12000));
         if (!current()) return;
-        if (!selectedAssistantTrip(state, trip)) return problem('The selected trip changed. Reload before sharing.', true);
+        if (!selectedAssistantTrip(state, trip)) return staleSelection();
         const client = {
           async extension(name, input) {
             if (!current()) throw new Error();
-            return syncRequest('extension', { scope: state.scope, input: { name, input } }, AbortSignal.timeout(15000));
+            try {
+              return await syncRequest('extension', { scope: state.scope, input: { name, input } }, AbortSignal.timeout(15000));
+            } catch (error) {
+              // Checking grant status cannot refresh this selection's revision.
+              if (error.status === 409 && ['preview', 'grant'].includes(input.action)) staleSelection();
+              throw error;
+            }
           },
           retry: reload,
         };

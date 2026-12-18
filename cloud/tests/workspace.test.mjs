@@ -2111,3 +2111,37 @@ test('guided assistant can resume an owner grant in the shared view and revoke i
   assert.equal(calls.filter(name => name === 'revoke').length, 1);
   assert.deepEqual(await load(), trip);
 });
+
+for (const step of ['preview', 'grant']) test('guided assistant reloads a trip changed just before ' + step, async t => {
+  const { start, consentPreview, grant, assistant, tap, dialog, trip, owner, load, calls, page } = await guidedPhone(t, chromium);
+  await start();
+  if (step === 'grant') await consentPreview();
+  else {
+    await dialog.getByLabel('I will use my own Claude account').check();
+    await dialog.getByLabel(/My client supports remote MCP/).check();
+    await dialog.getByLabel('Share anonymous itinerary order and fixed status').check();
+  }
+
+  const changed = addVisit(updateTrip(trip, { title: 'Hidden shore revised' }), trip.days[1].dayId,
+    { name: 'Harbor museum', timeZone: 'UTC', durationMinutes: 30 });
+  const { trip: latest } = await owner.json({ action: 'save', trip: changed, expectedRevision: trip.revision });
+  await tap(step === 'grant' ? 'Grant chat access' : 'Preview chat access');
+  await dialog.getByRole('button', { name: /Reload trip|Check access/ }).first().waitFor();
+  assert.match(await dialog.innerText(), /The selected trip changed. Reload before sharing/);
+  assert.equal(await dialog.getByRole('button', { name: /Check access|Revoke chat access|Grant chat access/ }).count(), 0);
+  assert.equal(await dialog.locator('pre').count(), 0);
+  assert.equal(calls.filter(action => action === 'grant').length, step === 'grant' ? 1 : 0);
+  await tap('Reload trip');
+  await dialog.waitFor({ state: 'detached' });
+  await page.getByRole('heading', { name: latest.title }).waitFor();
+  assert.deepEqual(await load(), latest);
+  await start();
+  const context = await consentPreview(false);
+  assert.equal(context.days[1].visits.length, 1);
+  const token = await grant();
+  assert.deepEqual(await assistant.call(token), context);
+  await tap('Revoke chat access');
+  await dialog.getByText('Chat access revoked.').waitFor();
+  assert.equal(await assistant.call(token), 401);
+  assert.deepEqual(await load(), latest);
+});
