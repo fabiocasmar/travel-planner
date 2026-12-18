@@ -82,6 +82,11 @@ function fixtures(remote = false) {
     const success = data => ({ status: 0, stdout: typeof data === 'string' ? data : JSON.stringify(data), stderr: hidden });
     if (file === 'gcloud') {
       if (args[0] === 'config') return success(metadata.identity);
+      if (args[0] === 'billing') {
+        assert.deepEqual(args, ['billing', 'projects', 'describe', projectId, '--format=json', '--quiet']);
+        if (state.denied === 'billing') return { status: 1, stderr: hidden };
+        return success(metadata.billing);
+      }
       if (args[0] === 'auth' && args[1] === 'print-access-token') {
         return state.expired ? { status: 1, stderr: hidden } : success(credential);
       }
@@ -115,7 +120,6 @@ function fixtures(remote = false) {
     const paths = {
       '/v1/userinfo': 'userinfo',
       ['/v1/projects/' + projectId]: 'project',
-      ['/v1/projects/' + projectId + '/billingInfo']: 'billing',
       ['/v1/projects/' + projectId + '/databases/(default)']: 'database',
       ['/admin/v2/projects/' + projectId + '/config']: 'login',
       ['/admin/v2/projects/' + projectId + '/defaultSupportedIdpConfigs/google.com']: 'google',
@@ -239,7 +243,8 @@ for (const remote of [false, true]) test('private preflight checks only the sele
   assert.match(result.report, remote ? /issuer/i : /chat disabled/i);
   expectRedacted(result);
   const google = state.calls.filter(call => call.url);
-  assert.equal(google.length, 9);
+  assert.equal(google.length, 8);
+  assert.equal(state.calls.filter(call => call.file === 'gcloud' && call.args[0] === 'billing').length, 1);
   for (const { url, options } of google) {
     assert.equal(new URL(url).protocol, 'https:');
     assert.ok(new URL(url).hostname.endsWith('.googleapis.com'));
@@ -360,6 +365,8 @@ for (const [label, change] of [
   ['wrong project number', state => { state.metadata.project.projectNumber = hidden; }],
   ['billing enabled', state => { state.metadata.billing.billingEnabled = true; }],
   ['linked billing even if disabled', state => { state.metadata.billing.billingAccountName = hidden; }],
+  ['billing permissions denied', state => { state.denied = 'billing'; }],
+  ['billing describes another project', state => { state.metadata.billing.projectId = hidden; }],
   ['unknown billing', state => delete state.metadata.billing.billingEnabled],
   ['paid database', state => { state.metadata.database.freeTier = false; }],
   ['wrong database type', state => { state.metadata.database.type = 'DATASTORE_MODE'; }],
@@ -615,7 +622,8 @@ for (const remote of [false, true]) test('initial mode checks every selected sit
   assert.ok(!calls.some(url => url.pathname.startsWith('/v13/deployments/')));
   assertInitialQueries(state, sites);
   for (const site of sites) assert.ok(calls.some(url => url.pathname === '/v10/projects/' + site.projectId + '/env'));
-  assert.equal(state.calls.filter(call => call.url).length, 9);
+  assert.equal(state.calls.filter(call => call.url).length, 8);
+  assert.equal(state.calls.filter(call => call.file === 'gcloud' && call.args[0] === 'billing').length, 1);
 });
 
 test('adding a fresh issuer keeps full rollback checks for an existing planner', async () => {
@@ -703,7 +711,7 @@ for (const [label, change, reason] of [
 });
 
 test('a disabled API gets a fixed quota-project hint with no provider message or identifiers', async () => {
-  for (const [denied, service] of [['project', 'cloudresourcemanager'], ['billing', 'cloudbilling']]) {
+  for (const [denied, service] of [['project', 'cloudresourcemanager'], ['database', 'firestore']]) {
     const state = fixtures();
     Object.assign(state, { denied, reason: 'SERVICE_DISABLED' });
     const result = await state.run();

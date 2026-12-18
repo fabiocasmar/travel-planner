@@ -133,11 +133,14 @@ or changes traffic. Start with the planner alone.
    and paid extensions off. Review and install [the rules](../cloud/firestore.rules)
    before connecting clients. Record the deployed rules and reviewed revision.
    Confirm the [Cloud Resource Manager API](https://docs.cloud.google.com/resource-manager/reference/rest)
-   (`cloudresourcemanager.googleapis.com`), [Cloud Billing API](https://docs.cloud.google.com/billing/docs/reference/rest/v1/projects/getBillingInfo)
-   (`cloudbilling.googleapis.com`), `identitytoolkit.googleapis.com` and
+   (`cloudresourcemanager.googleapis.com`), `identitytoolkit.googleapis.com` and
    `firestore.googleapis.com` are enabled on the selected project. If
    necessary, have an authorized operator enable the required APIs while
    keeping billing unlinked. Stop if any step requires billing. The
+   [read-only billing check](https://cloud.google.com/sdk/gcloud/reference/billing/projects/describe)
+   uses the selected gcloud profile to describe the exact project. It stops
+   if the command fails, the project differs, billing is not explicitly off
+   or a billing account is linked. The
    [quota project](https://docs.cloud.google.com/docs/quotas/set-quota-project)
    must grant the operator `serviceusage.services.use` in addition to the
    permissions for the metadata and masked reads described in step 3.

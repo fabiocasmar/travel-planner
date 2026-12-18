@@ -110,7 +110,9 @@ async function googleAccount({ projectId, projectNumber, account }, api, checkin
   check(project.projectId === projectId && project.projectNumber === projectNumber && project.lifecycleState === 'ACTIVE');
 
   checking('Check billing visibility. The project must have billing disabled and no linked billing account.');
-  const billing = await get('cloudbilling', 'v1/' + root + '/billingInfo', 'projectId,billingEnabled,billingAccountName');
+  // Use the authenticated CLI's read-only billing check. The free site
+  // does not need to enable an additional API as a quota consumer.
+  const billing = JSON.parse(api.gcloud(['billing', 'projects', 'describe', projectId, '--format=json']));
   check(billing.projectId === projectId && billing.billingEnabled === false && !billing.billingAccountName);
   return get;
 }
