@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { join, relative, sep } from 'node:path';
+import { join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { privateCategories } from './privacy-rules.mjs';
@@ -69,12 +69,6 @@ export const examplePaths = Object.freeze([
   'examples/highlands/template.json',
 ]);
 
-function read(root, name) {
-  const path = join(root, name);
-  if (realpathSync(path) !== path) throw new Error('Linked build input.');
-  return readFileSync(path, 'utf8');
-}
-
 // Review new literals here and in the final bundle, before writing anything.
 function checkCore(text) {
   const fixedValues = [
@@ -88,17 +82,37 @@ function checkCore(text) {
   return text;
 }
 
-export async function buildClient(directory, { withExample = false, hosted = false, write = true } = {}) {
+function buildReader(root, verifyInput) {
+  return function read(name) {
+    const path = join(root, name);
+    if (realpathSync(path) !== path) throw new Error('Linked build input.');
+    const bytes = readFileSync(path);
+    verifyInput?.(relative(root, path).split(sep).join('/'), bytes);
+    return bytes.toString('utf8');
+  };
+}
+
+// Resolve only relative imports after handling explicit hosted aliases.
+// Local package aliases must not change the reviewed module graph.
+function resolveRelativeModules(builder) {
+  builder.onResolve({ filter: /.*/ }, ({ importer, path, resolveDir }) => {
+    if (importer && !path.startsWith('./') && !path.startsWith('../')) throw new Error('Unlisted client module.');
+    return { path: resolve(resolveDir, path) };
+  });
+}
+
+export async function buildClient(directory, { withExample = false, hosted = false, write = true, verifyInput } = {}) {
   if (hosted && withExample) throw new Error('Hosted builds exclude examples.');
   const root = realpathSync(directory);
   const src = join(root, 'src');
+  const read = buildReader(root, verifyInput);
   const files = new Map();
-  files.set('LICENSE', checkCore(read(root, 'LICENSE')));
-  for (const name of assets) files.set(name, checkCore(read(root, 'src/ui/' + name)));
+  files.set('LICENSE', checkCore(read('LICENSE')));
+  for (const name of assets) files.set(name, checkCore(read('src/ui/' + name)));
 
   const result = await build({
     absWorkingDir: root, entryPoints: ['src/app.mjs'], bundle: true, write: false,
-    inject: ['src/integrations/browser-uuid.mjs'],
+    inject: ['src/integrations/browser-uuid.mjs'], tsconfigRaw: {},
     format: 'iife', platform: 'browser', logLevel: 'silent', target: 'es2022',
     plugins: [{
       name: 'client-inputs',
@@ -118,10 +132,11 @@ export async function buildClient(directory, { withExample = false, hosted = fal
           const replacement = hostedAliases.get(relative(src, join(resolveDir, path)).split(sep).join('/'));
           if (replacement) return { path: join(src, replacement) };
         });
+        resolveRelativeModules(builder);
         builder.onLoad({ filter: /.*/ }, ({ path }) => {
           const name = relative(src, path).split(sep).join('/');
           if (!modules.includes(name) && !(hosted && hostedModules.has(name))) throw new Error('Unlisted client module.');
-          return { contents: checkCore(read(root, 'src/' + name)), loader: 'js' };
+          return { contents: checkCore(read('src/' + name)), loader: 'js' };
         });
       },
     }],
@@ -133,7 +148,7 @@ export async function buildClient(directory, { withExample = false, hosted = fal
     const templates = [];
     for (const path of examplePaths) {
       if (!existsSync(join(root, path))) continue;
-      const text = read(root, path);
+      const text = read(path);
       if (Buffer.byteLength(text) > 1024 * 1024 || privateCategories(text).length) {
         throw new Error('Private data or oversized example.');
       }
@@ -142,7 +157,11 @@ export async function buildClient(directory, { withExample = false, hosted = fal
       templates.push(data);
     }
     // Classic scripts load from disk without a server or cross-origin fetch.
-    files.set('example.js', 'document.currentScript.templates = ' + JSON.stringify(templates) + ';\n');
+    // JSON escapes can hide a private label in the input. Check the exact
+    // script after decoding every example and before changing the output.
+    const script = 'document.currentScript.templates = ' + JSON.stringify(templates) + ';\n';
+    if (privateCategories(script).length) throw new Error('Private data in a decoded example.');
+    files.set('example.js', script);
   }
   files.set('index.html', files.get('index.html')
     .replace('{{example}}', String(included))
@@ -153,7 +172,7 @@ export async function buildClient(directory, { withExample = false, hosted = fal
       .replace('data-storage="local"', 'data-storage="cloud"')
       .replace("default-src 'none';", "default-src 'none'; manifest-src 'self'; worker-src 'self'; connect-src 'self' https://tile.openstreetmap.org https://api.open-meteo.com/v1/forecast;")
       .replace('Local mode', 'Cloud'));
-    files.set('styles.css', files.get('styles.css') + '\n' + checkCore(read(root, 'src/ui/hosted.css')));
+    files.set('styles.css', files.get('styles.css') + '\n' + checkCore(read('src/ui/hosted.css')));
     return files;
   }
   if (!write) return files;
@@ -186,25 +205,27 @@ function checkDemo(text) {
 export const demoOutputHelp = 'Check dist-demo/ for links or extra files, including hidden files such as .DS_Store. '
   + 'Move unexpected entries to a safe location and run npm run build:demo for a fresh six-file package.';
 
-export async function buildDemo(directory, { write = true } = {}) {
+export async function buildDemo(directory, { write = true, verifyInput } = {}) {
   const root = realpathSync(directory);
   const src = join(root, 'src');
+  const read = buildReader(root, verifyInput);
   const files = new Map();
   for (const [name, path] of [
     ['LICENSE', 'LICENSE'], ['index.html', 'src/demo/index.html'], ['styles.css', 'src/demo/styles.css'],
     ['icon.svg', 'src/ui/icon.svg'], ['landscape.svg', 'src/ui/landscape.svg'],
-  ]) files.set(name, checkDemo(read(root, path)));
+  ]) files.set(name, checkDemo(read(path)));
   const result = await build({
     absWorkingDir: root, entryPoints: ['src/demo/app.mjs'], bundle: true, write: false,
-    inject: ['src/integrations/browser-uuid.mjs'],
+    inject: ['src/integrations/browser-uuid.mjs'], tsconfigRaw: {},
     format: 'iife', platform: 'browser', logLevel: 'silent', target: 'es2022',
     plugins: [{
       name: 'demo-inputs',
       setup(builder) {
+        resolveRelativeModules(builder);
         builder.onLoad({ filter: /.*/ }, ({ path }) => {
           const name = relative(src, path).split(sep).join('/');
           if (!demoModules.has(name)) throw new Error('Unlisted demo module.');
-          const text = read(root, 'src/' + name);
+          const text = read('src/' + name);
           const synthetic = name.startsWith('demo/') || name === 'i18n/demo.mjs';
           return { contents: synthetic ? checkDemo(text) : checkCore(text), loader: 'js' };
         });

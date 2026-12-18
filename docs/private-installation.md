@@ -332,10 +332,15 @@ node scripts/preflight-private.mjs --hosted --initial < "${private_settings:?}"
 node scripts/preflight-private.mjs --hosted < "${private_settings:?}"
 ```
 
-The command honors an existing `CLOUDSDK_CONFIG`. For separate profiles,
-set the following shell variables to absolute paths. Omit `--with-remote`
-and the issuer section for the planner alone. Omit `--vercel-cli` if
-`vercel` is already on the trusted executable path.
+The command passes `CLOUDSDK_CONFIG` only to gcloud. If you omit
+`--global-config`, the command passes a nonempty `XDG_DATA_HOME` only to
+Vercel. It resolves both directories to absolute paths before starting the
+tools. An explicit `--global-config` selects the Vercel profile even when
+`XDG_DATA_HOME` is set. Use the same profile you authenticated earlier.
+
+For separate profiles, set the following shell variables to absolute paths.
+Omit `--with-remote` and the issuer section for the planner alone. Omit
+`--vercel-cli` if `vercel` is already on the trusted executable path.
 
 ```sh
 CLOUDSDK_CONFIG="${google_profile:?}" node scripts/preflight-private.mjs \

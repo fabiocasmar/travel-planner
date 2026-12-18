@@ -10,17 +10,17 @@ import { privatePackages } from '../../scripts/release-packages.mjs';
 import { sourceCheck } from '../../scripts/release-evidence.mjs';
 import { buildClient, examplePaths } from '../../scripts/build.mjs';
 import { auditDistribution } from '../../scripts/distribution.mjs';
+import { copyDistributionInputs } from '../distribution-fixture.mjs';
 import { decision, fixture } from '../release-fixture.mjs';
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const license = '72e1982d4fe1c2aab4aec962734c85732062539db0ba9e414f9b22bb9d2eabec';
 
-function checkout(t, parent = tmpdir()) {
+function checkout(t, parent = tmpdir(), source = process.cwd()) {
   const root = mkdtempSync(join(parent, 'release-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const git = (...args) => execFileSync('git', args, { cwd: root, stdio: 'pipe', encoding: 'utf8' }).trim();
-  for (const entry of ['LICENSE', 'src', 'package.json', 'package-lock.json', 'cloud/package-lock.json',
-    'docs/dependencies.md', 'examples']) cpSync(entry, join(root, entry), { recursive: true });
+  copyDistributionInputs(source, root, ['package.json', 'examples']);
   git('init', '-q');
   git('config', 'user.name', 'Fixture');
   git('config', 'user.email', ['fixture', 'users.noreply.github.com'].join('@'));
@@ -33,6 +33,17 @@ function checkout(t, parent = tmpdir()) {
   git('commit', '-qm', 'Candidate', '--allow-empty');
   return { root, git, before };
 }
+
+test('a release fixture never commits ignored or untracked source and example data', t => {
+  const { root, git } = checkout(t);
+  writeFileSync(join(root, '.git/info/exclude'), 'src/ignored.log\n');
+  writeFileSync(join(root, 'src/ignored.log'), 'Synthetic input');
+  writeFileSync(join(root, 'examples/untracked.txt'), 'Synthetic text');
+  assert.equal(git('check-ignore', 'src/ignored.log'), 'src/ignored.log');
+  const nested = checkout(t, tmpdir(), root);
+  assert.equal(nested.git('ls-files', 'src/ignored.log', 'examples/untracked.txt'), '');
+  assert.equal(nested.git('ls-files', 'src', 'examples'), git('ls-files', 'src', 'examples'));
+});
 
 test('two immutable private archives exactly match a clean build and contain the pinned MIT notice', async t => {
   const { root, git } = checkout(t);

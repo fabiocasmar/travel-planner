@@ -37,11 +37,40 @@ function checkbox(label, checked = false) {
 
 function reviewExport(trip) {
   const draft = templateDraft(trip);
+  let problem;
+  function clearProblem() {
+    if (!problem) return;
+    problem.input.removeAttribute('aria-invalid');
+    problem.input.removeAttribute('aria-describedby');
+    problem.notice.remove();
+    problem = undefined;
+  }
+  function reportFieldError(error) {
+    if (!error.templateField) return false;
+    const { field, offset, index } = error.templateField;
+    const name = offset === undefined ? field : [field, offset, index].join('-');
+    const input = form.elements.namedItem(name);
+    if (!input) return false;
+    clearProblem();
+    const label = input.closest('label');
+    const notice = el('small', null, 'field-error');
+    notice.role = 'alert';
+    notice.id = 'template-error-' + name;
+    label.after(notice);
+    notice.textContent = label.firstChild.textContent + ' · ' + t(error.message);
+    input.setAttribute('aria-invalid', 'true');
+    input.setAttribute('aria-describedby', notice.id);
+    problem = { input, notice };
+    input.focus({ preventScroll: true });
+    input.scrollIntoView({ block: 'center' });
+    return true;
+  }
   const fields = [
     el('p', t('Only the public title, credit, day order, selected places, cities and meal labels enter this file.'), 'wide'),
     el('p', t('Dates, travelers, addresses, bookings, prices, payments, private notes, pending stops and access are excluded.'), 'wide'),
-    field(t('Public title'), 'title', t('Saved itinerary'), { maxLength: 150, required: true }),
-    field(t('Public credit'), 'attribution', t('Anonymous'), { maxLength: 100, required: true }),
+    // Empty and whitespace-only labels use the same localized field error.
+    field(t('Public title'), 'title', t('Saved itinerary'), { maxLength: 150, ariaRequired: 'true' }),
+    field(t('Public credit'), 'attribution', t('Anonymous'), { maxLength: 100, ariaRequired: 'true' }),
   ];
   if (draft.redacted) fields.push(el('p', t('Some names or cities were cleared for privacy. Replace them with public labels or leave the stops out.'), 'wide notice'));
   const choices = draft.days.map(({ offset, stops }) => {
@@ -55,7 +84,10 @@ function reviewExport(trip) {
       const city = field(t('Day {0} · Stop {1} · City', day, number), 'city-' + id, stop.city, { maxLength: 150 });
       const nameInput = name.querySelector('input');
       const cityInput = city.querySelector('input');
-      const update = () => { nameInput.required = include.control.checked; };
+      const update = () => {
+        nameInput.ariaRequired = String(include.control.checked);
+        if (!include.control.checked && [nameInput, cityInput].includes(problem?.input)) clearProblem();
+      };
       update();
       include.control.onchange = update;
       fields.push(include.wrapper);
@@ -80,7 +112,7 @@ function reviewExport(trip) {
     link.href = URL.createObjectURL(file);
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-  });
+  }, undefined, { reportFieldError });
   // Wrap the complete values for review even when a phone's input can
   // show only a few characters. Excluded stops never enter the summary.
   function preview() {
@@ -98,6 +130,7 @@ function reviewExport(trip) {
   }
   form.oninput = event => {
     if (event.target === approval.control) return;
+    if (event.target === problem?.input) clearProblem();
     approval.control.checked = false;
     preview();
   };

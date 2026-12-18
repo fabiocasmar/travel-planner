@@ -223,3 +223,41 @@ test('joiners and discretionary hyphens survive both public place exports withou
     assert.throws(() => placeTemplate(changed));
   }
 });
+
+test('export errors identify the exact rejected label without repeating its contents', () => {
+  let trip = createTrip({ title: 'Private walk', participants: ['Traveler One'], relativeDays: 3 });
+  for (const name of ['Lighthouse', 'Pier']) trip = addVisit(trip, trip.days[2].dayId, { name });
+  const input = () => ({ title: ' Public walk ', attribution: ' Club ', days: [[], [], [
+    { name: 'Pier', city: '' }, { name: ' Light ', city: '   ' },
+  ]] });
+  const publish = data => templates.communityTemplate(trip, data, { reviewed: true });
+  const blank = 'Enter a public label with visible text.';
+  const privacy = 'Remove contact, link or booking details before exporting.';
+  const personal = 'Remove personal names or private text before exporting.';
+  for (const [field, value, expected] of [
+    ['title', '   ', blank], ['attribution', '\u00a0', blank], ['name', '\u200d', blank],
+    ['city', 'Room #4', privacy], ['name', 'Room #4', privacy], ['attribution', 'example.invalid', privacy],
+    ['title', 'Meet Traveler One', personal], ['city', 'Traveler One', personal], ['name', 'Traveler One', personal],
+    ['title', 'x'.repeat(151), 'Shorten this public label before exporting.'],
+  ]) {
+    const data = input();
+    const nested = field === 'city' || field === 'name';
+    if (nested) data.days[2][0] = null;
+    (nested ? data.days[2][1] : data)[field] = value;
+    assert.throws(() => publish(data), error => {
+      assert.ok(error instanceof TypeError);
+      assert.equal(error.message, expected);
+      assert.deepEqual(error.templateField, nested ? { field, offset: 2, index: 1 } : { field });
+      assert.doesNotMatch(JSON.stringify(error), /Traveler One|Room|example[.]invalid|Private/);
+      return true;
+    });
+  }
+  const result = publish(input());
+  assert.equal(result.title, 'Public walk');
+  assert.equal(result.attribution, 'Club');
+  assert.deepEqual(result.days[2].stops[1], { kind: 'visit', name: 'Light', city: '' });
+  const excluded = input();
+  excluded.days[2][1] = null;
+  assert.equal(publish(excluded).days[2].stops.length, 1);
+  assert.throws(() => validateTemplate({ ...community, title: 'Room #4' }), /before copying/);
+});
