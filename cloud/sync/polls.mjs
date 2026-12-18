@@ -70,7 +70,7 @@ export function mountPoll(container, { role, request, trip, applied }) {
   panel.append(title, status, error, body, refresh);
   container.append(toggle, panel);
 
-  let generation = 0;
+  let generation = 0, openRevision = 0, recheckOpening = false;
   function render(...children) {
     body.replaceChildren(...children);
     refresh.hidden = false;
@@ -96,7 +96,14 @@ export function mountPoll(container, { role, request, trip, applied }) {
     bindText(status, () => t('Checking poll…'));
     try {
       const response = await request(input);
+      // A successful write belongs to the trip even if its original panel
+      // was replaced. Only the panel updates depend on its visibility.
+      if (input.op === 'apply') {
+        openRevision = response.revision;
+        await applied?.(response.revision, panel);
+      }
       if (!visible()) return;
+      if (input.op === 'load' && response.tripRevision) openRevision = response.tripRevision;
       lock(false);
       bindText(status, () => t(message));
       done(response);
@@ -108,9 +115,14 @@ export function mountPoll(container, { role, request, trip, applied }) {
       if ([401, 403].includes(cause.status)) {
         render();
         report('Poll access ended. Reopen the trip.');
+      } else if (cause.status === 409 && input.op === 'open') {
+        recheckOpening = true;
+        report('Your options are still here. Try opening again to check the latest revision, or cancel to see the current poll.');
       } else if (cause.status === 409) {
         render();
-        report('The poll or trip changed. Refresh the poll or reopen the trip.');
+        report(applied && (input.op === 'preview' || input.op === 'apply')
+          ? 'The poll or trip changed. Reopen the trip and review the outcome again.'
+          : 'The poll or trip changed. Refresh the poll or reopen the trip.');
       } else if (cause.status === 422) {
         report(input.op === 'open' ? 'Use distinct public options without contact or booking details.'
           : 'Check the selected option or day. Refresh the poll before trying again.');
@@ -125,7 +137,7 @@ export function mountPoll(container, { role, request, trip, applied }) {
   }
 
   function create(previous) {
-    const current = trip();
+    recheckOpening = false;
     const topic = select('Poll topic', [...topics].map(([value, key]) => [value, () => t(key)]));
     const options = node('div');
     const fields = [];
@@ -151,8 +163,20 @@ export function mountPoll(container, { role, request, trip, applied }) {
       const labels = fields.map(field => field.value.trim()).filter(Boolean);
       if (labels.length < 2) return report('Enter at least two options.', fields.find(field => !field.value.trim()));
       if (!share.input.checked) return report('Confirm that everyone can see these choices.', share.input);
-      void send({ op: 'open', previous: previous?.id ?? null, key, kind: topic.menu.value,
-        expectedRevision: current.revision, labels, confirmed: true }, show, 'Poll opened.');
+      const publish = () => {
+        const expectedRevision = Math.max(trip().revision, openRevision);
+        void send({ op: 'open', previous: previous?.id ?? null, key, kind: topic.menu.value,
+          expectedRevision, labels, confirmed: true }, show, 'Poll opened.');
+      };
+      if (!recheckOpening) return publish();
+      // Only retry against the decision the owner actually saw. Never
+      // replace a different poll that another session has since closed.
+      void send({ op: 'load' }, ({ poll }) => {
+        if (poll?.id !== previous?.id || poll?.status === 'open') {
+          return report('Another poll has replaced this one. Copy your options before cancelling to see it.');
+        }
+        publish();
+      });
     }, true);
     const reset = () => { share.input.checked = false; };
     options.oninput = topic.menu.onchange = reset;
@@ -178,7 +202,6 @@ export function mountPoll(container, { role, request, trip, applied }) {
       const confirm = button('Apply to trip', () => {
         void send(input, result => {
           show({ poll: { ...poll, status: 'applied', appliedRevision: result.revision } });
-          applied?.();
         });
       }, true);
       render(node('h3', 'Review outcome'), node('p', effect),

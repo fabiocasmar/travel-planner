@@ -218,7 +218,13 @@ export function groupPoll(access, { token, tripId, scope: expected, ownerUid }, 
     if (ownerUid) allow(scope.uid === ownerUid && scope.role === 'owner');
     else allow(expected === digest([scope.uid, tripId, scope.membershipVersion]));
     if (ownerOnly.includes(input.op)) allow(scope.role === 'owner');
-    return change(scope, input, contention);
+    const result = change(scope, input, contention);
+    // Give the planner the authorized revision for a new decision without
+    // reloading the itinerary or rebasing a reviewed outcome.
+    if (input.op === 'load' && scope.role === 'owner') {
+      return result.then(value => ({ ...value, tripRevision: scope.tripRevision }));
+    }
+    return result;
   });
   if (read) return submit();
   if (input.op === 'apply') return submitRevision(access, tripId, input.expectedRevision, submit, { verifyReceipt: true });

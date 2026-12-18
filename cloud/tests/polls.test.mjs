@@ -50,7 +50,7 @@ async function fixture() {
 
 test('the owner opens one group poll with explicit public options and no itinerary mutation', async () => {
   const { api, ownerUid, tripId, trip, poll, load } = await fixture();
-  assert.deepEqual(await poll({ op: 'load' }), { poll: null });
+  assert.deepEqual(await poll({ op: 'load' }), { poll: null, tripRevision: trip.revision });
   const input = opening(trip);
   for (const patch of [
     { confirmed: false }, { kind: 'private' }, { traveler: 'owner' }, { labels: [] }, { labels: ['One'] },
@@ -214,7 +214,7 @@ test('poll IDs cannot cross trips or return through deleted trips, restored back
   await assert.rejects(poll({ op: 'load' }), /denied/);
   const { entries: [row] } = await api({ action: 'trash' });
   await api({ action: 'restoreTrash', trashId: row.trashId });
-  assert.deepEqual(await poll({ op: 'load' }), { poll: null });
+  assert.deepEqual(await poll({ op: 'load' }), { poll: null, tripRevision: (await load()).revision });
   await assert.rejects(poll(first), /changed/);
   await assert.rejects(poll(vote), /changed/);
   assert.ok((await load()).revision > trip.revision);

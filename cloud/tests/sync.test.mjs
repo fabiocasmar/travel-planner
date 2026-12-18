@@ -4429,3 +4429,68 @@ test('canceling an approved schedule preview leaves both histories, revisions an
   await page.getByRole('button', { name: 'Edit schedule Lookout' }).waitFor();
   assert.deepEqual(await snapshot(), before);
 });
+
+test('shared poll publication follows the latest watched trip revision without losing the draft', async t => {
+  const { phone, trip, post } = await fixture(t);
+  const { page, tap, fill, text } = await phone('host');
+  const opens = [];
+  page.on('request', req => {
+    if (req.method() === 'POST' && req.url().endsWith('/shared/api')) {
+      const { action, input } = req.postDataJSON();
+      if (action === 'poll' && input.op === 'open') opens.push(input);
+    }
+  });
+  await tap('Group poll');
+  await tap('New poll');
+  await fill('Option 1', 'Bay');
+  await fill('Option 2', 'Garden');
+  const { scope } = await (await post('partner', { action: 'load' })).json();
+  const edit = { key: 'watch', base: baseOf(trip), operation: { type: 'add', dayId: trip.days[0].dayId, visit: { name: 'Museum' } } };
+  assert.equal((await post('partner', { action: 'apply', scope, input: edit })).status, 200);
+  await text('Revision ' + (trip.revision + 1));
+  await page.getByRole('checkbox', { name: /choices are safe/ }).check();
+  await tap('Open poll');
+  const panel = page.locator('#group-poll');
+  await panel.locator('[role=alert]:visible, input[type=radio]').first().waitFor();
+  assert.deepEqual(opens.map(input => input.expectedRevision), [trip.revision + 1]);
+  await panel.getByRole('radio', { name: 'Garden' }).waitFor();
+});
+
+test('a shared owner can open another poll after applying before the trip watch catches up', async t => {
+  const { trip, phone, post } = await fixture(t);
+  const { scope } = await (await post('host', { action: 'load' })).json();
+  const act = async input => {
+    const result = await post('host', { action: 'poll', scope, input });
+    assert.equal(result.status, 200);
+    return (await result.json()).poll;
+  };
+  const { id } = await act({ op: 'open', kind: 'activity', previous: null, key: 'first', expectedRevision: trip.revision,
+    labels: ['Café', 'Pool'], confirmed: true });
+  await act({ op: 'vote', id, choice: 0, version: 0 });
+  await act({ op: 'close', id });
+  const { page, tap, fill, text } = await phone('host');
+  const resume = Promise.withResolvers();
+  t.after(() => resume.resolve());
+  const sent = [];
+  await page.route('**/shared/api', async route => {
+    const { action, input } = route.request().postDataJSON();
+    if (action === 'load') await resume.promise;
+    if (action === 'poll' && input.op === 'open') sent.push(input);
+    return route.fallback();
+  });
+  await tap('Group poll');
+  await tap('Review outcome');
+  await tap('Apply to trip');
+  await text('Applied in revision ' + (trip.revision + 1) + '.');
+  await tap('New poll');
+  await fill('Option 1', 'Coast');
+  await fill('Option 2', 'Forest');
+  await page.getByRole('checkbox', { name: /choices are safe/ }).check();
+  await tap('Open poll');
+  const panel = page.locator('#group-poll');
+  await panel.locator('[role=alert]:visible, input[type=radio]').first().waitFor();
+  resume.resolve();
+  assert.deepEqual(sent.map(input => input.expectedRevision), [trip.revision + 1]);
+  await panel.getByRole('radio', { name: 'Forest' }).waitFor();
+  await text('Revision ' + (trip.revision + 1));
+});

@@ -226,13 +226,32 @@ async function openTrip(id, prepare = false) {
   }
 }
 
-function isEditing() {
-  return Boolean(document.querySelector('dialog[open], .owner-conflict, #draft-recovery, #group-poll:not([hidden])')
+function isEditing(completedPanel) {
+  const poll = document.querySelector('#group-poll:not([hidden])');
+  return Boolean(document.querySelector('dialog[open], .owner-conflict, #draft-recovery')
+    || (poll && poll !== completedPanel)
     || workspace.querySelector('.sharing input[type=email]')?.value
     || [...workspace.querySelectorAll('.leg input[type=url]')].some(input => input.value !== input.defaultValue));
 }
 
-function savedAfterNavigation(saved) {
+// A poll receipt confirms the revision, but only a fresh authorized load
+// can supply the resulting trip. Never navigate back to a departed trip.
+async function pollApplied(tripId, revision, panel) {
+  if (activeTrip?.tripId !== tripId) {
+    afterNavigation(() => void refreshVisibleLibrary(() => site.readError));
+    return;
+  }
+  if (activeTrip.revision >= revision) return;
+  try {
+    const saved = await storage.loadTrip(tripId);
+    if (saved && saved.revision >= revision) return savedAfterNavigation(saved, panel);
+  } catch { /* The write succeeded even when checking it failed. */ }
+  afterNavigation(() => {
+    if (activeTrip?.tripId === tripId && activeTrip.revision < revision) byId('newer-save').hidden = false;
+  });
+}
+
+function savedAfterNavigation(saved, completedPanel) {
   afterNavigation(() => {
     if (activeTrip?.tripId !== saved.tripId) {
       void refreshVisibleLibrary(() => site.readError);
@@ -242,14 +261,20 @@ function savedAfterNavigation(saved) {
     // A slow response can race a return to the same trip. Never replace
     // an active editor, draft recovery panel or focused workspace control.
     const choosingDay = document.activeElement.matches('select[name=day]');
-    if (isEditing() || (!choosingDay && workspace.contains(document.activeElement))) {
+    if (isEditing(completedPanel) || (!choosingDay && workspace.contains(document.activeElement)
+        && !completedPanel?.contains(document.activeElement))) {
       byId('newer-save').hidden = false;
       return;
     }
-    activeTrip = saved;
-    redrawTrip();
-    document.querySelector('h1').textContent = saved.title;
-    offerDraft(saved);
+    if (completedPanel) {
+      const index = Number(workspace.querySelector('select[name=day]')?.value ?? 0);
+      display(saved, index);
+    } else {
+      activeTrip = saved;
+      redrawTrip();
+      document.querySelector('h1').textContent = saved.title;
+      offerDraft(saved);
+    }
     if (choosingDay) workspace.querySelector('select[name=day]')?.focus({ preventScroll: true });
     storageStatus(() => site.saved);
   });
@@ -316,7 +341,7 @@ function display(trip, index = 0, redraw = false) {
   activeTrip = trip;
   showTrip(workspace, trip, index, {
     sharing: redraw && workspace.querySelector('.trip-sharing'),
-    home: () => home(), save, preferences, wishlist, storage, openTrip,
+    home: () => home(), save, preferences, wishlist, storage, openTrip, pollApplied,
     duplicate: async (options, isOpen) => {
       const current = navigation;
       const onSource = () => current === navigation && !workspace.hidden && workspace.dataset.active === trip.tripId;

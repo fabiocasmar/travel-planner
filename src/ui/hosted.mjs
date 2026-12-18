@@ -53,7 +53,7 @@ function setup({ home, isEditing }) {
   window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
 }
 
-function sharing(container, trip, openTrip) {
+function sharing(container, trip, openTrip, pollApplied) {
   const { tripId, revision } = trip;
   const controls = el('div', null, 'sharing');
   const shared = button(t('Open shared view'), async () => {
@@ -80,7 +80,7 @@ function sharing(container, trip, openTrip) {
   const polls = el('div', null, 'history-control');
   mountPoll(polls, {
     role: 'owner', trip: () => trip, request: input => request({ action: 'poll', tripId, input }),
-    applied: () => openTrip(tripId),
+    applied: (revision, panel) => pollApplied(tripId, revision, panel),
   });
   group.append(controls, activity, polls);
   container.append(group);
