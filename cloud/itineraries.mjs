@@ -12,6 +12,7 @@ const maxCount = 5;
 const maxStored = 48 * 1024;
 const maxExpanded = 1024 * 1024;
 const lifetime = 30 * 86400000;
+const clockSkew = 5 * 60000;
 const fields = ['name', 'location', 'city', 'timeZone', 'mode', 'time', 'durationMinutes', 'fixed'];
 const schedule = visit => Object.fromEntries(fields.filter(k => Object.hasOwn(visit, k)).map(k => [k, visit[k]]));
 const calendar = trip => trip.days.map(({ dayId, date }) => ({ dayId, date }));
@@ -22,30 +23,34 @@ function route(trip) {
     days: trip.days.map(day => rows(day.visits)), pending: rows(trip.pendingVisits ?? []) };
 }
 
-function records({ itineraries, now = Date.now }) {
+function records({ itineraries, now = Date.now }, time = now()) {
   if (typeof itineraries !== 'string' || Buffer.byteLength(itineraries) > maxStored) return [];
-  try {
-    const entries = JSON.parse(itineraries);
-    if (!Array.isArray(entries) || entries.length > maxCount) return [];
-    const time = now();
-    return entries.filter(row => {
-      requireFields(row, ['at', 'revision', 'data', 'id']);
-      const { at, revision, data, id } = row;
-      return Number.isSafeInteger(at) && at >= 0 && at <= time && at > time - lifetime
+  let entries;
+  try { entries = JSON.parse(itineraries); }
+  catch { return []; }
+  if (!Array.isArray(entries)) return [];
+  const valid = [];
+  for (const row of entries) {
+    // A bad entry must not discard valid neighboring snapshots on rewrite.
+    try { requireFields(row, ['at', 'revision', 'data', 'id']); }
+    catch { continue; }
+    const { at, revision, data, id } = row;
+    if (Number.isSafeInteger(at) && at >= 0 && at <= time + clockSkew && at > time - lifetime
         && Number.isSafeInteger(revision) && revision >= 1 && typeof data === 'string'
-        && digest([at, revision, data]) === id;
-    });
-  } catch {
-    // A corrupt archive cannot lock out ordinary edits or grant access.
-    return [];
+        && digest([at, revision, data]) === id) valid.push(row);
+    if (valid.length === maxCount) break;
   }
+  return valid;
 }
 
 export function retainItineraries(scope, before, next) {
-  const previous = records(scope);
+  const time = scope.now();
+  const previous = records(scope, time);
   const value = canonical(route(before));
   if (value !== canonical(route(next)) && Buffer.byteLength(value) <= maxExpanded) {
-    const at = scope.now(), revision = before.revision;
+    // Keep commit order stable when consecutive writes land on different
+    // hosts. Only timestamps within the bounded skew qualify above.
+    const at = Math.max(time, ...previous.map(row => row.at)), revision = before.revision;
     const data = deflateRawSync(value).toString('base64');
     const row = { at, revision, data, id: digest([at, revision, data]) };
     if (Buffer.byteLength(JSON.stringify([row])) <= maxStored) previous.unshift(row);

@@ -1,4 +1,5 @@
 import { bindText, feedback, locale, t, travelMode } from '../i18n/language.mjs';
+import { pageSession } from '../storage/cloud-cache.mjs';
 import { button, el } from './controls.mjs';
 
 const unavailable = {
@@ -44,8 +45,31 @@ export function versionsButton(request, tripId, expectedRevision, openTrip) {
     error.role = 'alert';
     error.tabIndex = -1;
     error.hidden = true;
-    const active = () => dialog.open && opener.isConnected;
+    // A rerender may swap out the opener while we still own the same
+    // workspace. A different trip or signed-out page must see no preview.
+    const workspace = opener.closest('#workspace');
+    const session = pageSession();
+    const sameTrip = () => workspace?.isConnected && !workspace.hidden
+      && workspace.dataset.active === tripId && session === pageSession();
+    const observer = new MutationObserver(active);
+    function clearDialog() {
+      observer.disconnect();
+      dialog.replaceChildren();
+      dialog.remove();
+    }
+    function active() {
+      if (!dialog.open) return false;
+      if (sameTrip()) return true;
+      dialog.close();
+      clearDialog();
+      return false;
+    }
+    function unlock() {
+      close.disabled = false;
+      dialog.removeAttribute('closedby');
+    }
     async function refresh() {
+      if (!active()) return;
       dialog.close();
       if (!opener.isConnected) return;
       // The previous revision remains visible while the reload is in flight.
@@ -64,8 +88,7 @@ export function versionsButton(request, tripId, expectedRevision, openTrip) {
     }
     function report(cause, retry) {
       if (!active()) return;
-      close.disabled = false;
-      dialog.removeAttribute('closedby');
+      unlock();
       bindText(status, () => '');
       if (retry && (!cause.status || cause.status >= 500)) {
         const label = () => t('Close');
@@ -74,7 +97,8 @@ export function versionsButton(request, tripId, expectedRevision, openTrip) {
         bindText(error, () => t('The restore is unconfirmed. Retry the same request or reopen the trip to check the latest revision.'));
       } else {
         rows.replaceChildren();
-        actions.replaceChildren(close, action('Reload trip', refresh));
+        actions.replaceChildren(close);
+        if (opener.isConnected) actions.append(action('Reload trip', refresh));
         bindText(error, () => feedback(cause.message));
       }
       error.hidden = false;
@@ -90,7 +114,13 @@ export function versionsButton(request, tripId, expectedRevision, openTrip) {
       heading.focus();
       try {
         await request(input);
-        if (active()) refresh();
+        if (!active()) return;
+        unlock();
+        if (opener.isConnected) return refresh();
+        reset('Itinerary restored. Reopen the trip to see the latest revision.');
+        const label = () => t('Close');
+        bindText(close, label, label);
+        close.focus();
       } catch (cause) { report(cause, () => restore(input)); }
     }
     async function compare({ id, revision }) {
@@ -141,9 +171,11 @@ export function versionsButton(request, tripId, expectedRevision, openTrip) {
     }, true);
     dialog.oncancel = event => { if (close.disabled) event.preventDefault(); };
     dialog.onclose = () => {
-      dialog.remove();
-      if (opener.isConnected && !document.querySelector('dialog[open]')) opener.focus();
+      clearDialog();
+      if (sameTrip() && opener.isConnected && !document.querySelector('dialog[open]')) opener.focus();
     };
+    observer.observe(workspace, { attributes: true, attributeFilter: ['data-active', 'hidden'] });
+    observer.observe(workspace.parentElement, { childList: true });
     dialog.append(heading, status, rows, error, actions);
     document.body.append(dialog);
     dialog.showModal();
