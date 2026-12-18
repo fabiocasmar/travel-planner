@@ -110,6 +110,32 @@ for (const engine of [chromium, webkit]) describe(engine.name(), () => {
   before(async () => { browser = await engine.launch(); });
   after(async () => browser?.close());
 
+  test('language control fits a 320px phone and reopening the same amount keeps its precision', async t => {
+    const { page, tap, fill, fits } = await session(t, browser, 320);
+    const menu = page.locator('#language');
+    assert.ok((await menu.boundingBox()).height >= 44);
+    await tap('Create my trip');
+    await fill('Trip name', 'Small trip');
+    await fill('Currency', 'KWD');
+    await fill('Start date', '2030-01-30');
+    await fill('End date', '2030-01-31');
+    await tap('Create trip');
+    await page.locator('[name=day]').waitFor();
+    await menu.selectOption('es');
+    await fits();
+    await page.locator('#section-costs button').first().tap();
+    await page.locator('[name=description]').fill('Trip fee');
+    await page.locator('[name=amount]').fill('1,002');
+    await fits();
+    await page.locator('dialog [type=submit]').tap();
+    await page.getByText('Trip fee', { exact: true }).waitFor();
+    await menu.selectOption('en');
+    await tap('Edit expense');
+    assert.equal(await page.locator('[name=amount]').inputValue(), '1.002');
+    assert.equal(await page.locator('[name=date]').inputValue(), '2030-01-30');
+    await fits();
+  });
+
   test('find and reopen a dated trip and an idea by touch at 320px', async t => {
     const { page, tap, fill, select, heading, fits, field } = await session(t, browser, 320, {
       clock: new Date('2031-04-01T08:00:00Z'),

@@ -60,7 +60,7 @@ test('a private save during a refresh transparently retries once with the confir
   assert.deepEqual(a, b);
 });
 
-for (const action of ['save', 'delete', 'promote', 'restoreTrash']) {
+for (const action of ['save', 'duplicate', 'delete', 'promote', 'restoreTrash']) {
   test(action + ' invalidates an older in-flight library read', async t => {
     const { createTripStorage, request } = await import('../../src/storage/cloud.mjs');
     const store = createTripStorage();
@@ -75,6 +75,7 @@ for (const action of ['save', 'delete', 'promote', 'restoreTrash']) {
     });
     const old = store.listTrips();
     if (action === 'delete') await store.deleteTrip('a', 1);
+    else if (action === 'duplicate') await store.duplicateTrip(first, {});
     else if (action === 'save') await store.saveTrip(first, 1);
     else if (action === 'restoreTrash') await request({ action, trashId: 'archived' });
     else await request({ action: 'options', operation: 'promote' });

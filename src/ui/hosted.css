@@ -17,7 +17,7 @@
   border-radius: 50%;
   background: #29836b;
 }
-.cloud-usage p { font-size: 15px; }
+.cloud-usage p { font-size: 0.9375rem; }
 .cloud-usage h3 { margin-top: 18px; }
 .cloud-usage details { margin-top: 6px; }
 .cloud-usage details p { margin-top: 4px; }
@@ -29,10 +29,10 @@
   border-radius: 14px;
   background: #eef3ed;
 }
-.cloud-usage dt { font-size: 14px; color: #48675f; }
+.cloud-usage dt { font-size: 0.875rem; color: #48675f; }
 .cloud-usage dd {
   margin: 0;
-  font-size: 22px;
+  font-size: 1.375rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -54,14 +54,14 @@
   border: 1px solid var(--line);
 }
 .sharing > button { justify-self: start; }
-.sharing h2 { font-size: 26px; }
+.sharing h2 { font-size: 1.625rem; }
 .sharing form {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(160px, 1fr) auto;
   align-items: end;
   margin: 18px 0;
 }
-.sharing small { display: block; font-size: 14px; color: #48675f; }
+.sharing small { display: block; font-size: 0.875rem; color: #48675f; }
 .sharing small button { margin-top: 10px; }
 .sharing a { color: var(--green); overflow-wrap: anywhere; }
 .sharing article {
@@ -79,9 +79,9 @@
 @media (max-width: 630px) {
   .sharing form, .sharing article { grid-template-columns: minmax(0, 1fr); }
   .sharing article .line { grid-area: auto; }
-  .sharing button { padding: 10px 12px; font-size: 14px; }
-  .mode button { padding-inline: 4px; font-size: 14px; }
-  .brand { font-size: 16px; }
+  .sharing button { padding: 10px 12px; font-size: 0.875rem; }
+  .mode button { padding-inline: 4px; font-size: 0.875rem; }
+  .brand { font-size: 1rem; }
 }
 @media (max-width: 380px) {
   .cloud-badge { padding: 4px 6px; }
@@ -89,9 +89,46 @@
   .brand img { width: 24px; height: 24px; }
 }
 
+/* Show both versions even on a narrow screen. Long travel notes wrap. */
+dialog .fields[hidden] { display: none; }
+.owner-conflict { margin-top: 16px; }
+.owner-conflict h3 { margin-top: 0; }
+.owner-conflict table {
+  table-layout: fixed;
+  width: 100%;
+  text-align: left;
+  border-spacing: 0;
+  margin-top: 12px;
+}
+.owner-conflict th, .owner-conflict td {
+  padding: 8px;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.owner-conflict th { font-size: 0.875rem; background: #e9f3ed; }
+.owner-conflict td { border-bottom: 1px solid var(--line); }
+.owner-conflict td + td { border-left: 1px solid var(--line); }
+.owner-conflict small { display: block; color: #48675f; font-weight: 400; }
+.owner-conflict button { margin-top: 12px; }
+.owner-conflict button:disabled { cursor: not-allowed; }
+
+/* Keep the owner’s changed inputs available while a denied trip is hidden.
+   This also covers a full draft review that was open before the denial. */
+main.access-restricted > #page-heading,
+main.access-restricted > :not(.access-notice, .owner-conflict, .restricted-draft),
+main.access-restricted > .restricted-draft > :not(.owner-conflict, .actions) {
+  display: none;
+}
+.access-notice { margin-top: 16px; }
+.owner-conflict label:not(.choice) { margin-top: 12px; }
+
 @media (max-width: 355px) {
   .brand img, .cloud-badge::before { display: none; }
-  .brand { font-size: 15px; }
+  .brand { font-size: 0.9375rem; }
+}
+@media (max-width: 480px) {
+  .sharing { grid-template-columns: minmax(0, 1fr); }
 }
 
 .cloud-trash article {
@@ -109,3 +146,11 @@
 .sharing .access-choices label { display: flex; gap: 8px; align-items: center; min-height: 44px; }
 .sharing .access-choices input { width: 20px; height: 20px; min-height: 0; }
 .sharing .invitations section { overflow-wrap: anywhere; padding: 14px; border-radius: 12px; background: #fff; }
+
+.sharing .field-error { color: #872f21; }
+.sharing [role=alert] { color: #872f21; font-weight: 600; }
+.sharing [role=group] { max-width: 100%; }
+@media (max-width: 48rem) {
+  .sharing, .sharing article, .sharing form { grid-template-columns: minmax(0, 1fr); }
+  .sharing article .line { grid-area: auto; }
+}

@@ -14,7 +14,12 @@ export function buildGoogleLogin(root) {
     format: 'esm', platform: 'browser', target: 'es2022', minify: true, legalComments: 'eof',
   });
   for (const file of Object.keys(result.metafile.inputs)) {
-    if (file !== entry && !file.startsWith('cloud/node_modules/')) throw new Error('Unlisted login input.');
+    if (file === entry || file.startsWith('cloud/node_modules/')) continue;
+    if (!['src/i18n/language.mjs', 'src/i18n/login.mjs'].includes(file)) throw new Error('Unlisted login input.');
+    const source = join(realpathSync(root), file);
+    if (realpathSync(source) !== source || privateCategories(readFileSync(source, 'utf8')).length) {
+      throw new Error('Invalid language resource.');
+    }
   }
   return result.outputFiles[0].text;
 }

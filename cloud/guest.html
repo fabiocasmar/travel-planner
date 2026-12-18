@@ -3,15 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Shared with me · Travel Planner</title>
+  <title data-i18n>Shared with me · Travel Planner</title>
   <link rel="stylesheet" href="/shared/style.css">
-  <script defer src="./guest.js"></script>
+  <script type="module" src="./guest.js"></script>
 </head>
 <body>
-  <header><span>Travel Planner</span><button id="sign-out">Sign out</button></header>
+  <header><span>Travel Planner</span><button id="sign-out" data-i18n>Sign out</button></header>
   <main>
-    <h1>Shared with me</h1>
-    <p>Choose a trip to see its itinerary and shared expenses.</p>
+    <h1 data-i18n>Shared with me</h1>
+    <p data-i18n>Choose a trip to see its itinerary and shared expenses.</p>
     <div role="status" id="status">Checking invitations…</div>
     <div id="trips"></div>
     <noscript>Enable JavaScript to open your invitations.</noscript>
