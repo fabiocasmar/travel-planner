@@ -1,4 +1,5 @@
-import { feedback, t } from '../i18n/language.mjs';
+import { t } from '../i18n/language.mjs';
+import { confirmTemplateAccess, templateReviewButton } from './copy-template.mjs';
 import { nextAdventure } from '../domain/ideas.mjs';
 import { placeTemplate, saveReflection, tripSummary } from '../domain/wrap-up.mjs';
 import { button, editor, el, field, money } from './controls.mjs';
@@ -23,7 +24,7 @@ export function adventureForm(trip, save) {
   });
 }
 
-function showSummary(trip, save, wishlist) {
+function showSummary(trip, save, wishlist, verifyTemplate) {
   const { completed, skipped, categories, spentMinor } = tripSummary(trip);
   const fields = [];
   if (trip.currency) {
@@ -48,36 +49,29 @@ function showSummary(trip, save, wishlist) {
   Object.assign(input, { name: 'reflection', maxLength: 4000, rows: 3, value: trip.wrapUp?.reflection ?? '' });
   label.append(input);
   fields.push(label, el('small', t('Included in the private backup. Use Next adventure to bring selected places into another idea.'), 'wide'));
-  if (trip.days.length) {
-    const error = el('p', '', 'error wide');
-    error.role = 'alert';
-    error.hidden = true;
-    fields.push(button(t('Download places'), () => {
-      try {
-        const template = placeTemplate(trip);
-        const file = new Blob([JSON.stringify(template)], { type: 'application/json' });
-        if (file.size > 1024 * 1024) throw new Error(t('This itinerary exceeds the template size limit.'));
-        const details = template.days.map(d => el('p', t('Day ') + (d.offset + 1) + ' · ' +
-          d.stops.map(s => [s.name, s.city, s.kind === 'meal' ? t('Meal') : ''].filter(Boolean).join(' · ')).join(', '), 'wide'));
-        editor(t('Review places'), t('Save template'), [
-          el('p', t('Check names and cities for personal details. Only the scheduled stops below and their order enter the file.'), 'wide'),
-          ...details,
-        ], () => {
-          const link = el('a');
-          link.download = 'itinerary.json';
-          link.href = URL.createObjectURL(file);
-          link.click();
-          setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-        });
-      } catch (cause) {
-        error.textContent = feedback(cause.message);
-        error.hidden = false;
-      }
-    }), error);
+  if (verifyTemplate && trip.days.length) {
+    fields.push(...templateReviewButton(t('Download places'), verifyTemplate, () => {
+      const template = placeTemplate(trip);
+      const file = new Blob([JSON.stringify(template)], { type: 'application/json' });
+      if (file.size > 1024 * 1024) throw new Error(t('This itinerary exceeds the template size limit.'));
+      const details = template.days.map(d => el('p', t('Day ') + (d.offset + 1) + ' · ' +
+        d.stops.map(s => [s.name, s.city, s.kind === 'meal' ? t('Meal') : ''].filter(Boolean).join(' · ')).join(', '), 'wide'));
+      const form = editor(t('Review places'), t('Save template'), [
+        el('p', t('Check names and cities for personal details. Only the scheduled stops below and their order enter the file.'), 'wide'),
+        ...details,
+      ], async () => {
+        await confirmTemplateAccess(verifyTemplate, form);
+        const link = el('a');
+        link.download = 'itinerary.json';
+        link.href = URL.createObjectURL(file);
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+      });
+    }));
   }
   editor(t('Trip summary'), t('Save reflection'), fields, data => save(saveReflection(trip, data.reflection.trim())));
 }
 
-export function summaryButton(trip, save, wishlist) {
-  return button(t('Trip summary'), () => showSummary(trip, save, wishlist), 'quiet');
+export function summaryButton(trip, save, wishlist, verifyTemplate) {
+  return button(t('Trip summary'), () => showSummary(trip, save, wishlist, verifyTemplate), 'quiet');
 }
