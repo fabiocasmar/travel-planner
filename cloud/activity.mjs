@@ -5,7 +5,11 @@ import { randomUUID } from 'node:crypto';
 import { canonical, requireFields } from '../src/domain/validation.mjs';
 
 const maxEntries = 50;
+// Budget the visible portions of a mixed revision separately. The total
+// stays within the registry's original 32 KiB allowance.
+const limits = { itinerary: 9216, spending: 9216, reservations: 9216, private: 5120 };
 const maxBytes = 32768;
+const maxStoredRows = maxEntries * Object.keys(limits).length;
 const pageSize = 8;
 const topics = {
   trip: 'itinerary', visit: 'itinerary', visitRecord: 'itinerary',
@@ -40,7 +44,7 @@ function read(activity, repair = false) {
   const rows = validated(() => {
     check(typeof activity === 'string' && Buffer.byteLength(activity) <= maxBytes);
     const data = JSON.parse(activity);
-    check(Array.isArray(data) && (repair || data.length <= maxEntries));
+    check(Array.isArray(data) && (repair || data.length <= maxStoredRows));
     return data;
   });
   const entries = [];
@@ -70,18 +74,45 @@ function read(activity, repair = false) {
   return { entries, omitted };
 }
 
+// Settlements appear under Spending for the owner, but must never
+// compete for retention with payments visible to spending guests.
+const visibility = ({ item }) => ownerOnly.has(item) ? 'private' : topics[item];
+
+function retained(entries) {
+  const remaining = new Map(Object.entries(limits).map(([name, bytes]) =>
+    [name, { bytes: bytes - 1, rows: maxEntries }]));
+  const result = [];
+  for (const entry of entries) {
+    const groups = Map.groupBy(entry.changes, visibility);
+    for (const [name, changes] of groups) {
+      const budget = remaining.get(name);
+      // Charge the complete header and array separator independently.
+      // A private detail must never change the cost of a visible row.
+      const cost = Buffer.byteLength(JSON.stringify({ ...entry, changes })) + 1;
+      if (!budget.rows || cost > budget.bytes) {
+        budget.rows = 0;
+        groups.delete(name);
+      } else {
+        budget.bytes -= cost;
+        budget.rows--;
+      }
+    }
+    if (groups.size) {
+      const changes = entry.changes.filter(change => groups.has(visibility(change)));
+      result.push({ ...entry, changes });
+    }
+  }
+  return result;
+}
+
 function append({ activity, role, now = Date.now }, revision, changes) {
   // Ordering follows serialized commits, including ties and clock skew.
-  // Opaque row keys reveal no count of hidden permission or payment events.
   const prior = read(activity, true);
   if (prior.omitted) changes = [...changes, { item: 'history', operation: 'omitted' }];
-  const entries = [{ key: randomUUID(), revision, author: role, at: now(), changes },
-    ...prior.entries.slice(0, maxEntries - 1)];
-  let encoded = JSON.stringify(entries);
-  while (Buffer.byteLength(encoded) > maxBytes && entries.length > 1) {
-    entries.pop();
-    encoded = JSON.stringify(entries);
-  }
+  const entry = { key: randomUUID(), revision, author: role, at: now(), changes };
+  const entries = retained([entry, ...prior.entries]);
+  check(entries[0]?.changes.length === changes.length);
+  const encoded = JSON.stringify(entries);
   read(encoded);
   return encoded;
 }
@@ -246,11 +277,14 @@ export function historyPage(scope, input) {
   if (owner) available.push('private');
   const entries = [];
   let found = before === null;
-  let last = null;
-  for (const { key, revision, at, author, changes } of read(scope.activity).entries) {
+  let last = null, matches = 0;
+  // Apply the same budgets on legacy reads before the first upgraded
+  // mutation. Limit each filter only after checking current permissions.
+  for (const { key, revision, at, author, changes } of retained(read(scope.activity).entries)) {
     const visible = changes.filter(({ item }) => (owner || !ownerOnly.has(item)) && available.includes(topics[item])
       && (topic === 'all' || topic === topics[item]));
     if (!visible.length) continue;
+    if (++matches > maxEntries) break;
     if (!found) {
       found = key === before;
       continue;

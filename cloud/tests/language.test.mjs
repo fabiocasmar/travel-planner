@@ -122,6 +122,7 @@ test('change history localizes filters, roles, positions, operations and delayed
     'Approved', 'Undone', 'Rescheduled', 'Invited', 'Joined', 'Revoked', 'Linked traveler', 'Unlinked traveler',
     'Change history', 'Filter changes', 'Older changes', 'Latest changes', 'Loading changes…', 'Trip history',
     'Some earlier changes could not be read.', 'History unavailable. Reload the latest changes.',
+    'Newest first. Positions refer to the time of each change. Each filter shows up to 50 entries. Older details can expire separately.',
     'Day {0} · {1}', 'Pending · {0}', '{0} and {1} more', 'Revision {0} · {1}', 'Access · {0}',
   ]) assert.ok(shared[key]?.trim(), key);
 });
