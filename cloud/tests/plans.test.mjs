@@ -73,7 +73,16 @@ test('two days, request receipt and active marker commit together, preserving un
   assert.deepEqual((await plans.load('owner', tripId)).trip, trip);
   assert.equal((await plans.load('guest', tripId)).trip.days[0].visits[0].name, 'Walk');
   assert.equal((await ref.collection('requests').get()).size, 0);
+  const history = token => plans.history(token, tripId, { topic: 'itinerary', before: null });
+  assert.deepEqual((await history('guest')).entries.map(row => row.revision), [1]);
   const [first, retry] = await Promise.all([send(command), send(command)]);
+  const log = await history('guest');
+  assert.deepEqual(log.entries.map(row => row.revision), [2, 1]);
+  assert.equal(log.entries[0].author, 'owner');
+  assert.equal(log.entries[0].changes[0].operation, 'moved');
+  assert.equal(log.entries[0].changes[0].day, 2);
+  assert.deepEqual(await history('owner'), { ...log, topics: ['all', 'itinerary', 'spending', 'reservations', 'private'] });
+  assert.doesNotMatch(JSON.stringify(log), /Walk|guest|versionId|visitId|tripId|@/);
   assert.deepEqual(first.trip, retry.trip);
   assert.equal(first.trip.routeRevision, trip.routeRevision + 1);
   assert.equal(first.trip.revision, trip.revision + 1);
@@ -86,6 +95,7 @@ test('two days, request receipt and active marker commit together, preserving un
   await assert.rejects(send({ ...command, operation: { type: 'undo' } }));
   await assert.rejects(send({ ...command, key: 'second' }));
   await access.revoke('owner', tripId, 'guest');
+  await assert.rejects(history('guest'));
   await assert.rejects(plans.load('guest', tripId));
 });
 
@@ -220,4 +230,17 @@ test('equal totals cannot mask an undo that swaps estimates between two activiti
   await assert.rejects(plans.apply('route', tripId, undo), /Undo is unavailable|access denied/);
   assert.deepEqual((await plans.load('owner', tripId)).trip, updated);
   assert.deepEqual((await plans.apply('owner', tripId, undo)).trip.days, trip.days);
+});
+
+test('activity history rejects a tainted record without blocking owner revocation', async () => {
+  const { trip: { tripId } } = await plans.migrate('owner', outline());
+  const invite = await access.issueInvitation('owner', tripId, { recipientUid: 'visitor', role: 'viewer' });
+  await access.redeemInvitation('visitor', tripId, invite.code);
+  const marker = db.doc('tripAccess/' + tripId);
+  await marker.update({ activity: JSON.stringify([{ email: 'Unexpected field' }]) });
+  await assert.rejects(plans.history('visitor', tripId, { topic: 'all', before: null }));
+  await access.revoke('owner', tripId, 'visitor');
+  await assert.rejects(plans.load('visitor', tripId));
+  const log = await plans.history('owner', tripId, { topic: 'all', before: null });
+  assert.deepEqual(log.entries.map(row => row.changes), [[{ item: 'access', operation: 'revoked' }]]);
 });

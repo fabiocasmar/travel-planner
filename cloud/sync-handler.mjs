@@ -14,6 +14,7 @@ const assets = new Map([
   ['/shared/start.mjs', ['start.mjs', 'text/javascript']],
   ['/shared/app.mjs', ['app.mjs', 'text/javascript']],
   ['/shared/client.mjs', ['client.mjs', 'text/javascript']],
+  ['/shared/activity.mjs', ['activity.mjs', 'text/javascript']],
   ['/shared/payments.mjs', ['payments.mjs', 'text/javascript']],
   ['/shared/money.mjs', ['../../src/domain/money.mjs', 'text/javascript']],
 ]);
@@ -155,6 +156,8 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
     switch (action) {
       case 'load':
         return { ...project(await plans.load(token, tripId, scope, canInvite), scope), features: visible };
+      case 'history':
+        return plans.history(token, tripId, input, scope);
       case 'watch': {
         const linked = input && Object.hasOwn(input, 'travelerVersion');
         requireFields(input, ['revision', 'role', ...(linked ? ['travelerVersion'] : [])]);

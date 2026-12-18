@@ -30,6 +30,28 @@ function mountAccess(container, context) {
   });
 }
 
+let historyPanel;
+function closeHistory() {
+  historyPanel?.remove();
+  historyPanel = undefined;
+}
+
+// The offline shell never needs this module or a copy of the history.
+function mountHistory(container, { state, client }) {
+  closeHistory();
+  if (state.phase !== 'confirmed') return;
+  const panel = document.createElement('div');
+  historyPanel = panel;
+  // Every active role can read itinerary history, independently of the
+  // optional files, chat and invitation features.
+  container.after(panel);
+  import('./activity.mjs').then(({ mountActivity }) => {
+    if (panel.isConnected) mountActivity(panel, client.history);
+  }).catch(() => {
+    if (panel.isConnected) panel.textContent = 'History unavailable. Reload to try again.';
+  });
+}
+
 const files = document.createElement('div');
 let dispose, key;
 
@@ -214,10 +236,16 @@ mountSharedTrip({
   ...offline,
   mount(container, context) {
     mountAccess(container, context);
+    mountHistory(container, context);
     mountFiles(container, context);
     mountChat(container, context);
   },
+  onChange(next) {
+    if (!next.trip || next.refreshing) closeHistory();
+    offline.onChange?.(next);
+  },
   onExit(reason, scope) {
+    closeHistory();
     closeInvitations();
     pendingReview = undefined;
     closeFiles();

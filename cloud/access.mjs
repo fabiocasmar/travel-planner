@@ -1,6 +1,7 @@
 // Server-only. Neither the Admin app nor transaction callbacks cross the
 // application boundary. A request supplies an ID token, never a claimed role.
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { recordAccess } from './activity.mjs';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
 import { requireFields, validateId } from '../src/domain/validation.mjs';
@@ -76,7 +77,8 @@ function adapter(app, verifyIdToken, now) {
     const { trip, registry, member } = refs(tripId, uid);
     return db.runTransaction(async tx => {
       const [marker, access, membership] = await tx.getAll(trip, registry, member);
-      const scope = { db, tx, trip, uid, role: 'owner' };
+      const initialRegistry = { ownerUid: uid };
+      const scope = { db, tx, trip, uid, role: 'owner', now, initialRegistry };
       if (marker.exists || access.exists || membership.exists) {
         requireAccess(marker.get('tripId') === tripId && access.get('ownerUid') === uid && membership.get('role') === 'owner'
           && typeof workExisting === 'function');
@@ -92,7 +94,7 @@ function adapter(app, verifyIdToken, now) {
       let result;
       if (work) result = await work(scope);
       else tx.create(trip, { tripId });
-      tx.create(registry, { ownerUid: uid });
+      tx.create(registry, initialRegistry);
       tx.create(member, { role: 'owner' });
       return result;
     });
@@ -115,7 +117,8 @@ function adapter(app, verifyIdToken, now) {
       const membershipVersion = version.seconds + ':' + version.nanoseconds;
       const permissions = role === 'owner' ? { spending: true, reservations: true }
         : storedPermissions(membership.get('permissions'));
-      return work({ db, tx, trip, uid, role, ownerUid: owner, now, membershipVersion, permissions });
+      return work({ db, tx, trip, uid, role, ownerUid: owner, now, membershipVersion, permissions,
+        activity: access.get('activity') });
     }, { readOnly: permission === 'read' });
   }
 
@@ -137,13 +140,15 @@ function adapter(app, verifyIdToken, now) {
     const optional = input.permissions === undefined ? {} : { permissions: guestPermissions(input.permissions) };
     const { recipientUid, role, ttlMs = dayMs } = input;
     requireAccess(shareable(role) && Number.isSafeInteger(ttlMs) && ttlMs > 0 && ttlMs <= 7 * dayMs);
-    return withTrip(token, tripId, 'owner', ({ tx, uid }) => {
+    return withTrip(token, tripId, 'owner', scope => {
+      const { tx, uid } = scope;
       requireAccess(uid !== recipientUid);
       const { invitation } = refs(tripId, recipientUid);
       const code = randomBytes(32).toString('base64url');
       const expiresAt = now() + ttlMs;
       // One slot per recipient. Replacing it invalidates every older code.
       tx.set(invitation, { role, ...optional, expiresAt, digest: digest(tripId, recipientUid, code).toString('hex') });
+      recordAccess(scope, 'invited');
       return { code, expiresAt };
     });
   }
@@ -164,17 +169,21 @@ function adapter(app, verifyIdToken, now) {
       const optional = offer.permissions === undefined ? {} : { permissions: guestPermissions(offer.permissions) };
       tx.set(member, { role: offer.role, ...optional });
       tx.delete(invitation);
+      recordAccess({ db, tx, trip, role: offer.role, now, activity: access.get('activity') }, 'joined');
       return offer.role;
     });
   }
 
   async function revoke(token, tripId, recipientUid) {
-    return withTrip(token, tripId, 'owner', async ({ tx, trip, uid }) => {
+    return withTrip(token, tripId, 'owner', async scope => {
+      const { tx, trip, uid } = scope;
       requireAccess(recipientUid !== uid);
       const { member, invitation } = refs(tripId, recipientUid);
       // A later invitation must never reactivate a revoked member's files.
       const files = await tx.get(trip.collection('privateFiles').where('ownerUid', '==', recipientUid).select());
       const grants = await tx.get(trip.collection('assistantGrants').where('ownerUid', '==', recipientUid).select());
+      const active = (await tx.getAll(member, invitation)).some(row => row.exists);
+      if (active) recordAccess(scope, 'revoked');
       for (const file of files.docs) tx.delete(file.ref);
       for (const grant of grants.docs) tx.delete(grant.ref);
       tx.delete(member);

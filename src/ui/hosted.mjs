@@ -1,3 +1,4 @@
+import { mountActivity } from '../../cloud/sync/activity.mjs';
 import { mountInvitations } from '../../cloud/sync/invitations.mjs';
 import { confirmOversizedDeletion, trashButton } from './cloud-trash.mjs';
 import { usageButton } from './cloud-usage.mjs';
@@ -48,6 +49,9 @@ function sharing(container, tripId) {
   });
   controls.append(shared);
   container.append(controls);
+  const activity = el('div', null, 'history-control');
+  mountActivity(activity, input => request({ action: 'history', tripId, input }));
+  container.append(activity);
 }
 
 export const site = {

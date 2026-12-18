@@ -1115,6 +1115,7 @@ test('a changed role and missing features remove suspended owner panels', async 
   });
   await visibility(page, false);
   await text('editor');
+  await page.getByRole('button', { name: 'Change history' }).waitFor();
   assert.equal(await page.locator('#extensions input, #extensions button').count(), 0);
 });
 

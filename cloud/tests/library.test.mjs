@@ -225,3 +225,42 @@ test('a route-only editor cannot export a trip, write a payment, request costs o
   assert.doesNotMatch(JSON.stringify(moved), /Personal diary|Private lunch|currency|expenses|budgetMinor/);
   assert.equal((await load(tripId)).expenses.length, 1);
 });
+
+test('activity history follows successful revisions, bounded retention, old registries, deletion and private restoration', async () => {
+  const { call, save, pilot, ownerUid } = await fixture();
+  let trip = await save(createTrip({ title: 'Private title', relativeDays: 1 }));
+  const { tripId } = trip;
+  const registry = db.doc('tripAccess/' + tripId);
+  const history = (before = null, id = tripId) => call({ action: 'history', tripId: id, input: { topic: 'all', before } });
+  assert.deepEqual((await history()).entries[0].changes, [{ item: 'trip', operation: 'created' }]);
+  await assert.rejects(call({ action: 'history', tripId, input: { topic: 'all', before: null } }, 'guest'));
+  assert.equal((await shared.migrate(ownerUid, { ...pilot, revision: 0 })).replayed, true);
+  assert.equal((await history(null, pilot.tripId)).entries.length, 1);
+  // A previous host ignores the field. Old records have no invented entries.
+  await registry.set({ ownerUid, summary: (await registry.get()).get('summary') });
+  assert.deepEqual((await history()).entries, []);
+  const first = trip;
+  for (let i = 0; i < 10; i++) trip = await save({ ...trip, title: 'Updated title ' + i });
+  const initial = await history();
+  assert.equal(initial.entries.length, 8);
+  await assert.rejects(history(initial.next, pilot.tripId));
+  assert.deepEqual((await history(initial.next)).entries.map(row => row.revision), [3, 2]);
+  await assert.rejects(save(first));
+  await assert.rejects(save({ ...trip, title: '' }));
+  assert.deepEqual(await history(), initial);
+  for (let i = 0; i < 50; i++) trip = await save({ ...trip, title: 'Another title ' + i });
+  await assert.rejects(history(initial.next), /changed/);
+  const value = (await registry.get()).get('activity');
+  assert.equal(JSON.parse(value).length, 50);
+  assert.ok(Buffer.byteLength(value) < 32768);
+  assert.doesNotMatch(value, /Updated title|Another title|Private title|@/);
+  assert.ok(!value.includes(ownerUid) && !value.includes(tripId));
+  await call({ action: 'delete', tripId, expectedRevision: trip.revision });
+  await assert.rejects(history());
+  assert.equal((await registry.get()).exists, false);
+  const { entries: [{ trashId }] } = await call({ action: 'trash' });
+  await call({ action: 'restoreTrash', trashId });
+  assert.deepEqual((await history()).entries.map(row => row.changes),
+    [[{ item: 'trip', operation: 'restored' }]]);
+  await assert.rejects(history(initial.next));
+});

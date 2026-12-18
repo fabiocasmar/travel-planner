@@ -1,5 +1,6 @@
 // This adapter runs behind the trusted application boundary. Never pass a
 // client-supplied role, transaction callback, snapshot replacement or clock.
+import { historyPage, revisionActivity } from './activity.mjs';
 import { invalidate } from './manifest.mjs';
 import { requireFields, validateId } from '../src/domain/validation.mjs';
 import { addExpense, addVisit, planningOf } from '../src/domain/trips.mjs';
@@ -45,8 +46,12 @@ export async function readSharedPlan({ tx, trip }) {
 export function tripSummary(value) {
   const { tripId, title, destinations, startDate, endDate, revision, days } = value;
   const { stage, timeWindow, archived } = planningOf(value);
-  return { tripId, title, destinations, startDate, endDate, revision, planning: { stage, timeWindow, archived },
+  const summary = { tripId, title, destinations, startDate, endDate, revision, planning: { stage, timeWindow, archived },
     days: days.map(({ dayId, date, offset }) => ({ dayId, date, offset })) };
+  // Leave room in the registry for the 32 KiB log, the owner and
+  // Firestore's per-document overhead, including unusually long trips.
+  check(Buffer.byteLength(JSON.stringify(summary)) <= 950000, 'Trip summary exceeds the shared storage limit.');
+  return summary;
 }
 
 export function writeSharedPlan(scope, next, old, operation, sourceHash = null) {
@@ -61,14 +66,17 @@ export function writeSharedPlan(scope, next, old, operation, sourceHash = null) 
   const removed = [...previous.keys()].filter(key => !parts.has(key));
   check(changed.length + removed.length <= 480 && Buffer.byteLength(JSON.stringify(changed)) <= 8000000,
     'This change exceeds the shared transaction limit.');
+  const activity = revisionActivity(scope, next, old?.value, operation);
   invalidate(scope, 'trips');
   const collection = trip.collection('parts');
   for (const [key, row] of changed) tx.set(collection.doc(key), row);
   for (const key of removed) tx.delete(collection.doc(key));
-  if (!old) tx.create(trip, marker(next));
-  else {
+  if (!old) {
+    scope.initialRegistry.activity = activity;
+    tx.create(trip, marker(next));
+  } else {
     tx.set(trip, marker(next));
-    tx.update(scope.db.collection('tripAccess').doc(trip.id), { summary: tripSummary(next) });
+    tx.update(scope.db.collection('tripAccess').doc(trip.id), { summary: tripSummary(next), activity });
   }
   if (!old || old.value.currentVersionId !== next.currentVersionId) {
     tx.create(trip.collection('versions').doc(next.currentVersionId), {
@@ -398,6 +406,13 @@ export function createCloudTrips(access) {
         const { value } = await readSharedPlan(scope);
         const link = await guestLink(scope, googleGuests);
         return forCaller({ trip: await canUndo(scope, value) ? value : hideUndo(value), role: scope.role }, scope, link);
+      });
+    },
+
+    async history(token, id, input, expectedScope) {
+      return access.withTrip(token, id, 'read', scope => {
+        verifyScope(scope, expectedScope);
+        return historyPage(scope, input);
       });
     },
 

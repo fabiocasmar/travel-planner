@@ -1,0 +1,163 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { tripSummary } from '../plans.mjs';
+import { historyPage, revisionActivity } from '../activity.mjs';
+import { addExpense, addVisit, createTrip } from '../../src/domain/trips.mjs';
+import { pilotCases } from '../../scripts/pilot-fixtures.mjs';
+import { threePayments } from '../../tests/settlement-fixture.mjs';
+import { groupBalances, recordSettlement, reverseSettlement } from '../../src/domain/ledger.mjs';
+
+const owner = { role: 'owner', now: () => 17 };
+const guest = (spending, reservations) => ({ role: 'editor', permissions: { spending, reservations } });
+const page = (activity, scope = owner, topic = 'all', before = null) =>
+  historyPage({ ...scope, activity }, { topic, before });
+const items = result => result.entries.flatMap(entry => entry.changes.map(change => change.item));
+
+test('activity history exposes only changed public fields, filtered individually on mixed revisions and removals', () => {
+  const { dinner } = pilotCases();
+  const next = structuredClone(dinner);
+  const [day] = next.days;
+  const [visit] = day.visits;
+  visit.name = ['private', 'example.invalid'].join('@');
+  visit.note = 'A secret';
+  next.reservations[0].time = '16:30';
+  next.reservations[0].providerReference = 'A second secret';
+  next.expenses = [{ expenseId: 'hidden-key', description: 'Not for export', amountMinor: 700, dayId: day.dayId }];
+  next.revision = 2;
+  const activity = revisionActivity(owner, next, dinner, 'planner');
+  assert.doesNotMatch(activity, /@|secret|16:30|:700\b|hidden-key|Not for export|visitId|provider|dayId|token|password/);
+  assert.deepEqual(items(page(activity, guest(false, false))), ['visit']);
+  assert.deepEqual(items(page(activity, guest(true, false))).sort(), ['payment', 'visit']);
+  assert.deepEqual(items(page(activity, guest(false, true))).sort(), ['reservationRecord', 'visit']);
+  assert.deepEqual(items(page(activity, guest(true, true))).sort(), ['payment', 'reservationRecord', 'visit']);
+  assert.deepEqual(items(page(activity, guest(false, false), 'spending')), []);
+  const removed = revisionActivity({ ...owner, activity }, { ...next, expenses: [], reservations: [], revision: 3 }, next, 'planner');
+  assert.deepEqual(items(page(removed, guest(false, false))), ['visit']);
+  const [entry] = page(removed, guest(true, true)).entries;
+  assert.equal(entry.revision, 3);
+  assert.deepEqual(entry.changes.map(change => [change.operation, change.item, change.number]).sort(),
+    [['removed', 'payment', 1], ['removed', 'reservationRecord', 1]]);
+  assert.deepEqual(page(removed, guest(false, false)).topics, ['all', 'itinerary']);
+});
+
+test('activity history keeps notes, estimates without spending, private refunds, settlement records and reversals scoped', () => {
+  const { dinner } = pilotCases();
+  const privateTrip = structuredClone(dinner);
+  privateTrip.days[0].visits[0].note = 'Confidential';
+  privateTrip.reservations[0].providerReference = 'Private code';
+  privateTrip.reservations[0].refunds.push({ amountMinor: 173 });
+  privateTrip.revision = 2;
+  const hidden = revisionActivity(owner, privateTrip, dinner, 'planner');
+  assert.equal(page(hidden).entries.length, 1);
+  assert.deepEqual(items(page(hidden, guest(true, true))), []);
+  const priced = structuredClone(privateTrip);
+  priced.days[0].visits[1].estimateMinor = 173;
+  priced.revision++;
+  const edited = revisionActivity(owner, priced, privateTrip, 'edit');
+  assert.deepEqual(items(page(edited, guest(false, true))), []);
+  assert.deepEqual(items(page(edited, guest(true, false))), ['estimate']);
+  const trip = threePayments();
+  const paid = recordSettlement(trip, { ...groupBalances(trip).plan[0], settlementId: 'synthetic', currency: trip.currency });
+  paid.revision = 4;
+  const log = revisionActivity(owner, paid, trip, 'settlement');
+  const reversed = reverseSettlement(paid, 'synthetic');
+  reversed.revision++;
+  const history = revisionActivity({ ...owner, activity: log }, reversed, paid, 'reverseSettlement');
+  assert.deepEqual(items(page(history, guest(true, true))), []);
+  assert.deepEqual(page(history, owner, 'spending').entries.map(row => row.changes[0].operation), ['reversed', 'added']);
+});
+
+test('activity history has bounded retention, filtered stable pagination, no unknown fields and safe legacy defaults', () => {
+  let current = createTrip({ title: 'Spring', currency: 'EUR', startDate: '2037-06-01', endDate: '2037-06-01' });
+  let activity;
+  assert.deepEqual(page(activity).entries, []);
+  for (let revision = 1; revision <= 63; revision++) {
+    const next = revision % 2
+      ? addVisit(current, current.days[0].dayId, { name: 'Trip stop ' + revision })
+      : addExpense(current, current.days[0].dayId, { description: 'Private ' + revision, amountMinor: 5 });
+    next.revision = revision;
+    activity = revisionActivity({ ...owner, activity }, next, current, 'planner');
+    current = next;
+  }
+  const first = page(activity, owner, 'spending');
+  assert.equal(first.entries.length, 8);
+  assert.deepEqual(first.entries.map(row => row.revision), [62,60,58,56,54,52,50,48]);
+  assert.ok(first.next);
+  assert.throws(() => page(activity, guest(false, true), 'all', first.next));
+  assert.throws(() => page(activity, owner, 'all', 'malformed'));
+  assert.throws(() => page(activity, owner, 'unknown'));
+  assert.throws(() => historyPage({ ...owner, activity }, { before: null, topic: 'all', role: 'owner' }));
+  const latest = { ...current, title: 'Updated', revision: 64 };
+  const changed = revisionActivity({ ...owner, activity }, latest, current, 'planner');
+  assert.equal(page(changed, owner, 'spending', first.next).entries[0].revision, 46);
+  const rows = [];
+  let cursor = null;
+  do {
+    const batch = page(activity, owner, 'all', cursor);
+    assert.ok(batch.entries.length <= 8);
+    rows.push(...batch.entries);
+    cursor = batch.next;
+  } while (cursor);
+  assert.deepEqual(rows.map(row => row.revision), Array.from({ length: 50 }, (_, i) => 63 - i));
+  assert.ok(rows.every(row => row.at === 17));
+  assert.ok(Buffer.byteLength(activity) <= 32768);
+  const malformed = JSON.parse(activity);
+  malformed[0].changes[0].untrusted = 'private';
+  assert.throws(() => page(JSON.stringify(malformed)));
+  assert.throws(() => page(activity.repeat(100)));
+});
+
+test('activity history identifies a rescheduled stop and the location of its completion without leaking private edits', () => {
+  const { dinner } = pilotCases();
+  const before = structuredClone(dinner);
+  const after = structuredClone(before);
+  const visit = after.days[0].visits[1];
+  visit.durationMinutes += 20;
+  after.revision = 2;
+  const updated = revisionActivity(owner, after, before, 'reschedule');
+  assert.deepEqual(page(updated).entries[0].changes, [{ item: 'visit', number: 2, day: 1, operation: 'rescheduled' }]);
+  const confirmed = { ...after, revision: 3, visitFacts: [...after.visitFacts, { visitId: visit.visitId, actualDate: after.startDate }] };
+  const completed = revisionActivity(owner, confirmed, after, 'complete');
+  assert.deepEqual(page(completed).entries[0].changes, [{ item: 'visit', number: 2, day: 1, operation: 'completed' }]);
+  const adjusted = structuredClone(confirmed);
+  adjusted.revision++;
+  adjusted.budgetMinor = 1;
+  adjusted.visitFacts[0].note = 'Owner notes';
+  adjusted.days[0].visits[1].name = 'Elsewhere';
+  const mixed = revisionActivity(owner, adjusted, confirmed, 'planner');
+  assert.ok(items(page(mixed, owner, 'private')).includes('details'));
+  assert.deepEqual(items(page(mixed, guest(true, true))), ['visit']);
+});
+
+test('activity history caps unusually dense logs by bytes and returns a bounded per-operation summary', () => {
+  const before = threePayments();
+  before.reservations = pilotCases().dinner.reservations;
+  before.settlements = [{ settlementId: 'settled', reversed: false }];
+  const after = structuredClone(before);
+  after.title += ' extra';
+  after.days[0].visits = Array.from({ length: 600 }, (_, index) => ({ visitId: 'stop-' + index }));
+  after.expenses[0].description += ' others';
+  after.expenses.splice(1, 1, { expenseId: 'another' });
+  after.visitFacts = [{ visitId: after.days[0].visits[0].visitId }];
+  after.reservations = pilotCases().dinner.reservations;
+  after.settlements = [{ settlementId: 'settled', reversed: true }, { settlementId: 'another' }];
+  after.wrapUp = { reflection: 'Not exported' };
+  let activity;
+  for (let revision = 1; revision <= 50; revision++) {
+    activity = revisionActivity({ ...owner, activity }, { ...after, revision }, before, 'planner');
+  }
+  const stored = JSON.parse(activity);
+  assert.equal(stored[0].revision, 50);
+  assert.ok(stored.length < 50);
+  assert.ok(Buffer.byteLength(activity) <= 32768);
+  assert.equal(stored[0].changes.find(row => row.item === 'visit' && row.operation === 'added').count, 600);
+});
+
+test('activity history reserves storage for a full log when the registry summary approaches the document limit', () => {
+  const trip = createTrip({ title: 'Long journey', relativeDays: 2 });
+  trip.destinations = Array.from({ length: 5000 }, () => 'A'.repeat(150));
+  assert.equal(tripSummary(trip).destinations.length, 5000);
+  const huge = { ...trip, days: Array.from({ length: 14000 }, (_, offset) =>
+    ({ dayId: crypto.randomUUID(), date: '', offset })) };
+  assert.throws(() => tripSummary(huge), /summary/);
+});

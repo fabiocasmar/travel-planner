@@ -1,5 +1,6 @@
 // The full planner is available only to the configured owner. Collaborators
 // continue to use the projected day view and its typed edit operations.
+import { historyPage } from './activity.mjs';
 import { clearChangedLinks } from './google-roster.mjs';
 import { archive, listTrash, takeFromTrash } from './trash.mjs';
 import { invalidate, marker, refresh } from './manifest.mjs';
@@ -52,7 +53,7 @@ function references(db, uid, id) {
 
 // Also used for atomic scenario promotion. The caller must already hold
 // the owner's verified transaction. Never adopt orphaned data or access.
-export async function insertTrip({ db, tx, uid }, value, minimumRevision = 0) {
+export async function insertTrip({ db, tx, uid, now }, value, minimumRevision = 0) {
   const next = structuredClone(checkTrip(value));
   if (next.revision !== 0) throw new TypeError('Expected a new trip.');
   const { trip, registry, counter, settings, collections } = references(db, uid, next.tripId);
@@ -66,8 +67,9 @@ export async function insertTrip({ db, tx, uid }, value, minimumRevision = 0) {
     throw new TypeError('Invalid trip revision counter.');
   }
   next.revision = previous + 1;
-  writeSharedPlan({ db, tx, trip, uid, role: 'owner' }, next, null, 'create');
-  tx.create(registry, { ownerUid: uid, summary: tripSummary(next) });
+  const initialRegistry = { ownerUid: uid, summary: tripSummary(next) };
+  writeSharedPlan({ db, tx, trip, uid, role: 'owner', now, initialRegistry }, next, null, minimumRevision ? 'restore' : 'create');
+  tx.create(registry, initialRegistry);
   tx.create(registry.collection('members').doc(uid), { role: 'owner' });
   if (last.exists) tx.delete(counter);
   return next;
@@ -162,6 +164,9 @@ export function createLibrary({ db, access, ownerUid, pilotTripId, now = Date.no
           }
           return { pilotTripId, ...result };
         });
+      case 'history':
+        requireFields(input, ['action', 'tripId', 'input']);
+        return owner(input.tripId, scope => historyPage(scope, input.input));
       case 'load':
         requireFields(input, ['action', 'tripId']);
         return owner(input.tripId, async scope => ({ trip: (await readSharedPlan(scope)).value }));
