@@ -3353,13 +3353,14 @@ async function forecastClient(t, engine, serve, missing = false) {
     await panel.getByRole('checkbox', { name: 'Allow one request to Open-Meteo' }).check();
     await tap('Get forecast');
   };
-  const manual = async () => {
+  const manual = async (hours = 0) => {
     await tap('Add weather');
+    await page.getByLabel('Forecast age (hours)').fill(String(hours));
     await page.getByLabel('Feels like (°C)').fill('24');
     await page.getByLabel('Wind (km/h)').fill('5');
     await page.getByLabel('Rain chance (%)').fill('10');
     await page.getByRole('button', { name: 'Save weather', exact: true }).tap();
-    await panel.getByText('Fresh manual entry', { exact: true }).waitFor();
+    await panel.getByText(hours >= 6 ? 'Last saved weather' : 'Fresh manual entry', { exact: true }).waitFor();
   };
   return { owner, trip, page, panel, forecast, tap, allow, manual, requests, errors, home };
 }
@@ -3424,6 +3425,35 @@ for (const engine of [chromium, webkit]) test(engine.name() + ' weather consent 
   assert.equal(requests.length, 1);
 });
 
+for (const engine of [chromium, webkit]) test(engine.name() + ' weather consent uses a fresh forecast for clothing only while manual advice is stale', async t => {
+  const { page, panel, forecast, requests, errors, owner, trip, tap, allow, manual } =
+    await forecastClient(t, engine, forecastResponse);
+  await manual(12);
+  await allow();
+  await forecast.getByText(/Fetched 0 min ago/).waitFor();
+  assert.match(await forecast.innerText(), /Warm coat/);
+  assert.match(await forecast.innerText(), /slower pace/);
+  assert.doesNotMatch(await forecast.innerText(), /Manual entry takes priority/);
+  assert.match(await panel.innerText(), /Last saved weather/);
+  await tap('Update weather');
+  await page.getByLabel('Forecast age (hours)').fill('5.99');
+  await page.getByRole('button', { name: 'Save weather', exact: true }).tap();
+  await panel.getByText('Fresh manual entry', { exact: true }).waitFor();
+  assert.match(await forecast.innerText(), /Manual entry takes priority/);
+  assert.doesNotMatch(await forecast.innerText(), /Warm coat|slower pace/);
+  await page.clock.fastForward(40000);
+  await panel.getByText('Last saved weather', { exact: true }).waitFor();
+  assert.match(await forecast.innerText(), /Warm coat/);
+  assert.match(await forecast.innerText(), /Rain shell/);
+  assert.doesNotMatch(await forecast.innerText(), /Manual entry takes priority/);
+  const stored = (await owner.json({ action: 'private' })).entries;
+  assert.equal(stored.length, 1);
+  assert.equal(stored[0].value[0].entry.feelsLike, 24);
+  assert.equal((await owner.json({ action: 'load', tripId: trip.tripId })).trip.revision, trip.revision);
+  assert.equal(requests.length, 1);
+  assert.deepEqual(errors, []);
+});
+
 test('weather consent cancellation aborts an outstanding request and ignores its response', async t => {
   const hold = Promise.withResolvers();
   const { forecast, tap, allow, requests, panel, errors } = await forecastClient(t, chromium, async route => {
@@ -3461,7 +3491,8 @@ test('weather consent expiry hides advice without polling and manual input recov
 
 test('weather consent never sends or borrows a forecast without saved coordinates', async t => {
   const { panel, requests } = await forecastClient(t, chromium, route => route.abort(), true);
-  await panel.getByText(/Add a date, coordinates and a time zone/).waitFor();
+  assert.match(await panel.innerText(), /Add coordinates/);
+  assert.doesNotMatch(await panel.innerText(), /time zone|Add a date/);
   assert.equal(await panel.getByRole('button', { name: 'Review forecast request' }).count(), 0);
   assert.equal(requests.length, 0);
 });
@@ -4197,7 +4228,12 @@ for (const reason of ['switch', 'missing']) test('offline edge signs out the act
     await editor.json({ action: 'select', tripId: other.tripId });
     await page.getByRole('button', { name: 'Sync now' }).click();
     await page.getByRole('button', { name: 'Return to saved trip' }).waitFor();
-  } else await page.getByRole('button', { name: 'Remove saved days' }).click();
+  } else {
+    await page.getByRole('button', { name: 'Remove saved days' }).click();
+    await page.getByRole('button', { name: 'Confirm removal' }).click();
+    await page.getByText('Saved days removed', { exact: true }).waitFor();
+    assert.equal(await read(), null);
+  }
   assert.equal((await editor.send('/shared/api', { action: 'load' })).status, 200);
   await page.getByRole('button', { name: 'Sign out' }).click();
   await page.getByText('Signed out', { exact: true }).waitFor();
@@ -5342,4 +5378,183 @@ test('itinerary restore previews a changed day in both languages and saves only 
   assert.deepEqual(restored.expenses, paid.expenses);
   assert.equal(restored.revision, changed.revision + 1);
   assert.equal((await shared()).trip.revision, restored.revision);
+});
+
+for (const engine of [chromium, webkit]) {
+  test(engine.name() + ' geographic map keyboard focus follows street consent and leaves other controls alone', async t => {
+    const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+    const { client, ownerUid } = await setup(t, assets);
+    const owner = client();
+    await owner.login(ownerUid);
+    const { trip } = await owner.json({ action: 'save', trip: oceanRoute(), expectedRevision: null });
+    const browser = await engine.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 320, height: 740 }, hasTouch: true, serviceWorkers: 'block' });
+    page.setDefaultTimeout(6000);
+    await routeSession(page, owner);
+    const release = Promise.withResolvers();
+    t.after(() => release.resolve());
+    let attempts = 0;
+    await page.route('https://tile.openstreetmap.org/**', async route => {
+      attempts++;
+      await release.promise;
+      await route.fulfill({ status: 503, body: '' }).catch(() => {});
+    });
+    await page.goto(origin + '/planner/#trip=' + trip.tripId);
+    await page.getByRole('button', { name: 'Geographic map' }).press('Enter');
+    const dialog = page.getByRole('dialog', { name: 'Route map' });
+    const consent = dialog.getByRole('checkbox', { name: 'Allow street tiles for this map' });
+    const start = dialog.getByRole('button', { name: 'Load street map' });
+    const stop = dialog.getByRole('button', { name: 'Turn off street map' });
+    const focused = locator => locator.evaluate(node => document.activeElement === node);
+    const optIn = async () => {
+      const before = attempts;
+      await consent.focus();
+      await page.keyboard.press('Space');
+      // With default keyboard settings on macOS, Option-Tab includes buttons.
+      await page.keyboard.press(engine === webkit && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab');
+      assert.ok(await focused(start));
+      assert.equal(attempts, before);
+      await page.keyboard.press('Enter');
+      await stop.waitFor();
+      assert.ok(await focused(stop), 'Turn off receives focus when Load disappears');
+    };
+    await optIn();
+    await page.keyboard.press('Enter');
+    await consent.waitFor();
+    assert.ok(await focused(consent));
+    assert.equal(await consent.isChecked(), false);
+    assert.ok(await start.isDisabled());
+    await optIn();
+    const canvas = dialog.locator('canvas');
+    await canvas.focus();
+    release.resolve();
+    await dialog.getByText(/Street map unavailable/).waitFor();
+    assert.ok(await focused(canvas), 'A tile failure must not take focus from the map');
+    assert.equal(await consent.isChecked(), false);
+    await optIn();
+    await dialog.getByText(/Street map unavailable/).waitFor();
+    assert.ok(await focused(consent), 'A hidden Turn off button must not lose focus');
+    assert.equal(await consent.isChecked(), false);
+    await consent.press('Space');
+    await start.focus();
+    await dialog.getByLabel('Map day').evaluate((picker, id) => {
+      picker.value = id;
+      picker.dispatchEvent(new Event('change', { bubbles: true }));
+    }, trip.days[2].dayId);
+    assert.ok(await start.isDisabled());
+    assert.ok(await focused(consent), 'Load became disabled on a day without map points');
+    assert.ok(attempts > 0);
+    assert.deepEqual((await owner.json({ action: 'load', tripId: trip.tripId })).trip, trip);
+  });
+}
+
+test('device grant explains a permissions-only review at planner launch in both languages', async t => {
+  const device = await queuedDevice(t);
+  const { page, proxy, editor, saved, read, load, guest, advance } = device;
+  await editDeviceGrant(device, 'editor', true);
+  advance();
+  await editor.login(guest);
+  await page.goto(proxy.origin + '/planner/');
+  const messages = page.locator('main [role=status]');
+  await messages.filter({ hasText: /Permissions changed|The trip changed/ }).waitFor();
+  const key = 'Permissions changed. Review the saved visits before sending.';
+  assert.ok(await page.getByText(key, { exact: true }).isVisible());
+  await page.locator('#language').selectOption('es');
+  await page.getByText(sharedMessages[key], { exact: true }).waitFor();
+  assert.equal((await load()).revision, saved.snapshot.trip.revision);
+  assert.deepEqual((await read()).pending, saved.pending);
+});
+
+test('receipt review keeps one status region and retires its confirmation on the next independent revision', async t => {
+  const { page, proxy, owner, load, read } = await queuedDevice(t);
+  await page.goto(proxy.origin + '/shared/');
+  const status = page.locator('.device-days [role=status]');
+  await status.filter({ hasText: 'Visits confirmed' }).waitFor();
+  const confirmed = await load();
+  await page.getByText('Revision ' + confirmed.revision, { exact: true }).waitFor({ timeout: 20000 });
+  const retained = await status.elementHandle();
+  await page.evaluate(key => window.dispatchEvent(new StorageEvent('storage', { key })), daysKey);
+  assert.equal(await retained.evaluate(el => el.isConnected), true);
+  assert.equal(await status.innerText(), 'Visits confirmed');
+  const next = addExpense(confirmed, confirmed.days[0].dayId, { description: 'New water', amountMinor: 140 });
+  await owner.json({ action: 'save', trip: next, expectedRevision: confirmed.revision });
+  await page.getByText('Revision ' + (confirmed.revision + 1), { exact: true }).waitFor({ timeout: 20000 });
+  await page.waitForFunction(key => JSON.parse(localStorage.getItem(key)).snapshot.trip.revision === 3, daysKey);
+  assert.equal(await retained.evaluate(el => el.isConnected), true);
+  assert.equal(await status.textContent(), '');
+  assert.equal((await read()).pending, null);
+});
+
+for (const surface of ['reader', 'shared', 'paused']) {
+  test('removing queued days requires an explicit decision on the ' + surface, async t => {
+    const device = await queuedDevice(t);
+    const { page, proxy, read, owner, load, saved } = device;
+    if (surface === 'shared') {
+      const current = await load();
+      const trip = addExpense(current, current.days[0].dayId, { description: 'Water', amountMinor: 100 });
+      await owner.json({ action: 'save', trip, expectedRevision: current.revision });
+      await page.goto(proxy.origin + '/shared/');
+      await page.getByText(/Review your saved visits before removing/).waitFor();
+    } else if (surface === 'paused') {
+      await editDeviceGrant(device, 'editor', true);
+      await page.getByRole('button', { name: 'Sync now' }).click();
+      await page.getByText(/Permissions changed. Sign in/).waitFor();
+    }
+    const control = name => page.getByRole('button', { name, exact: true });
+    const remove = control('Remove saved days');
+    const confirm = control('Confirm removal');
+    await remove.click();
+    assert.deepEqual((await read())?.pending, saved.pending);
+    assert.equal(await confirm.evaluate(node => document.activeElement === node), true);
+    await control('Cancel').click();
+    assert.equal(await remove.evaluate(node => document.activeElement === node), true);
+    assert.deepEqual((await read()).pending, saved.pending);
+    await remove.click();
+    await confirm.click();
+    await page.waitForFunction(key => localStorage.getItem(key) === null, daysKey);
+    assert.equal(await read(), null);
+    assert.equal((await load()).visitFacts?.length ?? 0, 0);
+  });
+}
+
+test('the sign-in gate discards a selected copy when time falls behind a later observation', async t => {
+  const { page, read, proxy, advance } = await queuedDevice(t);
+  await page.goto('about:blank');
+  advance(31 * 60000);
+  await page.addInitScript(key => {
+    const saved = JSON.parse(localStorage.getItem(key));
+    localStorage.setItem(key + ':clock', JSON.stringify([saved.savedAt, saved.savedAt + 3600000]));
+  }, daysKey);
+  await page.goto(proxy.origin + '/');
+  await page.getByText(/clock moved back|Sign in again/).waitFor();
+  assert.equal(await read(), null);
+  assert.equal(await page.evaluate(key => localStorage.getItem(key + ':clock'), daysKey), null);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Seaside|Pier|Private expense/);
+});
+
+test('the connected reader requires sign-in when the session expires and retains queued work without showing the trip', async t => {
+  const { page, proxy, saved, read, advance } = await queuedDevice(t);
+  advance(31 * 60000);
+  await page.goto(proxy.origin + '/shared/saved.html');
+  await page.getByText(/Sign in again to sync/).waitFor();
+  assert.equal(page.url(), proxy.origin + '/');
+  assert.equal(await page.getByRole('link', { name: 'Open saved days' }).count(), 0);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Pier|Beach|Coast|Seaside/);
+  assert.deepEqual((await read()).pending, saved.pending);
+});
+
+test('an unconfirmed delivery needs a separate removal decision and keeps its warning on cancellation', async t => {
+  const { page, proxy, read, load } = await queuedDevice(t);
+  proxy.dropFirstApply = true;
+  await page.getByRole('button', { name: 'Sync now' }).click();
+  await page.getByText(/could not confirm/).waitFor();
+  const sealed = await read();
+  assert.equal(sealed.sealed, true);
+  await page.getByRole('button', { name: 'Remove saved days' }).click();
+  await page.getByRole('button', { name: 'Confirm removal' }).waitFor();
+  assert.match(await page.locator('body').innerText(), /A sent request may already be saved/);
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  assert.deepEqual(await read(), sealed);
+  assert.equal((await load()).visitFacts.length, 1);
 });

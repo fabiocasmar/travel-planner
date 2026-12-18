@@ -50,6 +50,28 @@ test('undated, missing-coordinate, completed or unzoned stops cannot acquire a r
   assert.throws(() => validateWeather({ ...reading, period: 'unavailable' }));
 });
 
+test('weather guidance reports only missing inputs and unsupported zones on upcoming stops', async () => {
+  const { weatherAvailability } = await import('../src/domain/weather.mjs');
+  const trip = itinerary();
+  const [day] = trip.days;
+  const [east, west] = day.visits;
+  const inspect = () => weatherAvailability(trip, day);
+  assert.deepEqual(inspect().stops, weatherStops(trip, day));
+  assert.deepEqual(inspect().issues, []);
+  east.timeZone = 'Invalid/Zone';
+  assert.deepEqual(inspect().issues, ['unsupportedZone']);
+  assert.deepEqual(inspect().stops.map(stop => stop.name), ['West']);
+  west.timeZone = '';
+  trip.routeData.stops = [];
+  day.date = '';
+  assert.deepEqual(inspect().issues.sort(), ['coordinates', 'date', 'unsupportedZone', 'zone']);
+  trip.visitFacts = [{ visitId: east.visitId }];
+  assert.deepEqual(inspect().issues.sort(), ['coordinates', 'date', 'zone']);
+  trip.visitFacts.push({ visitId: west.visitId });
+  assert.deepEqual(inspect(), { stops: [], issues: ['completed'] });
+  assert.deepEqual(weatherAvailability(trip, null), { stops: [], issues: [] });
+});
+
 test('clothing and pace update from a fresh entry without changing the itinerary', () => {
   const trip = itinerary();
   const initial = structuredClone(trip);

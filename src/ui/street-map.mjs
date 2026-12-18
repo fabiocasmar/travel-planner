@@ -27,12 +27,15 @@ export function mountStreets(container, frame, redraw) {
   label.append(allow, el('span', t('Allow street tiles for this map')));
   const load = button(t('Load street map'), () => {
     if (!allow.checked || !container.isConnected || document.hidden || !navigator.onLine) return;
+    const follow = details.contains(document.activeElement);
     enabled = true;
-    details.hidden = true;
     stop.hidden = false;
     link.href = 'https://www.openstreetmap.org/copyright';
     link.hidden = false;
+    if (follow) stop.focus({ preventScroll: true });
+    details.hidden = true;
     frame.scrollIntoView({ block: 'center' });
+    if (follow) stop.scrollIntoView({ block: 'nearest' });
     redraw();
   });
   const stop = button(t('Turn off street map'), () => disable(''));
@@ -49,7 +52,11 @@ export function mountStreets(container, frame, redraw) {
   let enabled = false, current, timer, deadline, hasView = false;
   const images = new Map();
   const events = new AbortController();
-  const controls = () => { load.disabled = !allow.checked || !navigator.onLine || !hasView; };
+  function controls() {
+    const disabled = !allow.checked || !navigator.onLine || !hasView;
+    if (disabled && document.activeElement === load) allow.focus();
+    load.disabled = disabled;
+  }
   controls();
   allow.onchange = controls;
 
@@ -65,10 +72,12 @@ export function mountStreets(container, frame, redraw) {
     for (const image of images.values()) image.close();
     images.clear();
     enabled = false;
-    link.hidden = stop.hidden = true;
-    link.removeAttribute('href');
     allow.checked = false;
     details.hidden = false;
+    // Disconnection and tile errors can arrive while the user is elsewhere.
+    if (document.activeElement === stop || document.activeElement === link) allow.focus();
+    link.hidden = stop.hidden = true;
+    link.removeAttribute('href');
     message.textContent = notice;
     controls();
     redraw();
