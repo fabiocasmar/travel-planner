@@ -30,3 +30,17 @@ test('invitation actions and confirmation questions use distinct punctuation', (
   assert.doesNotMatch(shared['Remove {0}'], /[¿?]/);
   assert.match(shared['Remove access for {0}?'], /^¿[^¿?]+\?$/);
 });
+
+test('private conflict translations stay in the hosted owner catalog', () => {
+  for (const key of [
+    'Draft saved in this tab for 30 minutes.',
+    'Add this activity again',
+    'This activity may have been saved and then removed. Check before adding it again.',
+    'The save may have completed. Check the trip before entering it again. Reopening may lose unsaved changes.',
+    'Session expired. Copy your edits before signing in again.',
+    'Sign in again',
+  ]) {
+    assert.ok(owner[key]?.trim() && owner[key] !== key, key);
+    assert.ok(!Object.hasOwn(planner, key) && !Object.hasOwn(shared, key), key);
+  }
+});

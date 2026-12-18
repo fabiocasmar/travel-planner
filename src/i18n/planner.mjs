@@ -1,10 +1,6 @@
 import { domain } from './domain.mjs';
 
 export const planner = Object.fromEntries([
-  ["Draft saved in this tab for 30 minutes.","Borrador guardado en esta pestaña durante 30 minutos."],
-  ["Add this activity again","Volver a agregar esta actividad"],
-  ["This activity may have been saved and then removed. Check before adding it again.","Es posible que esta actividad se haya guardado y luego eliminado. Verifícalo antes de volver a agregarla."],
-  ["The save may have completed. Check the trip before entering it again. Reopening may lose unsaved changes.","Es posible que el cambio se haya guardado. Revisa el viaje antes de volver a ingresarlo. Si vuelves a abrir el planificador, podrías perder los cambios sin guardar."],
   ...Object.entries(domain),
   ["Retry", "Reintentar"],
   ["Redacted activity names are saved as “Unnamed activity”.", "Los nombres ocultos se guardan como “Unnamed activity” (actividad sin nombre)."],
