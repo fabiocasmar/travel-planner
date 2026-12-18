@@ -31,7 +31,7 @@ export function hostedWeather(panel) {
   const body = el('div');
   node.append(title, status, body);
   const session = forecastSession((url, options) => fetch(url, options));
-  let stop, manual, timer, generation = 0, pending = false;
+  let stop, manual, timer, generation = 0, pending = false, reviewing = false;
   const observer = new MutationObserver(() => {
     if (!panel.isConnected || !panel.open) clear();
   });
@@ -43,7 +43,7 @@ export function hostedWeather(panel) {
     observer.disconnect();
     removeEventListener('pagehide', clear);
     document.removeEventListener('visibilitychange', visible);
-    pending = false;
+    pending = reviewing = false;
     stop = manual = undefined;
     body.replaceChildren();
     status.textContent = '';
@@ -56,16 +56,17 @@ export function hostedWeather(panel) {
   }
   function reset(message) {
     generation++;
-    pending = false;
+    pending = reviewing = false;
     session.forget();
     render(message);
     title.focus();
   }
 
   function review() {
-    if (!active() || pending) return;
+    if (!active() || pending || reviewing) return;
     const target = session.review(stop);
     if (!target) return render();
+    reviewing = true;
     const check = el('input');
     check.type = 'checkbox';
     const label = el('label', null, 'choice');
@@ -73,6 +74,7 @@ export function hostedWeather(panel) {
     const confirm = button(t('Get forecast'), async event => {
       if (!event.isTrusted || !active() || pending || !check.checked || confirm.disabled) return;
       const own = ++generation;
+      reviewing = false;
       pending = true;
       confirm.disabled = true;
       const result = session.send(stop, target);
@@ -157,7 +159,8 @@ export function hostedWeather(panel) {
       document.addEventListener('visibilitychange', visible);
     }
     manual = entry;
-    if (!pending) render();
+    // Updating manual advice must preserve an open review for the same stop.
+    if (!pending && !reviewing) render();
   }
   return { node, display, clear };
 }
