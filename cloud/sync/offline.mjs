@@ -23,11 +23,11 @@ function project({ scope, role, trip }, dayId) {
   check(['owner', 'editor', 'viewer'].includes(role));
   const selected = trip.days.find(day => day.dayId === dayId);
   check(id(dayId) && selected && date(selected.date) && counter(selected.offset));
-  const visits = selected.visits.map(({ visitId, name, location = '', time = '', timeZone = '', zone = '', fixed = false, lead }) => {
-    check(id(visitId) && [name, location, time, timeZone, zone].every(text) && typeof fixed === 'boolean');
+  const visits = selected.visits.map(({ visitId, name, location = '', time = '', timeZone: visitZone = '', zone = '', fixed = false, lead }) => {
+    check(id(visitId) && [name, location, time, visitZone, zone].every(text) && typeof fixed === 'boolean');
     // Keep only the bounded duration of the approach. A saved day has
     // no current booking status, private origin, fare or transfer matrix.
-    return { visitId, name, location, time, timeZone, fixed, ...(!timeZone && zone && { zone }),
+    return { visitId, name, location, time, timeZone: visitZone, fixed, ...(!visitZone && zone && { zone }),
       ...(counter(lead) && lead <= 1440 && { lead }) };
   });
   const day = { dayId, offset: selected.offset, date: selected.date, visits };
@@ -281,8 +281,12 @@ export function deviceDays(storage, clock = Date.now) {
       const current = read();
       if (!current || current.pending || current.paused) return;
       if (!sameMember(current, input) && !(input.role === 'viewer' && sameGrant(current, input))) return;
-      if (input.trip.revision <= current.snapshot.trip.revision) return;
+      const previous = current.snapshot.trip.revision;
+      // Viewer permissions can change without a new trip revision. Rebuild
+      // even at the same revision to drop lock flags from hidden bookings.
+      if (input.trip.revision < previous || (input.trip.revision === previous && input.role !== 'viewer')) return;
       const snapshot = refreshed(current.snapshot.trip, input);
+      if (snapshot && JSON.stringify(snapshot) === JSON.stringify(current.snapshot)) return;
       if (!this.replace(current, snapshot ? { ...current, snapshot } : null)) return 'changed';
       return snapshot ? 'ready' : snapshot === null ? 'removed' : 'unavailable';
     },
@@ -461,13 +465,31 @@ export async function reconcileDays(store, request, hosted = false, inspectOnly 
       return await replace({ ...current, sealed: false, conflict: true }) ? 'conflict' : 'changed';
     }
     if (current.pending && [400, 409, 422].includes(error?.status)) return conflict();
-    return current.paused ?? 'waiting';
+    return current.paused ?? (current.pending ? 'waiting' : 'unchecked');
   }
 }
 
 function dropReader() {
   try { void globalThis.caches?.delete(daysCache).catch(() => {}); }
   catch { /* The reader contains only public code and no trip data. */ }
+}
+
+// Prompt only for an explicit exit. A revoked session or a logout in
+// another tab must still clear the browser without a second prompt.
+export function confirmSavedSignOut(t) {
+  let raw, saved;
+  try {
+    raw = localStorage.getItem(daysKey);
+    saved = JSON.parse(raw);
+  } catch { return true; } // Unavailable storage must not prevent sign-out.
+  if (!saved?.pending) return true;
+  const message = saved.sealed
+    ? t('Sign out and remove the saved days? Sent visits may already be saved on the trip. Check before recording them again.')
+    : t('Sign out and remove the saved days? This discards unsent visits.');
+  if (!window.confirm(message)) return false;
+  // Another tab may have added a stop or received a response during the prompt.
+  try { return raw === localStorage.getItem(daysKey); }
+  catch { return true; }
 }
 
 export function forgetDeviceDays() {

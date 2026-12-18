@@ -6,6 +6,7 @@ import { chromium, webkit } from 'playwright-core';
 import { buildClient } from '../../scripts/build.mjs';
 import { addExpense, addVisit, createTrip, toBackup } from '../../src/domain/trips.mjs';
 import { configureRoute } from '../../src/domain/routes.mjs';
+import { planner } from '../../src/i18n/planner.mjs';
 import { workspace } from '../client-fixture.mjs';
 
 const at = '2030-03-01T06:40:00Z';
@@ -168,4 +169,55 @@ test('Today keeps the previous night’s stop available after local midnight and
   const { readFile } = await import('node:fs/promises');
   const backup = JSON.parse(await readFile(await file.path(), 'utf8'));
   assert.equal(backup.trip.visitFacts[0].actualDate, '2030-03-02');
+});
+
+for (const engine of [chromium, webkit]) test(engine.name() + ' Today permits retry after an aborted local planner write', async t => {
+  const { root, dist } = workspace(t);
+  await buildClient(root);
+  const browser = await engine.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 720 }, hasTouch: true });
+  page.setDefaultTimeout(5000);
+  await page.route('**/*', route => route.request().url().startsWith('file:') ? route.continue() : route.abort());
+  await page.clock.setFixedTime(new Date(at));
+  await page.goto(pathToFileURL(join(dist, 'index.html')).href);
+  await page.locator('#restore-file').setInputFiles({
+    name: 'trip.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(toBackup(tour('2030-03-03')))),
+  });
+  const card = page.locator('#mobile-today');
+  await card.getByRole('heading', { name: 'Market' }).waitFor();
+  const spanish = engine === webkit;
+  if (spanish) await page.locator('#language').selectOption('es');
+  const day = page.locator('select[name=day]');
+  await day.selectOption('2');
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) {
+      const result = put.apply(this, args);
+      if (this.name === 'trips') {
+        IDBObjectStore.prototype.put = put;
+        this.transaction.abort();
+      }
+      return result;
+    };
+  });
+  const mark = card.locator('#today-done');
+  await mark.tap();
+  const error = card.getByRole('alert');
+  await error.waitFor();
+  assert.ok(await mark.isEnabled(), 'A failed local write must not lock the button');
+  const message = 'Visit not saved. Check your device storage and try again.';
+  assert.equal(await error.innerText(), spanish ? planner[message] : message);
+  assert.equal(await card.locator('#today-stop').innerText(), 'Market');
+  assert.equal(await day.inputValue(), '2');
+  await mark.tap();
+  await card.getByRole('heading', { name: 'Garden' }).waitFor();
+  assert.equal(await error.count(), 0);
+  assert.equal(await day.inputValue(), '2');
+  const [file] = await Promise.all([page.waitForEvent('download'),
+    page.getByRole('button', { name: spanish ? planner['Download backup'] : 'Download backup', exact: true }).tap()]);
+  const { readFile } = await import('node:fs/promises');
+  const backup = JSON.parse(await readFile(await file.path(), 'utf8'));
+  assert.equal(backup.trip.visitFacts.length, 1);
+  assert.equal(backup.trip.visitFacts[0].visitId, backup.trip.days[0].visits[0].visitId);
 });
