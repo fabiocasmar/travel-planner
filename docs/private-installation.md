@@ -32,8 +32,9 @@ and default `dist/` against a fresh in-memory build. It does not repair files.
 The separate [distribution audit](privacy.md#private-distribution-audit)
 adds history and reference checks. Open `dist/index.html` offline, create a
 fictional trip and reopen it. Stop here for offline-only use. Keep the whole
-directory together. A build replaces `dist/`, so retain the checked package
-elsewhere before running other build variants.
+directory together. A standalone `npm run build` replaces `dist/`, so retain
+the checked package elsewhere before building another standalone variant.
+The private packaging command below leaves `dist/` in place.
 
 For the hosted planner, install Java 21 and the locked cloud dependencies.
 Run the tests in a disposable checkout with the same revision.
@@ -257,8 +258,9 @@ CLOUDSDK_CONFIG="${google_profile:?}" node scripts/preflight-private.mjs \
   --vercel-cli "${vercel_binary:?}" < "${private_settings:?}"
 ```
 
-The hosted check repeats the offline audit and checks the installed cloud
-packages. It uses a short-lived gcloud credential in memory and sends
+The hosted check repeats the offline audit and checks the names and locked
+versions of `firebase-admin`, `firebase` and `jose` in `cloud/node_modules/`
+before reading settings. It uses a short-lived gcloud credential in memory and sends
 `X-Goog-User-Project` for the selected project. The Vercel CLI performs
 GET requests using its own profile. The checks compare both accounts,
 project and billing metadata, team ownership, Node runtime, production
@@ -302,7 +304,13 @@ operator settings, credentials, backups or a static copy of the planner.
 
 ```sh
 node scripts/build-private-pilot.mjs --with-google --with-planner
+node scripts/preflight-private.mjs
 ```
+
+The second command repeats the offline check after packaging. The hosted
+planner is built in memory and staged separately. If the offline package is
+missing or stale, check the source revision, rebuild the default package
+with `npm run build` and repeat the preflight before continuing.
 
 For chat add `--with-remote` to the planner build and verification commands.
 Build the separate issuer with `node scripts/build-pilot-issuer.mjs`. Use

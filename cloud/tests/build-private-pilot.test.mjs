@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { buildClient } from '../../scripts/build.mjs';
+import { inspectDistribution } from '../../scripts/distribution.mjs';
 import { buildPrivatePilot } from '../../scripts/build-private-pilot.mjs';
 
 function fixture(t) {
@@ -147,4 +151,26 @@ test('the multi-trip build protects its planner, includes only reviewed assets a
   for (const name of ['api', 'example.js', 'guest.html', 'workspace.mjs']) assert.equal(match('GET', name).status, 404);
   assert.ok(!existsSync(join(output, 'static')));
   assert.ok(!existsSync(join(output, 'functions/pilot.func/cloud/planner/example.js')));
+});
+
+test('packaging the private planner keeps the checked default distribution intact', async t => {
+  const root = fixture(t);
+  for (const path of ['LICENSE', 'src', 'scripts/build.mjs', 'scripts/build-private-pilot.mjs',
+    'scripts/build-google-login.mjs', 'scripts/privacy-rules.mjs']) {
+    cpSync(new URL('../../' + path, import.meta.url), join(root, path), { recursive: true });
+  }
+  writeFileSync(join(root, 'cloud/google-start.mjs'), 'document.title="Travel Planner";');
+  mkdirSync(join(root, 'node_modules'));
+  const esbuild = dirname(fileURLToPath(import.meta.resolve('esbuild/package.json')));
+  symlinkSync(esbuild, join(root, 'node_modules/esbuild'), 'junction');
+  const inspect = () => inspectDistribution(root, join(root, 'dist'), false);
+  await buildClient(root);
+  const before = await inspect();
+  const stage = execFileSync(process.execPath, ['scripts/build-private-pilot.mjs', '--with-google', '--with-planner'], {
+    cwd: root, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: root, npm_config_offline: 'true' },
+  }).trim();
+  const planner = join(root, stage, '.vercel/output/functions/pilot.func/cloud/planner/index.html');
+  assert.match(readFileSync(planner, 'utf8'), /data-storage="cloud"/);
+  assert.match(readFileSync(join(root, 'dist/index.html'), 'utf8'), /data-storage="local"/);
+  assert.deepEqual(await inspect(), before);
 });

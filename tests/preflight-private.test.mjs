@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildClient } from '../scripts/build.mjs';
+import { inventory } from '../scripts/distribution.mjs';
 import { preflight } from '../scripts/preflight-private.mjs';
 
 const account = ['personal', 'example.invalid'].join('@');
@@ -153,6 +155,75 @@ test('the command reports an empty checkout without printing the path, tracing e
     assert.equal(result.stdout, '');
     expectRedacted(result.stderr);
   }
+});
+
+test('a real hosted checkout requires all three locked packages before it reads private settings', async t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'planner-checkout-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', args, { cwd, stdio: 'pipe' });
+  const put = (path, text) => writeFileSync(join(cwd, path), text);
+  git('init', '-q');
+  git('config', 'user.name', 'Fixture');
+  git('config', 'user.email', ['fixture', 'users.noreply.github.com'].join('@'));
+  git('config', 'commit.gpgsign', 'false');
+  for (const path of ['LICENSE', 'src', 'package-lock.json', 'cloud/package-lock.json', 'docs/dependencies.md',
+    'scripts/preflight-private.mjs', 'scripts/distribution.mjs', 'scripts/audit-git.mjs', 'scripts/build.mjs', 'scripts/privacy-rules.mjs']) {
+    cpSync(new URL('../' + path, import.meta.url), join(cwd, path), { recursive: true });
+  }
+  // Reuse only the local build tool. No provider adapter or live settings enter the checkout.
+  mkdirSync(join(cwd, 'node_modules'));
+  const esbuild = dirname(fileURLToPath(import.meta.resolve('esbuild/package.json')));
+  symlinkSync(esbuild, join(cwd, 'node_modules/esbuild'), 'junction');
+  put('.gitignore', 'dist/\nnode_modules/\n');
+  put('.nvmrc', process.versions.node);
+  git('add', '.');
+  git('commit', '-qm', 'Synthetic checkout');
+  await buildClient(cwd);
+
+  function run(...args) {
+    const result = spawnSync(process.execPath, ['scripts/preflight-private.mjs', ...args], {
+      cwd, input: hidden, encoding: 'utf8', env: { PATH: process.env.PATH },
+    });
+    expectRedacted([result.stdout, result.stderr]);
+    assert.doesNotMatch(result.stderr, /Error:|stack|planner-checkout-/);
+    return result;
+  }
+  function stopped(label) {
+    const result = run('--hosted');
+    assert.equal(result.status, 1, label);
+    assert.equal(result.stdout, '', label);
+    assert.match(result.stderr, /^STOP\. Check the clean checkout, .*offline package in dist\.\s*$/, label);
+  }
+  const lock = JSON.parse(readFileSync(join(cwd, 'cloud/package-lock.json')));
+  function install(name, fields = {}) {
+    const path = 'cloud/node_modules/' + name;
+    mkdirSync(join(cwd, path), { recursive: true });
+    const version = lock.packages['node_modules/' + name].version;
+    put(path + '/package.json', JSON.stringify({ name, version, ...fields }));
+  }
+  assert.equal(run().status, 0);
+  stopped('missing cloud install');
+  const names = ['firebase-admin', 'firebase', 'jose'];
+  for (const name of names) install(name);
+  // Malformed input must only be considered after the checkout has passed.
+  assert.match(run('--hosted', '--initial').stderr, /^STOP\. Supply the private expectation document/);
+  for (const name of names) {
+    install(name, { version: hidden });
+    stopped('version drift for ' + name);
+    install(name);
+  }
+  put('cloud/node_modules/jose/package.json', hidden);
+  stopped('malformed manifest');
+  install('jose');
+  install('firebase', { name: hidden });
+  stopped('wrong package at the expected version');
+  install('firebase');
+  delete lock.packages['node_modules/jose'];
+  put('cloud/package-lock.json', JSON.stringify(lock));
+  put('docs/dependencies.md', inventory(cwd));
+  git('commit', '-qam', 'Remove one host lock entry');
+  assert.equal(run().status, 0);
+  stopped('missing lock entry with a current license inventory');
 });
 
 for (const remote of [false, true]) test('private preflight checks only the selected services with redacted, read-only adapters · chat ' + remote, async () => {

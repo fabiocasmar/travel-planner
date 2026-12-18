@@ -29,7 +29,9 @@ async function audit(hosted) {
     const lock = manifest('package-lock.json');
     for (const name of ['firebase-admin', 'firebase', 'jose']) {
       const pkg = 'node_modules/' + name;
-      if (manifest(pkg + '/package.json').version !== lock.packages[pkg].version) throw new Error();
+      const installed = manifest(pkg + '/package.json');
+      const pinned = lock.packages[pkg]?.version;
+      if (typeof pinned !== 'string' || installed.name !== name || installed.version !== pinned) throw new Error();
     }
   }
 }
