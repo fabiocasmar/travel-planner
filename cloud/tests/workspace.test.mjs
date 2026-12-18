@@ -7606,3 +7606,52 @@ test('an interrupted access check with no queue explains how to retry on the pla
   await page.getByRole('button', { name: 'Sync now' }).click();
   await page.getByText('Saved days checked', { exact: true }).waitFor();
 });
+
+for (const shared of [false, true]) {
+  test('guided consent waits for the grant reply across preview expiry · ' + (shared ? 'shared' : 'owner'), { timeout: 30000 }, async t => {
+    const { page, tap, start, consentPreview, dialog, owner, calls, trip, load, advance } = await guidedPhone(t, chromium);
+    const panel = shared ? page.locator('#extensions') : dialog;
+    if (shared) {
+      await tap('Open shared view');
+      await tap('Remote chat');
+    }
+    await page.clock.install({ time: Date.now() });
+    if (shared) {
+      await tap('Use this trip');
+      await panel.getByRole('combobox', { name: 'Assistant provider' }).selectOption('claude-pilot');
+      await panel.getByLabel('I will use my own Claude account').check();
+      await panel.getByLabel(/My client supports remote MCP/).check();
+      await panel.getByLabel('Share anonymous itinerary order and fixed status').check();
+      await tap('Preview chat access');
+      await panel.locator('pre').waitFor();
+    } else {
+      await start();
+      await consentPreview(false);
+    }
+
+    const committed = Promise.withResolvers(), deliver = Promise.withResolvers();
+    await page.route(origin + '/shared/api', async route => {
+      const body = route.request().postDataJSON();
+      if (body.input?.input?.action !== 'grant') return route.fallback();
+      const result = await owner.send('/shared/api', body);
+      const reply = await result.text();
+      committed.resolve(result.status);
+      await deliver.promise;
+      await route.fulfill({ status: result.status, contentType: 'application/json', body: reply }).catch(() => {});
+    });
+    advance(116000);
+    await page.clock.fastForward(116000);
+    try {
+      await tap('Grant chat access');
+      assert.equal(await committed.promise, 200);
+      advance(5000);
+      await page.clock.fastForward(5000);
+      assert.doesNotMatch(await panel.innerText(), /consent preview expired|Check access|Pairing code/);
+      assert.ok(await panel.getByRole('button', { name: 'Grant chat access' }).isDisabled());
+    } finally { deliver.resolve(); }
+    await panel.getByRole('button', { name: 'Revoke chat access' }).waitFor();
+    assert.match(await panel.innerText(), /Pairing code/);
+    assert.equal(calls.filter(action => action === 'grant').length, 1);
+    assert.deepEqual(await load(), trip);
+  });
+}
