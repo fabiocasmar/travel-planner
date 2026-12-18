@@ -1115,7 +1115,10 @@ test('owner restores a private trip on a phone, old guest sessions stay revoked 
   const bin = page.getByRole('dialog', { name: 'Trash', exact: true });
   const moveToTrash = async () => {
     await click('Delete trip');
-    await page.getByRole('dialog').getByText(/30 days/).waitFor();
+    const confirmation = page.getByRole('dialog', { name: 'Delete trip?', exact: true });
+    await confirmation.getByText(/^Move this trip,.*Guests lose access immediately.*within 30 days/).waitFor();
+    await confirmation.getByText('The journal moves to Trash with this trip. Restore both within 30 days. Trip backups exclude journal entries.',
+      { exact: true }).waitFor();
     await click('Confirm deletion');
     await button('Original trip').waitFor();
     assert.equal(await button(trip.title).count(), 0);
