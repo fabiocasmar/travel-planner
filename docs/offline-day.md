@@ -30,11 +30,16 @@ Clearing site data also removes any unsent changes.
 5. Reconnect in the reader or choose **Sync now**. Reopening the Google
    planner online also checks pending work for the active trip. The
    service verifies the current membership and trip revision. All queued
-   visits commit together. An interrupted request freezes the batch so
-   retry can use the same key and payload. If sign-in expires, use the
-   original account to sync. The sign-in page shows no trip details.
-   The personal device reader can still show the chosen days and queue
-   visits within the original 24 hours. When a different trip is active,
+   visits commit together. If the access check fails before sending,
+   you can still add visits to the unsent batch. Once the device sends
+   a batch, you cannot record more visits on any saved day until the
+   server confirms it or you resolve a conflict. Reconnect and choose
+   **Sync now**. The reader retries with the same key and visits, even
+   after a reload. Check the live trip before recording an uncertain
+   visit again. If sign-in expires, use the original account to sync.
+   The sign-in page shows no trip details. The personal device reader
+   can still show the chosen days within the original 24 hours.
+   When a different trip is active,
    choose **Open saved days** and **Return to saved trip**. A verified
    account change, role loss or replaced invitation clears the old
    record. An explicit sign-out discards the queue. If the owner changes
@@ -45,7 +50,7 @@ Clearing site data also removes any unsent changes.
    the same visibility changes. Signing in again does not reset expiry.
    If the host verified that your original access continues, the reader
    remains usable without a connection after a trip switch or permission
-   change. New visits join the same local queue. The check must succeed
+   change. New visits can join an unsent queue. The check must succeed
    again on the saved trip before a visit can sync. An unverified account
    switch or a link to a different trip keeps the selection hidden.
 6. When a conflict appears, open the live trip to check the latest facts.

@@ -40,6 +40,7 @@ export const shared = Object.fromEntries([
   ["Reopen the planner","Volver al planificador"],
   ["Access is rechecked online after a successful sign-in. Otherwise this copy can stay visible for up to 24 hours, even if access changes.","El acceso se verifica en línea tras iniciar sesión correctamente. De lo contrario, esta copia puede seguir visible hasta por 24 horas aunque cambien los permisos."],
   ["Sync now","Sincronizar ahora"],
+  ["You can record more visits once the sent visits are confirmed. Reconnect and choose Sync now.","Podrás registrar más visitas cuando se confirmen las enviadas. Vuelve a conectarte y elige Sincronizar ahora."],
   ["Removing this copy discards unsent visits. A sent request may already be saved.","Al borrar esta copia se descartan las visitas sin enviar. Es posible que las ya enviadas se hayan guardado."],
   ["Completed on {0}","Visita realizada el {0}"],
   ["Needs review","Requiere revisión"],
