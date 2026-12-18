@@ -1730,3 +1730,24 @@ test('shared schedule reconnect clears stale approval and a role downgrade clear
   assert.equal(await editor.page.getByRole('button', { name: /Edit schedule|Move |Rename / }).count(), 0);
   assert.equal((await plans.load('host', trip.tripId)).trip.revision, 2);
 });
+
+test('the owner can still rename a fixed stop without changing its schedule', async t => {
+  const local = scheduleTrip();
+  const stop = local.days[0].visits[1];
+  Object.assign(stop, { fixed: true, time: '13:00', durationMinutes: 20 });
+  const { phone, trip } = await fixture(t, { local });
+  const owner = await phone('host');
+  const guest = await phone('partner');
+  const blocked = { name: /Edit schedule Gallery|Move Gallery/ };
+  assert.equal(await owner.page.getByRole('button', blocked).count(), 0);
+  assert.equal(await guest.page.getByRole('button', { name: /Rename Gallery/ }).count(), 0);
+  assert.equal(await owner.page.getByRole('button', { name: 'Rename Gallery' }).count(), 1);
+  await owner.tap('Rename Gallery');
+  await owner.fill('Activity name', 'Riverside gallery');
+  await owner.tap('Save activity');
+  await guest.text('Riverside gallery');
+  assert.equal(await guest.page.getByRole('button', { name: /Rename Riverside gallery/ }).count(), 0);
+  const { trip: updated } = await plans.load('host', trip.tripId);
+  assert.deepEqual(updated.days[0].visits[1], { ...trip.days[0].visits[1], name: 'Riverside gallery' });
+  assert.equal(updated.revision, trip.revision + 1);
+});

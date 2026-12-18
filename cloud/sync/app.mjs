@@ -413,8 +413,10 @@ function itinerary(day, editable) {
       if (editable) {
         const tools = el('div', null, 'line');
         if (!trip.offlineDay && !fixed) {
-          tools.append(action('Edit schedule', () => begin(scheduleDraft(dayId, visit)), 'Edit schedule ' + name),
-            action('Rename', () => begin({ type: 'edit', title: 'Rename ' + name, visitId, name }), 'Rename ' + name));
+          tools.append(action('Edit schedule', () => begin(scheduleDraft(dayId, visit)), 'Edit schedule ' + name));
+        }
+        if (!trip.offlineDay && (!fixed || state.role === 'owner')) {
+          tools.append(action('Rename', () => begin({ type: 'edit', title: 'Rename ' + name, visitId, name }), 'Rename ' + name));
         }
         const target = trip.days.find(d => d.dayId !== dayId);
         if (target && !fixed) tools.append(action('Move', () => begin({
