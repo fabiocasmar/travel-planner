@@ -89,17 +89,24 @@ function renderLibrary(trips) {
   });
 }
 
-// A copy can finish after its dialog has gone away. Refresh only the visible
-// collection, keeping its filters and never superseding a later navigation.
-async function refreshAfterCopy() {
+// An edit or copy can finish after its source is gone. Refresh only the
+// visible collection, keeping filters and any later navigation intact.
+async function refreshVisibleLibrary(failure) {
   if (library.hidden) return;
   const current = navigation;
   try {
     const trips = await storage.listTrips();
     if (current === navigation && !library.hidden) renderLibrary(trips);
   } catch {
-    if (current === navigation && !library.hidden) reportError(() => t('Copy saved. Reload My trips to see it.'));
+    if (current === navigation && !library.hidden) reportError(failure);
   }
+}
+
+function clearWorkspace() {
+  activeTrip = null;
+  workspace.hidden = true;
+  workspace.replaceChildren();
+  delete workspace.dataset.active;
 }
 
 async function home(requested) {
@@ -109,10 +116,7 @@ async function home(requested) {
   // A slow list refresh can outlive a language change. Once we leave a
   // trip, no redraw should offer its editor again, especially after delete.
   if (activeTrip) {
-    activeTrip = null;
-    workspace.hidden = true;
-    workspace.replaceChildren();
-    delete workspace.dataset.active;
+    clearWorkspace();
     site.setTrip?.(null);
     document.querySelector('h1').textContent = t('My trips');
   }
@@ -120,6 +124,7 @@ async function home(requested) {
   try {
     const [trips] = await Promise.all([storage.listTrips(), site.loadPrivate?.()]);
     if (current !== navigation) return;
+    clearWorkspace();
     renderLibrary(trips);
     navigate(t('My trips'), false);
     window.scrollTo(0, 0);
@@ -164,25 +169,33 @@ async function openTrip(id, prepare = false) {
 }
 
 async function save(next, index = 0, selected = {}, reuseExisting = false) {
+  const current = navigation;
   let trip;
   storageStatus(() => t('Saving…'), true);
   try {
     trip = await storage.saveTrip(next, next.revision || null);
   } catch (error) {
-    storageStatus(() => t('Save failed'));
+    if (current === navigation) storageStatus(() => t('Save failed'));
     if (!reuseExisting || next.revision !== 0) throw error;
     const saved = await storage.loadTrip(next.tripId);
     if (!saved) throw error;
-    return display(saved);
+    if (current === navigation) display(saved);
+    return;
   }
-  site.drafts?.committed(trip.tripId);
-  display(trip, index);
-  storageStatus(() => site.saved);
+  // An inline edit can complete during My trips or after another trip opens.
+  // The write belongs to its source, but the new view owns focus and status.
+  if (current === navigation) {
+    site.drafts?.committed(trip.tripId);
+    display(trip, index);
+    storageStatus(() => site.saved);
+  } else {
+    await refreshVisibleLibrary(() => site.readError);
+  }
   if (Object.keys(selected).length) {
     try {
       await preferences.setTrip(trip.tripId, selected);
     } catch {
-      reportError(() => t('Trip saved. Could not copy the selected preferences. Review your trip settings.'));
+      if (current === navigation) reportError(() => t('Trip saved. Could not copy the selected preferences. Review your trip settings.'));
     }
   }
 }
@@ -220,7 +233,7 @@ function display(trip, index = 0, redraw = false) {
         if (onSource()) reportError(() => t('Could not confirm the copy. Check My trips before trying again.'));
         return;
       }
-      if (!onSource()) return refreshAfterCopy();
+      if (!onSource()) return refreshVisibleLibrary(() => t('Copy saved. Reload My trips to see it.'));
       if (!isOpen()) return storageStatus(() => t('Copy saved. Open My trips to find it.'));
       display(copy);
       storageStatus(() => site.saved);

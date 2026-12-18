@@ -3,7 +3,7 @@ import test from 'node:test';
 import { shared } from '../../src/i18n/shared.mjs';
 import { owner } from '../../src/i18n/owner.mjs';
 import { planner as offline } from '../../src/i18n/planner.mjs';
-import { addExpense, addVisit, updateTrip } from '../../src/domain/trips.mjs';
+import { addExpense, addVisit, createTrip, updateTrip } from '../../src/domain/trips.mjs';
 import { setup } from './helpers/owner-page.mjs';
 
 const planner = { ...offline, ...shared, ...owner };
@@ -271,3 +271,79 @@ test('changing the library language updates the browser title even after a trip 
     assert.equal(await page.title(), language === 'es' ? planner['My trips · Travel Planner'] : 'My trips · Travel Planner');
   }
 });
+
+for (const destination of ['loading library', 'filtered library', 'newly opened trip']) {
+  test('an archive reply cannot replace the ' + destination + ' across language switches', async t => {
+    const { page, url, click, button, db, trip, writes, errors } = await setup(t);
+    const neighbor = await db.saveTrip(createTrip({ title: 'Other trip', relativeDays: 1 }));
+    await page.goto(url);
+    await button('Archive').waitFor();
+    const releaseSave = Promise.withResolvers(), releaseList = Promise.withResolvers();
+    const action = req => req.url().endsWith('/planner/api') ? req.postDataJSON().action : null;
+    await page.route('**/planner/api', async route => {
+      const type = action(route.request());
+      if (type === 'save') await releaseSave.promise;
+      if (type === 'list' && destination === 'loading library') await releaseList.promise;
+      return route.fallback();
+    });
+    const language = page.locator('#language');
+    const workspace = page.locator('#workspace');
+    try {
+      const saving = page.waitForRequest(req => action(req) === 'save');
+      await click('Archive');
+      await saving;
+      const listing = page.waitForRequest(req => action(req) === 'list');
+      await click('My trips');
+      await listing;
+      if (destination === 'filtered library') {
+        await button('Harbor').waitFor();
+        await page.getByRole('searchbox').fill('Harbor');
+      } else if (destination === 'newly opened trip') {
+        await click(neighbor.title);
+        await page.getByRole('heading', { name: neighbor.title, level: 1 }).waitFor();
+      }
+      await workspace.evaluate((node, id) => {
+        window.revived = false;
+        new MutationObserver(() => {
+          if (node.querySelector('button') && node.dataset.active === id) window.revived = true;
+        }).observe(node, { childList: true });
+      }, trip.tripId);
+      const saved = page.waitForEvent('requestfinished', req => action(req) === 'save');
+      releaseSave.resolve();
+      await saved;
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert.equal(await page.evaluate(() => window.revived), false);
+      assert.equal(writes().length, 1);
+      assert.ok((await db.loadTrip(trip.tripId)).planning.archived);
+      if (destination === 'newly opened trip') {
+        await language.selectOption('es');
+        assert.equal(await workspace.getAttribute('data-active'), neighbor.tripId);
+        assert.equal(await page.locator('h1').innerText(), neighbor.title);
+        assert.equal(new URL(page.url()).hash, '#trip=' + neighbor.tripId);
+        return;
+      }
+      if (destination === 'loading library') {
+        assert.equal(await page.locator('#storage-status').innerText(), 'Loading your planner…');
+        releaseList.resolve();
+      }
+      await button('Harbor').waitFor();
+      for (const locale of ['es', 'en']) {
+        await language.selectOption(locale);
+        const label = key => locale === 'es' ? planner[key] : key;
+        assert.equal(await page.locator('h1').innerText(), label('My trips'));
+        const count = destination === 'filtered library' ? label('1 trip') : '2' + label(' trips');
+        assert.equal(await page.locator('#trip-count').textContent(), count);
+        const card = page.locator('#trips li').filter({ hasText: trip.title });
+        await card.getByText(label('Review trip'), { exact: true }).waitFor();
+        assert.equal(await workspace.locator('*').count(), 0);
+        assert.equal(await workspace.getAttribute('data-active'), null);
+        assert.ok(await workspace.isHidden());
+        assert.equal(new URL(page.url()).hash, '');
+      }
+      assert.deepEqual(errors, []);
+    } finally {
+      releaseSave.resolve();
+      releaseList.resolve();
+    }
+  });
+}
