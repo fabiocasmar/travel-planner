@@ -32,8 +32,9 @@ The hosted planner needs a connection. Wait for **Saved to cloud**.
 When you return to an open trip, the editor checks for newer revisions.
 Choose **Reload trip** to see them. The server checks the revision on every
 save. The shared day view at `/shared/` receives live changes.
-Use **Open shared view** on the intended trip to switch it, including before
-connecting remote chat.
+Use **Open shared view** on the intended trip to switch it. To connect a
+personal assistant, choose **Assistant setup** and **Use this trip**.
+Follow the [owner consent and approval guide](claude-pilot.md#traveler-steps).
 Switching changes the selected collaboration for this browser. Reopen any
 older shared tab before using it again. A session lasts at most 30 minutes.
 
@@ -150,7 +151,13 @@ sign-in link shown there separately. Saving an invitation sends no email.
 The first successful Google login activates the invitation. Guests start
 with itinerary access. **Share spending** and **Share reservations** are
 independent options. An editor can change activities, move visits and
-confirm visits. Adding expenses also requires spending access.
+confirm visits. **Edit schedule** opens day, time, duration, destination
+and transport controls. Review [schedule conflicts](validation/r17.md)
+before saving. Adding expenses also requires spending access. Sharing
+spending reveals traveler labels, who paid, shares and beneficiaries,
+reimbursements and the shared forecast. Only an explicit traveler link
+can preselect a guest as payer. The guest can choose a different traveler
+for each payment. Review the [shared expense workflow](validation/r15.md).
 Private notes, provider references, checklists, cash settings, comparisons,
 profile, wishlist and guest lists stay with the owner. Only the owner can
 connect remote chat on this installation. Review the proposed scope first.

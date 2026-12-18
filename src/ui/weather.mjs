@@ -60,6 +60,17 @@ function weatherForm(stop, entry, preferences, save) {
   });
 }
 
+export function todayWeather(trip, plan, now) {
+  try {
+    const day = trip.days.find(d => d.dayId === plan.dayId);
+    const stop = weatherStops(trip, day).find(item => item.visitId === plan.stop.visitId);
+    const entry = stop && loadWeather(stop);
+    if (!entry) return t('No saved weather for this stop.');
+    if (!weatherReport(stop, entry, {}, now).fresh) return t('Saved weather is out of date.');
+    return t('Feels like {0} °C · {1}% rain', entry.feelsLike, entry.rain);
+  } catch { return t('Weather unavailable in this view.'); }
+}
+
 export function renderWeather(trip, day, preferences) {
   const panel = el('details', null, 'panel');
   panel.id = 'trip-weather';
@@ -109,6 +120,7 @@ export function renderWeather(trip, day, preferences) {
     }
     async function save(value) {
       await saveWeather(stop, value);
+      if (panel.isConnected) document.getElementById('mobile-today')?.dispatchEvent(new Event('minute'));
       refresh();
     }
     provider?.display(stop, entry);

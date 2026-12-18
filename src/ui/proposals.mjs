@@ -1,6 +1,6 @@
 import { calendarDate, feedback, t, travelMode } from '../i18n/language.mjs';
 import { approveProposal, makeProposal, previewProposal, undoProposal } from '../domain/proposals.mjs';
-import { button, editor, el, money } from './controls.mjs';
+import { button, editor, el, money, tripAlert } from './controls.mjs';
 
 function route(title, snapshot, amount) {
   const panel = el('section', null, 'comparison');
@@ -133,23 +133,21 @@ export function createReview({ trip, storage, save, index, canEdit = () => true 
     file.accept = '.json,application/json';
     file.id = 'proposal-file';
     file.hidden = true;
-    const error = el('p', null, 'error');
-    error.hidden = true;
-    error.role = 'alert';
-    file.onchange = async () => {
+    const error = tripAlert(trip, 'proposal');
+    const open = button(t('Review proposal file'), () => file.click());
+    error.bindPending(busy => { open.disabled = file.disabled = busy; });
+    file.onchange = () => error.run(async () => {
       const input = file.files[0];
       file.value = '';
       if (!input) return;
-      error.hidden = true;
       try {
         if (input.size > 1024 * 1024) throw new Error();
         await review(JSON.parse(await input.text()));
       } catch {
-        error.textContent = t('Cannot review this proposal. Check the trip, permissions, format and revision.');
-        error.hidden = false;
+        error.show(() => t('Cannot review this proposal. Check the trip, permissions, format and revision.'));
       }
-    };
-    panel.append(button(t('Review proposal file'), () => file.click()), file, error);
+    });
+    panel.append(open, file, error.node);
     if (trip.proposalUndo) {
       panel.append(button(t('Undo approved change'), () => editor(t('Undo approved change?'), t('Undo approval'), [
         el('p', t('Restore the previous itinerary. Completed visits and payments stay on record.'), 'wide'),

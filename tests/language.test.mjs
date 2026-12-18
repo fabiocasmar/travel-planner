@@ -1,12 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync, readdirSync } from 'node:fs';
-import { modes } from '../src/domain/transport.mjs';
+import { explicitKeys, messages } from './message-keys.mjs';
+import { categoryLabels } from '../src/domain/scenarios.mjs';
+import { preferenceLabels } from '../src/domain/preferences.mjs';
+import { reservationConflict } from '../src/domain/reserved-stops.mjs';
+import { routeStatuses } from '../src/domain/routes.mjs';
+import { quoteStatus, taxChoices } from '../src/domain/quotes.mjs';
+import { directions, modes } from '../src/domain/transport.mjs';
 import { periods, garments } from '../src/domain/weather.mjs';
 import { shared } from '../src/i18n/shared.mjs';
 import { parseAmount, stages, expenseCategories } from '../src/domain/trips.mjs';
 import { planner } from '../src/i18n/planner.mjs';
-import { t, chooseLanguage, calendarDate, decimal, money, decimalInput } from '../src/i18n/language.mjs';
+import { t, feedback, chooseLanguage, calendarDate, decimal, money, decimalInput } from '../src/i18n/language.mjs';
 
 test('unknown locale and missing messages fall back to English without inherited keys', () => {
   chooseLanguage('unknown', planner);
@@ -42,10 +48,10 @@ test('date labels never shift and decimal input preserves exact currency precisi
 test('all explicit planner message keys and placeholders have a translation', () => {
   const source = new URL('../src/', import.meta.url);
   const files = ['app.mjs', ...readdirSync(new URL('ui/', source)).filter(name =>
-    name.endsWith('.mjs') && !['hosted.mjs', 'hosted-weather.mjs', 'cloud-usage.mjs', 'draft-fields.mjs', 'cloud-trash.mjs', 'drafts.mjs', 'owner-conflicts.mjs'].includes(name)).map(name => 'ui/' + name)];
+    name.endsWith('.mjs') && !['hosted.mjs', 'hosted-weather.mjs', 'cloud-usage.mjs', 'draft-fields.mjs', 'cloud-trash.mjs', 'itineraries.mjs', 'drafts.mjs', 'owner-conflicts.mjs', 'owner-assistant.mjs'].includes(name)).map(name => 'ui/' + name)];
   for (const file of files) {
     const text = readFileSync(new URL(file, source), 'utf8');
-    for (const [, key] of text.matchAll(/\bt\('([^']+)'/g)) {
+    for (const key of explicitKeys(text)) {
       assert.ok(Object.hasOwn(planner, key) && planner[key].trim(), file + ' lacks ' + key);
     }
   }
@@ -81,4 +87,61 @@ test('only known transport IDs are translated, including in shared reviews', asy
     for (const { id } of modes) assert.equal(travelMode(id), t(id));
     for (const label of ['Paid', 'Rest', 'Save', 'Custom ferry', '']) assert.equal(travelMode(label), label);
   }
+});
+
+test('message checks include double-quoted calls, static templates and untriggered feedback', () => {
+  assert.deepEqual(explicitKeys('t("Confirm") + show( `Updated`)'), ['Confirm', 'Updated']);
+  assert.deepEqual(messages('check(valid, "Choose a route"); throw new Error("try again");'),
+    ['Choose a route', 'try again']);
+  assert.deepEqual(messages('check(valid, "Choose a route."); throw new Error(\'Try again.\');'),
+    ['Choose a route.', 'Try again.']);
+});
+
+test('domain checks and browser prompts have translated feedback, including default errors', () => {
+  const source = new URL('../src/domain/', import.meta.url);
+  for (const catalog of [planner, shared]) {
+    chooseLanguage('es', catalog);
+    for (const file of readdirSync(source).filter(file => file.endsWith('.mjs') && file !== 'owner-conflicts.mjs')) {
+      for (const text of messages(readFileSync(new URL(file, source), 'utf8'))) {
+        const sample = text.replace('${digits}', '3');
+        assert.notEqual(feedback(sample), sample, file + ' lacks ' + text);
+      }
+    }
+    const language = readFileSync(new URL('../src/i18n/language.mjs', import.meta.url), 'utf8');
+    for (const key of messages(language)) assert.ok(catalog[key]?.trim(), key);
+    assert.ok(catalog['Please complete this field.']?.trim());
+    for (const alert of [
+      'This activity overlaps Café.',
+      'Shortening would remove activities or expenses on day(s) 4. Fixed stops include Café. Keep these days or move the affected items first.',
+    ]) {
+      assert.notEqual(feedback(alert), alert);
+      assert.match(feedback(alert), /Café/);
+    }
+  }
+});
+
+test('quote fields, route states, directions and booking warnings use catalog keys', () => {
+  const fields = ['flights', 'accommodation'].flatMap(category => quoteStatus({ totalMinor: null }, category).missing);
+  const plannerOnly = [...fields, ...Object.values(categoryLabels), ...Object.values(preferenceLabels)];
+  for (const key of plannerOnly) assert.ok(planner[key]?.trim(), key);
+
+  const links = ['', ...modes.map(mode => mode.id)].flatMap(mode =>
+    [directions({ mode }), directions({ mode, origin: 'A', destination: 'B' })]);
+  const visitId = 'stop';
+  const record = { visitId, status: 'confirmed', date: '2030-08-01' };
+  const warnings = [[], [{ visits: [{ visitId }] }]].map(days => reservationConflict({ days }, record));
+  const keys = [...Object.values(routeStatuses), ...taxChoices, ...warnings,
+    ...links.flatMap(link => [link.label, link.warning].filter(Boolean))];
+  for (const catalog of [planner, shared]) {
+    for (const key of keys) assert.ok(catalog[key]?.trim(), key);
+  }
+});
+
+test('scenario assumption prefixes translate without changing the attached values', () => {
+  chooseLanguage('es', planner);
+  for (const prefix of ['Planned pace · ', 'Estimated travel time · ']) {
+    assert.equal(feedback(prefix + 'Café · 25 min'), planner[prefix] + 'Café · 25 min');
+  }
+  chooseLanguage('en', planner);
+  assert.equal(feedback('Planned pace · Café'), 'Planned pace · Café');
 });

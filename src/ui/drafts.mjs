@@ -251,6 +251,7 @@ function offer(options) {
     : trip?.expenses.find(e => e.expenseId === itemId && e.dayId === dayId));
   const actions = el('div', null, 'actions tools');
   panel = el('section', null, 'panel');
+  panel.id = 'draft-recovery';
   const heading = () => kind === 'trip' ? t('Unfinished trip')
     : kind === 'activity' ? t('Unfinished activity') : t('Unfinished expense');
   panel.append(live('h2', heading));

@@ -53,7 +53,8 @@ fictional trip with chat disconnected.
 ## K · Reconnect with one pending expense
 
 1. Leave both pages open. Disconnect only B for about ten seconds. On B
-   use **Add expense** on day one and save a fictional **Lunch** for EUR 12.
+   use **Add expense** on day one for a fictional **Lunch** of EUR 12.
+   Choose the payer, review the split and select **Save expense**.
    No payment is made. Ask when the traveler thinks the expense was saved.
 2. Check that B shows **Pending · waiting for confirmation** and that A has
    no expense yet. Keep B open. Reloading the default page can lose an

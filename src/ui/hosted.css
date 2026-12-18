@@ -155,8 +155,34 @@ main.access-restricted > .restricted-draft > :not(.owner-conflict, .actions) {
 .sharing .access-choices label { display: flex; gap: 8px; align-items: center; min-height: 44px; }
 .sharing .access-choices input { width: 20px; height: 20px; min-height: 0; }
 .sharing .invitations section { overflow-wrap: anywhere; padding: 14px; border-radius: 12px; background: #fff; }
+.trip-history ol { list-style: none; padding: 0; margin: 12px 0; }
+.trip-history li { padding: 12px 0; border-top: 1px solid #d1dcd5; }
+.trip-history time { display: block; color: #48675f; font-size: 14px; margin-bottom: 4px; }
+.history-control { margin-top: 10px; }
+.history-control > button { background: #eef3ed; color: var(--green); }
+.trip-history { margin-top: 12px; border: 1px solid var(--line); border-radius: 16px; padding: 16px; }
+.trip-history h2 { font-size: 24px; }
+.trip-history label { display: block; margin-top: 12px; }
+.trip-history .line { display: flex; flex-wrap: wrap; gap: 10px; }
+
+.history-control > button { margin: 0 8px 8px 0; }
+.itinerary-versions article {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 198px), 1fr));
+  align-items: start;
+  gap: 12px;
+  border-top: 1px solid var(--line);
+  margin-top: 14px;
+  padding-top: 14px;
+}
+.itinerary-versions strong, .itinerary-versions small { display: block; }
+.itinerary-versions small, .itinerary-versions time { color: #48675f; font-size: 14px; }
+.itinerary-versions button { min-height: 44px; max-width: 100%; }
+.itinerary-versions .actions { gap: 8px; }
+.itinerary-versions .actions button { padding-inline: 12px; }
 
 .sharing .field-error { color: #872f21; }
+.sharing form .field-error { grid-column: 1 / -1; grid-row: 2; }
 .sharing [role=alert] { color: #872f21; font-weight: 600; }
 .sharing [role=group] { max-width: 100%; }
 @media (max-width: 48rem) {
@@ -169,3 +195,19 @@ main.access-restricted > .restricted-draft > :not(.owner-conflict, .actions) {
 .forecast-request small { margin: .55rem 0; }
 .forecast-request p:empty { display: none; }
 .forecast-request h3:focus-visible { outline: 2px solid #a34314; outline-offset: 4px; }
+
+.owner-assistant { overflow-wrap: anywhere; }
+.owner-assistant pre {
+  max-height: 30vh;
+  max-width: 100%;
+  overflow: auto;
+  white-space: pre-wrap;
+  padding: 12px;
+  border-radius: 10px;
+  background: #edf3ed;
+}
+.owner-assistant button { max-width: 100%; margin: 6px 8px 6px 0; }
+.owner-assistant label { display: block; margin: 10px 0; min-height: 44px; }
+.owner-assistant input[type=checkbox] { width: 20px; min-height: 20px; margin: 0 10px 0 0; vertical-align: middle; }
+.owner-assistant article { background: #edf3ed; padding: 12px; border-radius: 12px; margin-block: 10px; }
+.owner-assistant :is(h2, h3) { font-size: 1.35rem; }

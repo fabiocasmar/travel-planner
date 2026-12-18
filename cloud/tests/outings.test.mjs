@@ -98,6 +98,6 @@ test('the hosted planner reopens private outing settings across fresh browsers w
 test('the hosted owner bundle limits weather access to the exact forecast path', async () => {
   const hosted = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
   const targets = hosted.get('index.html').match(/connect-src ([^;]+)/g);
-  assert.deepEqual(targets, ["connect-src 'self' https://api.open-meteo.com/v1/forecast"]);
+  assert.deepEqual(targets, ["connect-src 'self' https://tile.openstreetmap.org https://api.open-meteo.com/v1/forecast"]);
   assert.match(hosted.get('app.js'), /Review forecast request/);
 });
