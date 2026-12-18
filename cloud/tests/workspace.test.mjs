@@ -3022,7 +3022,8 @@ test('the install surface is public and independent of the session while planner
   assert.equal(data.id, '/');
   assert.equal(data.display, 'standalone');
   assert.equal(data.name, 'Travel Planner');
-  assert.deepEqual(data.icons.map(x => x.sizes), ['192x192', '512x512']);
+  assert.deepEqual(data.icons.map(x => [x.sizes, x.purpose]),
+    [['192x192', 'any'], ['512x512', 'any'], ['512x512', 'maskable']]);
   for (const size of [180, 192, 512]) {
     const path = size === 180 ? '/app-180.png' : data.icons.find(x => x.sizes === size+'x'+size).src;
     const response = await resource(path);
@@ -3179,6 +3180,22 @@ test('standalone launch keeps a deep link and rechecks expiry, sign-out and gues
   assert.equal((await proxy.identity.login(guest)).status, 204);
   await page.goto(home);
   await page.getByRole('heading', { name: 'Shared with me' }).waitFor();
+  assert.equal(await page.getByText('Install Travel Planner').isVisible(), false);
+  // A fresh browser tab has no installed display mode or previous worker.
+  const guestTab = await browser.newPage({ viewport: { width: 320, height: 740 } });
+  guestTab.setDefaultTimeout(8000);
+  guestTab.on('pageerror', error => errors.push(error.name));
+  await guestTab.goto(home + 'planner/');
+  await guestTab.getByRole('heading', { name: 'Shared with me' }).waitFor();
+  await guestTab.getByText('Install Travel Planner', { exact: true }).click();
+  assert.match(await guestTab.locator('details[open]').innerText(), /Safari.*Chrome/);
+  await guestTab.waitForFunction(() => navigator.serviceWorker.controller);
+  const cdp = await guestTab.context().newCDPSession(guestTab);
+  const manifest = await cdp.send('Page.getAppManifest');
+  assert.deepEqual(manifest.errors, []);
+  assert.equal(JSON.parse(manifest.data).start_url, '/');
+  assert.deepEqual(await guestTab.evaluate(() => caches.keys()), []);
+  await guestTab.close();
   await owner.json({ action: 'invitations', tripId, input: { action: 'revoke', email: address(guest) } });
   await page.goto(home);
   await signedOut();
@@ -4869,4 +4886,42 @@ test('Today opens destination-only transit directions after a guest taps the but
   assert.equal(url.origin + url.pathname, 'https://www.google.com/maps/dir/');
   assert.deepEqual(Object.fromEntries(url.searchParams), { api: '1', destination: 'Road 0', travelmode: 'transit' });
   assert.deepEqual([target, protections], ['_blank', 'noopener,noreferrer']);
+});
+
+test('itinerary restore previews a changed day in both languages and saves only after owner approval', async t => {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const { owner, tripId, paid, load, save, shared } = await restoreCase(t, assets);
+  const dayId = paid.days[0].dayId;
+  const changed = await save(configureRoute(paid, { days: [{ dayId, origin: 'Old harbor', startTime: '07:00',
+    returnBy: '20:00', returnTo: 'Central station', timeZone: 'UTC', returnMode: 'bus', walkingLimit: 125 }] }));
+  const browser = await webkit.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 740 } });
+  page.setDefaultTimeout(7000);
+  await routeSession(page, owner);
+  await page.goto(origin + '/planner/#trip=' + tripId);
+  const click = name => page.getByRole('button', { name, exact: true }).click();
+  const dialog = page.locator('dialog.itinerary-versions');
+  await click('Itinerary versions');
+  await click('Compare revision ' + paid.revision);
+  await dialog.getByText(/Old harbor/).waitFor();
+  const text = await dialog.innerText();
+  for (const part of ['07:00', '20:00', 'Central station', 'UTC', 'bus', 'After restore']) assert.ok(text.includes(part));
+  assert.doesNotMatch(text, /New ticket|Private notebook|Sensitive code/);
+  await click('Cancel');
+  assert.deepEqual(await load(), changed);
+  await page.locator('#language').selectOption('es');
+  await click(ownerMessages['Itinerary versions']);
+  await click(ownerMessages['Compare revision {0}'].replace('{0}', paid.revision));
+  await dialog.getByText(/Hora de inicio/).first().waitFor();
+  assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth && node.offsetWidth <= innerWidth));
+  await click(ownerMessages['Restore as new revision']);
+  await dialog.waitFor({ state: 'hidden' });
+  const restored = await load();
+  assert.equal(restored.routeData.days[0].origin, '');
+  assert.equal(restored.routeData.days[0].startTime, '');
+  assert.equal(restored.routeData.days[0].walkingLimit, 125);
+  assert.deepEqual(restored.expenses, paid.expenses);
+  assert.equal(restored.revision, changed.revision + 1);
+  assert.equal((await shared()).trip.revision, restored.revision);
 });
