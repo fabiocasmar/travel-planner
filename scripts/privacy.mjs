@@ -45,10 +45,27 @@ function entries(data) {
 
 const relay = /^(?:[a-z0-9_+.-]+@users\.noreply\.github\.com|noreply@github\.com)$/i;
 
-function auditReferences(git, strict) {
+// Bind the name and identity review to exactly the commits and refs used
+// by the file scan. Keep raw metadata in memory only.
+function snapshot(git) {
+  return {
+    head: git('rev-parse', '--verify', 'HEAD').toString().trim(),
+    refs: git('for-each-ref', '--format=%(objectname) %(refname)'),
+    log: git('log', '--all', '-z', '--format=%H%x00%ae%x00%ce'),
+  };
+}
+
+function verifySnapshot(git, before) {
+  const after = snapshot(git);
+  if (after.head !== before.head || !after.refs.equals(before.refs) || !after.log.equals(before.log)) {
+    throw new Error('The source changed during the audit.');
+  }
+}
+
+function auditReferences(git, refs, strict) {
   const seen = new Set();
   let names = 0, tags = 0;
-  for (const ref of git('for-each-ref', '--format=%(objectname) %(refname)').toString().trim().split('\n')) {
+  for (const ref of refs.toString().trim().split('\n')) {
     if (!ref) continue;
     let [hash, name] = ref.split(' ');
     scan('ref', '', Buffer.from(name));
@@ -88,11 +105,10 @@ function auditReferences(git, strict) {
   return tags;
 }
 
-function auditIdentities(git, strict) {
+function auditIdentities(records, strict) {
   // Raw identities matter even if a mailmap hides them in ordinary log views.
-  const records = git('log', '--all', '-z', '--format=%ae%x00%ce').toString().split('\0');
   let count = 0;
-  for (let i = 0; i + 1 < records.length; i += 2) {
+  for (let i = 1; i + 1 < records.length; i += 3) {
     if (!relay.test(records[i]) || !relay.test(records[i + 1])) count++;
   }
   if (count) {
@@ -102,7 +118,7 @@ function auditIdentities(git, strict) {
   return count;
 }
 
-function auditGit(git) {
+function auditGit(git, commits) {
   if (git('rev-parse', '--is-shallow-repository').toString().trim() !== 'false') {
     throw new Error('Full history required');
   }
@@ -112,7 +128,6 @@ function auditGit(git) {
     scan('tracked', name, regular && lstatSync(name).isFile() ? readFileSync(name) : null);
   }
 
-  const commits = git('rev-list', '--all').toString().trim().split('\n').filter(Boolean);
   const seen = new Set();
   for (const commit of commits) {
     const scope = 'history ' + commit.slice(0, 8);
@@ -144,21 +159,28 @@ try {
     process.exitCode = 1;
   }
   // Still inspect the real parent chain and identities after an override.
-  auditGit(git);
+  const before = snapshot(git);
+  const records = before.log.toString().split('\0');
+  if (records.pop() !== '' || records.length % 3) throw new Error('Incomplete Git metadata.');
+  const commits = records.filter((value, i) => i % 3 === 0);
+  if (!commits.includes(before.head)) throw new Error('Missing revision.');
+  auditGit(git, commits);
   const args = process.argv.slice(2);
   const strict = args.includes('--metadata');
-  const identityAdvisories = { commits: auditIdentities(git, strict), tags: auditReferences(git, strict) };
+  const identityAdvisories = { commits: auditIdentities(records, strict), tags: auditReferences(git, before.refs, strict) };
   if (args.includes('--distribution')) {
     if (args.some(arg => !['--metadata', '--distribution', '--with-example'].includes(arg))) throw new Error();
     if (!process.exitCode) {
       const { auditDistribution } = await import('./distribution.mjs');
-      const summary = await auditDistribution(process.cwd(), args.includes('--with-example'));
+      const summary = await auditDistribution(process.cwd(), args.includes('--with-example'), before.head);
+      verifySnapshot(git, before);
       const exclusions = ['Git history', 'Git metadata', 'Hosting configuration', 'Server dependencies',
         'Documentation images', 'Credentials', 'Issue and PR text', 'Actions logs'];
       console.log(JSON.stringify({ ...summary, identityAdvisories, exclusions }));
     }
   } else {
     for (const directory of args.filter(arg => arg !== '--metadata')) auditPackage(directory);
+    if (strict) verifySnapshot(git, before);
   }
 } catch {
   console.error('Privacy review incomplete. Check the full checkout, tracked files and requested package directories.');

@@ -113,6 +113,14 @@ npm run build -- --with-example
 npm run audit:distribution -- --with-example
 ```
 
+Keep Git activity paused in each release checkout during its audit. The
+source check binds the package to the commit captured before the history
+walk. The strict metadata and distribution checks compare that commit,
+local refs and the original commit identity records again before success.
+A new commit or tag during the walk invalidates the run even when the
+client files have identical bytes. Wait for changes to finish and rerun
+from the intended revision. No commit identities are printed.
+
 At handoff rerun only the matching audit command in each checkout. Compare
 each distribution digest and file list with that variant's original report.
 

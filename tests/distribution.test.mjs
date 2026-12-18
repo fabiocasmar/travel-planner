@@ -175,3 +175,37 @@ test('a harmless Git replacement or graft still blocks a distribution report and
     await assert.rejects(auditDistribution(cwd, false));
   }
 });
+
+for (const kind of ['commit', 'tag']) test('the distribution CLI refuses a late ' + kind + ' after metadata review', async t => {
+  const { cwd, put, git } = await stagedPackage(t);
+  // Interleave a real Git update exactly after the reference walk. Both
+  // checkouts still have identical source bytes and clean working trees.
+  const args = kind === 'commit' ? ['commit', '-qm', 'Late revision', '--allow-empty'] : ['tag', 'late'];
+  put('.git/interleave.mjs', [
+    "import { execFileSync } from 'node:child_process';",
+    "const log = console.log;",
+    "console.log = (...values) => {",
+    "  log(...values);",
+    "  if (String(values[0]).includes('local references')) {",
+    "    execFileSync('git', " + JSON.stringify(args) + ", { stdio: 'pipe' });",
+    "    console.log = log;",
+    "  }",
+    "};",
+  ].join('\n'));
+  const before = git('for-each-ref');
+  const result = spawnSync(process.execPath, [
+    '--import', join(cwd, '.git/interleave.mjs'), join(root, 'scripts/privacy.mjs'), '--distribution', '--metadata',
+  ], { cwd, encoding: 'utf8' });
+  assert.notEqual(git('for-each-ref'), before);
+  assert.equal(git('status', '--porcelain'), '');
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /Privacy review incomplete/);
+  assert.doesNotMatch(result.stdout, /"revision"|"sha256"/);
+});
+
+test('a previously scanned commit must still be the staged source even when the bytes match', async t => {
+  const { cwd, git } = await stagedPackage(t);
+  const previous = git('rev-parse', 'HEAD');
+  git('commit', '--allow-empty', '-qm', 'Same source, different history');
+  await assert.rejects(auditDistribution(cwd, false, previous));
+});

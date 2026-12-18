@@ -94,8 +94,9 @@ function sourceRevision(root) {
   return revision;
 }
 
-export async function auditDistribution(root, withExample) {
+export async function auditDistribution(root, withExample, expectedRevision) {
   const revision = sourceRevision(root);
+  if (expectedRevision !== undefined) check(revision === expectedRevision);
   const node = process.versions.node;
   check(node === regular(join(root, '.nvmrc')).toString().trim());
   const lock = JSON.parse(regular(join(root, 'package-lock.json')));
