@@ -68,9 +68,12 @@ function entryForm(entry, visits, save, cancel) {
     const visit = selectedVisit();
     const removing = entry?.visitId && !visit;
     if (removing && !unlink.lastChild.checked) return unlink.lastChild.reportValidity();
+    // Only ASCII letters can form a code. Unicode case expansion can
+    // otherwise turn one unrelated character into a valid two-letter code.
+    const code = visit ? country.lastChild.value.trim() : '';
     save({ type: removing ? 'unlink' : entry ? 'edit' : 'add', entry: {
       entryId: entry?.entryId ?? crypto.randomUUID(), visitId: visit?.visitId ?? null, date: visit?.date ?? date.lastChild.value,
-      country: visit ? country.lastChild.value.trim().toUpperCase() : '',
+      country: /^[A-Za-z]{2}$/.test(code) ? code.toUpperCase() : code,
       favorite: Boolean(visit && favorite.lastChild.checked),
       reflection: entry && note.value === initialText ? entry.reflection : note.value,
     } });
@@ -123,7 +126,9 @@ function openJournal(trip, storage) {
       if (dialog.open) done(result);
     } catch (cause) {
       if (!dialog.open) return;
-      if (cause instanceof StatisticsSelectionError) return alert(feedback(cause.message));
+      if (cause instanceof StatisticsSelectionError || (write && [413, 422].includes(cause.status))) {
+        return alert(feedback(cause.message));
+      }
       book = null;
       show(null);
       if (cause.status === 403) alert(t('Journal access is no longer available. Reopen My trips.'));
@@ -156,7 +161,10 @@ function openJournal(trip, storage) {
     content.querySelector('select').focus();
   }
   function remove(entry) {
-    show(null, el('h3', t('Delete entry')), el('p', t('Remove this entry dated {0} and its favorite mark?', calendarDate(entry.date))),
+    const date = calendarDate(entry.date);
+    const prompt = entry.favorite ? t('Remove this entry dated {0} and its favorite mark?', date)
+      : t('Remove this entry dated {0}?', date);
+    show(null, el('h3', t('Delete entry')), el('p', prompt),
       button(t('Cancel'), entries, 'quiet'),
       button(t('Confirm removal'), () => save({ type: 'delete', entryId: entry.entryId }), 'quiet danger'));
   }

@@ -25,6 +25,8 @@ export const planner = Object.fromEntries([
   ["Edit entry", "Editar entrada"],
   ["Add entry", "Añadir entrada"],
   ["Delete entry", "Eliminar entrada"],
+  ["Remove this entry dated {0}?", "¿Eliminar esta entrada del {0}?"],
+  ["Code {0} excluded from country totals", "El código {0} no se incluye en el total de países"],
   ["Remove this entry dated {0} and its favorite mark?", "¿Eliminar esta entrada del {0} y la marca de favorita?"],
   ["Visit no longer confirmed on this date.", "La visita ya no está confirmada para esta fecha."],
   ["Show reflection", "Mostrar reflexión"],

@@ -428,3 +428,25 @@ test('private journal writes require current owner and revisions and stay separa
   await assert.rejects(send({ ...fresh, revision: restored.revision, change: { type: 'edit', entry } }), /changed/i);
   assert.doesNotMatch(JSON.stringify(await send(fresh)), /Hidden memory/);
 });
+
+test('a legacy journal code survives Trash recovery and remains correctable on the same visit', async () => {
+  const { journalTrip, reflection } = await import('../../tests/journal-fixture.mjs');
+  const { save, send } = await fixture();
+  const trip = await save(journalTrip());
+  const { tripId } = trip;
+  const entry = { ...reflection(trip), country: 'EU', reflection: '  First line\r\nSecond line  ' };
+  const book = { tripId, revision: 'previous', entries: [entry] };
+  await db.doc('trips/' + tripId + '/ownerOptions/journal').set(book);
+  await send(remove(trip));
+  const [deleted] = (await send(trash)).entries;
+  await send(restore(deleted.trashId));
+  const { trip: active } = await send({ action: 'load', tripId });
+  const read = { action: 'journal', tripId, tripRevision: active.revision };
+  const restored = await send(read);
+  assert.notEqual(restored.revision, book.revision);
+  assert.deepEqual(restored.entries, book.entries);
+  const edit = country => send({ ...read, revision: restored.revision, change: { type: 'edit', entry: { ...entry, country } } });
+  await assert.rejects(edit('UN'), /country or region/);
+  assert.deepEqual(await send(read), restored);
+  assert.deepEqual((await edit('PT')).entries, [{ ...entry, country: 'PT' }]);
+});
