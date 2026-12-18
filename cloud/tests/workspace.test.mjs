@@ -4072,16 +4072,20 @@ for (const result of ['conflict', 'invalid', 'response lost']) {
     await mark.tap();
     const alert = card.getByRole('alert');
     await alert.waitFor();
-    assert.equal(await mark.isEnabled(), result !== 'response lost');
+    assert.equal(await mark.isEnabled(), false);
     const message = result === 'conflict' ? 'This trip changed elsewhere. Reopen the trip and try again.'
       : result === 'invalid' ? 'The planner could not accept this change. Check the details and try again.'
       : 'Visit not confirmed. Reopen the trip to check before trying again.';
     assert.equal(await alert.innerText(), message);
     assert.equal((await load()).visitFacts?.length ?? 0, result === 'response lost' ? 1 : 0);
-    if (result === 'invalid') await mark.tap();
-    else await page.reload();
-    await card.getByRole('heading', { name: result === 'conflict' ? 'Plaza' : 'Quay' }).waitFor();
-    if (result === 'conflict') await mark.tap();
+    const reload = card.getByRole('button', { name: 'Reload trip' });
+    await reload.tap();
+    await reload.waitFor({ state: 'hidden' });
+    if (result !== 'response lost') {
+      await card.getByRole('heading', { name: 'Plaza' }).waitFor();
+      if (result === 'conflict') await page.getByRole('heading', { name: 'Another title', level: 1 }).waitFor();
+      await mark.tap();
+    }
     await card.getByRole('heading', { name: 'Quay' }).waitFor();
     assert.equal((await load()).visitFacts.length, 1);
   });

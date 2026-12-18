@@ -162,6 +162,7 @@ export function todayCard(trip, { complete, completionFailure, weather, offline 
       const failure = started ? completionFailure?.(cause)
         : { retry: true, message: t('Visit not saved. Check the stop and try again.') };
       done.disabled = !failure?.retry;
+      if (failure?.reopen) panel.append(failure.reopen);
       error.textContent = failure?.message ?? t('Visit not confirmed. Reopen the trip to check before trying again.');
       error.hidden = false;
       return;

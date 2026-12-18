@@ -251,15 +251,19 @@ export function showTrip(container, trip, index, { home, save, duplicate, remove
     weather: (plan, now) => todayWeather(trip, plan, now),
     complete: ({ stop, clock }) => save(confirmVisit(trip, stop.visitId, { actualDate: clock.date }), index),
     completionFailure(error) {
+      // Never resubmit an obsolete revision or the same rejected payload.
+      // Reopen from storage first so a second tap uses the latest stop.
+      const reopen = () => button(t('Reload trip'), () => openTrip(trip.tripId));
       if (error?.code === 'TRIP_CHANGED' || error?.status === 409) {
-        return { retry: true, message: t('This trip changed elsewhere. Reopen the trip and try again.') };
+        return { reopen: reopen(), message: t('This trip changed elsewhere. Reopen the trip and try again.') };
       }
       if (site.mode === 'local') {
         return { retry: true, message: t('Visit not saved. Check your device storage and try again.') };
       }
       if ([403, 413, 422].includes(error?.status)) {
-        return { retry: error.status !== 403, message: feedback(error.message) };
+        return { reopen: reopen(), message: feedback(error.message) };
       }
+      return { reopen: reopen() };
     },
   }));
   const overview = tripOverview(trip);
