@@ -109,7 +109,9 @@ The audit reads the staged client directory without replacing any files. It comp
 in-memory build with the same options, rejects unexpected entries, checks the
 project license and both lockfiles, and reports the exact file list, byte counts
 and SHA-256 digests. Its distribution digest covers the UTF-8 JSON serialization
-of that sorted list. The inventory digest identifies the reviewed license report.
+of that sorted list. The inventory digest identifies the reviewed license report. The JSON also
+lists the excluded materials and counts commits and annotated tags with
+identity advisories. It never includes the underlying names or addresses.
 Use only a successful run. Keep the artifact unchanged and compare the digests
 again at handoff. These digests describe the unpacked standalone files.
 A private hosting package has its own separate digest and dependency inventory.

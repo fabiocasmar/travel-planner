@@ -51,7 +51,7 @@ const relay = /^(?:[a-z0-9_+.-]+@users\.noreply\.github\.com|noreply@github\.com
 
 function auditReferences(strict) {
   const seen = new Set();
-  let names = 0;
+  let names = 0, tags = 0;
   for (const ref of git('for-each-ref', '--format=%(objectname) %(refname)').toString().trim().split('\n')) {
     if (!ref) continue;
     let [hash, name] = ref.split(' ');
@@ -80,6 +80,7 @@ function auditReferences(strict) {
       if (!hash) throw new Error('Missing tag target.');
       const tagger = /^tagger (.*) <([^<>\n]+)> \d+ [+-]\d{4}$/m.exec(header);
       if (!tagger || !relay.test(tagger[2])) {
+        tags++;
         console.error('Annotated tag requires Git identity review before publication.');
         if (strict) process.exitCode = 1;
       }
@@ -88,6 +89,7 @@ function auditReferences(strict) {
     }
   }
   console.log('Checked ' + names + ' local references, including annotated tags.');
+  return tags;
 }
 
 function auditIdentities(strict) {
@@ -101,6 +103,7 @@ function auditIdentities(strict) {
     console.error(`${count} commits require Git identity review before publication.`);
     if (strict) process.exitCode = 1;
   }
+  return count;
 }
 
 function auditGit() {
@@ -142,14 +145,14 @@ try {
   auditGit();
   const args = process.argv.slice(2);
   const strict = args.includes('--metadata');
-  auditIdentities(strict);
-  auditReferences(strict);
+  const identityAdvisories = { commits: auditIdentities(strict), tags: auditReferences(strict) };
   if (args.includes('--distribution')) {
     if (args.some(arg => !['--metadata', '--distribution', '--with-example'].includes(arg))) throw new Error();
     if (!process.exitCode) {
       const { auditDistribution } = await import('./distribution.mjs');
       const summary = await auditDistribution(process.cwd(), args.includes('--with-example'));
-      console.log(JSON.stringify(summary));
+      const exclusions = ['Git history', 'Git metadata', 'Hosting configuration', 'Server dependencies', 'Documentation images'];
+      console.log(JSON.stringify({ ...summary, identityAdvisories, exclusions }));
     }
   } else {
     for (const directory of args.filter(arg => arg !== '--metadata')) auditPackage(directory);
