@@ -135,15 +135,14 @@ export function pasteConfirmation(trip, day, visits, save) {
 
 function localAction(trip, key, label, change, save) {
   const error = tripAlert(trip, key);
-  const control = button(label, async () => {
-    control.disabled = true;
+  const control = button(label, () => error.run(async () => {
     try {
       await save(change());
     } catch {
-      control.disabled = false;
       error.show(() => t('Not saved. Reopen this trip and check the latest reservation.'));
     }
-  }, 'quiet');
+  }), 'quiet');
+  error.bindPending(busy => { control.disabled = busy; });
   const group = document.createDocumentFragment();
   group.append(control, error.node);
   return group;
