@@ -129,7 +129,7 @@ function fixtures(remote = false) {
     return Response.json(metadata[paths[pathname]]);
   };
   state.run = (args = [...command, ...(remote ? ['--with-remote'] : [])], options = {}) =>
-    preflight(args, { env, spawn, request, audit: async () => {}, read: () => JSON.stringify(state.target), ...options });
+    preflight(args, { platform: 'linux', env, spawn, request, audit: async () => {}, read: () => JSON.stringify(state.target), ...options });
   return state;
 }
 
@@ -209,7 +209,9 @@ test('a real hosted checkout requires all three locked packages before it reads 
   const names = ['firebase-admin', 'firebase', 'jose'];
   for (const name of names) install(name);
   // Malformed input must only be considered after the checkout has passed.
-  assert.match(run('--hosted', '--initial').stderr, /^STOP\. Supply the private expectation document/);
+  const nextStep = process.platform === 'win32' ? /^STOP\. Run hosted checks on macOS, Linux or WSL/
+    : /^STOP\. Supply the private expectation document/;
+  assert.match(run('--hosted', '--initial').stderr, nextStep);
   for (const name of names) {
     install(name, { version: hidden });
     stopped('version drift for ' + name);
@@ -712,4 +714,17 @@ test('a disabled API gets a fixed quota-project hint with no provider message or
     assert.doesNotMatch(unauthorized.report, /\.googleapis\.com/);
     expectRedacted(unauthorized);
   }
+});
+
+test('native Windows gets hosted setup guidance before any private input or commands', async () => {
+  const state = fixtures();
+  let calls = 0;
+  const adapters = { platform: 'win32', read: () => { calls++; } };
+  const result = await state.run(['--hosted'], adapters);
+  assert.equal(result.ok, false);
+  assert.match(result.report, /macOS, Linux or WSL/);
+  assert.equal(calls, 0);
+  assert.equal((await state.run([], adapters)).ok, true);
+  assert.equal(calls, 0);
+  assert.deepEqual(state.calls, []);
 });

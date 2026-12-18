@@ -115,6 +115,12 @@ installation, real account and phone results in the field checklist below.
 
 ## 2. Prepare the personal projects
 
+Run hosted checks on macOS, Linux or WSL. In WSL install the Linux builds
+of Node, Git, the Google Cloud CLI and the Vercel CLI. Sign in to the
+personal accounts inside that same environment. Native Windows command
+wrappers need a shell, so the hosted preflight stops before reading the
+private settings on Windows. The offline check has no such restriction.
+
 These are operator actions. The preflight never creates projects, enables
 APIs, signs in, writes Firestore data, sets variables, links repositories
 or changes traffic. Start with the planner alone.
