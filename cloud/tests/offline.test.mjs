@@ -13,10 +13,12 @@ function setup() {
   const clock = () => now;
   const snapshot = {
     scope: 'a'.repeat(64), role: 'editor', token: 'hidden token',
+    traveler: { id: 'hidden-id', name: 'hidden traveler', number: 1 }, travelerVersion: 'b'.repeat(64),
     trip: {
       tripId: 'trip', title: 'Day trip', revision: 9, routeRevision: 7, factsRevision: 3,
       currentVersionId: 'current', expenses: [{ description: 'hidden transaction' }],
       reservations: [{ providerReference: 'hidden reference' }], attachments: ['hidden file'],
+      settlements: [{ settlementId: 'hidden' }], balances: { plan: ['hidden'] },
       participants: [{ name: 'hidden traveler' }], visitFacts: [], pendingVisits: ['hidden pending name'],
       days: [0, 1].map(offset => ({
         delay: { zone: 'UTC', startTime: '17:20' }, dayId: 'day' + offset, date: '2038-03-2' + offset, offset, visits: [{
@@ -39,10 +41,12 @@ test('offline storage keeps one opt-in day, a precise version and only an explic
   assert.equal(value(), null);
   cache.save(snapshot, 'day0');
   const stored = value();
-  assert.doesNotMatch(stored, /hidden|Other day|expenses|reservations|participants|attachments|pendingVisits|delay/);
+  assert.doesNotMatch(stored, /hidden|Other day|expenses|reservations|settlements|balances|participants|traveler|attachments|pendingVisits|delay/);
   assert.equal(reopen().read().snapshot.trip.days[0].visits[0].name, 'Tower');
   tick(180000);
   cache.queue({ ...pending, operation: { type: 'expense', description: 'hidden' } }, snapshot.scope);
+  cache.queue({ ...pending, operation: { type: 'settlement', settlement: { settlementId: 'hidden' } } }, snapshot.scope);
+  cache.queue({ ...pending, operation: { type: 'reverseSettlement', settlementId: 'hidden' } }, snapshot.scope);
   cache.queue({ ...pending, operation: { type: 'approveDelay', candidateId: 'hidden' } }, snapshot.scope);
   assert.equal(value(), stored);
   cache.queue(pending, snapshot.scope);

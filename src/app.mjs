@@ -315,7 +315,8 @@ async function downloadTrip(id, kind) {
 function display(trip, index = 0, redraw = false) {
   activeTrip = trip;
   showTrip(workspace, trip, index, {
-    sharing: redraw && workspace.querySelector('.sharing'),
+    sharing: redraw && workspace.querySelector('.trip-sharing'),
+    readRevision: () => activeTrip?.revision,
     home: () => home(), save, preferences, wishlist, storage, openTrip,
     duplicate: async (options, isOpen) => {
       const current = navigation;
