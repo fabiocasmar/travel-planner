@@ -1,3 +1,5 @@
+import { requireFields, requiredText, validateId } from './validation.mjs';
+import { hasContactDetails } from './copy-template.mjs';
 import { upcomingVisits } from './visits.mjs';
 import { createTrip, createVisit, endDateFor, planningOf, updateTrip, validateTrip } from './trips.mjs';
 
@@ -86,6 +88,139 @@ export async function datedCopy(idea, { startDate, endDate }) {
       };
     }
   }
+  return validateTrip(copy);
+}
+
+// A plain word after "booking" or "reservation" can be an ordinary place
+// or instruction. Keep those words unless the token contains a digit, is
+// capitalized like a code, or follows an explicit identifier marker.
+export function hasBookingReference(value) {
+  // Normalize punctuation for classification only. Preserve the owner's
+  // original spelling in safe labels. Check abbreviations in both locales.
+  // Bare "no" can be a negation. Require an abbreviation mark before
+  // classifying a letters-only token after "no" or "nr" as a locator.
+  const text = value.replace(/\b(?:no|nr)\s*[.:#º°=]/gi, 'number ')
+    .normalize('NFKC').replace(/[.·:–—]/g, ' ');
+  const numbered = /\b(?:booking|confirmation|reservation|reserva|confirmaci[oó]n|pnr|record[\s_-]*locator)(?:[\s_-]*(?:code|ref(?:erence)?|id|number|no|nr|n[uú]m(?:ero)?|c[oó]digo))?[\s#=_-]*(?=[a-z\d_-]*\d)[a-z\d][a-z\d_-]{3,}\b/i;
+  const explicit = /\b(?:pnr|record[\s_-]*locator|(?:booking|confirmation|reservation|reserva|confirmaci[oó]n)[\s_-]*(?:code|ref(?:erence)?|id|number|n[uú]m(?:ero)?|c[oó]digo))[\s#=_-]+[a-z\d][a-z\d_-]{3,}\b/i;
+  const marked = /\b(?:booking|confirmation|reservation|reserva|confirmaci[oó]n)\s*[#=]\s*[a-z\d][a-z\d_-]{3,}\b/i;
+  if (numbered.test(text) || explicit.test(text) || marked.test(text)) return true;
+  // Look ahead so a second marker in "booking confirmation" is checked too.
+  for (const [, word] of text.matchAll(/\b(?:booking|confirmation|reservation|reserva|confirmaci[oó]n)(?=[\s_-]+([a-z][a-z_-]{3,})\b)/gi)) {
+    if (word === word.toUpperCase()) return true;
+  }
+  return false;
+}
+
+// Ignore private free text and reject obvious booking or contact details
+// even in names, modes or addresses. Never spread a source trip into a copy.
+function safeText(value, fallback = '') {
+  if (!value || hasContactDetails(value) || hasBookingReference(value)) return fallback;
+  return value.trim();
+}
+
+export function copyName(trip) {
+  const label = safeText(trip.title);
+  return label ? ('Copy of ' + label).slice(0, 200).replace(/[\uD800-\uDBFF]$/, '') : 'New trip';
+}
+
+export function inspectDuplicate(source, options) {
+  validateTrip(source);
+  const hasAttempt = Object.hasOwn(options, 'attemptId');
+  requireFields(options, ['title', 'startDate', 'tasks', 'estimates', 'locations', ...(hasAttempt ? ['attemptId'] : [])]);
+  if (hasAttempt) validateId(options.attemptId);
+  const { tasks, estimates, locations } = options;
+  if (typeof options.startDate !== 'string' || [tasks, estimates, locations].some(v => typeof v !== 'boolean')) {
+    throw new TypeError('Choose a date or leave it blank and review the copy options.');
+  }
+  const title = safeText(requiredText(options.title, 200));
+  if (!title) throw new TypeError('Remove contact or booking details from the copy name.');
+  // Report only counts. Filtered strings must stay out of preview data.
+  const excluded = { labels: safeText(source.title) ? 0 : 1, tasks: 0 };
+  function label(value, fallback = '') {
+    const text = safeText(value);
+    if (!text && value?.trim()) excluded.labels++;
+    return text || fallback;
+  }
+  const startDate = options.startDate || source.startDate;
+  const length = source.days.length || (startDate ? 1 : 0);
+  const copy = createTrip({
+    title, startDate, endDate: startDate ? endDateFor(startDate, length) : '', relativeDays: length,
+    destinations: source.destinations.map(value => label(value)).filter(Boolean), currency: source.currency,
+    budgetMinor: estimates ? source.budgetMinor : null,
+    planning: { stage: startDate ? 'Planning' : 'Dreaming', archived: false, timeWindow: '', notes: '' },
+  });
+  const days = new Map(), visits = new Map([[null, null]]), places = new Map();
+  function fresh(visit) {
+    const next = createVisit({
+      name: label(visit.name, 'Unnamed activity'), location: locations ? label(visit.location) : '',
+      city: label(visit.city), mode: label(visit.mode), time: visit.time, timeZone: visit.timeZone,
+      durationMinutes: visit.durationMinutes, estimateMinor: estimates ? visit.estimateMinor : null,
+      placeId: places.get(visit.placeId),
+    });
+    visits.set(visit.visitId, next.visitId);
+    places.set(visit.placeId, next.placeId);
+    return next;
+  }
+  // Reuse the planned order, including completed stops, without copying
+  // actual dates, booking locks, attendance, history or provider records.
+  for (const day of source.days) {
+    const current = copy.days[day.offset];
+    days.set(day.dayId, current.dayId);
+    current.visits = day.visits.map(fresh);
+  }
+  if (source.pendingVisits?.length) copy.pendingVisits = source.pendingVisits.map(fresh);
+  if (source.routeData) {
+    const routes = source.routeData;
+    const endpoints = new Map();
+    const rules = routes.days.map(day => {
+      const origin = locations ? label(day.origin) : '';
+      const returnTo = locations ? label(day.returnTo) : '';
+      endpoints.set(day.dayId, { origin, returnTo });
+      return { ...day, dayId: days.get(day.dayId), origin, returnTo };
+    });
+    copy.routeData = {
+      days: rules,
+      stops: routes.stops.map(stop => ({ ...stop, visitId: visits.get(stop.visitId),
+        latitude: locations ? stop.latitude : null, longitude: locations ? stop.longitude : null })),
+      legs: routes.legs.filter(leg => (leg.fromId || endpoints.get(leg.dayId)?.origin)
+          && (leg.toId || endpoints.get(leg.dayId)?.returnTo))
+        .map(leg => ({ ...leg, dayId: days.get(leg.dayId), fromId: visits.get(leg.fromId), toId: visits.get(leg.toId),
+          estimateMinor: estimates ? leg.estimateMinor : null })),
+    };
+  }
+  if (tasks) {
+    copy.checklist = [];
+    for (const task of source.checklist ?? []) {
+      if (task.reservationId) continue;
+      const title = safeText(task.title);
+      if (!title) {
+        excluded.tasks++;
+        continue;
+      }
+      const { daysBefore, time, zone } = task;
+      copy.checklist.push({ title, daysBefore, time, zone,
+        taskId: crypto.randomUUID(), status: 'open', ownerId: null, remind: false });
+    }
+  }
+  return { trip: validateTrip(copy), excluded };
+}
+
+export function previewDuplicate(source, options) {
+  return inspectDuplicate(source, options).trip;
+}
+
+export async function duplicateTrip(source, options) {
+  const copy = previewDuplicate(source, options);
+  // A hosted dialog keeps its attempt ID through retries. A new dialog
+  // can create another plan while the first is recoverable from Trash.
+  // Preserve the original stable key for offline and older requests.
+  const key = JSON.stringify(options.attemptId
+    ? ['duplicate-v2', source.tripId, source.revision, options.attemptId]
+    : ['duplicate-v1', source.tripId, source.revision, copy.title, copy.startDate,
+      options.tasks, options.estimates, options.locations]);
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key)));
+  copy.tripId = 'copy-' + Array.from(hash, byte => byte.toString(16).padStart(2, '0')).join('');
   return validateTrip(copy);
 }
 

@@ -14,6 +14,8 @@ import { tripOverview } from '../domain/overview.mjs';
 import { renderOverview } from './overview.mjs';
 import { renderForecast } from './forecast.mjs';
 import { ideaFields, ideaPanel, savePlan } from './ideas.mjs';
+import { copyName, inspectDuplicate } from '../domain/ideas.mjs';
+import { preparation } from '../domain/checklist.mjs';
 import { expenseForm, renderLedger } from './ledger.mjs';
 import { visitForm, renderPending, renderVisitTools } from './visits.mjs';
 import { editVisit, upcomingVisits } from '../domain/visits.mjs';
@@ -74,7 +76,133 @@ function section(heading, action) {
   return panel;
 }
 
-export function showTrip(container, trip, index, { home, save, remove, download, preferences, wishlist, storage, openTrip }) {
+// A system back gesture can dismiss the dialog before the write returns.
+// Keep the lock on the source across day changes and trips opened meanwhile.
+const pendingCopies = new Set();
+
+function copyAction(container, trip, duplicate) {
+  const id = trip.tripId;
+  const action = button('Duplicate trip', () => {
+    if (pendingCopies.has(id)) return;
+    duplicateForm(trip, async (options, isOpen) => {
+      if (pendingCopies.has(id)) return;
+      pendingCopies.add(id);
+      action.disabled = true;
+      try {
+        await duplicate(options, isOpen);
+      } finally {
+        pendingCopies.delete(id);
+        if (container.dataset.active === id) {
+          const current = container.querySelector('button[data-duplicate-trip]');
+          if (current) current.disabled = false;
+        }
+      }
+    });
+  }, 'quiet');
+  action.dataset.duplicateTrip = '';
+  action.disabled = pendingCopies.has(id);
+  return action;
+}
+
+function duplicateForm(trip, duplicate) {
+  const choice = (name, text) => {
+    const wrapper = el('label', null, 'wide choice');
+    const input = el('input');
+    Object.assign(input, { name, type: 'checkbox' });
+    wrapper.append(input, el('span', text));
+    return wrapper;
+  };
+  const name = field('Copy name', 'title', copyName(trip), { required: true, maxLength: 200 });
+  const start = field('New start date', 'startDate', '', { type: 'date' });
+  const preview = el('div', null, 'wide');
+  const status = el('strong');
+  status.role = 'status';
+  // Only hosted plans have Trash. Reuse this attempt through every render
+  // and retry, including when the server committed but the reply was lost.
+  const attemptId = site.mode === 'cloud' ? crypto.randomUUID() : null;
+  const options = data => ({
+    ...(attemptId && { attemptId }),
+    title: data.title, startDate: data.startDate, estimates: !!data.estimates, tasks: !!data.tasks,
+    locations: !!data.locations,
+  });
+  const progress = el('p');
+  progress.role = 'status';
+  progress.hidden = true;
+  const form = editor('Duplicate trip', 'Create private copy', [
+    name, start,
+    el('small', trip.startDate ? 'Leave the date blank to keep the current dates.'
+      : 'Leave the date blank to keep an undated idea.', 'wide'),
+    choice('locations', 'Include addresses, route endpoints and map pins'),
+    ...(trip.currency ? [choice('estimates', 'Include the trip budget and activity and travel estimates')] : []),
+    ...(trip.checklist?.some(task => !task.reservationId) ? [choice('tasks', 'Include preparation tasks as open and unassigned')] : []),
+    preview,
+    el('p', 'Only you can access the new plan. Payments, bookings, booking reminders, notes, travelers, invitations, assistant access and history stay behind. Check times and prices again.', 'wide'),
+    el('small', attemptId
+      ? 'If saving is interrupted, retry here with the same choices. Check My trips and Trash before reopening this dialog to start a new copy.'
+      : 'If saving is interrupted, check My trips before trying again. Use a different name for another copy.', 'wide'),
+  ], async data => {
+    const selected = options(data);
+    inspectDuplicate(trip, selected);
+    const grid = form.querySelector('.fields');
+    // The shared editor locks submit, Cancel and Escape synchronously.
+    // Keep the progress message outside the inert fields during the write.
+    grid.inert = true;
+    progress.hidden = false;
+    progress.textContent = 'Creating private copy…';
+    progress.scrollIntoView({ block: 'nearest' });
+    try {
+      await duplicate(selected, () => form.isConnected && form.closest('dialog')?.open);
+    } finally {
+      progress.hidden = true;
+      progress.textContent = '';
+      grid.inert = false;
+    }
+  });
+  form.querySelector('.actions').before(progress);
+  function render() {
+    preview.replaceChildren(el('h3', 'Copy preview'), status);
+    try {
+      const { trip: copy, excluded } = inspectDuplicate(trip, options(Object.fromEntries(new FormData(form))));
+      const dates = copy.startDate ? copy.startDate + ' – ' + copy.endDate : 'Undated';
+      const tasks = preparation(copy);
+      const count = copy.days.reduce((n, day) => n + day.visits.length, copy.pendingVisits?.length ?? 0);
+      const duration = copy.days.length === 1 ? '1 day' : copy.days.length + ' days';
+      const activities = count === 1 ? '1 activity' : count + ' activities';
+      status.textContent = dates + ' · ' + duration + ' · ' + activities;
+      const omissions = [];
+      if (excluded.labels) omissions.push(excluded.labels === 1 ? '1 label' : excluded.labels + ' labels');
+      if (excluded.tasks) omissions.push(excluded.tasks === 1 ? '1 task' : excluded.tasks + ' tasks');
+      if (omissions.length) preview.append(el('p', omissions.join(' and ')
+        + ' excluded to protect contact or booking details.', 'notice'));
+      if (copy.destinations.length) preview.append(el('p', copy.destinations.join(' · ')));
+      if (copy.budgetMinor != null) preview.append(el('p', 'Budget · ' + money(copy.budgetMinor, copy.currency)));
+      const list = el('ul');
+      const routes = copy.routeData;
+      const pins = new Set(routes?.stops.filter(s => s.latitude != null && s.longitude != null).map(s => s.visitId));
+      const estimate = item => item.estimateMinor == null ? '' : money(item.estimateMinor, copy.currency);
+      const detail = visit => [visit.name, [visit.time, visit.timeZone].filter(Boolean).join(' '),
+        visit.location, visit.city, pins.has(visit.visitId) && 'Map pin', estimate(visit)].filter(Boolean).join(' · ');
+      for (const day of copy.days) {
+        const route = routes?.days.find(row => row.dayId === day.dayId);
+        const stops = day.visits.map(detail);
+        const legs = routes?.legs.filter(leg => leg.dayId === day.dayId && leg.estimateMinor != null) ?? [];
+        const items = [stops.join(' → '), route?.startTime, route?.origin && 'From · ' + route.origin,
+          route?.returnTo && 'Return · ' + route.returnTo,
+          legs.length && 'Travel estimates · ' + legs.map(estimate).join(' + ')].filter(Boolean);
+        if (items.length) list.append(el('li', (day.date || 'Day ' + (day.offset + 1)) + ' · ' + items.join(' · ')));
+      }
+      for (const item of copy.pendingVisits ?? []) list.append(el('li', 'Pending · ' + detail(item)));
+      for (const task of tasks) list.append(el('li', task.title + ' · ' + (task.due || 'Date pending')));
+      preview.append(list);
+    } catch (error) {
+      status.textContent = error.message;
+    }
+  }
+  form.oninput = render;
+  render();
+}
+
+export function showTrip(container, trip, index, { home, save, duplicate, remove, download, preferences, wishlist, storage, openTrip }) {
   index = Math.max(0, Math.min(index, trip.days.length - 1));
   const day = trip.days[index];
   const settings = ideaPanel(trip, index, save, preferences);
@@ -92,6 +220,7 @@ export function showTrip(container, trip, index, { home, save, remove, download,
   toolbar.append(button('My trips', home, 'quiet back'), button('Edit trip', () => tripForm(trip, false, save)));
   actions.append(
     button('Trip preferences', () => preferences.editTrip(trip.tripId), 'quiet'),
+    copyAction(container, trip, duplicate),
     calendarButton(trip),
     button('Download backup', () => download('backup'), 'quiet'));
   if (storage.canDelete?.(trip.tripId) !== false) {
@@ -120,7 +249,7 @@ export function showTrip(container, trip, index, { home, save, remove, download,
 
   const picker = select('Trip day', 'day', trip.days.map(d => [d.offset, 'Day ' + (d.offset + 1) + (d.date ? ' · ' + d.date : '')]), index);
   picker.querySelector('select').onchange = e => {
-    showTrip(container, trip, Number(e.target.value), { home, save, remove, download, preferences, wishlist, storage, openTrip });
+    showTrip(container, trip, Number(e.target.value), { home, save, duplicate, remove, download, preferences, wishlist, storage, openTrip });
     container.querySelector('select[name=day]').focus();
   };
   picker.className = 'picker';

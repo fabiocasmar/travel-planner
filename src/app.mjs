@@ -68,18 +68,50 @@ function navigate(title, inTrip) {
 }
 
 let navigation = 0;
+let arriving = 0;
+const copyNotices = [];
+function afterNavigation(notify) {
+  if (arriving) copyNotices.push(notify);
+  else notify();
+}
+function arrived(current) {
+  if (current !== arriving) return;
+  arriving = 0;
+  // Publishing an outcome earlier would let navigate clear it or render a
+  // list captured before the write while private settings were loading.
+  for (const notify of copyNotices.splice(0)) notify();
+}
+function renderLibrary(trips) {
+  showTrips(trips, {
+    onFile: file => preview(() => readTemplate(file)),
+    onExample: document.documentElement.dataset.example === 'true' ? () => preview(loadExample) : null,
+    onOpen: openTrip,
+  });
+}
+
+// A copy can finish after its dialog has gone away. Refresh only the visible
+// collection, keeping its filters and never superseding a later navigation.
+async function refreshAfterCopy() {
+  if (library.hidden) return;
+  const current = navigation;
+  try {
+    const trips = await storage.listTrips();
+    if (current === navigation && !library.hidden) renderLibrary(trips);
+  } catch {
+    if (current === navigation && !library.hidden) reportError('Copy saved. Reload My trips to see it.');
+  }
+}
+
 async function home(requested) {
-  const current = ++navigation;
+  const current = arriving = ++navigation;
   site.disconnectChat?.();
+  const returning = !workspace.hidden;
+  workspace.hidden = true;
   storageStatus(site.loading);
   try {
     const [trips] = await Promise.all([storage.listTrips(), site.loadPrivate?.()]);
     if (current !== navigation) return;
-    showTrips(trips, {
-      onFile: file => preview(() => readTemplate(file)),
-      onExample: document.documentElement.dataset.example === 'true' ? () => preview(loadExample) : null,
-      onOpen: openTrip,
-    });
+    renderLibrary(trips);
     workspace.replaceChildren();
     navigate('My trips', false);
     delete workspace.dataset.active;
@@ -88,13 +120,17 @@ async function home(requested) {
     site.setTrip?.(null);
     site.drafts?.offer({ trips, save, preferences, openTrip });
   } catch {
+    if (current !== navigation) return;
+    if (returning) workspace.hidden = false;
     storageStatus();
     reportError(site.readError);
+  } finally {
+    arrived(current);
   }
 }
 
 async function openTrip(id, prepare = false) {
-  const current = ++navigation;
+  const current = arriving = ++navigation;
   storageStatus(site.loading);
   try {
     const trip = await storage.loadTrip(id);
@@ -113,6 +149,8 @@ async function openTrip(id, prepare = false) {
     if (current !== navigation) return;
     storageStatus();
     reportError('Could not open this trip. Reload to try again.');
+  } finally {
+    arrived(current);
   }
 }
 
@@ -160,6 +198,26 @@ async function downloadTrip(id, kind) {
 function display(trip, index = 0) {
   showTrip(workspace, trip, index, {
     home: () => home(), save, preferences, wishlist, storage, openTrip,
+    duplicate: async (options, isOpen) => {
+      const current = navigation;
+      const onSource = () => current === navigation && !workspace.hidden && workspace.dataset.active === trip.tripId;
+      let copy;
+      try {
+        copy = await storage.duplicateTrip(trip, options);
+      } catch (error) {
+        if (isOpen()) throw error;
+        afterNavigation(() => reportError('Could not confirm the copy. Check My trips before trying again.'));
+        return;
+      }
+      if (!onSource() || !isOpen()) {
+        return afterNavigation(() => {
+          storageStatus('Copy saved. Open My trips to find it.');
+          void refreshAfterCopy();
+        });
+      }
+      display(copy);
+      storageStatus(site.saved);
+    },
     remove: async () => {
       try {
         await storage.deleteTrip(trip.tripId, trip.revision);
