@@ -6,6 +6,7 @@ import { privateCategories } from './privacy-rules.mjs';
 import { validateTemplate } from '../src/domain/template.mjs';
 
 const modules = [
+  'i18n/language.mjs', 'i18n/planner.mjs', 'i18n/domain.mjs',
   'app.mjs', 'integrations/browser-uuid.mjs', 'domain/validation.mjs', 'domain/money.mjs', 'domain/template.mjs', 'domain/library.mjs', 'ui/views.mjs',
   'storage/trips.mjs', 'integrations/templates.mjs', 'domain/trips.mjs',
   'domain/visits.mjs', 'ui/visits.mjs',
@@ -26,6 +27,7 @@ const modules = [
   'domain/history.mjs', 'ui/history.mjs',
   'domain/exchange.mjs', 'domain/receipts.mjs', 'domain/reconciliation.mjs', 'ui/reconciliation.mjs',
   'domain/ledger.mjs', 'ui/ledger.mjs',
+  'domain/overview.mjs', 'ui/overview.mjs',
   'domain/forecast.mjs', 'ui/forecast.mjs',
   'domain/wrap-up.mjs', 'ui/wrap-up.mjs',
   'domain/checklist.mjs', 'ui/checklist.mjs',
@@ -46,7 +48,8 @@ const hostedAliases = new Map([
   ['storage/wishlist.mjs', 'storage/cloud-wishlist.mjs'],
 ]);
 const hostedModules = new Set([
-  'storage/cloud-drafts.mjs', 'ui/drafts.mjs',
+  'i18n/shared.mjs', 'i18n/owner.mjs', 'ui/draft-fields.mjs',
+  'storage/cloud-drafts.mjs', 'ui/drafts.mjs', 'ui/owner-conflicts.mjs', 'domain/owner-conflicts.mjs',
   'storage/cloud-usage.mjs', 'ui/cloud-usage.mjs', 'ui/cloud-trash.mjs', 'storage/cloud-cache.mjs',
   ...hostedAliases.values(), 'storage/cloud.mjs', 'storage/cloud-private.mjs',
   '../cloud/sync/activity.mjs', '../cloud/sync/invitations.mjs', '../cloud/sync/payments.mjs', '../cloud/sync/itinerary.mjs',
@@ -95,6 +98,12 @@ export async function buildClient(directory, { withExample = false, hosted = fal
           // The shared endpoint serves this allowlisted module at /shared/transport.mjs.
           if (importer === join(root, 'cloud/sync/itinerary.mjs') && path === './transport.mjs') {
             return { path: join(src, 'domain/transport.mjs') };
+          }
+          // The invitation module also runs under the shared host, which
+          // mounts the same language module at /shared/i18n/language.mjs.
+          if (path === './i18n/language.mjs' &&
+              ['invitations', 'payments', 'activity', 'itinerary'].some(name => importer === join(root, 'cloud/sync/' + name + '.mjs'))) {
+            return { path: join(src, 'i18n/language.mjs') };
           }
           if (!importer || (!relative(src, importer).split(sep).join('/').startsWith('ui/') && importer !== join(src, 'app.mjs'))) return;
           const replacement = hostedAliases.get(relative(src, join(resolveDir, path)).split(sep).join('/'));

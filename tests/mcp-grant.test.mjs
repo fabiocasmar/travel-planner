@@ -23,13 +23,17 @@ function source() {
 
 const invoke = (grant, trip, name, args = {}) => grant.invoke(trip, { name, args });
 
+// Numeric samples can appear inside an opaque identifier by chance. Keep
+// raw identifiers in the separate anti-correlation assertions below.
+const withoutOpaqueIds = text => text.replace(/"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}"/gi, '"alias"');
+
 test('read grants share only consented data and deny cross-trip, writes, preview and revocation retries', async () => {
   const trip = source();
   const grant = createGrant(trip, {});
   const context = await invoke(grant, trip, read);
   assert.equal(context.days.length, 2);
   const text = JSON.stringify(context);
-  assert.doesNotMatch(text, /Private|64646|42424|2034|09:00/);
+  assert.doesNotMatch(withoutOpaqueIds(text), /Private|64646|42424|2034|09:00/);
   for (const value of [trip.tripId, trip.currentVersionId, trip.days[0].dayId, trip.days[0].visits[0].visitId]) {
     assert.ok(!text.includes(value));
   }
@@ -51,7 +55,7 @@ test('only the reviewed proposal can enter the inbox and no tool mutates the pla
   assert.equal(estimateMinor, 42424);
   const op = { type: 'moveVisit', visitId, dayId: days[1].dayId };
   const report = await invoke(grant, trip, preview, { baseRevision, operations: [op] });
-  assert.doesNotMatch(JSON.stringify(report), /Private|64646|payerId/);
+  assert.doesNotMatch(withoutOpaqueIds(JSON.stringify(report)), /Private|64646|payerId/);
   assert.equal(report.candidates[0].days[1].after[0], visitId);
   for (const change of [
     { ...op, visitId: trip.days[0].visits[0].visitId }, { ...op, dayId: 'foreign' },
@@ -92,7 +96,7 @@ test('missed-visit previews expose only scoped shortest choices and expire with 
   assert.equal(best.slackMinutes, manual.verified[0].slackMinutes);
   assert.equal(best.deltaMinor, manual.verified[0].forecast.deltaMinor);
   assert.equal(best.nextId, context.days[1].visits[0].visitId);
-  assert.doesNotMatch(JSON.stringify(result), /Museum|Bookshop|2034|Café|Square/);
+  assert.doesNotMatch(withoutOpaqueIds(JSON.stringify(result)), /Museum|Bookshop|2034|Café|Square/);
   const args = { baseRevision: request.baseRevision, candidateId: best.candidateId, idempotencyKey: 'recover' };
   for (const item of manual.verified) {
     await assert.rejects(invoke(grant, trip, submit, { ...args, candidateId: item.candidateId }));
@@ -145,11 +149,20 @@ test('a confirmed visit is fixed for the client without exposing its provider re
     status: 'confirmed', deadline: '', amountMinor: 3900, depositMinor: 0, penaltyMinor: 0,
     feeMinor: 0, providerReference: 'Private record', paymentIds: [],
   });
-  const grant = createGrant(trip, { proposals: true });
+  // An opaque alias in CI happened to contain the same digits as the
+  // private price. Keep the collision reproducible on every run.
+  let serial = 0;
+  const opaque = index => '00000000-0000-4000-8000-39000000000' + index;
+  const grant = createGrant(trip, { proposals: true }, Date.now, () => opaque(++serial));
   const context = await invoke(grant, trip, read);
   const [first, next] = context.days;
-  assert.equal(first.visits[0].fixed, true);
-  assert.doesNotMatch(JSON.stringify(context), /Private|provider|10:30|3900|attendee/);
+  assert.deepEqual(context, {
+    baseRevision: opaque(1), access: 'proposal', pending: [],
+    days: [
+      { dayId: opaque(2), offset: 0, visits: [{ visitId: opaque(3), fixed: true }] },
+      { dayId: opaque(4), offset: 1, visits: [] },
+    ],
+  });
   const outcome = await invoke(grant, trip, preview, {
     baseRevision: context.baseRevision,
     operations: [{ type: 'moveVisit', visitId: first.visits[0].visitId, dayId: next.dayId }],

@@ -37,3 +37,11 @@ export function visibleTrips(trips, { query = '', filter = 'all', sort = 'stage'
       return order || a.tripId.localeCompare(b.tripId);
     });
 }
+
+// Both operands are ISO calendar labels. UTC subtraction counts even short
+// and long days around local clock changes as a single calendar day.
+export function departures(trips, today) {
+  return visibleTrips(trips, { filter: 'upcoming', sort: 'departure', today })
+    .filter(trip => trip.startDate >= today)
+    .map(trip => ({ trip, days: (Date.parse(trip.startDate) - Date.parse(today)) / 86400000 }));
+}

@@ -318,3 +318,20 @@ test('a broken guest without an active membership must be removed and invited ag
   assert.equal((await member.get()).exists, false);
   assert.deepEqual(await f.revoke(), { members: [] });
 });
+
+test('first acceptance keeps a pending legacy invitation version while a real permission change invalidates it', async () => {
+  const f = await fixture();
+  const uid = randomUUID();
+  await f.registry.collection('googleGuests').doc(uid).set({ email, role: 'editor', status: 'pending', issuedAt: start });
+  const { members: [pending] } = await f.request({ action: 'list' });
+  assert.equal(await f.admit(claims(uid, email)), true);
+  const { members: [active] } = await f.request({ action: 'list' });
+  assert.equal(active.status, 'active');
+  assert.equal(active.version, pending.version);
+  const edit = { action: 'update', email, role: 'editor', expectedVersion: pending.version,
+    permissions: { spending: true, reservations: false } };
+  const { members: [changed] } = await f.request(edit);
+  assert.notEqual(changed.version, pending.version);
+  assert.deepEqual(changed.permissions, edit.permissions);
+  await assert.rejects(f.request(edit), /changed/);
+});

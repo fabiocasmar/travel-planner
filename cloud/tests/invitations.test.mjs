@@ -32,6 +32,9 @@ async function fixture(t) {
     if (url === origin + '/shared/transport.mjs') return route.fulfill({
       contentType: 'text/javascript', body: readFileSync(new URL('../../src/domain/transport.mjs', import.meta.url), 'utf8'),
     });
+    if (url === origin + '/shared/i18n/language.mjs') return route.fulfill({
+      contentType: 'text/javascript', body: readFileSync(new URL('../../src/i18n/language.mjs', import.meta.url)),
+    });
     if (url === origin + '/shared/invitations.mjs') return route.fulfill({
       contentType: 'text/javascript', body: script,
     });
@@ -235,4 +238,108 @@ test('a duplicate invite keeps proposed rights for review in Change access witho
   await button('Save access').click();
   assert.deepEqual((await calls()).at(-1), ['invitations', { action: 'update', email, role: 'editor',
     permissions: { spending: true, reservations: false }, expectedVersion: guest.version }]);
+});
+
+test('switching languages keeps pending permissions and the open guest preview without translating user labels', async t => {
+  const { shared } = await import('../../src/i18n/shared.mjs');
+  const { page, button, mount, reply, calls } = await fixture(t);
+  await page.evaluate(async messages => {
+    document.body.prepend(document.createElement('header'));
+    const { installLanguage } = await import('/shared/i18n/language.mjs');
+    installLanguage(messages, () => {});
+  }, shared);
+  await mount(owner);
+  await button('Manage access').click();
+  await reply([{ email, role: 'editor', status: 'active', version: 'initial',
+    permissions: { reservations: true, spending: false } }]);
+  await button('Change access for ' + email).click();
+  await page.getByLabel('Share spending').check();
+  await button('Preview guest view').click();
+  await page.evaluate(() => window.reply({ role: 'editor', trip: {
+    title: 'Spending', currency: 'EUR', visitFacts: [], pendingVisits: [],
+    revision: 8, routeRevision: 7, factsRevision: 0, currentVersionId: 'current',
+    days: [{ offset: 0, dayId: 'day', date: '2030-03-19',
+      visits: [{ visitId: 'one', name: 'Share spending' }, { visitId: 'two', name: 'Gardens' }] }],
+    expenses: [{ dayId: 'day', description: 'Admission', amountMinor: 1209 }],
+    reservations: [{ dayId: 'day', name: 'Gardens', status: 'confirmed', date: '2030-03-19', time: '09:30', timeZone: 'UTC' }],
+  } }));
+  const languages = page.locator('#language');
+  await languages.selectOption('es');
+  const preview = page.getByRole('region', { name: shared['Guest preview'] });
+  assert.ok(await preview.getByRole('heading', { name: 'Spending', exact: true }).isVisible());
+  assert.ok(await page.getByLabel(shared['Share spending'], { exact: true }).isChecked());
+  assert.ok(await page.getByLabel(shared['Share reservations'], { exact: true }).isChecked());
+  assert.match(await preview.innerText(), /Admission\s+12,09\s+EUR/);
+  assert.match(await preview.innerText(), /Gardens · confirmada · 19\/03\/2030/);
+  assert.ok(await button(shared['Move '] + 'Share spending').isDisabled());
+  assert.ok(await button(shared['Save access']).isEnabled());
+  await languages.selectOption('en');
+  assert.equal(await page.getByLabel('Google account email').inputValue(), email);
+  assert.ok(await button('Move Share spending').isDisabled());
+  assert.equal((await calls()).length, 2);
+});
+
+for (const action of ['invite', 'revoke']) {
+  for (const outcome of ['confirmed', 'unconfirmed']) {
+    test('Escape keeps a pending ' + action + ' visible until ' + outcome, async t => {
+      const { page, button, mount, reply, calls } = await fixture(t);
+      await mount(owner);
+      const toggle = button('Manage access');
+      const member = { email, role: 'viewer', status: 'pending' };
+      await toggle.click();
+      await reply(action === 'invite' ? [] : [member]);
+      if (action === 'invite') {
+        await page.getByLabel('Google account email').fill(email);
+        await button('Invite').press('Enter');
+      } else {
+        await button('Remove ' + email).press('Enter');
+        await button('Confirm removal').press('Enter');
+      }
+      const progress = page.getByRole('status');
+      assert.equal(await progress.innerText(), 'Updating access…');
+      assert.ok(await progress.evaluate(node => node === document.activeElement));
+      await page.keyboard.press('Escape');
+      assert.ok(await progress.isVisible());
+      assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+      assert.ok(await toggle.isDisabled());
+      await toggle.evaluate(node => node.click());
+      assert.ok(await progress.evaluate(node => node === document.activeElement));
+
+      if (outcome === 'confirmed') {
+        await reply(action === 'invite' ? [member] : []);
+        assert.equal(await progress.innerText(), action === 'invite'
+          ? 'Invitation saved. Share the sign-in link below.' : 'Access removed.');
+        assert.ok(await progress.evaluate(node => node === document.activeElement));
+      } else {
+        await page.evaluate(() => window.fail(new Error('Private detail')));
+        const error = page.getByRole('alert');
+        assert.equal(await error.innerText(), 'Could not confirm the change. Check access before trying again.');
+        assert.ok(await error.evaluate(node => node === document.activeElement));
+        assert.ok(await button('Refresh access').isVisible());
+      }
+      assert.deepEqual((await calls()).map(([, input]) => input.action), ['list', action]);
+      assert.ok(await toggle.isEnabled());
+      await page.keyboard.press('Escape');
+      assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+      assert.ok(await toggle.evaluate(node => node === document.activeElement));
+    });
+  }
+}
+
+test('a read can be dismissed and losing access still removes a pending write', async t => {
+  const { page, button, mount, reply } = await fixture(t);
+  await mount(owner);
+  const toggle = button('Manage access');
+  await toggle.click();
+  await page.keyboard.press('Escape');
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+  await reply([{ email, role: 'editor', status: 'active' }]);
+  assert.ok(!(await page.locator('main').innerHTML()).includes(email));
+  await toggle.click();
+  await reply([]);
+  await page.getByLabel('Google account email').fill(email);
+  await button('Invite').click();
+  await page.evaluate(() => window.dispose());
+  await reply([{ email, role: 'viewer', status: 'pending' }]);
+  assert.equal(await page.locator('main').innerHTML(), '');
 });

@@ -1,6 +1,7 @@
 // This adapter runs behind the trusted application boundary. Never pass a
 // client-supplied role, transaction callback, snapshot replacement or clock.
 import { historyPage, revisionActivity } from './activity.mjs';
+import { openTaskCount } from '../src/domain/checklist.mjs';
 import { invalidate } from './manifest.mjs';
 import { requireFields, validateId } from '../src/domain/validation.mjs';
 import { addExpense, addVisit, planningOf } from '../src/domain/trips.mjs';
@@ -8,7 +9,7 @@ import { legKey } from '../src/domain/route-data.mjs';
 import { confirmVisit, editVisit, moveVisit, undoRoute, visitWarnings } from '../src/domain/visits.mjs';
 import { approveProposal, previewProposal, undoProposal } from '../src/domain/proposals.mjs';
 import { approveDelay, delayReport, delaySettings } from './shared-delay.mjs';
-import { editableVisit, reviewSchedule, scheduleBlockers } from './shared-itinerary.mjs';
+import { approvalScheduleAllowed, editableVisit, reviewSchedule, scheduleBlockers } from './shared-itinerary.mjs';
 import { activeReservation } from '../src/domain/reserved-stops.mjs';
 import { allocationsOf, groupBalances, ledgerSummary, recordSettlement, reverseSettlement, reviewSharedExpense } from '../src/domain/ledger.mjs';
 import { forecast, paymentTargets } from '../src/domain/forecast.mjs';
@@ -47,7 +48,7 @@ export async function readSharedPlan({ tx, trip }) {
 export function tripSummary(value) {
   const { tripId, title, destinations, startDate, endDate, revision, days } = value;
   const { stage, timeWindow, archived } = planningOf(value);
-  const summary = { tripId, title, destinations, startDate, endDate, revision, planning: { stage, timeWindow, archived },
+  const summary = { tripId, title, destinations, startDate, endDate, revision, openTasks: openTaskCount(value), planning: { stage, timeWindow, archived },
     days: days.map(({ dayId, date, offset }) => ({ dayId, date, offset })) };
   // Leave room in the registry for the 32 KiB log, the owner and
   // Firestore's per-document overhead, including unusually long trips.
@@ -153,14 +154,55 @@ async function guestUndoSource({ tx, trip, guestUndoRevision }, value) {
   return ['move', 'edit', 'reschedule', 'add', 'approveDelay', 'approve'].includes(operation) ? operation : null;
 }
 
+// A delay can change just the departure. Include route settings, legs
+// and venue details when identifying days touched by a bulk approval.
+function approvalDays(trip) {
+  const days = new Map(trip.days.map(day => [day.dayId, { day, details: [] }]));
+  const visits = new Map(), locked = new Map();
+  const protectedIds = new Set((trip.visitFacts ?? []).map(row => row.visitId));
+  for (const row of trip.reservations ?? []) if (row.status === 'confirmed') protectedIds.add(row.visitId);
+  for (const { dayId, visits: items } of [...trip.days, { dayId: null, visits: trip.pendingVisits ?? [] }]) {
+    for (const visit of items) {
+      visits.set(visit.visitId, dayId);
+      if (visit.fixed || protectedIds.has(visit.visitId)) locked.set(visit.visitId, { dayId, visit });
+    }
+  }
+  for (const row of [...(trip.routeData?.days ?? []), ...(trip.routeData?.legs ?? [])]) {
+    days.get(row.dayId)?.details.push(row);
+  }
+  for (const row of trip.routeData?.stops ?? []) days.get(visits.get(row.visitId))?.details.push(row);
+  return { days, locked };
+}
+
+function canUndoApproval(value, permissions) {
+  // Check the prior prices before an expense link can retain an added
+  // visit in the pending list. Validate the actual inverse with all facts.
+  if (!permissions.spending && !sameRoutePrices(value, value.proposalUndo.previous)) return false;
+  const next = undoProposal(value, { canEdit: true });
+  const current = approvalDays(value), restored = approvalDays(next);
+  // A later completion can lock an approved stop. Restoring a skipped
+  // neighbor may shift its position but must leave the stop and day intact.
+  if (current.locked.size !== restored.locked.size) return false;
+  for (const [id, prior] of current.locked) {
+    if (!restored.locked.has(id) || digest(prior) !== digest(restored.locked.get(id))) return false;
+  }
+  const affected = new Set();
+  for (const id of new Set([...current.days.keys(), ...restored.days.keys()])) {
+    const before = current.days.get(id), after = restored.days.get(id);
+    if (before && after && digest(before) === digest(after)) continue;
+    if (before && !canUseReservationTiming(value, permissions.reservations, before.day)) return false;
+    if (after && !canUseReservationTiming(next, permissions.reservations, after.day)) return false;
+    affected.add(id);
+  }
+  return approvalScheduleAllowed(value, next, affected, permissions);
+}
+
 function canUndo({ role, permissions }, value, operation) {
   if (role === 'owner' || (!value.routeUndo && !value.proposalUndo)) return true;
-  if (role !== 'editor' || !operation) return false;
-  // Compare against the original snapshot even if a later payment or
-  // fact would retain a newly added priced visit off the route.
-  if (value.proposalUndo) return permissions.spending || sameRoutePrices(value, value.proposalUndo.previous);
-  const { visitId, dayId, previous } = value.routeUndo;
+  if (role !== 'editor' || !operation || !undoKeepsSchedule(value, permissions)) return false;
   try {
+    if (value.proposalUndo) return canUndoApproval(value, permissions);
+    const { visitId, dayId, previous } = value.routeUndo;
     // Apply the same visible locks as a forward rename to every inverse,
     // including removal of an activity added by the owner.
     const { day: source } = editableVisit(guestPlanningView(value, permissions), visitId);
@@ -175,9 +217,32 @@ function canUndo({ role, permissions }, value, operation) {
       canUseReservationTiming(value, permissions.reservations, day))) return false;
     const day = next.days.find(row => row.dayId === dayId);
     const visit = day.visits.find(row => row.visitId === visitId);
-    return !scheduleBlockers(next, source, day, visit, permissions).size;
+    return !scheduleBlockers(value, next, source, day, visit, permissions).size;
   } catch {
     // A stale or invalid inverse must never disclose the underlying reason.
+    return false;
+  }
+}
+
+// Undo is another schedule change. Check the actual inverse on both
+// versions, including moved stops, day settings and transfer details.
+function undoKeepsSchedule(value, permissions) {
+  if (canUseReservationTiming(value, permissions.reservations) || (!value.routeUndo && !value.proposalUndo)) return true;
+  function protectedDays(plan) {
+    return plan.days.filter(day => !canUseReservationTiming(plan, false, day)).map(day => {
+      const ids = new Set(day.visits.map(v => v.visitId));
+      return {
+        day: { ...day, visits: day.visits.map(({ name, ...visit }) => visit) },
+        rules: plan.routeData?.days.filter(row => row.dayId === day.dayId) ?? [],
+        legs: plan.routeData?.legs.filter(row => row.dayId === day.dayId) ?? [],
+        stops: plan.routeData?.stops.filter(row => ids.has(row.visitId)) ?? [],
+      };
+    });
+  }
+  try {
+    const next = value.proposalUndo ? undoProposal(value, { canEdit: true }) : undoRoute(value);
+    return digest(protectedDays(value)) === digest(protectedDays(next));
+  } catch {
     return false;
   }
 }
@@ -203,9 +268,28 @@ export function canUseReservationTiming(trip, bookings, day) {
 
 // The editor still has itinerary access. Reject the affected operation
 // without revealing a hidden amount or treating the membership as revoked.
-function checkProtectedDetails(allowed) {
-  if (!allowed) throw Object.assign(new TypeError('This change affects protected details.'),
+function checkProtectedDetails(allowed, message = 'This change affects protected details.') {
+  if (!allowed) throw Object.assign(new TypeError(message),
     { status: 422, code: 'protected' });
+}
+
+// Moving even an unbooked stop recalculates the schedule on both days.
+// Gate those inputs before computing any impact, including on approval.
+function checkMoveAccess(trip, scope, move) {
+  if (scope.role === 'owner' || scope.permissions.reservations || !move) return;
+  for (const day of trip.days) {
+    if (day.dayId === move.dayId || day.visits.some(v => v.visitId === move.visitId)) {
+      checkProtectedDetails(canUseReservationTiming(trip, false, day));
+    }
+  }
+}
+
+function checkVisitAccess(trip, scope, operation, fields) {
+  // Even a name-only addition changes the schedule. Renaming an
+  // existing stop leaves timing intact.
+  if (operation.type === 'add' || Object.keys(fields).some(key => key !== 'name' && key !== 'estimateMinor')) {
+    checkMoveAccess(trip, scope, operation);
+  }
 }
 
 function checkDelayAccess(trip, permissions, query) {
@@ -276,6 +360,7 @@ export function sharedView(trip, role, permissions) {
     pendingVisits: pendingVisits(trip).map(visit => visit.name),
     days: days.map(day => ({
       dayId: day.dayId, offset: day.offset, date: day.date,
+      ...(role === 'editor' && !canUseReservationTiming(trip, bookings, day) && { scheduleEditable: false }),
       delay: role !== 'viewer' && canUseReservationTiming(trip, bookings, day) ? delaySettings(trip, day) : null,
       visits: day.visits.map(({ visitId, name, location, city, timeZone, time, durationMinutes, mode, fixed }) =>
         ({ visitId, name, location, city, timeZone, time, durationMinutes, mode,
@@ -341,10 +426,8 @@ function movePreview(impact, revision, { permissions }) {
   if (replayed) return { proposal, replayed };
   const { knownDeltaMinor, deltaMinor, incomplete } = impact.forecast;
   const route = ({ order, visits }) => ({ order, visits: visits.map(({ name }) => ({ name })) });
-  const messages = values => permissions.reservations ? values : values.map(text =>
-    /reservation|booking/i.test(text) ? 'A protected stop prevents this change.' : text);
   return {
-    kind: 'shared-move', revision, proposal, replayed, blockers: messages(blockers), warnings: messages(warnings),
+    kind: 'shared-move', revision, proposal, replayed, blockers, warnings,
     ...(permissions.spending && { forecast: { knownDeltaMinor, deltaMinor, incomplete } }),
     days: impact.days.map(({ offset, before, after }) => ({ offset, before: route(before), after: route(after) })),
   };
@@ -380,10 +463,12 @@ async function applyOperation(trip, op, scope) {
     }
     case 'move':
       fields(op, ['visitId', 'dayId'], ['index', 'confirmed']);
+      checkMoveAccess(trip, scope, op);
       return moveVisit(trip, op.visitId, op.dayId, { index: op.index, confirmed: op.confirmed });
     case 'edit':
       fields(op, ['visitId', 'changes'], ['confirmed']);
       validateVisitInput(op.changes);
+      checkVisitAccess(trip, scope, op, op.changes);
       // Guest edits here are name-only. Match the visible lock state
       // so renaming cannot distinguish a hidden booking. Apply the edit
       // to the original trip to preserve the booking and fare checks.
@@ -392,6 +477,7 @@ async function applyOperation(trip, op, scope) {
     case 'add': {
       fields(op, ['dayId', 'visit'], ['confirmed']);
       validateVisitInput(op.visit);
+      checkVisitAccess(trip, scope, op, op.visit);
       const next = addVisit(trip, op.dayId, op.visit);
       const visit = next.days.find(day => day.dayId === op.dayId).visits.at(-1);
       const warning = visitWarnings(trip, op.dayId, visit);
@@ -431,6 +517,7 @@ async function applyOperation(trip, op, scope) {
       // Trusted MCP callers already hold the full preview. Browser approvals
       // must reproduce the same visible impact in this transaction.
       if (preview?.kind === 'shared-move') {
+        checkMoveAccess(trip, scope, preview.proposal?.operations?.[0]);
         const impact = await previewProposal(trip, preview.proposal, options);
         check(digest(movePreview(impact, trip.revision, scope)) === digest(preview), 'Trip changed. Review a fresh preview.');
         preview = impact;
@@ -448,14 +535,14 @@ async function applyOperation(trip, op, scope) {
 export function createCloudTrips(access) {
   if (!access) return null;
 
-  // Two simultaneous submissions can both read an empty receipt and
-  // contend for the same Firestore locks. Queue only matching payment
-  // keys on this host. Never share a result, credential or authorization.
-  const pendingPayments = new Map();
-  async function submitPayment(slot, submit) {
-    const prior = pendingPayments.get(slot);
+  // Approvals and payments can contend even with different receipt keys.
+  // Sequence writes to the same trip revision on this host. Each request
+  // opens its own transaction, checking membership and receipts afresh.
+  const pendingWrites = new Map();
+  async function submitChange(slot, submit) {
+    const prior = pendingWrites.get(slot);
     const turn = Promise.withResolvers();
-    pendingPayments.set(slot, turn.promise);
+    pendingWrites.set(slot, turn.promise);
     try {
       await prior;
       try {
@@ -468,10 +555,9 @@ export function createCloudTrips(access) {
       }
     } finally {
       turn.resolve();
-      if (pendingPayments.get(slot) === turn.promise) pendingPayments.delete(slot);
+      if (pendingWrites.get(slot) === turn.promise) pendingWrites.delete(slot);
     }
   }
-
   return {
     async migrate(token, input) {
       const copy = sharedCopy(input);
@@ -511,6 +597,7 @@ export function createCloudTrips(access) {
         check(scope.role === 'owner' || (proposal?.operations?.length === 1
           && proposal.operations[0]?.type === 'moveVisit'), 'Trip access denied.');
         const { value } = await readSharedPlan(scope);
+        checkMoveAccess(value, scope, proposal?.operations?.[0]);
         const impact = await previewProposal(value, proposal, { canEdit: true, now: Date.now() });
         return proposal.operations.length === 1 && proposal.operations[0].type === 'moveVisit'
           ? movePreview(impact, value.revision, scope) : impact;
@@ -569,8 +656,8 @@ export function createCloudTrips(access) {
         const link = await guestLink(scope, googleGuests);
         return forCaller(await applySharedRequest({ ...scope, travelerVersion: link?.version }, request, contention), scope, link);
       });
-      if (request?.operation?.type !== 'expense' || typeof request.key !== 'string') return submit();
-      return submitPayment(digest([id, expectedScope ?? null, request.key]), submit);
+      if (!Number.isSafeInteger(request?.base?.revision) || typeof request.key !== 'string') return submit();
+      return submitChange(digest([id, request.base.revision]), submit);
     },
   };
 }
@@ -590,8 +677,12 @@ export async function applySharedRequest(scope, input, contention) {
   // Keep the service boundary as narrow as the phone endpoint, including
   // replays. A guest schedule patch needs a fresh reviewed operation.
   if (scope.role !== 'owner') {
-    if (type === 'edit') requireFields(changes, ['name']);
-    if (type === 'add') requireFields(visit, ['name']);
+    if (type === 'edit' || type === 'add') {
+      // Enforce the same narrow shape before checking receipts, independent
+      // of which days have private reservations.
+      try { requireFields(type === 'edit' ? changes : visit, ['name']); }
+      catch (error) { throw Object.assign(error, { status: 422, code: 'protected' }); }
+    }
     check(type !== 'move', 'Review a move before saving.');
   }
   validateId(request.key);
@@ -614,7 +705,12 @@ export async function applySharedRequest(scope, input, contention) {
   // Timing depends on the current day. A later booking cannot invalidate
   // a matching receipt or turn a revision conflict into a lost session.
   if (type === 'approveDelay') checkDelayAccess(current.value, scope.permissions, request.operation.query);
-  check(undoable || request.operation?.type !== 'undo', 'Undo is unavailable.');
+  if (!undoable && type === 'undo') {
+    // An expired inverse is a conflict, regardless of which private fields
+    // changed. Only a live inverse can be refused for a protected day.
+    if (source) checkProtectedDetails(undoKeepsSchedule(current.value, scope.permissions), 'Undo is unavailable.');
+    throw new TypeError('Undo is unavailable.');
+  }
   const next = await applyOperation(current.value, request.operation, scope);
   if (next === current.value) {
     tx.create(receipt, { hash, revision: next.revision, versionId: next.currentVersionId });
