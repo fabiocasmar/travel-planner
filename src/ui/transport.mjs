@@ -54,17 +54,14 @@ function operatorSettings({ trip, visitId, city, label, address, save }) {
   const saveButton = element('button', t('Save link'));
   const remove = element('button', t('Remove link'));
   remove.hidden = !address;
+  error.bindPending(busy => { input.disabled = saveButton.disabled = remove.disabled = busy; });
   for (const button of [saveButton, remove]) {
     button.type = 'button';
     button.className = 'secondary';
-    button.onclick = async () => {
-      saveButton.disabled = remove.disabled = true;
-      try {
-        const failure = await save(button === remove ? null : input.value.trim());
-        if (failure) error.show(failure);
-        else error.node.hidden = true;
-      } finally { saveButton.disabled = remove.disabled = false; }
-    };
+    button.onclick = () => error.run(async () => {
+      const failure = await save(button === remove ? null : input.value.trim());
+      if (failure) error.show(failure);
+    });
   }
   details.append(element('summary', label + t(' operator · ') + city),
     element('small', site.savePrivate
@@ -160,20 +157,19 @@ export function renderDirections(visit, previous, trip, changeMode) {
     }));
   }
 
-  select.onchange = async () => {
-    select.disabled = true;
+  modeError.bindPending((busy, selected) => {
+    select.disabled = busy;
+    select.value = busy ? selected : mode;
+  });
+  select.onchange = () => modeError.run(async () => {
     try {
       await changeMode(select.value);
-      modeError.node.hidden = true;
       mode = select.value;
       refresh();
     } catch {
-      select.value = mode;
       modeError.show(() => t('Could not save this travel mode. Reopen the trip and try again.'));
-    } finally {
-      select.disabled = false;
     }
-  };
+  }, select.value);
   refresh();
   return leg;
 }
