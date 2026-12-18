@@ -124,7 +124,12 @@ export function showTrips(trips, { onFile, onExample, onOpen }) {
       const active = document.activeElement;
       const restore = active?.matches('#departures button, #trips button') && active.id;
       render();
-      if (restore) (byId(restore) ?? document.querySelector('h1')).focus();
+      // The empty-state action can stay connected inside a hidden panel.
+      // Keep any control that is still visible in place.
+      if (active && (!active.isConnected || active.closest('[hidden]'))) {
+        const replacement = restore && byId(restore);
+        (replacement || document.querySelector('h1')).focus();
+      }
     }
     const now = new Date();
     const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
