@@ -4823,6 +4823,9 @@ for (const [engine, timezoneId, instant] of [
   await page.getByRole('link', { name: 'Open saved days' }).waitFor();
   proxy.disconnected = true;
   await page.goto(proxy.origin + '/');
+  // A dropped socket can leave the browser online. Let the reader finish
+  // its eight-second access check before timing the stop assertions.
+  await page.locator('#reader #mobile-today').waitFor({ timeout: 12000 });
   await check();
   assert.equal((await load()).visitFacts.length, 1);
 });
