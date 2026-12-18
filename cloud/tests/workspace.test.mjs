@@ -3500,6 +3500,56 @@ for (const engine of [chromium, webkit]) test(engine.name() + ' weather consent 
   assert.deepEqual(errors, []);
 });
 
+for (const engine of [chromium, webkit]) test(engine.name() + ' weather consent keeps keyboard focus on tab return and advice expiry', async t => {
+  const { page, panel, forecast, requests, errors, allow, manual } = await forecastClient(t, engine, forecastResponse);
+  const focused = control => control.evaluate(node => node === document.activeElement);
+  const resume = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  const forget = forecast.getByRole('button', { name: 'Forget forecast' });
+  const review = forecast.getByRole('button', { name: 'Review forecast request' });
+  const title = forecast.getByRole('heading', { name: 'Optional forecast' });
+  await manual(5.99);
+  await allow();
+  await forget.focus();
+  const advice = await forecast.getByText(/Manual entry takes priority/).elementHandle();
+  await resume();
+  assert.ok(await focused(forget));
+  assert.ok(await advice.evaluate(node => node.isConnected));
+  await page.clock.fastForward(40000);
+  await panel.getByText('Last saved weather', { exact: true }).waitFor();
+  assert.match(await forecast.innerText(), /Warm coat/);
+  assert.ok(await focused(forget));
+  await page.clock.fastForward(60 * 60000);
+  await forecast.getByText(/Forecast expired/).waitFor();
+  assert.ok(await focused(title));
+  await review.focus();
+  await resume();
+  assert.ok(await focused(review));
+  const picker = panel.getByRole('combobox', { name: 'Weather stop' });
+  await picker.focus();
+  await page.clock.setSystemTime(new Date('2040-08-10T02:01:00Z'));
+  await resume();
+  await forecast.getByText(/No forecast for this hour/).waitFor();
+  assert.ok(await focused(picker));
+  assert.doesNotMatch(await forecast.innerText(), /Request another forecast/);
+  assert.equal(requests.length, 1);
+  assert.deepEqual(errors, []);
+});
+
+for (const engine of [chromium, webkit]) test(engine.name() + ' weather consent rejects an expired review without suggesting a provider retry', async t => {
+  const { page, forecast, requests, errors, tap, manual } = await forecastClient(t, engine, forecastResponse);
+  await tap('Review forecast request');
+  await page.clock.fastForward(151 * 60000);
+  await forecast.getByRole('checkbox', { name: 'Allow one request to Open-Meteo' }).check();
+  await tap('Get forecast');
+  await forecast.getByText(/No forecast for this hour/).waitFor();
+  assert.doesNotMatch(await forecast.innerText(), /Forecast unavailable|Try again/);
+  assert.match(await forecast.innerText(), /No request was sent/);
+  assert.ok(await forecast.getByRole('heading').evaluate(node => node === document.activeElement));
+  await manual();
+  assert.equal(requests.length, 0);
+  assert.deepEqual(errors, []);
+});
+
 test('weather consent expiry hides advice without polling and manual input recovers after a rate limit', async t => {
   let limited = false;
   const { page, forecast, allow, requests, errors, manual } = await forecastClient(t, chromium, route =>
