@@ -30,6 +30,10 @@ test('poll labels stay in the online catalog and include states, review and reco
     'Tie · {0}', 'Leading · {0}', 'Winner · {0}', 'No group poll yet.', 'Poll topic', 'Review outcome',
     'Apply to trip', 'Vote saved.', 'No winner. The owner can open another poll.', 'Total votes · {0}',
     'Poll access ended. Reopen the trip.', 'The poll or trip changed. Refresh the poll or reopen the trip.',
+    'Replace unreadable poll', 'This poll cannot be read. You can replace it or try refreshing.',
+    'This poll cannot be read. Ask the owner to replace it.', 'Confirm that the unreadable poll can be deleted.',
+    'I understand that replacing this unreadable poll deletes its votes and results.',
+    'The poll or trip changed. Copy your options before reopening the trip.',
   ]) {
     assert.ok(shared[label]?.trim() && shared[label] !== label, label);
     assert.ok(!Object.hasOwn(planner, label), label);
