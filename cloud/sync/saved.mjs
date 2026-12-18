@@ -244,7 +244,7 @@ async function check(focus = false, approved, retry = true) {
   offer = review.offer;
   syncing = false;
   const latest = read();
-  if (!latest && store?.expiry()) return forget(expired());
+  if (!latest && (store?.expiry() || result === 'absent')) return forget(expired());
   if (!latest) return forget(result === 'denied-sealed' ? 'Access ended. Sent visits may already be saved on the trip.'
     : result === 'unavailable' ? 'The updated trip cannot be saved offline. The local copy was removed.'
     : result === 'confirmed-unavailable' ? 'Visits confirmed. The updated trip cannot be saved offline. The local copy was removed.'

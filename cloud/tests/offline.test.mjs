@@ -771,3 +771,18 @@ test('receipt review reopens only a batch explicitly rejected after a missing re
     assert.deepEqual(store.read().pending, queued);
   }
 });
+
+test('absent selection after another tab removes a copy does not imply the saved dates changed', async () => {
+  const { snapshot, store, reopen } = personalDays();
+  const failed = () => assert.fail('Nothing to authorize');
+  assert.equal(await reconcileDays(store, failed, true, true), 'absent');
+  store.save(snapshot, ['day0']);
+  assert.ok(store.read());
+  reopen().clear();
+  assert.equal(await reconcileDays(store, failed), 'absent');
+  store.save(snapshot, ['day0']);
+  snapshot.trip.days[0].date = '2038-04-01';
+  snapshot.trip.revision++;
+  assert.equal(await reconcileDays(store, async () => snapshot), 'removed');
+  assert.equal(await reconcileDays(store, failed), 'absent');
+});

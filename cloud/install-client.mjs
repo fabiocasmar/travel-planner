@@ -79,7 +79,7 @@
       const foreign = location.hash.startsWith('#trip=') && location.hash.slice(6) !== current.snapshot.trip.tripId;
       const checked = await reconcileDays(store, syncRequest, true, foreign);
       const latest = store.read();
-      if (!latest) return report(checked, false);
+      if (!latest) return report(checked === 'absent' ? store.expiry() ?? 'expired' : checked, false);
       if (latest.selection !== current.selection || foreign) return days.remove();
       report(checked, true);
     } catch { /* A disconnected launch can still use the saved reader. */ }
