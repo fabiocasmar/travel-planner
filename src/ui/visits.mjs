@@ -22,9 +22,17 @@ function checkbox(title, name, checked = false) {
 // acknowledgment does not cover the newly selected slot.
 function guardedEditor(title, submit, fields, warnings, save, watch) {
   const alert = el('p');
+  alert.role = 'status';
+  alert.id = 'activity-warning';
   const acknowledgement = checkbox(t('Confirm change'), 'confirmed');
+  acknowledgement.querySelector('input').setAttribute('aria-describedby', alert.id);
   const notice = el('div', null, 'wide');
-  notice.append(alert, acknowledgement);
+  // Keep the empty live region in the accessibility tree before the
+  // first warning. Only the confirmation control starts out hidden.
+  const confirmation = el('div');
+  confirmation.hidden = true;
+  confirmation.append(acknowledgement);
+  notice.append(alert, confirmation);
   const form = editor(title, submit, [...fields, notice], data => {
     if (warnings(data) && !data.confirmed) throw new Error(t('Review and confirm the change first.'));
     return save(data);
@@ -32,8 +40,10 @@ function guardedEditor(title, submit, fields, warnings, save, watch) {
   function refresh(event) {
     if (event?.target === form.elements.confirmed) return;
     const warning = warnings(Object.fromEntries(new FormData(form)));
-    alert.textContent = warning;
-    notice.hidden = !warning;
+    if (alert.textContent !== warning) {
+      confirmation.hidden = !warning;
+      alert.textContent = warning;
+    }
     form.elements.confirmed.required = Boolean(warning);
     form.elements.confirmed.checked = false;
   }

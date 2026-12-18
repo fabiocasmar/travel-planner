@@ -11,10 +11,10 @@ export const origin = 'https://planner.example.test';
 export const home = origin + '/planner/';
 const assets = await buildClient(root, { hosted: true });
 
-export async function setup(t, engine = chromium) {
+export async function setup(t, { engine = chromium, hasTouch = false } = {}) {
   const browser = await engine.launch();
   t.after(() => browser.close());
-  const context = await browser.newContext({ viewport: { width: 360, height: 780 } });
+  const context = await browser.newContext({ hasTouch, viewport: { width: 360, height: 780 } });
   const page = await context.newPage();
   page.setDefaultTimeout(4000);
   const errors = [], requests = [], messages = [];

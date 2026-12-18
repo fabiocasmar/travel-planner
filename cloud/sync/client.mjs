@@ -9,9 +9,16 @@ export async function syncRequest(action, { input, scope } = {}, signal) {
     method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal,
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, input, scope }),
   });
-  if (!response.ok) throw Object.assign(new Error('Shared request failed.'), {
-    status: response.status, retryAfter: response.headers.get('Retry-After'),
-  });
+  if (!response.ok) {
+    const assistant = response.status === 409 && action === 'extension' && input?.name === 'remoteMcp';
+    const detail = [409, 422].includes(response.status) ? await response.json().catch(() => null) : null;
+    throw Object.assign(new Error('Shared request failed.'), {
+      status: response.status, retryAfter: response.headers.get('Retry-After'),
+      protectedDetails: response.status === 422 && detail?.reason === 'protected',
+      uncommitted: detail?.reason === 'uncommitted',
+      ...(assistant && ['consent', 'revision'].includes(detail?.reason) && { assistantConflict: detail.reason }),
+    });
+  }
   return response.json();
 }
 
@@ -87,7 +94,9 @@ export function createSyncClient({
   }
   function accept(result, discarded = false) {
     const { scope, trip, role } = result;
-    const snapshot = { scope, trip, role, features: result.features ?? [] };
+    const snapshot = { scope, trip, role, features: result.features ?? [],
+      ...(result.continuity && { continuity: result.continuity }),
+      traveler: result.traveler, travelerVersion: result.travelerVersion };
     const pending = state.pending;
     // A resume read cannot acknowledge a write. With read-only access even
     // retrying is forbidden, and the outcome of an earlier attempt is unknown.
@@ -111,7 +120,8 @@ export function createSyncClient({
   async function listen(signal) {
     try {
       while (!signal.aborted) {
-        const hint = await rpc('watch', { revision: state.trip.revision, role: state.role }, signal);
+        const hint = await rpc('watch', { revision: state.trip.revision, role: state.role,
+          ...(state.travelerVersion && { travelerVersion: state.travelerVersion }) }, signal);
         if (signal.aborted) return;
         // A successful reload alone does not mean the listener recovered.
         failures = 0;
@@ -133,7 +143,8 @@ export function createSyncClient({
       if (state.refreshing) return update({ phase: 'refreshFailed', showSavedDay: false });
       const hadWrite = state.pending !== null;
       if (hadWrite) onPending(null, state.scope, state.pending.key);
-      update({ pending: null, phase: error.status === 409 ? 'conflict' : 'rejected' });
+      update({ pending: null, phase: error.status === 409 ? 'conflict' : 'rejected',
+        protectedDetails: error.protectedDetails === true });
       // A definitely rejected write leaves its draft for comparison. Never
       // silently rebase or automatically submit against a different revision.
       // Reuse the scoped read when a replay conflicts on resume. A watch
@@ -180,6 +191,18 @@ export function createSyncClient({
       if (snapshot) accept(snapshot, discarded);
       if (signal.aborted) return;
       if (!snapshot || state.pending) {
+        if (state.pending?.operation.type === 'expense' && state.pending.operation.offlineInput) {
+          // Never submit if the current server review differs from what was
+          // approved offline. Keep the reviewed request across lost replies.
+          const { offlineInput, ...approved } = state.pending.operation;
+          const { operation } = await rpc('reviewExpense', offlineInput, signal);
+          if (signal.aborted) return;
+          const { review, ...verified } = operation;
+          if (!review || JSON.stringify(approved) !== JSON.stringify(verified)) {
+            throw Object.assign(new Error('Payment changed.'), { status: 409 });
+          }
+          update({ pending: { ...state.pending, operation } });
+        }
         const result = state.pending ? await rpc('apply', state.pending, signal) : await rpc('load', undefined, signal);
         if (signal.aborted) return;
         accept(result);
@@ -260,7 +283,19 @@ export function createSyncClient({
       onPending(structuredClone(pending), state.scope);
       return synchronize();
     },
+    poll: input => auxiliary('poll', input),
+    history: input => auxiliary('history', input),
     preview: proposal => auxiliary('preview', proposal),
+    reviewSchedule: input => auxiliary('reviewSchedule', input),
+    reviewExpense: input => auxiliary('reviewExpense', input),
+    refreshExpense() {
+      // A stale review has no write to replay. Stop the old watch and
+      // check this session before offering the current traveler choices.
+      if (lifetime.signal.aborted || hidden || state.refreshing || state.pending || !state.scope) return;
+      cancel();
+      update({ refreshing: true, showSavedDay: false, phase: 'loading' });
+      return synchronize();
+    },
     delay: (base, query) => auxiliary('delay', { base, query }),
     extension: (name, input) => auxiliary('extension', { name, input }),
     close: () => stop('closed'),

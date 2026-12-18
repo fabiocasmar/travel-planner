@@ -1,3 +1,4 @@
+import { forgetDeviceDays } from '../shared/offline.mjs';
 import { shared } from '../shared/i18n/shared.mjs';
 import { installLanguage, t } from '../shared/i18n/language.mjs';
 const message = document.getElementById('status');
@@ -6,8 +7,12 @@ const list = document.getElementById('trips');
 let status = 'Checking invitations…';
 const actions = new Map();
 function redraw() {
+  document.body.dataset.printHint = t('Open a shared trip to choose days and print its itinerary.');
   message.textContent = t(status);
-  for (const [button, label] of actions) button.textContent = t(label);
+  for (const [button, { label, title }] of actions) {
+    button.textContent = t(label);
+    button.setAttribute('aria-label', button.textContent + ' · ' + title);
+  }
 }
 function show(key) {
   status = key;
@@ -26,16 +31,19 @@ async function request(input) {
   return response.json();
 }
 
-async function open(tripId) {
+async function open(tripId, opener) {
   list.inert = true;
   message.hidden = false;
   show('Opening trip…');
+  message.tabIndex = -1;
+  message.focus();
   try {
     await request({ action: 'select', tripId });
     location.replace('/shared/');
   } catch {
     list.inert = false;
     show('Could not open this trip. Refresh to check access.');
+    if (document.activeElement === message) opener?.focus();
   }
 }
 
@@ -48,8 +56,8 @@ async function start() {
     name.textContent = title;
     const button = document.createElement('button');
     button.className = 'primary';
-    actions.set(button, role === 'editor' ? 'Open to edit' : 'View trip');
-    button.onclick = () => open(tripId);
+    actions.set(button, { label: role === 'editor' ? 'Open to edit' : 'View trip', title });
+    button.onclick = () => open(tripId, button);
     row.append(name, button);
     list.append(row);
   }
@@ -59,6 +67,7 @@ async function start() {
 }
 
 document.getElementById('sign-out').onclick = async () => {
+  forgetDeviceDays();
   try {
     if ((await fetch('/logout', { method: 'POST', redirect: 'error' })).ok) return location.replace('/');
   } catch { /* Keep sign-out available for retry. */ }

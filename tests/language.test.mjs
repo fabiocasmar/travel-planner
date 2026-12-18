@@ -48,7 +48,7 @@ test('date labels never shift and decimal input preserves exact currency precisi
 test('all explicit planner message keys and placeholders have a translation', () => {
   const source = new URL('../src/', import.meta.url);
   const files = ['app.mjs', ...readdirSync(new URL('ui/', source)).filter(name =>
-    name.endsWith('.mjs') && !['hosted.mjs', 'cloud-usage.mjs', 'draft-fields.mjs', 'cloud-trash.mjs', 'drafts.mjs', 'owner-conflicts.mjs'].includes(name)).map(name => 'ui/' + name)];
+    name.endsWith('.mjs') && !['hosted.mjs', 'hosted-weather.mjs', 'cloud-usage.mjs', 'draft-fields.mjs', 'cloud-trash.mjs', 'itineraries.mjs', 'drafts.mjs', 'owner-conflicts.mjs', 'owner-assistant.mjs'].includes(name)).map(name => 'ui/' + name)];
   for (const file of files) {
     const text = readFileSync(new URL(file, source), 'utf8');
     for (const key of explicitKeys(text)) {
@@ -135,4 +135,13 @@ test('quote fields, route states, directions and booking warnings use catalog ke
   for (const catalog of [planner, shared]) {
     for (const key of keys) assert.ok(catalog[key]?.trim(), key);
   }
+});
+
+test('scenario assumption prefixes translate without changing the attached values', () => {
+  chooseLanguage('es', planner);
+  for (const prefix of ['Planned pace · ', 'Estimated travel time · ']) {
+    assert.equal(feedback(prefix + 'Café · 25 min'), planner[prefix] + 'Café · 25 min');
+  }
+  chooseLanguage('en', planner);
+  assert.equal(feedback('Planned pace · Café'), 'Planned pace · Café');
 });

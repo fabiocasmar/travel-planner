@@ -21,8 +21,8 @@ export function saveScenarios(list, tripRevision, sourceRevision) {
   return compare('saveScenarios', list.tripId, tripRevision, { list, sourceRevision });
 }
 
-export function promoteScenario({ tripId, revision }, tripRevision, scenarioId) {
-  return compare('promote', tripId, tripRevision, { revision, scenarioId });
+export function promoteScenario({ tripId, revision }, tripRevision, scenarioId, language) {
+  return compare('promote', tripId, tripRevision, { revision, scenarioId, language });
 }
 
 export function saveApprovedEstimate({ tripId, revision }, tripRevision, approval) {

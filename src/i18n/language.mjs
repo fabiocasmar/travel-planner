@@ -42,6 +42,56 @@ export function bindText(node, read, accessible) {
   return node;
 }
 
+// Native date and select widgets can clip their value without reporting
+// overflow. Show a wrapping copy only when the label needs more width.
+// Keep it outside the accessible name and out of submitted form values.
+export function watchValues(container) {
+  const measure = document.createElement('canvas').getContext('2d');
+  if (!measure || typeof ResizeObserver !== 'function') return () => {};
+  const resize = new ResizeObserver(entries => {
+    for (const { target } of entries) if (container.contains(target)) update(target);
+  });
+  function update(control) {
+    const style = getComputedStyle(control);
+    measure.font = style.fontSize + ' ' + style.fontFamily;
+    const date = control.type === 'date';
+    const value = date ? calendarDate(control.value) : control.selectedOptions[0]?.text;
+    const padding = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+    const available = control.clientWidth - padding - parseFloat(style.fontSize) * (date ? 1.5 : .65);
+    const needed = value && control.clientWidth && measure.measureText(value).width > available;
+    const existing = control.previousElementSibling;
+    const note = existing?.classList.contains('full-value') && existing;
+    if (!needed) {
+      if (note) note.remove();
+      return;
+    }
+    const copy = note || document.createElement('small');
+    // Generated text stays outside the wrapping label's DOM text.
+    copy.dataset.value = value;
+    if (!note) {
+      copy.className = 'full-value';
+      copy.setAttribute('aria-hidden', 'true');
+      control.before(copy);
+    }
+  }
+  function refresh() {
+    resize.disconnect();
+    if (!container.isConnected || container.matches('dialog:not([open])')) return;
+    for (const control of container.querySelectorAll('label > select, label > input[type=date]')) {
+      update(control);
+      resize.observe(control);
+    }
+  }
+  const changed = event => {
+    if (['select-one', 'date'].includes(event.target.type)) queueMicrotask(refresh);
+  };
+  container.addEventListener('input', changed);
+  container.addEventListener('change', changed);
+  container.addEventListener('close', () => resize.disconnect());
+  refresh();
+  return refresh;
+}
+
 function constraintMessage(input) {
   const { validity: problem, type, min, max, step } = input;
   const numeric = type === 'number' || type === 'range';
@@ -71,19 +121,49 @@ export function installLanguage(messages, redraw) {
   // Keep detailed native English when the browser matches the UI. Other
   // locales need explicit English prompts too. Only clear our own errors.
   const translated = new WeakSet();
+  let serial = 0;
+  const errors = new WeakMap();
   function clearPrompt(input) {
+    const notice = errors.get(input);
+    if (notice) {
+      const prior = (input.getAttribute('aria-describedby') ?? '').split(' ').filter(id => id && id !== notice.id);
+      if (prior.length) input.setAttribute('aria-describedby', prior.join(' '));
+      else input.removeAttribute('aria-describedby');
+      input.removeAttribute('aria-invalid');
+      notice.remove();
+      errors.delete(input);
+    }
     if (translated.delete(input)) input.setCustomValidity('');
   }
   document.addEventListener('input', event => clearPrompt(event.target), true);
-  document.addEventListener('invalid', event => {
-    const input = event.target;
-    if (current === 'en' && /^en(?:-|$)/i.test(navigator.language)) return;
-    if (!input.validity || input.validity.customError) return;
-    const prompt = constraintMessage(input);
-    if (!prompt) return;
-    input.setCustomValidity(prompt);
-    translated.add(input);
-  }, true);
+  function describeInvalid(input) {
+    if (!input.validity) return;
+    const nativeEnglish = current === 'en' && /^en(?:-|$)/i.test(navigator.language);
+    if (!nativeEnglish && !input.validity.customError) {
+      const prompt = constraintMessage(input);
+      if (prompt) {
+        input.setCustomValidity(prompt);
+        translated.add(input);
+      }
+    }
+    // Keep the native prompt and provide the same text to assistive
+    // technology after it closes. A label's accessible name stays stable.
+    if (!input.closest('dialog, .invitations')) return;
+    let notice = errors.get(input);
+    if (!notice) {
+      notice = document.createElement('small');
+      notice.id = 'field-error-' + ++serial;
+      notice.className = 'field-error';
+      const label = input.closest('label');
+      // An error outside the wrapping label does not change its name.
+      (label || input).after(notice);
+      input.setAttribute('aria-describedby', [input.getAttribute('aria-describedby'), notice.id].filter(Boolean).join(' '));
+      errors.set(input, notice);
+    }
+    input.setAttribute('aria-invalid', 'true');
+    notice.textContent = input.validationMessage;
+  }
+  document.addEventListener('invalid', event => describeInvalid(event.target), true);
   const menu = document.createElement('select');
   menu.id = 'language';
   for (const [id, name] of [['en', 'English'], ['es', 'Español']]) {
@@ -106,7 +186,14 @@ export function installLanguage(messages, redraw) {
   }
   function apply(value) {
     chooseLanguage(value, messages);
-    document.querySelectorAll('input, select, textarea').forEach(clearPrompt);
+    for (const input of document.querySelectorAll('input, select, textarea')) {
+      if (translated.delete(input)) input.setCustomValidity('');
+      if (!errors.has(input)) continue;
+      // Preserve the existing description and its ID without firing
+      // another invalid event or opening a second validation bubble.
+      if (input.validity.valid) clearPrompt(input);
+      else describeInvalid(input);
+    }
     menu.value = document.documentElement.lang = current;
     menu.setAttribute('aria-label', t('Language'));
     for (const translate of bindings) translate();
@@ -183,7 +270,8 @@ export function feedback(message) {
   if (late) return t('Late for ') + late[1] + t(' by ') + late[2] + t(' min.');
   for (const prefix of ['Enter the travel mode and minutes to ', 'Enter a duration for ', 'Check opening hours for ',
     'Confirm accessibility for ', 'This activity overlaps ', 'Late return by ', 'What would you allow for one meal in ',
-    'Each lunch uses your estimate in ', 'Add dated rates to compare in ']) {
+    'Each lunch uses your estimate in ', 'Add dated rates to compare in ',
+    'Planned pace · ', 'Estimated travel time · ']) {
     if (message.startsWith(prefix)) return t(prefix) + message.slice(prefix.length);
   }
   const different = ' differs from the reference.';

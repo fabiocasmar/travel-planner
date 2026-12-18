@@ -13,16 +13,17 @@ const modules = (folder, names) => names.map(name => folder + '/' + name + '.mjs
 const files = [
   'cloud/package.json', 'cloud/package-lock.json', 'scripts/mcp-tools.mjs',
   ...modules('cloud', [
-    'access', 'files', 'pilot-host', 'pilot-login', 'pilot-runtime', 'pilot-sessions', 'plans',
-    'private-host', 'manifest', 'records', 'remote-grants', 'remote-mcp', 'shared-delay', 'sync-handler',
+    'access', 'activity', 'polls', 'itineraries', 'files', 'install', 'install-client', 'install-worker', 'pilot-host', 'pilot-login', 'pilot-runtime', 'pilot-sessions', 'plans',
+    'private-host', 'manifest', 'records', 'remote-grants', 'remote-mcp', 'shared-delay', 'shared-itinerary', 'sync-handler',
   ]),
   ...modules('src/i18n', ['language', 'shared', 'domain', 'pilot']),
+  'src/ui/today.mjs',
   ...modules('src/domain', [
-    'brief', 'checklist', 'delay', 'exchange', 'forecast', 'ledger', 'mcp-grant', 'preferences',
+    'today', 'today-plan', 'brief', 'checklist', 'copy-template', 'template', 'delay', 'exchange', 'forecast', 'ledger', 'mcp-grant', 'money', 'preferences',
     'proposals', 'receipts', 'recovery', 'reserved-stops', 'route-data', 'routes', 'transport',
-    'trips', 'validation', 'visits',
+    'trips', 'validation', 'visits', 'weather',
   ]),
-  'cloud/sync/index.html', 'cloud/sync/style.css', ...modules('cloud/sync', ['start', 'app', 'client']),
+  'src/ui/print.mjs', 'cloud/sync/index.html', 'cloud/sync/style.css', ...modules('cloud/sync', ['start', 'app', 'client', 'payments', 'activity', 'polls', 'itinerary']),
 ];
 
 const runtime = {
@@ -33,7 +34,7 @@ const runtime = {
 // Keep the browser's original path, including the slash on /shared/. The
 // host serves the offline UI stub. No static assets or query selectors.
 const routes = [
-  { src: '^/(?:shared/(?:(?:app|client|start|offline-ui|i18n/(?:language|shared|domain))[.]mjs|style[.]css)?)?$',
+  { src: '^/(?:shared/(?:(?:app|client|money|payments|activity|polls|itinerary|transport|start|offline-ui|(?:ui|domain)/today|ui/print|i18n/(?:language|shared|domain))[.]mjs|style[.]css)?)?$',
     methods: ['GET'], caseSensitive: true, dest: '/pilot' },
   { src: '^/(?:session|logout|shared/api)$', methods: ['POST'], caseSensitive: true, dest: '/pilot' },
 ];
@@ -74,8 +75,9 @@ export function buildPrivatePilot(directory, { remote = false, google = false, p
     const inputs = [...files];
     if (remote) inputs.push('cloud/pilot-consent.mjs', 'cloud/sync/remote-chat.mjs');
     if (google) inputs.push('cloud/google-login.mjs', 'cloud/google-roster.mjs', 'cloud/sync/invitations.mjs');
-    if (planner) inputs.push('cloud/guest.html', ...modules('cloud', ['guest', 'workspace', 'library', 'trash', 'options', 'outings']),
-      ...modules('src/domain', ['wishlist', 'shortlist', 'scenarios', 'alternatives', 'quotes', 'weather', 'ideas', 'copy-template', 'template']));
+    if (planner) inputs.push('cloud/guest.html', 'cloud/sync/saved.html',
+      ...modules('cloud/sync', ['device-days', 'offline', 'saved']), ...modules('cloud', ['guest', 'workspace', 'library', 'trash', 'options', 'outings']),
+      ...modules('src/domain', ['wishlist', 'shortlist', 'scenarios', 'alternatives', 'quotes', 'ideas']));
     for (const name of inputs) {
       const source = join(root, name);
       if (realpathSync(source) !== source) throw new Error('Linked pilot input.');
@@ -117,6 +119,10 @@ export function buildPrivatePilot(directory, { remote = false, google = false, p
       }
       config.crons = [{ path: '/planner/expire-trash', schedule: '0 6 * * *' }];
       config.routes.push(
+        { src: '^/(?:app[.]webmanifest|app-(?:180|192|512)[.]png|install(?:-worker)?[.]js)$',
+          methods: ['GET'], caseSensitive: true, dest: '/pilot' },
+        { src: '^/shared/(?:(?:device-days|offline|saved)[.]mjs|saved[.]html)$',
+          methods: ['GET'], caseSensitive: true, dest: '/pilot' },
         { src: '^/planner/expire-trash$', methods: ['GET'], caseSensitive: true, dest: '/pilot' },
         { src: '^/planner/(?:(?:app|guest)[.]js|styles[.]css|(?:icon|landscape)[.]svg)?$',
           methods: ['GET'], caseSensitive: true, dest: '/pilot' },
