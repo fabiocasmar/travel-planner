@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { deviceDays, daysKey, offlineStore, reconcileDays } from '../sync/offline.mjs';
 import { sharedView } from '../plans.mjs';
 import { addVisit, createTrip } from '../../src/domain/trips.mjs';
+import { confirmVisit } from '../../src/domain/visits.mjs';
 import { configureRoute } from '../../src/domain/routes.mjs';
 import { todayPlan } from '../../src/domain/today-plan.mjs';
 
@@ -271,6 +272,59 @@ function personalDays() {
   const store = reopen();
   return { snapshot, values, storage, reopen, store, advance: ms => { now += ms; } };
 }
+
+function timedWalk() {
+  const date = '2038-03-20';
+  let trip = createTrip({ title: 'Walk', startDate: date, endDate: date });
+  const [{ dayId }] = trip.days;
+  for (const name of ['Tower', 'Park', 'Pier']) {
+    trip = addVisit(trip, dayId, { name, time: '09:00', mode: 'walking' });
+  }
+  const ids = trip.days[0].visits.map(v => v.visitId);
+  trip = configureRoute(trip, { days: [{ dayId, timeZone: 'UTC', origin: 'Private point' }],
+    legs: ids.map((toId, i) => ({ dayId, fromId: ids[i - 1] ?? null, toId, mode: 'walking', minutes: 10 + i })) });
+  return { trip, dayId, date, ids, now: Date.parse(date + 'T07:00Z') };
+}
+
+test('shared estimates omit the wrong origin and an earlier completed stop while keeping the day clock', () => {
+  const { trip, date, ids: [a, b], now } = timedWalk();
+  const second = confirmVisit(trip, b, { actualDate: date });
+  const both = confirmVisit(second, a, { actualDate: date });
+  for (const role of ['owner', 'editor', 'viewer']) {
+    for (const [source, index] of [[second, 0], [both, 2]]) {
+      const projected = sharedView(source, role);
+      const stop = projected.days[0].visits[index];
+      assert.equal(stop.zone, 'UTC');
+      assert.equal(stop.lead, undefined);
+      const next = todayPlan(projected, now);
+      assert.equal(next.stop.visitId, stop.visitId);
+      assert.equal(next.departure, null);
+    }
+  }
+});
+
+test('saved estimates follow queued completion order after reopening without a server refresh', () => {
+  const { trip, dayId, date, ids: [a, b, c], now } = timedWalk();
+  const initial = { scope: 'a'.repeat(64), role: 'editor', trip: sharedView(trip, 'editor') };
+  for (const order of [[b, a], [a, b]]) {
+    const { store, reopen } = personalDays();
+    store.save(initial, [dayId]);
+    const check = (visitId, departure) => {
+      const { snapshot, pending } = reopen().read();
+      const visitFacts = [...snapshot.trip.visitFacts, ...(pending?.operation.completions ?? [])];
+      const plan = todayPlan({ ...snapshot.trip, offlineDay: true, visitFacts }, now);
+      assert.equal(plan.stop.visitId, visitId);
+      assert.equal(plan.departure?.time ?? null, departure);
+    };
+    check(a, '08:50');
+    store.confirm(order[0], date);
+    if (order[0] === b) check(a, null);
+    else check(b, '08:49');
+    store.confirm(order[1], date);
+    check(c, order[1] === b ? '08:48' : null);
+    assert.deepEqual(reopen().read().pending.operation.completions.map(row => row.visitId), order);
+  }
+});
 
 test('selected days keep only chosen dated visits for 24 hours and reject untrusted or unrelated fields', () => {
   const { store, reopen, snapshot, values, advance } = personalDays();

@@ -39,7 +39,7 @@ function currentForm(trip, draft, { day, item }) {
   // Use the actual field builders, including dynamic selects and constraints.
   // A detached form has no save action, draft listeners or persisted state.
   const form = el('form');
-  form.append(...(draft.kind === 'trip' ? tripFields(trip, draft.idea)
+  form.append(...(draft.kind === 'trip' ? tripFields(trip, draft.idea, draft)
     : draft.kind === 'activity' ? activityFields(trip, item) : expenseFields(trip, day, item)));
   return form;
 }
@@ -47,7 +47,13 @@ function currentForm(trip, draft, { day, item }) {
 function changes(section, draft, latest, { blocked, confirmInsert }, retry) {
   // A missing record has no server snapshot. Compare against the
   // original form to isolate local edits, without presenting it as live.
-  const review = compareFields(draft.base, draft.fields, latest ?? draft.base);
+  // When a poll introduced a comma while this editor was open, compare
+  // and restore each original comma-separated entry as a separate line.
+  const lines = latest?.some(field => field.onePerLine);
+  const align = fields => !lines ? fields : fields.map(field =>
+    field.name !== 'destinations' || field.onePerLine ? field
+      : { ...field, onePerLine: true, value: field.value.split(',').map(name => name.trim()).join('\n') });
+  const review = compareFields(align(draft.base), align(draft.fields), latest ?? draft.base);
   const selected = new Set(), choices = new Map();
   const table = el('table');
   bindText(table, () => '', () => t('Review changes'));

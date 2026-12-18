@@ -28,13 +28,23 @@ export function assistantButton(tripId, readTrip, openTrip) {
     status.role = 'status';
     status.tabIndex = -1;
     let busy = false, checkVersion = 0;
+    function current() {
+      if (!dialog.isConnected || !opener.isConnected || requestedTrip() !== tripId || readTrip()?.tripId !== tripId) return false;
+      // A system back gesture can close the dialog without a cancelable
+      // event. The reply may beat the queued close event. Keep the same
+      // panel and operation alive only for the original displayed trip.
+      if (busy && !dialog.open) dialog.showModal();
+      return dialog.open;
+    }
     function lock(value) {
+      if (busy && !value) current();
       busy = exit.disabled = value;
+      if (busy) dialog.setAttribute('closedby', 'none');
+      else dialog.removeAttribute('closedby');
       if (management.isConnected) {
         for (const control of dialog.querySelectorAll('button')) control.disabled = value;
       }
     }
-    const current = () => dialog.open && opener.isConnected && requestedTrip() === tripId;
     const reload = async () => {
       if (!current()) return;
       library.cancelRead();
@@ -47,10 +57,14 @@ export function assistantButton(tripId, readTrip, openTrip) {
       status.textContent = t(text);
       status.focus();
     }
+    dialog.addEventListener('keydown', event => {
+      if (busy && event.key === 'Escape') event.preventDefault();
+    });
     dialog.oncancel = event => { if (busy) event.preventDefault(); };
     dialog.onclose = () => {
+      if (current()) return;
       dialog.remove();
-      if (opener.isConnected) opener.focus({ preventScroll: true });
+      if (opener.isConnected && !document.querySelector('dialog[open]')) opener.focus({ preventScroll: true });
     };
     header.append(heading, exit);
     dialog.append(header, el('strong', trip.title), management, status, content);

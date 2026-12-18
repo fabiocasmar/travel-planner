@@ -34,7 +34,7 @@ function choice(type, label) {
 
 // Host and guest use the same controls. The server derives identity, role,
 // membership and the allowed winner for every request.
-export function mountPoll(container, { role, request, trip, applied }) {
+export function mountPoll(container, { role, request, trip, applied, applyFailed }) {
   const owner = role === 'owner';
   const panel = node('section', null, 'group-poll');
   panel.id = 'group-poll';
@@ -113,7 +113,10 @@ export function mountPoll(container, { role, request, trip, applied }) {
       done(response);
       if (here && (document.activeElement === document.body || !document.activeElement?.isConnected)) title.focus();
     } catch (cause) {
-      if (!visible()) return;
+      if (!visible()) {
+        if (input.op === 'apply') applyFailed?.();
+        return;
+      }
       lock(false);
       bindText(status, () => '');
       if ([401, 403].includes(cause.status)) {
