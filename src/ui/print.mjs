@@ -24,7 +24,7 @@ export function itineraryForPrint(trip, selected, options = {}) {
       if (!visit) continue;
       (day.page.reservations ??= []).push({
         name: visit.name, date: booking.date, time: booking.time, zone: booking.timeZone,
-        status: booking.status === 'confirmed' ? t('Confirmed booking') : t('Canceled booking'),
+        status: booking.status,
       });
     }
   }
@@ -33,7 +33,7 @@ export function itineraryForPrint(trip, selected, options = {}) {
     for (const item of trip.expenses ?? []) {
       if (included.has(item.dayId)) totals.set(item.dayId, (totals.get(item.dayId) ?? 0) + item.amountMinor);
     }
-    for (const [id, total] of totals) included.get(id).page.paid = money(total, trip.currency);
+    for (const [id, amountMinor] of totals) included.get(id).page.paid = { amountMinor, currency: trip.currency };
   }
   return { days, ...(days.length && options.title && { title: trip.title }) };
 }
@@ -92,14 +92,16 @@ function paperFor({ title, days }) {
       row.className = 'paper-extra';
       row.insertCell().append(element('strong', booking.time), element('small', calendarDate(booking.date)));
       const details = row.insertCell();
-      details.append(element('small', booking.status), element('strong', booking.name));
+      const status = booking.status === 'confirmed' ? t('Confirmed booking') : t('Canceled booking');
+      details.append(element('small', status), element('strong', booking.name));
       if (booking.zone) details.append(element('small', booking.zone));
     }
     if (day.paid) {
       const total = body.insertRow().insertCell();
       total.colSpan = 2;
       total.className = 'paper-total';
-      total.append(element('span', t('Payments before refunds')), element('strong', day.paid));
+      const { amountMinor, currency } = day.paid;
+      total.append(element('span', t('Payments before refunds')), element('strong', money(amountMinor, currency)));
     }
     sheet.append(table);
     paper.append(sheet);
@@ -190,7 +192,7 @@ function preview(trip, current, opener, session) {
     };
     reviewed = itineraryForPrint(trip, ids, options);
     // A different unselected day or an unrelated edit must not interrupt
-    // an active print job. Compare only the fields the user reviewed.
+    // an active print job. Compare the reviewed data before localization.
     const changed = restoring && JSON.stringify(reviewed) !== JSON.stringify(previous.reviewed);
     if (!restoring || changed) closeOutput(session);
     error.textContent = changed ? t('The selected itinerary changed. Review it before printing.') : '';

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { chooseLanguage } from '../src/i18n/language.mjs';
+import { chooseLanguage, money } from '../src/i18n/language.mjs';
 import { shared } from '../src/i18n/shared.mjs';
 import { itineraryForPrint } from '../src/ui/print.mjs';
 
@@ -46,7 +46,11 @@ test('only explicit selections add permitted addresses, payment amounts and matc
     const paper = itineraryForPrint({ ...trip, currency }, selected, options);
     assert.equal(paper.title, trip.title);
     const text = JSON.stringify(paper);
-    assert.ok(text.includes(currency) && text.includes(expected), currency);
+    assert.deepEqual(paper.days[0].paid, { amountMinor: 1405, currency });
+    assert.equal(paper.days[0].reservations[0].status, 'confirmed');
+    assert.ok(money(paper.days[0].paid.amountMinor, currency).includes(expected));
+    chooseLanguage('en', shared);
+    assert.deepEqual(itineraryForPrint({ ...trip, currency }, selected, options), paper);
     assert.match(text, /Meeting place/);
     assert.match(text, /08:20/);
     assert.doesNotMatch(text, /09:18|Other day|Private|private|4200/);

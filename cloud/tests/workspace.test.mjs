@@ -2187,3 +2187,45 @@ test('expiry after a lost payment reply keeps a manual copy and one committed ex
   assert.deepEqual(latest.expenses.map(item => [item.expenseId, item.amountMinor]), [[id, 725]]);
   assert.equal(calls.filter(([action]) => action === 'save').length, 1);
 });
+
+test('guest trip list printing explains how to open the authenticated itinerary in both languages', async t => {
+  const { spawnSync } = await import('node:child_process');
+  const { shared } = await import('../../src/i18n/shared.mjs');
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const { client, ownerUid, guest, tripId, advance } = await setup(t, assets);
+  const owner = client(), visitor = client();
+  assert.equal((await owner.login(ownerUid)).status, 204);
+  await owner.json({ action: 'invitations', tripId,
+    input: { action: 'invite', email: address(guest), role: 'viewer',
+      permissions: { spending: false, reservations: false } } });
+  advance();
+  assert.equal((await visitor.login(guest)).status, 204);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 720 }, hasTouch: true });
+  page.setDefaultTimeout(6000);
+  await routeSession(page, visitor);
+  await page.goto(origin + '/planner/');
+  await page.locator('#trips button').waitFor();
+  assert.equal(await page.locator('link[rel=stylesheet]').getAttribute('href'), '/shared/style.css');
+  const hint = 'Open a shared trip to choose days and print its itinerary.';
+  for (const language of ['en', 'es']) {
+    await page.locator('#language').selectOption(language);
+    const expected = language === 'en' ? hint : shared[hint];
+    const pdf = await page.pdf({ format: 'A4', displayHeaderFooter: true });
+    assert.equal(await page.locator('body').getAttribute('data-print-hint'), expected);
+    const text = spawnSync('pdftotext', ['-', '-'], { input: pdf, encoding: 'utf8' });
+    if (text.error?.code !== 'ENOENT') {
+      assert.equal(text.status, 0);
+      assert.equal(text.stdout.replace(/\s+/g, ' ').trim(), expected);
+    }
+  }
+  await page.locator('#trips button').tap();
+  await page.waitForURL(origin + '/shared/');
+  await page.getByRole('button', { name: shared['Print itinerary'] }).tap();
+  const preview = page.getByRole('dialog', { name: shared['Print preview'] });
+  await preview.locator('.itinerary-paper').waitFor();
+  assert.equal(await preview.getByLabel(shared['Payments in trip currency']).count(), 0);
+  assert.equal(await preview.getByLabel(shared['Reservation status and times']).count(), 0);
+  assert.ok(await preview.getByRole('button', { name: shared['Print or save PDF'] }).isEnabled());
+});

@@ -2339,3 +2339,44 @@ test('shared print hint uses the stored language during initial saved-day verifi
   await page.getByRole('button', { name: shared['Print itinerary'] }).waitFor();
   assert.equal(hint, shared['Printing is unavailable until trip access is confirmed.']);
 });
+
+test('switching language during a shared print check keeps an unchanged payment and booking window open', async t => {
+  const base = dinnerTrip();
+  const local = addExpense(base, base.days[0].dayId, { description: 'Private purchase', amountMinor: 895 });
+  const { phone } = await fixture(t, { local });
+  const { page, tap } = await phone('partner');
+  const dialog = page.getByRole('dialog');
+  await tap('Print itinerary');
+  await dialog.getByLabel('Reservation status and times').check();
+  await dialog.getByLabel('Payments in trip currency').check();
+  await page.evaluate(() => {
+    const open = window.open;
+    window.open = (...args) => {
+      const child = open(...args);
+      child.print = () => {};
+      return child;
+    };
+  });
+  const [output] = await Promise.all([page.waitForEvent('popup'), tap('Print or save PDF')]);
+  await visibility(page, true);
+  const held = Promise.withResolvers();
+  await page.route('**/shared/api', async route => {
+    if (sharedAction(route.request()) === 'load') await held.promise;
+    await route.continue();
+  });
+  const read = page.waitForRequest(request => sharedAction(request) === 'load');
+  await visibility(page, false);
+  await read;
+  await page.locator('#language').selectOption('es');
+  held.resolve();
+  const paper = dialog.locator('.itinerary-paper');
+  await paper.waitFor();
+  assert.ok(!output.isClosed());
+  assert.equal(await dialog.locator('[role=alert]').textContent(), '');
+  assert.match(await paper.innerText(), /8,95/);
+  assert.ok((await paper.innerText()).includes(shared['Confirmed booking']));
+  assert.match(await output.locator('body').innerText(), /8\.95/);
+  const closed = output.waitForEvent('close');
+  await dialog.getByRole('button', { name: shared['Close preview'] }).click();
+  await closed;
+});
