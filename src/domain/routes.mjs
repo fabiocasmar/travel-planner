@@ -1,4 +1,4 @@
-import { calendarClock } from './today.mjs';
+import { calendarClock, pacedLeg } from './today.mjs';
 export { calendarClock };
 import { activeReservation } from './reserved-stops.mjs';
 import { dayDefaults, knownMode, legDefaults, legKey, mergeData, stopDefaults } from './route-data.mjs';
@@ -55,12 +55,7 @@ function directed(ctx, from, to) {
   }
   const legId = legKey({ ...ids, mode });
   const leg = { ...legDefaults, ...ctx.saved.get(legId), ...ids, legId, mode };
-  if (leg.minutes != null) {
-    const walking = mode === 'walking' ? leg.minutes : leg.walkingMinutes ?? 0;
-    leg.walkingMinutes = Math.ceil(walking * ctx.rules.pacePercent / 100);
-    leg.minutes += leg.walkingMinutes - walking;
-  }
-  return leg;
+  return pacedLeg(leg, ctx.rules.pacePercent);
 }
 
 function plan(ctx, order, omitted = []) {

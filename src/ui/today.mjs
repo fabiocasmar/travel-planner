@@ -69,6 +69,7 @@ export function todayCard(trip, { complete, weather, offline = false, queued = f
     shown = plan.stop?.visitId;
     const active = Boolean(plan.stop);
     const message = {
+      unknown: 'This device cannot check the local time zone. Review the itinerary.',
       undated: 'Add dates to see today’s route.', outside: 'No stops scheduled for today.',
       completed: 'This trip is complete.', open: 'No stops planned for today.',
       finished: queued ? 'Visits queued. Reconnect to confirm.' : 'Today’s visits complete', next: 'Next stop',

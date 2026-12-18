@@ -92,3 +92,43 @@ test('today honors visible appointment time and does not infer hidden expenses f
   trip.days[0].visits = [];
   assert.equal(todayPlan(trip, now).state, 'open');
 });
+
+test('an unsupported zone or damaged offline time never produces a misleading departure', () => {
+  const trip = tour();
+  const stop = trip.days[0].visits[0];
+  const noon = Date.parse('2030-03-01T12:00Z');
+  stop.timeZone = 'Unsupported/Place';
+  assert.equal(todayPlan(trip, noon).state, 'unknown');
+  stop.timeZone = 'Europe/Paris';
+  stop.time = '27:45';
+  assert.equal(todayPlan(trip, noon).problem, 'clock');
+  assert.equal(todayPlan(trip, noon).departure, null);
+  stop.time = 'bad';
+  assert.equal(todayPlan(trip, noon).problem, 'clock');
+});
+
+test('a multi-zone day can contain a completed stop and a later active stop across midnight', () => {
+  const trip = tour();
+  trip.days[0].visits[0].timeZone = 'Asia/Tokyo';
+  trip.days[0].visits[1].timeZone = 'Europe/London';
+  const time = Date.parse('2030-03-01T23:30Z');
+  const current = todayPlan(trip, time);
+  assert.equal(current.stop.visitId, 'v1');
+  assert.equal(current.clock.date, trip.days[0].date);
+  trip.visitFacts = [{ visitId: 'v1' }];
+  assert.equal(todayPlan(trip, time).state, 'finished');
+});
+
+test('today matches paced walking and unambiguous directed legs when no mode was selected', () => {
+  const trip = tour();
+  trip.routeData.days[0].pacePercent = 150;
+  const now = Date.parse('2030-03-01T05:00Z');
+  const stop = trip.days[0].visits[0];
+  assert.equal(todayPlan(trip, now).departure.time, '06:45');
+  stop.mode = '';
+  assert.equal(todayPlan(trip, now).departure.time, '06:45');
+  trip.routeData.legs.push({ dayId: 'd', fromId: null, toId: stop.visitId, mode: 'bus', minutes: 20, walkingMinutes: 5 });
+  assert.equal(todayPlan(trip, now).departure, null);
+  stop.mode = 'bus';
+  assert.equal(todayPlan(trip, now).departure.time, '06:37');
+});

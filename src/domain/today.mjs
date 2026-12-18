@@ -44,14 +44,24 @@ export function localClock(now, zone) {
   return { date: [parts.year, parts.month, parts.day].join('-'), time: parts.hour + ':' + parts.minute };
 }
 
+// The travel-time estimate includes walking only once, adjusted for
+// the itinerary's walking pace even when it is part of a transit leg.
+export function pacedLeg(leg, pacePercent = 100) {
+  if (leg.minutes == null) return leg;
+  const walking = leg.mode === 'walking' ? leg.minutes : leg.walkingMinutes ?? 0;
+  const walkingMinutes = Math.ceil(walking * pacePercent / 100);
+  return { ...leg, walkingMinutes, minutes: leg.minutes + walkingMinutes - walking };
+}
+
 // Share only the clock zone and duration of the approach. Never expose
 // a private origin, coordinates or a price from the route matrix.
 export function approach(trip, day, index) {
   const visit = day.visits[index];
-  const { timeZone } = trip.routeData?.days.find(row => row.dayId === day.dayId) ?? {};
+  const { timeZone, pacePercent } = trip.routeData?.days.find(row => row.dayId === day.dayId) ?? {};
   const fromId = day.visits[index - 1]?.visitId ?? null;
-  const leg = trip.routeData?.legs.find(row => row.dayId === day.dayId && row.fromId === fromId
-    && row.toId === visit.visitId && row.mode === visit.mode);
+  const matches = trip.routeData?.legs.filter(row => row.dayId === day.dayId && row.fromId === fromId
+    && row.toId === visit.visitId && (!visit.mode || row.mode === visit.mode));
+  const leg = matches?.length === 1 ? pacedLeg(matches[0], pacePercent) : null;
   const buffer = trip.routeData?.stops.find(row => row.visitId === visit.visitId)?.bufferMinutes ?? 0;
   return {
     ...(!visit.timeZone && timeZone && { zone: timeZone }),
@@ -71,7 +81,10 @@ export function todayPlan(trip, now = Date.now()) {
   const done = new Set(trip.visitFacts?.map(f => f.visitId));
   const calendar = new Map();
   const nowHere = zone => {
-    if (!calendar.has(zone)) calendar.set(zone, localClock(now, zone || undefined));
+    if (!calendar.has(zone)) {
+      try { calendar.set(zone, localClock(now, zone || undefined)); }
+      catch { calendar.set(zone, null); }
+    }
     return calendar.get(zone);
   };
   let inactive;
@@ -79,16 +92,18 @@ export function todayPlan(trip, now = Date.now()) {
   for (const day of trip.days) {
     if (!day.date) continue;
     const fallback = trip.routeData?.days.find(rule => rule.dayId === day.dayId)?.timeZone || day.timeZone;
+    if (!day.visits.length && !nowHere(fallback)) return { state: 'unknown' };
     if (!day.visits.length && day.date === nowHere(fallback).date) {
       inactive ??= { state: 'open', clock: nowHere(fallback), zone: fallback, ...spending(trip, day) };
     }
     for (const [index, visit] of day.visits.entries()) {
-      const appointment = visit.appointment ?? trip.reservations?.find(row =>
+      const appointment = trip.reservations?.find(row =>
         row.status === 'confirmed' && row.visitId === visit.visitId);
       const date = appointment?.date || day.date;
       const time = appointment?.time || visit.time;
       const zone = appointment?.timeZone || visit.timeZone || visit.zone || fallback;
       const clock = nowHere(zone);
+      if (!clock) return { state: 'unknown' };
       if (date !== clock.date) continue;
       const scheduled = day.date === date ? day : trip.days.find(d => d.date === date);
       const common = { clock, zone, ...(scheduled && spending(trip, scheduled)) };
@@ -101,6 +116,7 @@ export function todayPlan(trip, now = Date.now()) {
       const active = { ...common, state: 'next', stop, dayId: day.dayId, offset: day.offset, time, departure: null };
       if (!zone) return { ...active, problem: 'zone' };
       if (!time) return { ...active, problem: 'time' };
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return { ...active, problem: 'clock' };
       const start = calendarClock(date, zone).at(time);
       if (start === null) return { ...active, problem: 'clock' };
       const instant = Date.parse(date + 'T00:00:00Z') + start * 60000;
