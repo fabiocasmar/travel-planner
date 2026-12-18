@@ -4307,3 +4307,52 @@ for (const [role, change, names] of [
     assert.deepEqual(errors, []);
   });
 }
+
+for (const delayed of [false, true]) {
+  test('versions compare and restore the displayed revision after a planner route save · delayed ' + delayed, async t => {
+    const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+    const { owner, tripId, paid, load } = await restoreCase(t, assets);
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 320, height: 740 } });
+    page.setDefaultTimeout(7000);
+    await routeSession(page, owner);
+    const entered = Promise.withResolvers(), resume = Promise.withResolvers();
+    t.after(() => resume.resolve());
+    const revisions = [];
+    await page.route('**/planner/api', async route => {
+      const body = route.request().postDataJSON();
+      if (body.action === 'save' && delayed) {
+        entered.resolve();
+        await resume.promise;
+      }
+      if (['previewItinerary', 'restoreItinerary'].includes(body.action)) revisions.push(body.expectedRevision);
+      return route.fallback();
+    });
+    await page.goto(origin + '/planner/#trip=' + tripId);
+    const click = name => page.getByRole('button', { name, exact: true }).click();
+    await page.getByLabel('Travel mode to Garden').selectOption('walking');
+    if (delayed) {
+      await entered.promise;
+      await click('My trips');
+      await click(paid.title);
+      await page.locator('select[name=day]').selectOption('1');
+      resume.resolve();
+    }
+    await page.getByText('Saved to cloud', { exact: true }).waitFor();
+    assert.equal((await load()).revision, paid.revision + 1);
+    await click('Itinerary versions');
+    await click('Compare revision ' + paid.revision);
+    const dialog = page.locator('dialog.itinerary-versions');
+    await dialog.locator('article, [role=alert]:visible').first().waitFor();
+    assert.deepEqual(revisions, [paid.revision + 1]);
+    await dialog.getByText('Compare revision ' + (paid.revision + 1) + ' with revision ' + paid.revision + '.').waitFor();
+    await click('Restore as new revision');
+    await dialog.waitFor({ state: 'hidden' });
+    assert.deepEqual(revisions, [paid.revision + 1, paid.revision + 1]);
+    const restored = await load();
+    assert.equal(restored.revision, paid.revision + 2);
+    assert.deepEqual(restored.days, paid.days);
+    assert.deepEqual(restored.expenses, paid.expenses);
+  });
+}

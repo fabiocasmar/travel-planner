@@ -38,7 +38,8 @@ async function held(t, engine, { action = 'restoreItinerary', status = 200 } = {
   if (action === 'restoreItinerary') await click('Restore as new revision');
   await entered.promise;
   const dialog = page.locator('dialog.itinerary-versions');
-  const detach = () => page.locator('#workspace .history-control').evaluate(node => node.remove());
+  const detach = () => page.locator('#workspace .history-control').filter({ hasText: 'Itinerary versions' })
+    .evaluate(node => node.remove());
   const release = async () => {
     const response = page.waitForResponse(r => r.url().endsWith('/planner/api') && r.request().postDataJSON().action === action);
     resume.resolve();
@@ -115,3 +116,24 @@ test('cancelled itinerary comparison ignores a late preview and keeps focus on t
   assert.equal(sent.length, 1);
   assert.deepEqual(errors, []);
 });
+
+for (const action of ['previewItinerary', 'restoreItinerary']) {
+  for (const status of [413, 422]) {
+    test('a rejected itinerary version returns to the list after ' + action + ' status ' + status, async t => {
+      const { dialog, release, click, sent, page, errors } = await held(t, chromium, { action, status });
+      await release();
+      const message = status === 413 ? 'This version is too large to restore. Choose another version.'
+        : 'This version cannot be restored. Choose another version.';
+      assert.equal(await dialog.getByRole('alert').innerText(), message);
+      assert.doesNotMatch(await dialog.innerText(), /Earlier stop|Current stop|Reload trip|Retry same restore/);
+      await page.locator('#language').selectOption('es', { force: true });
+      await dialog.getByText(owner[message], { exact: true }).waitFor();
+      await click(owner['Back to versions']);
+      await dialog.getByRole('button', { name: owner['Compare revision {0}'].replace('{0}', '1') }).waitFor();
+      assert.equal(sent.length, 1);
+      await page.keyboard.press('Escape');
+      await dialog.waitFor({ state: 'detached' });
+      assert.deepEqual(errors, []);
+    });
+  }
+}

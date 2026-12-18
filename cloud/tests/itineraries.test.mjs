@@ -1,3 +1,5 @@
+import { deflateRawSync, inflateRawSync } from 'node:zlib';
+import { digest } from '../records.mjs';
 import { saveReservation } from '../../src/domain/reservations.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -171,3 +173,47 @@ test('invalid rows are discarded individually without losing good versions on a 
   const overCount = { ...scope, itineraries: JSON.stringify([null, ...rows]) };
   assert.deepEqual(listItineraries(overCount), valid);
 });
+
+test('a historical stop missing both its live visit and place identity is blocked as missing', () => {
+  const before = initial();
+  const later = editVisit(before, id(before), { name: 'Later' });
+  const scope = save(before, later);
+  const absent = undoRoute(before);
+  absent.revision = later.revision + 1;
+  const [row] = JSON.parse(scope.itineraries);
+  const source = JSON.parse(inflateRawSync(Buffer.from(row.data, 'base64')));
+  delete source.days[0][0].placeId;
+  row.data = deflateRawSync(JSON.stringify(source)).toString('base64');
+  row.id = digest([row.at, row.revision, row.data]);
+  const damaged = { ...scope, itineraries: JSON.stringify([row]) };
+  assert.deepEqual(review(damaged, absent), { preview: { reason: 'missing' } });
+  assert.deepEqual(review(damaged, later), { preview: { reason: 'missing' } });
+  // Current writers validate each visit and cannot produce this row.
+  const invalid = structuredClone(before);
+  delete invalid.days[0].visits[0].placeId;
+  assert.throws(() => retainItineraries(context, invalid, later), TypeError);
+});
+
+for (const kind of ['fixed', 'confirmed', 'completed']) {
+  test('restore permits an unchanged ' + kind + ' stop to shift by one position on its original day', () => {
+    const trip = initial();
+    const original = addVisit(trip, trip.days[0].dayId, { name: 'Train', time: '14:00', timeZone: 'UTC',
+      durationMinutes: 30, fixed: kind === 'fixed' });
+    const [market, train] = original.days[0].visits;
+    let current = moveVisit(original, market.visitId, original.days[1].dayId);
+    const scope = save(original, current);
+    current = addExpense(current, current.days[0].dayId, { amountMinor: 200, description: 'Lunch' });
+    if (kind === 'completed') current = confirmVisit(current, train.visitId, { actualDate: current.startDate });
+    if (kind === 'confirmed') current = saveReservation(current, {
+      dayId: current.days[0].dayId, visitId: train.visitId, date: current.startDate, status: 'confirmed',
+      time: '14:00', timeZone: 'UTC', attendeeIds: [current.participants[0].id], paymentIds: [], deadline: '',
+      providerReference: '', amountMinor: 0, depositMinor: 0, penaltyMinor: 0, feeMinor: 0,
+    });
+    const { preview, restored } = review(scope, current);
+    assert.equal(preview.reason, undefined);
+    assert.ok(preview.changes.some(({ before, after }) => before.name === 'Train' && before.day === 1
+      && after.day === 1 && before.position === 1 && after.position === 2));
+    assert.deepEqual(restored.days[0].visits[1], current.days[0].visits[0]);
+    for (const key of ['visitFacts', 'reservations', 'expenses']) assert.deepEqual(restored[key], current[key]);
+  });
+}

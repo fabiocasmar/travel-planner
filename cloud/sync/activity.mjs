@@ -102,7 +102,7 @@ export function mountActivity(container, request) {
       controls.append(latest);
       if (page.next) controls.append(button('Older changes', () => load(topic, page.next)));
       bindText(status, () => page.entries.length
-        ? t('Newest first. Positions refer to the time of each change. Up to 50 changes are kept per trip.')
+        ? t('Newest first. Positions refer to the time of each change. Each filter shows up to 50 entries. Older details can expire separately.')
         : t('No changes to show for this filter.'));
       panel.append(filter, list, controls);
       refreshValues();

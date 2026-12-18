@@ -347,3 +347,78 @@ test('scenario identifiers on existing markers require spending while plain revi
   await grant.delete();
   await assertFails(read(guest, path));
 });
+
+test('activity history preserves every guest page through owner-only invitation, join and revocation events', async () => {
+  const { access } = fixture();
+  await access.createTrip('host', 'spring');
+  const invitation = await access.issueInvitation('host', 'spring', guest);
+  await access.redeemInvitation('guest', 'spring', invitation.code);
+  const registry = db.doc('tripAccess/spring');
+  const rows = Array.from({ length: 50 }, (_, index) => ({
+    key: crypto.randomUUID(), revision: 50 - index, at: Date.UTC(2030, 2, 1), author: 'editor',
+    changes: [{ item: 'visit', operation: 'edited', day: 1, number: 3 }],
+  }));
+  await registry.update({ activity: JSON.stringify(rows) });
+  const plans = createCloudTrips(access);
+  const readPages = async () => {
+    const pages = [];
+    let before = null;
+    do {
+      const batch = await plans.history('guest', 'spring', { topic: 'all', before });
+      pages.push(batch);
+      before = batch.next;
+    } while (before);
+    return pages;
+  };
+  const original = await readPages();
+  assert.equal(original.flatMap(page => page.entries).length, 50);
+  for (const role of ['editor', 'viewer']) {
+    const { code } = await access.issueInvitation('host', 'spring', { recipientUid: 'another', role });
+    await access.redeemInvitation('another', 'spring', code);
+    await access.revoke('host', 'spring', 'another');
+  }
+  assert.deepEqual(await readPages(), original);
+  const history = await plans.history('host', 'spring', { topic: 'private', before: null });
+  assert.deepEqual(history.entries.map(row => row.changes[0].operation),
+    ['revoked', 'joined', 'invited', 'revoked', 'joined', 'invited']);
+  const stored = (await registry.get()).get('activity');
+  assert.ok(Buffer.byteLength(stored) <= 32768);
+  assert.doesNotMatch(stored, /another|guest|spring/);
+});
+
+test('activity history skips identical active code invitations but rotates the code and records changed or expired offers', async () => {
+  const { access, tick } = fixture();
+  await access.createTrip('host', 'spring');
+  const offer = input => access.issueInvitation('host', 'spring', { ...guest, ttlMs: 1000, ...input });
+  const history = async () => (await db.doc('tripAccess/spring').get()).get('activity');
+  const first = await offer();
+  const initial = await history();
+  tick(500);
+  const renewed = await offer({ permissions: { spending: false, reservations: false } });
+  assert.equal(await history(), initial);
+  assert.notEqual(renewed.code, first.code);
+  assert.ok(renewed.expiresAt > first.expiresAt);
+  await assert.rejects(access.redeemInvitation('guest', 'spring', first.code), denied);
+  const permissions = { spending: true, spendingVersion: 2, reservations: false };
+  await offer({ permissions });
+  await offer({ role: 'editor', permissions });
+  const changed = await history();
+  assert.equal(JSON.parse(changed).length, 3);
+  await offer({ role: 'editor', permissions });
+  assert.equal(await history(), changed);
+  tick(1000);
+  const latest = await offer({ role: 'editor', permissions });
+  assert.equal(JSON.parse(await history()).length, 4);
+  assert.equal(await access.redeemInvitation('guest', 'spring', latest.code), 'editor');
+  assert.ok(!(await history()).includes(latest.code));
+  await offer({ role: 'editor', permissions });
+  assert.equal(JSON.parse(await history()).length, 6);
+  const ref = db.doc('tripAccess/spring/invitations/guest');
+  await ref.update({ permissions: { spending: true, reservations: false } });
+  await offer({ role: 'editor', permissions });
+  assert.equal(JSON.parse(await history()).length, 7);
+  await ref.update({ digest: 'invalid' });
+  const replaced = await offer({ role: 'editor', permissions });
+  assert.equal(JSON.parse(await history()).length, 8);
+  assert.equal(await access.redeemInvitation('guest', 'spring', replaced.code), 'editor');
+});
