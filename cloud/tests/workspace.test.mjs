@@ -1251,6 +1251,18 @@ for (const engine of [chromium, webkit]) {
     const guide = async () => {
       const summary = page.getByText('Install Travel Planner', { exact: true });
       await summary.waitFor();
+      await page.evaluate(() => {
+        const event = new Event('beforeinstallprompt', { cancelable: true });
+        event.prompt = async () => {};
+        event.userChoice = Promise.resolve({ outcome: 'dismissed' });
+        window.dispatchEvent(event);
+      });
+      const install = page.getByRole('button', { name: 'Install app', exact: true });
+      assert.ok(await install.isVisible());
+      assert.equal(await summary.evaluate(node => node.parentElement.open), false);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await install.tap();
+      assert.ok(await install.isHidden());
       await summary.tap();
       const details = page.locator('details[open]').filter({ has: summary });
       const instructions = await details.innerText();

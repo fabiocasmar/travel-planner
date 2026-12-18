@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { chromium } from 'playwright-core';
+import { chromium, webkit } from 'playwright-core';
 import { installAsset, installPage } from '../install.mjs';
 
 async function site(t) {
@@ -139,16 +139,81 @@ test('a Spanish offline launch retries on reconnect without a browser reload con
   assert.ok(await page.getByRole('button', { name: 'Reintentar', exact: true }).isVisible());
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   assert.doesNotMatch(await page.locator('body').innerText(), /Private|synthetic/);
-  // Apply the offline network emulation in the fallback document.
-  // Chromium can reset navigator.onLine during cross-document navigation.
-  await context.setOffline(true);
+  // The loopback server drops real requests. Toggle only the page's
+  // connectivity signal so the worker is reachable when Chromium fires online.
+  const session = await context.newCDPSession(page);
+  const connection = offline => session.send('Network.overrideNetworkState', {
+    offline, latency: 0, uploadThroughput: -1, downloadThroughput: -1,
+  });
+  await connection(true);
   await page.waitForFunction(() => !navigator.onLine);
   state.online = true;
-  await context.setOffline(false);
+  const retry = page.waitForNavigation();
+  await connection(false);
+  assert.equal((await retry).status(), 200);
+  await session.detach();
   await page.getByRole('heading', { name: 'Private title' }).waitFor();
   assert.equal(page.url(), deep);
   assert.deepEqual(await page.evaluate(() => caches.keys()), []);
   assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
+});
+
+for (const engine of [chromium, webkit]) {
+  test(engine.name() + ' keeps the guide and a visible warning when workers are missing', async t => {
+    const { url } = await site(t);
+    const browser = await engine.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 320, height: 700 } });
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.name));
+    await page.addInitScript(() => { delete Navigator.prototype.serviceWorker; });
+    await page.goto(url);
+    assert.ok(await page.evaluate(() => isSecureContext && !('serviceWorker' in navigator)));
+    const summary = page.getByText('Install Travel Planner', { exact: true });
+    assert.ok(await summary.isVisible());
+    assert.equal(await page.locator('details').getAttribute('open'), null);
+    const status = page.getByRole('status');
+    assert.ok(await status.isVisible());
+    assert.match(await status.innerText(), /Offline launch is unavailable/);
+    await page.evaluate(() => { document.documentElement.lang = 'es'; });
+    assert.match(await status.innerText(), /No se pudo activar/);
+    await page.getByText('Instalar Travel Planner', { exact: true }).click();
+    assert.match(await page.locator('details').innerText(), /Safari.*Compartir/);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    assert.deepEqual(errors, []);
+  });
+}
+
+async function offerInstallation(page) {
+  return page.evaluate(() => {
+    const event = new Event('beforeinstallprompt', { cancelable: true });
+    window.requests = 0;
+    event.prompt = async () => { window.requests++; };
+    event.userChoice = Promise.resolve({ outcome: 'dismissed' });
+    return !window.dispatchEvent(event);
+  });
+}
+
+test('a captured prompt stays reachable while the installation guide is closed', async t => {
+  const { url } = await site(t);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 700 }, hasTouch: true });
+  await page.goto(url);
+  const button = page.getByRole('button', { name: 'Install app', exact: true });
+  assert.ok(await button.isHidden());
+  assert.ok(await page.evaluate(() => window.dispatchEvent(new Event('beforeinstallprompt', { cancelable: true }))));
+  assert.ok(await button.isHidden());
+  assert.ok(await offerInstallation(page));
+  assert.equal(await page.locator('details').getAttribute('open'), null);
+  assert.ok(await button.isVisible());
+  await page.evaluate(() => { document.documentElement.lang = 'es'; });
+  const localized = page.getByRole('button', { name: 'Instalar aplicación', exact: true });
+  assert.ok(await localized.isVisible());
+  await localized.tap();
+  assert.equal(await page.evaluate(() => window.requests), 1);
+  assert.ok(await localized.isHidden());
+  assert.ok(await page.locator('summary').evaluate(node => node === document.activeElement));
 });
 
 test('installation guidance follows the app language, prompt dismissal and standalone launch', async t => {
@@ -161,20 +226,17 @@ test('installation guidance follows the app language, prompt dismissal and stand
   await page.evaluate(() => { document.documentElement.lang = 'es'; });
   await page.getByText('Instalar Travel Planner').click();
   assert.match(await page.locator('details').innerText(), /Safari.*Compartir/);
-  await page.evaluate(() => {
-    const event = new Event('beforeinstallprompt', { cancelable: true });
-    event.prompt = () => { document.title = 'Requested'; };
-    event.userChoice = Promise.resolve({ outcome: 'dismissed' });
-    window.dispatchEvent(event);
-  });
+  assert.ok(await offerInstallation(page));
   await page.getByRole('button', { name: 'Instalar aplicación' }).click();
-  assert.equal(await page.title(), 'Requested');
+  assert.equal(await page.evaluate(() => window.requests), 1);
   assert.equal(await page.locator('summary').evaluate(e => e === document.activeElement), true);
   await page.evaluate(() => window.dispatchEvent(new Event('appinstalled')));
   assert.equal(await page.locator('details').isVisible(), false);
   await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
   await page.reload();
   assert.equal(await page.locator('details').isVisible(), false);
+  assert.equal(await offerInstallation(page), false);
+  assert.ok(await page.getByRole('button', { name: 'Install app' }).isHidden());
 });
 
 test('a failed registration keeps sign-in available and explains the limitation', async t => {
@@ -187,18 +249,21 @@ test('a failed registration keeps sign-in available and explains the limitation'
     navigator.serviceWorker.register = async () => { throw new Error('Installation disabled'); };
   });
   await page.goto(url);
-  await page.getByText('Install Travel Planner', { exact: true }).click();
-  assert.match(await page.getByRole('status').innerText(), /Offline launch is unavailable/);
-  await page.evaluate(() => {
-    const event = new Event('beforeinstallprompt', { cancelable: true });
-    event.prompt = async () => { document.title = 'Still installable'; };
-    event.userChoice = Promise.resolve({ outcome: 'dismissed' });
-    window.dispatchEvent(event);
-  });
+  assert.equal(await page.locator('details').getAttribute('open'), null);
+  const status = page.getByRole('status');
+  assert.ok(await status.isVisible());
+  assert.match(await status.innerText(), /Offline launch is unavailable/);
+  const session = await page.context().newCDPSession(page);
+  const { nodes } = await session.send('Accessibility.getFullAXTree');
+  const warning = nodes.find(node => !node.ignored && node.role?.value === 'status');
+  assert.equal(warning?.properties.find(prop => prop.name === 'live')?.value.value, 'polite');
+  assert.equal(warning?.properties.find(prop => prop.name === 'atomic')?.value.value, true);
+  await session.detach();
+  assert.ok(await offerInstallation(page));
   const install = page.getByRole('button', { name: 'Install app' });
   assert.ok(await install.isVisible());
   await install.click();
-  assert.equal(await page.title(), 'Still installable');
+  assert.equal(await page.evaluate(() => window.requests), 1);
   assert.match(await page.getByRole('status').innerText(), /Offline launch is unavailable/);
   assert.ok(await page.getByText('Private title').isVisible());
   assert.deepEqual(await page.evaluate(() => caches.keys()), []);

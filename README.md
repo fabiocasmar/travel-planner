@@ -24,8 +24,11 @@ return to the library. Reopen a trip in the full planner to see fresh edits.
 
 Open **Install Travel Planner** on the sign-in page or in **My trips**.
 On iPhone, use Safari’s Share menu, choose **Add to Home Screen** and
-turn on **Open as Web App** if shown. On Chrome, use **Install app**
-when available or look in the browser menu for the installation option.
+turn on **Open as Web App** if shown. When Chrome offers installation,
+**Install app** appears above the guide. You can also check the browser
+menu. If a message says offline launch is unavailable, the guide still
+works and you can use the planner online.
+
 Launch Travel Planner from the new icon and sign in when prompted.
 The icon opens the planner home page. Keep individual invitation links
 separately. If the app starts offline, it tries again when the browser
