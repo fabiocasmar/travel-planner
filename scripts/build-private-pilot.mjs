@@ -18,11 +18,11 @@ const files = [
   ]),
   ...modules('src/i18n', ['language', 'shared', 'domain', 'pilot']),
   ...modules('src/domain', [
-    'brief', 'checklist', 'delay', 'exchange', 'forecast', 'ledger', 'mcp-grant', 'preferences',
+    'brief', 'checklist', 'delay', 'exchange', 'forecast', 'ledger', 'mcp-grant', 'money', 'preferences',
     'proposals', 'receipts', 'recovery', 'reserved-stops', 'route-data', 'routes', 'transport',
     'trips', 'validation', 'visits',
   ]),
-  'cloud/sync/index.html', 'cloud/sync/style.css', ...modules('cloud/sync', ['start', 'app', 'client']),
+  'cloud/sync/index.html', 'cloud/sync/style.css', ...modules('cloud/sync', ['start', 'app', 'client', 'payments']),
 ];
 
 const runtime = {
@@ -33,7 +33,7 @@ const runtime = {
 // Keep the browser's original path, including the slash on /shared/. The
 // host serves the offline UI stub. No static assets or query selectors.
 const routes = [
-  { src: '^/(?:shared/(?:(?:app|client|start|offline-ui|i18n/(?:language|shared|domain))[.]mjs|style[.]css)?)?$',
+  { src: '^/(?:shared/(?:(?:app|client|money|payments|start|offline-ui|i18n/(?:language|shared|domain))[.]mjs|style[.]css)?)?$',
     methods: ['GET'], caseSensitive: true, dest: '/pilot' },
   { src: '^/(?:session|logout|shared/api)$', methods: ['POST'], caseSensitive: true, dest: '/pilot' },
 ];

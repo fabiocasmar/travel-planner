@@ -150,7 +150,11 @@ sign-in link shown there separately. Saving an invitation sends no email.
 The first successful Google login activates the invitation. Guests start
 with itinerary access. **Share spending** and **Share reservations** are
 independent options. An editor can change activities, move visits and
-confirm visits. Adding expenses also requires spending access.
+confirm visits. Adding expenses also requires spending access. Sharing
+spending reveals traveler labels, who paid, shares and beneficiaries,
+reimbursements and the shared forecast. Only an explicit traveler link
+can preselect a guest as payer. The guest can choose a different traveler
+for each payment. Review the [shared expense workflow](validation/r15.md).
 Private notes, provider references, checklists, cash settings, comparisons,
 profile, wishlist and guest lists stay with the owner. Only the owner can
 connect remote chat on this installation. Review the proposed scope first.

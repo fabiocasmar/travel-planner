@@ -29,7 +29,7 @@ const plans = createCloudTrips(access);
 
 function museumWeekend() {
   let local = createTrip({ title: 'Museum weekend', startDate: '2038-04-01', endDate: '2038-04-02',
-    currency: 'EUR', participants: ['Private traveler'] });
+    currency: 'EUR', participants: [['Private traveler', 'example.invalid'].join('@')] });
   local.selectedScenario = { scenarioId: 'relaxed', revisionId: 'autumn' };
   local = addVisit(local, local.days[0].dayId, { name: 'Lookout', note: 'Private diary', estimateMinor: 200 });
   return addVisit(local, local.days[0].dayId, { name: 'Gallery', estimateMinor: 0 });
@@ -37,7 +37,7 @@ function museumWeekend() {
 
 function dinnerTrip() {
   const { dinner } = pilotCases();
-  dinner.participants[0].name = 'Private traveler';
+  dinner.participants[0].name = ['Private traveler', 'example.invalid'].join('@');
   dinner.reservations[0].providerReference = 'Not a shared reference';
   dinner.days[0].visits[1].note = 'Private diary';
   return dinner;
@@ -52,7 +52,7 @@ async function fixture(t, { files = false, invitations, remoteMcp, local = museu
     if (uid !== 'host') {
       const role = uid === 'reader' ? 'viewer' : 'editor';
       const grant = await access.issueInvitation('host', tripId, { recipientUid: uid, role,
-        permissions: { spending: true, reservations: true } });
+        permissions: { spending: true, reservations: true, spendingVersion: 2 } });
       await access.redeemInvitation(uid, tripId, grant.code);
     }
   }
@@ -143,6 +143,12 @@ test('the shared handler binds a verified session to one trip and rejects cross-
   assert.deepEqual((await plans.load('host', trip.tripId)).trip, trip);
   assert.equal((await fetch(origin + '/shared/access.mjs')).status, 404);
 });
+
+async function savePayment({ page, tap }) {
+  await page.getByRole('combobox', { name: 'Paid by' }).selectOption({ index: 1 });
+  await tap('Review expense');
+  await tap('Save expense');
+}
 
 async function approveTogether(a, b, label, type) {
   const devices = [a, b];
@@ -288,7 +294,7 @@ test('an open undo can be reviewed after a companion completes the moved stop an
   await b.tap('Add expense for day 2');
   await b.fill('Description', 'Ferry');
   await b.fill('Amount', '12');
-  await b.tap('Save expense');
+  await savePayment(b);
   await a.text('Revision 4');
   assert.ok(await confirm.isDisabled());
   assert.match(await a.page.locator('#draft').innerText(), /Visits to keep · 1 · Payments to keep · 1/);
@@ -420,7 +426,7 @@ test('a lost response stays pending and reconnect reuses the original expense re
   await editor.tap('Add expense for day 1');
   await editor.fill('Description', 'Tickets');
   await editor.fill('Amount', '4.25');
-  await editor.tap('Save expense');
+  await savePayment(editor);
   await editor.text('Pending · waiting for confirmation');
   await reader.text('Tickets');
   await editor.context.setOffline(false);
@@ -453,7 +459,7 @@ test('a timed-out commit followed by throttling reuses a single expense receipt'
   await editor.tap('Add expense for day 1');
   await editor.fill('Description', 'Ferry');
   await editor.fill('Amount', '4.25');
-  await editor.tap('Save expense');
+  await savePayment(editor);
   await editor.text('Pending · waiting for confirmation');
   await other.text('Ferry');
   await editor.text('Confirmed');
@@ -535,7 +541,7 @@ test('opt in to one day, restart without a network, replay one completion and cl
   });
   assert.deepEqual(shell.sort(), [
     '/shared/', '/shared/app.mjs', '/shared/client.mjs', '/shared/i18n/domain.mjs', '/shared/i18n/language.mjs',
-    '/shared/i18n/shared.mjs', '/shared/offline-ui.mjs', '/shared/offline.mjs', '/shared/start.mjs', '/shared/style.css',
+    '/shared/i18n/shared.mjs', '/shared/money.mjs', '/shared/offline-ui.mjs', '/shared/offline.mjs', '/shared/payments.mjs', '/shared/start.mjs', '/shared/style.css',
   ]);
   assert.ok(!shell.some(file => /api|private|files/.test(file)));
   await a.context.setOffline(true);
@@ -721,7 +727,7 @@ test('a passed departure or replacement membership invalidates a shared delay ca
   await access.revoke('host', tripId, 'partner');
   assert.equal((await post('partner', { action: 'apply', scope, input })).status, 403);
   const invite = await access.issueInvitation('host', tripId, { recipientUid: 'partner', role: 'editor',
-    permissions: { spending: true, reservations: true } });
+    permissions: { spending: true, reservations: true, spendingVersion: 2 } });
   await access.redeemInvitation('partner', tripId, invite.code);
   const renewed = await load();
   assert.equal((await post('partner', { action: 'apply', scope: renewed.scope, input })).status, 409);
@@ -757,7 +763,7 @@ test('two shared delay reviews reject stale choices, commit once, reload and und
   await b.tap('Add expense for day 1');
   await b.fill('Description', 'Lunch');
   await b.fill('Amount', '12');
-  await b.tap('Save expense');
+  await savePayment(b);
   await a.text('Revision 2');
   assert.ok(await a.page.getByRole('button', { name: 'Approve changes' }).isDisabled());
   await a.tap('Recompute options');
@@ -804,14 +810,17 @@ test('shared drafts normalize surrounding whitespace without accepting ambiguous
   const { phone, trip } = await fixture(t, { local });
   const { page, tap } = await phone('partner');
   const menu = page.locator('#language');
-  const amount = page.locator('#draft input').last();
-  const description = page.locator('#draft input').first();
+  const amount = page.locator('#draft [name=amount]');
+  const description = page.locator('#draft [name=description]');
+  const share = page.locator('#draft [name^="exact-"]').first();
   const writes = [];
   page.on('request', request => {
     if (request.method() === 'POST' && request.postDataJSON().action === 'apply') writes.push(request.postDataJSON());
   });
   await tap('Add expense for day 1');
   await description.fill('Café');
+  await page.getByRole('combobox', { name: 'Paid by' }).selectOption({ index: 1 });
+  await page.getByRole('combobox', { name: 'Split' }).selectOption('exact');
   await amount.fill(' 1,234 ');
   await menu.selectOption('es');
   assert.equal(await amount.inputValue(), ' 1,234 ');
@@ -819,17 +828,25 @@ test('shared drafts normalize surrounding whitespace without accepting ambiguous
   assert.equal(writes.length, 0);
   assert.ok(await page.locator('#draft .notice').isVisible());
   await amount.fill(' 12,500 ');
+  await share.fill(' 12,500 ');
   await menu.selectOption('en');
   assert.equal(await amount.inputValue(), '12.500');
+  assert.equal(await share.inputValue(), '12.500');
   await amount.fill(' 12.50 ');
+  await share.fill(' 12.50 ');
   await menu.selectOption('es');
   assert.equal(await amount.inputValue(), '12,50');
   assert.equal(await description.inputValue(), 'Café');
+  assert.equal(await share.inputValue(), '12,50');
   await page.locator('#draft button.primary').click();
-  await page.getByText('Café', { exact: true }).waitFor();
+  await page.getByRole('button', { name: shared['Save expense'], exact: true }).waitFor();
+  assert.equal(writes.length, 0);
+  await tap(shared['Save expense']);
+  await page.locator('#plan').getByText('Café', { exact: true }).waitFor();
   assert.equal(writes.length, 1);
   const stored = (await plans.load('partner', trip.tripId)).trip;
   assert.deepEqual(stored.expenses.map(row => row.amountMinor), [12500]);
+  assert.deepEqual(stored.expenses[0].allocations.map(row => row.amountMinor), [12500]);
 });
 
 test('Spanish shared amounts reject ambiguous KWD and mixed separators without sending a payment', async t => {
@@ -843,9 +860,10 @@ test('Spanish shared amounts reject ambiguous KWD and mixed separators without s
   });
   await tap('Add expense for day 1');
   await page.getByLabel('Description').fill('Keep this text');
+  await page.getByRole('combobox', { name: 'Paid by' }).selectOption({ index: 1 });
   const menu = page.locator('#language');
   await menu.selectOption('es');
-  const input = page.locator('#draft input').last();
+  const input = page.locator('#draft [name=amount]');
   for (const value of ['1.234,5', '1.234,500', '1,234,500', '1.234.500', '1.234']) {
     await input.fill(value);
     await page.locator('#draft button.primary').click();
@@ -862,7 +880,10 @@ test('Spanish shared amounts reject ambiguous KWD and mixed separators without s
   assert.equal(await input.inputValue(), '1.234');
   await input.fill('1234,500');
   await page.locator('#draft button.primary').click();
-  await page.getByText('Keep this text', { exact: true }).waitFor();
+  await page.locator('#draft h3').waitFor();
+  assert.equal(writes.length, 0);
+  await page.locator('#draft button.primary').click();
+  await page.locator('#plan').getByText('Keep this text', { exact: true }).waitFor();
   assert.equal(writes.length, 1);
   const stored = (await plans.load('partner', trip.tripId)).trip;
   assert.deepEqual(stored.expenses.map(row => row.amountMinor), [1234500]);
@@ -1097,7 +1118,7 @@ test('Retry can replace a stalled resume and a lost payment reply while online e
   await tap('Add expense for day 1');
   await fill('Description', 'Tickets');
   await fill('Amount', '4.25');
-  await tap('Save expense');
+  await savePayment({ page, tap });
   assert.equal(await committed.promise, 200);
   await online();
   await text('Pending · waiting for confirmation');
@@ -1379,6 +1400,154 @@ test('a malformed stored grant ends an open guest session and blocks stale write
   assert.equal(await page.getByLabel('Description').count(), 0);
   assert.doesNotMatch(await page.locator('body').innerText(), /Museum weekend|Unsent purchase|Lookout/);
   assert.deepEqual((await plans.load('host', trip.tripId)).trip, trip);
+});
+
+test('spending grants require a reviewed payer, reject mismatches and replay the same reviewed expense exactly once', async t => {
+  const local = createTrip({ title: 'Harbor', currency: 'EUR', startDate: '2035-03-01', endDate: '2035-03-02',
+    participants: ['First', 'Second', ['person', 'example.invalid'].join('@')] });
+  local.participants[0].budgetMinor = 9101;
+  const { trip, post } = await fixture(t, { local });
+  const load = async uid => (await post(uid, { action: 'load' })).json();
+  const initial = await load('partner');
+  const { scope } = initial;
+  const [a, b, c] = trip.participants.map(p => p.id);
+  const dayId = trip.days[0].dayId;
+  const expense = { expenseId: 'fare', description: 'Boat', payerId: b, amount: '10.01', split: 'equal',
+    shares: [a, b, c].map(id => ({ id })), beneficiaryIds: [b, c], reimburse: true };
+  const input = { base: baseOf(initial.trip), dayId, travelerVersion: null, expense };
+  const review = changes => post('partner', { action: 'reviewExpense', scope, input: { ...input, ...changes } });
+  const apply = (operation, key = 'retry', base = input.base) =>
+    post('partner', { action: 'apply', scope, input: { key, base, operation } });
+  const old = { type: 'expense', dayId, expense: { expenseId: 'legacy', description: 'Taxi', amountMinor: 350 } };
+  assert.equal((await apply(old)).status, 422);
+  assert.deepEqual(initial.trip.travelers.map(p => p.name), ['First', 'Second', '']);
+  assert.doesNotMatch(JSON.stringify(initial), /:9101\b|budgetMinor|example\.invalid/);
+  for (const patch of [{ payerId: '' }, { payerId: 'foreign' }, { allocated: true }, { shares: [] }]) {
+    assert.equal((await review({ expense: { ...expense, ...patch } })).status, 422);
+  }
+  const viewer = await load('reader');
+  assert.equal((await post('reader', { action: 'reviewExpense', scope: viewer.scope, input })).status, 403);
+  const response = await review({});
+  assert.equal(response.status, 200);
+  const { operation } = await response.json();
+  assert.equal((await load('partner')).trip.expenses.length, 0);
+  assert.equal((await apply({ ...operation, assignment: { ...operation.assignment, payerId: c } })).status, 409);
+  assert.equal((await apply({ ...operation, dayId: trip.days[1].dayId })).status, 409);
+  const owner = await load('host');
+  assert.equal((await post('host', { action: 'apply', scope: owner.scope,
+    input: { key: 'stolen', operation, base: input.base } })).status, 409);
+  const [first, replay] = await Promise.all([apply(operation), apply(operation)]);
+  assert.equal(first.status, 200);
+  assert.equal(replay.status, 200);
+  const outcomes = await Promise.all([first.json(), replay.json()]);
+  assert.equal(outcomes.filter(row => row.replayed).length, 1);
+  const saved = (await load('reader')).trip;
+  assert.deepEqual(saved, (await load('host')).trip);
+  assert.deepEqual(saved, outcomes[0].trip);
+  assert.equal(saved.expenses.length, 1);
+  assert.equal(saved.expenses[0].payerId, b);
+  assert.deepEqual(saved.expenses[0].beneficiaryIds, [b, c]);
+  assert.equal(saved.spending.knownMinor, 1001);
+  assert.deepEqual(saved.spending.accounts.map(row => [row.paidMinor, row.spentMinor]), [[0, 334], [1001, 334], [0, 333]]);
+  assert.doesNotMatch(JSON.stringify(saved), /budgetMinor|example\.invalid|:9101\b|providerReference/);
+  assert.equal((await review({})).status, 409);
+  assert.equal((await apply(operation, 'new-key')).status, 409);
+  assert.equal((await apply({ ...operation, assignment: { ...operation.assignment, payerId: a } })).status, 409);
+  assert.equal((await load('host')).trip.expenses.length, 1);
+});
+
+test('an unlinked editor reviews exact shares, changes a mistake and chooses an explicit payer', async t => {
+  const local = createTrip({ title: 'Bay', currency: 'KWD', participants: ['One', 'Two', 'Three'],
+    startDate: '2035-04-01', endDate: '2035-04-02' });
+  const { trip, phone } = await fixture(t, { local: addVisit(local, local.days[0].dayId, { name: 'Pier' }) });
+  const { page, tap, fill, text } = await phone('partner');
+  const payer = page.getByRole('combobox', { name: 'Paid by' });
+  await tap('Add expense for day 1');
+  assert.equal(await payer.count(), 1);
+  assert.equal(await payer.inputValue(), '');
+  await fill('Description', 'Ferry');
+  await fill('Amount', '1.023');
+  await tap('Review expense');
+  await text('Choose who paid.');
+  await focused(payer);
+  assert.equal(await payer.getAttribute('aria-invalid'), 'true');
+  const border = () => payer.evaluate(element => getComputedStyle(element).borderTopColor);
+  assert.equal(await border(), 'rgb(135, 47, 33)');
+  await payer.selectOption({ label: 'Traveler 2 · Two' });
+  assert.notEqual(await border(), 'rgb(135, 47, 33)');
+  assert.equal(await payer.getAttribute('aria-invalid'), null);
+  const split = page.getByRole('combobox', { name: 'Split' });
+  await split.selectOption('equal');
+  await tap('Review expense');
+  const first = page.getByLabel('Share with Traveler 1 · One');
+  const error = page.locator('#draft-error');
+  await error.waitFor();
+  assert.equal(await error.innerText(), 'Choose at least one traveler to share the cost.');
+  await focused(first);
+  assert.equal(await first.getAttribute('aria-invalid'), 'true');
+  assert.equal(await first.getAttribute('aria-describedby'), 'draft-error');
+  await page.getByLabel('Share with Traveler 2 · Two').check();
+  assert.equal(await error.count(), 0);
+  assert.equal(await first.getAttribute('aria-invalid'), null);
+  await split.selectOption('exact');
+  await fill('Share for Traveler 1 · One', '0.022');
+  await fill('Share for Traveler 3 · Three', '1');
+  await tap('Review expense');
+  await error.waitFor();
+  assert.equal(await error.innerText(), 'The shares must add up to the total paid.');
+  const firstAmount = page.getByLabel('Share for Traveler 1 · One');
+  await focused(firstAmount);
+  assert.equal(await firstAmount.getAttribute('aria-describedby'), 'draft-error');
+  await fill('Share for Traveler 3 · Three', '1.001');
+  assert.equal(await error.count(), 0);
+  assert.equal(await firstAmount.getAttribute('aria-invalid'), null);
+  await fill('Share for Traveler 3 · Three', '1');
+  await tap('Review expense');
+  await error.waitFor();
+  const language = page.locator('#language');
+  await language.selectOption('es');
+  const shares = page.locator('#draft [inputmode=decimal]');
+  assert.deepEqual(await shares.evaluateAll(nodes => nodes.map(node => node.value)), ['1,023', '0,022', '', '1']);
+  await shares.nth(1).fill('0.023');
+  await language.selectOption('en');
+  await tap('Review expense');
+  await page.locator('#draft [role=alert]').waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Save expense' }).count(), 0);
+  const badShare = page.getByLabel('Share for Traveler 1 · One');
+  await focused(badShare);
+  assert.equal(await badShare.getAttribute('aria-invalid'), 'true');
+  for (const invalid of ['abc', '0.0225']) {
+    await badShare.fill(invalid);
+    await tap('Review expense');
+    await focused(badShare);
+    assert.equal(await badShare.getAttribute('aria-invalid'), 'true');
+    assert.equal(await badShare.getAttribute('aria-describedby'), 'draft-error');
+    assert.equal(await page.getByRole('button', { name: 'Save expense' }).count(), 0);
+  }
+  await fill('Share for Traveler 1 · One', '0.024');
+  assert.equal(await badShare.getAttribute('aria-invalid'), null);
+  assert.equal(await page.locator('#draft-error').count(), 0);
+  await fill('Share for Traveler 1 · One', '0.023');
+  await page.getByLabel('Benefits Traveler 2 · Two').check();
+  await tap('Review expense');
+  const draft = page.locator('#draft');
+  await draft.getByText(/Paid by · Traveler 2/).waitFor();
+  assert.match(await draft.innerText(), /1\.023/);
+  assert.match(await draft.innerText(), /Benefits · Traveler 2 · Two/);
+  assert.equal((await plans.load('host', trip.tripId)).trip.expenses.length, 0);
+  await tap('Edit expense');
+  assert.equal(await payer.inputValue(), trip.participants[1].id);
+  await fill('Description', 'Ferry fare');
+  await tap('Review expense');
+  await tap('Save expense');
+  await text('Revision 2');
+  await text('Ferry fare');
+  const { expenses } = (await plans.load('host', trip.tripId)).trip;
+  assert.equal(expenses.length, 1);
+  assert.equal(expenses[0].payerId, trip.participants[1].id);
+  assert.deepEqual(expenses[0].allocations.map(a => a.amountMinor), [23, 1000]);
+  assert.deepEqual(expenses[0].beneficiaryIds, [trip.participants[1].id]);
+  assert.equal(expenses[0].reimburse, false);
 });
 
 test('route-only editors can watch scenario revisions but cannot see or submit an undo of spending', async t => {
@@ -1811,7 +1980,7 @@ for (const language of ['en', 'es']) {
     await focused(button(label('Rename ') + 'Lookout'));
     await activate(label('Add expense for day ') + '1');
     await focused(field('Description'));
-    await activate(label('Save expense'));
+    await activate(label('Review expense'));
     await focused(field('Description'));
     const required = label('Please complete this field.');
     if (language === 'es') assert.ok(required && required !== 'Please complete this field.');
@@ -1827,7 +1996,7 @@ for (const language of ['en', 'es']) {
     await press('Tab');
     await visibleFocus(field('Amount'));
     await page.keyboard.type('oops');
-    await activate(label('Save expense'));
+    await activate(label('Review expense'));
     await focused(field('Amount'));
     const amount = await treeNode(page, 'textbox', label('Amount'));
     assert.equal(amount.properties.invalid, 'true');
@@ -1836,6 +2005,8 @@ for (const language of ['en', 'es']) {
     await scale(page, 'zoom');
     await field('Amount').fill(language === 'es' ? '7,55' : '7.55');
     assert.equal(await field('Amount').getAttribute('aria-invalid'), null);
+    await page.getByRole('combobox', { name: label('Paid by') }).selectOption({ index: 1 });
+    await button(label('Review expense')).tap();
     await button(label('Save expense')).tap();
     await page.getByText('Dock', { exact: true }).waitFor();
     await focused(button(label('Add expense for day ') + '1'));
@@ -2224,6 +2395,50 @@ test('shared focus resumes the same field after a scoped access check unless the
   await focused(menu);
 });
 
+test('open spending details and keyboard focus survive an incoming edit and a language switch', async t => {
+  const { phone } = await fixture(t);
+  const reader = await phone('partner'), owner = await phone('host');
+  const { page } = reader;
+  const disclosure = page.locator('#summary .spending-summary summary');
+  await disclosure.click();
+  await disclosure.focus();
+  const expanded = () => disclosure.evaluate(node => node.closest('details').open);
+  assert.equal(await expanded(), true);
+  await owner.tap('Rename Lookout');
+  await owner.fill('Activity name', 'Hilltop');
+  await owner.tap('Save activity');
+  await reader.text('Revision 2');
+  assert.equal(await expanded(), true);
+  await focused(disclosure);
+  await page.locator('#language').evaluate(input => {
+    input.value = 'es';
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  assert.equal(await expanded(), true);
+  await focused(disclosure);
+  await disclosure.click();
+  await page.locator('#language').selectOption('en');
+  assert.equal(await expanded(), false);
+});
+
+test('the shared fund can pay without being named as a traveler who benefits', async t => {
+  const { phone } = await fixture(t);
+  const { page, tap, fill, text } = await phone('partner');
+  await tap('Add expense for day 1');
+  await fill('Description', 'Station lockers');
+  await fill('Amount', '8');
+  await page.getByRole('combobox', { name: 'Paid by' }).selectOption('shared-fund');
+  await tap('Review expense');
+  const draft = page.locator('#draft');
+  await draft.getByText('Paid by · Shared fund', { exact: true }).waitFor();
+  assert.doesNotMatch(await draft.innerText(), /Benefits ·/);
+  await tap('Save expense');
+  await text('Revision 2');
+  await text('Station lockers');
+  await page.reload();
+  await text('Paid by · Shared fund');
+  assert.doesNotMatch(await page.locator('body').innerText(), /Benefits · Shared fund/);
+});
 test('a route-only editor cannot bypass schedule restrictions using detailed additions or edits', async t => {
   const { trip, post } = await fixture(t, { local: dinnerTrip() });
   const grant = await access.issueInvitation('host', trip.tripId, { recipientUid: 'partner', role: 'editor' });
@@ -2368,14 +2583,11 @@ test('a draft error stays linked without repeated alerts on revision, resume or 
   await tap('Add expense for day 1');
   await fill('Description', 'Ferry');
   await fill('Amount', 'oops');
-  await tap('Save expense');
+  await tap('Review expense');
   const error = page.locator('#draft-error');
   const field = page.locator('#draft [name=amount]');
   await focused(field);
   assert.equal(await error.getAttribute('role'), 'alert');
-  await renameInBackground(trip, page);
-  await focused(field);
-  assert.equal(await error.getAttribute('role'), null);
   await visibility(page, true);
   await visibility(page, false);
   await focused(field);
@@ -2388,9 +2600,14 @@ test('a draft error stays linked without repeated alerts on revision, resume or 
   assert.equal(node.description, shared['Check the amount and currency.']);
   await field.fill('4,50');
   assert.equal(await error.count(), 0);
-  await tap(shared['Compare with latest']);
+  await renameInBackground(trip, page, key => shared[key]);
+  // Hide the old roster until a fresh review, even after an unrelated edit.
+  assert.equal(await error.count(), 0);
+  assert.equal(await field.count(), 0);
+  await tap(shared['Review latest travelers']);
+  assert.equal(await field.inputValue(), '4,50');
   await field.fill('oops');
-  await tap(shared['Save expense']);
+  await tap(shared['Review expense']);
   assert.equal(await error.getAttribute('role'), 'alert');
   await focused(field);
   assert.equal((await plans.load('host', trip.tripId)).trip.expenses.length, 0);
@@ -2626,6 +2843,27 @@ for (const reviewed of [false, true]) {
   });
 }
 
+test('activity validation stays linked without a second announcement after a background edit', async t => {
+  const { trip, phone } = await fixture(t);
+  const { page, tap } = await phone('partner');
+  await tap('Add activity for day 1');
+  await tap('Save activity');
+  const field = page.locator('#draft [name=name]');
+  const error = page.locator('#draft-error');
+  assert.equal(await error.getAttribute('role'), 'alert');
+  await focused(field);
+  await renameInBackground(trip, page);
+  await focused(field);
+  assert.equal(await error.getAttribute('role'), null);
+  assert.equal(await field.getAttribute('aria-describedby'), 'draft-error');
+  await page.locator('#language').selectOption('es');
+  assert.equal(await error.innerText(), shared['Enter an activity name.']);
+  assert.equal(await error.getAttribute('role'), null);
+  await tap(shared['Compare with latest']);
+  await tap(shared['Save activity']);
+  assert.equal(await error.getAttribute('role'), 'alert');
+});
+
 test('invalid proposal files expose one translated error through background revisions and retries', async t => {
   const { phone, trip } = await fixture(t);
   const { page } = await phone('partner');
@@ -2650,6 +2888,67 @@ test('invalid proposal files expose one translated error through background revi
   assert.equal((await plans.load('host', trip.tripId)).trip.revision, trip.revision + 1);
 });
 
+for (const scenario of ['background rename', 'stale review', 'rejected write']) {
+  test('an expense preserves choices and requires fresh review after ' + scenario, async t => {
+    const local = updateTrip(museumWeekend(), { participants: ['Sky', 'River'] });
+    const { phone, trip } = await fixture(t, { local });
+    const { page, tap, fill } = await phone('partner');
+    const calls = [];
+    let interrupted = false;
+    await page.route('**/shared/api', route => {
+      const action = sharedAction(route.request());
+      calls.push(action);
+      if (!interrupted && ((scenario === 'stale review' && action === 'reviewExpense')
+          || (scenario === 'rejected write' && action === 'apply'))) {
+        interrupted = true;
+        return route.fulfill({ status: action === 'apply' ? 422 : 409 });
+      }
+      return route.continue();
+    });
+    await tap('Add expense for day 1');
+    const input = key => page.locator('#draft [name="' + key + '"]');
+    const [first, second] = trip.participants;
+    await fill('Description', 'Botanical garden');
+    await fill('Amount', '12.34');
+    await input('payerId').selectOption(second.id);
+    await input('split').selectOption('exact');
+    await input('exact-' + first.id).fill('4.34');
+    await input('exact-' + second.id).fill('8');
+    await input('benefits-' + first.id).check();
+    await input('reimburse').check();
+    if (scenario === 'background rename') {
+      await renameInBackground(trip, page);
+    } else {
+      await tap('Review expense');
+      if (scenario === 'rejected write') await tap('Save expense');
+    }
+    if (scenario === 'rejected write') {
+      await page.locator('#draft-error').waitFor({ timeout: 2500 });
+      assert.equal(await page.locator('#draft-error').innerText(), 'The change was rejected. Check your draft.');
+      assert.doesNotMatch(await page.locator('#draft').innerText(), /traveler link changed/);
+    } else {
+      await tap('Review latest travelers');
+      if (scenario === 'stale review') {
+        assert.ok(calls.lastIndexOf('load') > calls.indexOf('reviewExpense'));
+      }
+    }
+    assert.equal(await input('payerId').inputValue(), second.id);
+    assert.equal(await input('split').inputValue(), 'exact');
+    assert.equal(await input('exact-' + first.id).inputValue(), '4.34');
+    assert.equal(await input('exact-' + second.id).inputValue(), '8');
+    assert.equal(await input('benefits-' + first.id).isChecked(), true);
+    assert.equal(await input('reimburse').isChecked(), true);
+    assert.equal(await page.getByRole('button', { name: 'Save expense' }).count(), 0);
+    assert.equal((await plans.load('host', trip.tripId)).trip.expenses.length, trip.expenses.length);
+    await tap('Review expense');
+    await tap('Save expense');
+    await page.locator('#plan').getByText('Botanical garden', { exact: true }).waitFor();
+    const saved = (await plans.load('host', trip.tripId)).trip.expenses;
+    assert.equal(saved.length, trip.expenses.length + 1);
+    assert.equal(saved.at(-1).payerId, second.id);
+    assert.deepEqual(saved.at(-1).allocations.map(item => item.amountMinor), [434, 800]);
+  });
+}
 test('renaming a stop cannot drop an unpriced leg on a protected day', async t => {
   const local = dinnerTrip();
   for (const leg of local.routeData.legs) leg.estimateMinor = null;

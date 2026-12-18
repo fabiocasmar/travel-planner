@@ -1,4 +1,5 @@
-import { bindText, calendarDate, money, t } from './i18n/language.mjs';
+import { paymentDetails, spendingSummary } from './payments.mjs';
+import { bindText, calendarDate, t } from './i18n/language.mjs';
 
 // The server independently checks the current owner on every operation.
 // Keep addresses in the open panel only. The link carries no invitation data.
@@ -122,6 +123,7 @@ export function mountInvitations(container, { client, state }) {
     controls.append(edit, remove);
     const labels = [label, permission, 'Itinerary', permissions?.spending && 'Spending', permissions?.reservations && 'Reservations'];
     row.append(el('strong', email), el('small', () => labels.filter(Boolean).map(key => t(key)).join(' · ')), controls);
+    if (member.reviewSpending) row.append(el('small', () => t('Spending is hidden. Review the new details under Change access before sharing again.')));
     if (blocked) row.append(el('small', () => member.reinvite ? t('Remove this guest and invite them again.')
       : t('Repair access by reviewing the permissions under Change access and saving them.')));
     else if (travelers) row.append(travelerPicker(member, travelers, rosterVersion));
@@ -162,7 +164,8 @@ export function mountInvitations(container, { client, state }) {
     const spending = toggle('Share spending', member?.permissions?.spending);
     const reservations = toggle('Share reservations', member?.permissions?.reservations);
     const rights = () => ({ role: role.value,
-      permissions: { spending: spending.checked, reservations: reservations.checked } });
+      permissions: { spending: spending.checked, reservations: reservations.checked,
+        ...(spending.checked && { spendingVersion: 2 }) } });
     const hint = el('small');
     const content = el('div');
     const controls = el('div');
@@ -176,6 +179,7 @@ export function mountInvitations(container, { client, state }) {
       bindText(hint, () => [edit ? t('Can edit the itinerary.') : t('Can view the itinerary.'),
         edit && !reservations.checked && t('Editors see which days allow schedule changes. Restrictions may suggest a private commitment.'),
         spending.checked && (edit ? t('Can see spending and add payments.') : t('Can see spending.')),
+        spending.checked && t('Includes previous payments, traveler labels, payers, splits, beneficiaries, reimbursements, balances and the forecast.'),
         reservations.checked && t('Can view reservation times and status.')].filter(Boolean).join(' '));
     }
     const preview = button(() => t('Preview guest view'), async () => {
@@ -236,6 +240,7 @@ export function mountInvitations(container, { client, state }) {
     view.append(el('h2', trip.title), el('small', () => [t('Revision ') + trip.revision, t('Route ') + trip.routeRevision,
       t('Visits ') + trip.factsRevision, t(role)].join(' · ')), el('small', () => t('Active version ') + trip.currentVersionId));
     view.append(el('small', () => traveler ? t('Your traveler · ') + travelerLabel(traveler) : t('Your traveler is unresolved.')));
+    if (trip.currency && trip.spending) view.append(spendingSummary(trip));
     if (scenario) view.append(el('small', () => t('Scenario ') + scenario.scenarioId + ' · ' + scenario.revisionId));
     if (editable) {
       const file = el('input');
@@ -272,17 +277,14 @@ export function mountInvitations(container, { client, state }) {
       for (const r of bookings) view.append(el('p', () => [r.name, t(r.status), calendarDate(r.date), r.time, r.timeZone].join(' · ')));
       const payments = trip.expenses?.filter(item => item.dayId === day.dayId) ?? [];
       if (payments.length) view.append(el('h3', () => t('Paid')));
-      for (const item of payments) {
-        view.append(el('p', () => item.description + ' · ' + (trip.currency && item.amountMinor != null
-          ? money(item.amountMinor, trip.currency) : t('Unknown'))));
-      }
+      for (const item of payments) view.append(paymentDetails(trip, item));
       if (editable) {
         const number = day.offset + 1;
         const tools = el('div');
         tools.className = 'line';
         if (day.scheduleEditable !== false) tools.append(sample('Add activity', 'Add activity for day ', number));
         if (day.delay) tools.append(sample('Compare after a delay', 'Compare after a delay on day ', number));
-        if (day.date && trip.currency) tools.append(sample('Add expense', 'Add expense for day ', number));
+        if (day.date && trip.currency && trip.travelers) tools.append(sample('Add expense', 'Add expense for day ', number));
         view.append(tools);
       }
     }

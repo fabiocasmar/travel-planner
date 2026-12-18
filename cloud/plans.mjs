@@ -9,6 +9,9 @@ import { confirmVisit, editVisit, moveVisit, undoRoute, visitWarnings } from '..
 import { approveProposal, previewProposal, undoProposal } from '../src/domain/proposals.mjs';
 import { approveDelay, delayReport, delaySettings } from './shared-delay.mjs';
 import { activeReservation } from '../src/domain/reserved-stops.mjs';
+import { allocationsOf, ledgerSummary, reviewSharedExpense } from '../src/domain/ledger.mjs';
+import { forecast, paymentTargets } from '../src/domain/forecast.mjs';
+import { tripLegs } from '../src/domain/routes.mjs';
 import { pendingVisits } from '../src/domain/visits.mjs';
 import { checkTrip, digest, joinTrip, sharedCopy, splitTrip } from './records.mjs';
 
@@ -211,10 +214,67 @@ function checkDelayAccess(trip, permissions, query) {
   checkProtectedDetails(canUseReservationTiming(trip, permissions.reservations, day));
 }
 
+// Use the same gross amounts for shared receipts, shares, debts and totals.
+// The private ledger alone includes reservation refunds. Even reservation
+// access grants only timing and status, so this projection never varies by
+// the presence of a private adjustment.
+function netDebts(debts) {
+  const pairs = new Map();
+  for (const { fromId, toId, amountMinor } of debts) {
+    const [a, b] = fromId < toId ? [fromId, toId] : [toId, fromId];
+    const key = JSON.stringify([a, b]);
+    const net = (pairs.get(key)?.net ?? 0) + (fromId === a ? amountMinor : -amountMinor);
+    check(Number.isSafeInteger(net));
+    pairs.set(key, { a, b, net });
+  }
+  return [...pairs.values()].filter(pair => pair.net !== 0).map(({ a, b, net }) => ({
+    fromId: net > 0 ? a : b, toId: net > 0 ? b : a, amountMinor: Math.abs(net),
+  }));
+}
+
+function spendingView(trip) {
+  const { currency, selectedScenario } = trip;
+  const travelers = travelerChoices(trip.participants);
+  const expenses = trip.expenses.map(item => {
+    const { expenseId, dayId, description, amountMinor, date, payerId, beneficiaryIds, reimburse } = item;
+    return { expenseId, dayId, description, amountMinor, date, payerId, reimburse: Boolean(reimburse),
+      allocations: allocationsOf(item).map(({ budgetOwnerId, amountMinor }) => ({ budgetOwnerId, amountMinor })),
+      ...(beneficiaryIds && { beneficiaryIds: [...beneficiaryIds] }) };
+  });
+  const ledger = ledgerSummary({ participants: travelers, expenses });
+  // Resolve deposits, reservations and commitments using the owner's
+  // records. Only links to public itinerary items enter this calculation.
+  // No target IDs are sent in the payment rows above.
+  const visible = {
+    currency, startDate: trip.startDate, routeData: trip.routeData,
+    days: trip.days.map(({ dayId, date, visits }) => ({ dayId, date, visits:
+      visits.map(({ visitId, mode, estimateMinor }) => ({ visitId, mode, estimateMinor })) })),
+    visitFacts: trip.visitFacts?.map(({ visitId }) => ({ visitId })),
+    expenses: trip.expenses.map(({ expenseId, dayId, amountMinor }) => ({ expenseId, dayId, amountMinor })),
+  };
+  const legs = tripLegs(visible);
+  const eligible = new Set([...visible.days.flatMap(day => day.visits.map(visit => visit.visitId)),
+    ...legs.map(leg => leg.legId)]);
+  const targets = paymentTargets(trip);
+  for (const expense of visible.expenses) {
+    const target = targets.get(expense.expenseId);
+    if (eligible.has(target)) expense.plannedItemId = target;
+  }
+  const report = forecast(visible, { legs });
+  return {
+    currency, selectedScenario: selectedScenario ?? null, travelers, expenses,
+    spending: {
+      paidMinor: ledger.spentMinor, knownMinor: report.knownMinor, incomplete: report.incomplete,
+      accounts: ledger.participants.map(({ id, paidMinor, spentMinor }) => ({ id, paidMinor, spentMinor })),
+      sharedPaidMinor: ledger.sharedPaidMinor, sharedSpentMinor: ledger.sharedSpentMinor, debts: netDebts(ledger.debts),
+    },
+  };
+}
+
 // One allowlist for invitation previews, loads, edits and receipt replays.
 // The guest response is deliberately insufficient to reconstruct a backup.
 export function sharedView(trip, role, permissions) {
-  const { tripId, title, currency, selectedScenario, days, expenses, visitFacts = [] } = trip;
+  const { tripId, title, days, visitFacts = [] } = trip;
   const spending = role === 'owner' || permissions?.spending === true;
   const bookings = role === 'owner' || permissions?.reservations === true;
   const names = bookings && new Map([...days.flatMap(day => day.visits), ...(trip.pendingVisits ?? [])]
@@ -232,9 +292,7 @@ export function sharedView(trip, role, permissions) {
           fixed: Boolean(fixed || (bookings && activeReservation(trip, visitId))) })),
     })),
     visitFacts: visitFacts.map(({ visitId, actualDate }) => ({ visitId, actualDate })),
-    ...(spending && { currency, selectedScenario: selectedScenario ?? null,
-      expenses: expenses.map(({ expenseId, dayId, description, amountMinor, date }) =>
-        ({ expenseId, dayId, description, amountMinor, date })) }),
+    ...(spending && spendingView(trip)),
     ...(bookings && { reservations: (trip.reservations ?? []).map(({ dayId, visitId, status, date, time, timeZone }) =>
       ({ dayId, visitId, name: names.get(visitId), status, date, time, timeZone })) }),
   };
@@ -300,6 +358,11 @@ function movePreview(impact, revision, { permissions }) {
   };
 }
 
+function paymentReview(scope, trip, dayId, expense, assignment) {
+  return digest(['shared-payment', scope.uid, scope.membershipVersion, scope.travelerVersion ?? null,
+    trip.tripId, baseOf(trip), dayId, expense, assignment]);
+}
+
 async function applyOperation(trip, op, scope) {
   switch (op?.type) {
     case 'move':
@@ -324,20 +387,19 @@ async function applyOperation(trip, op, scope) {
     case 'complete':
       fields(op, ['visitId', 'actualDate']);
       return confirmVisit(trip, op.visitId, { actualDate: op.actualDate });
-    case 'expense':
-      fields(op, ['dayId', 'expense']);
-      check(Object.keys(op.expense).every(k => ['expenseId', 'description', 'amountMinor', 'date', 'payerId',
-        'budgetOwnerId', 'category', 'allocations', 'beneficiaryIds', 'reimburse', 'plannedItemId',
-        'isDeposit', 'depositId'].includes(k)));
-      validateId(op.expense.expenseId);
-      if ('date' in op.expense) check(typeof op.expense.date === 'string');
-      if ('payerId' in op.expense) validateId(op.expense.payerId);
-      if ('allocations' in op.expense) {
-        check(Array.isArray(op.expense.allocations) && op.expense.allocations.length);
-        const owner = op.expense.allocations.length === 1 ? op.expense.allocations[0].budgetOwnerId : null;
-        if ('budgetOwnerId' in op.expense) check(op.expense.budgetOwnerId === owner);
-      } else if ('budgetOwnerId' in op.expense) validateId(op.expense.budgetOwnerId);
-      return addExpense(trip, op.dayId, op.expense);
+    case 'expense': {
+      fields(op, ['dayId', 'expense', 'assignment', 'review']);
+      const { dayId, expense, assignment } = op;
+      requireFields(expense, ['expenseId', 'description', 'amountMinor']);
+      requireFields(assignment, ['payerId', 'allocations', 'reimburse',
+        ...(Object.hasOwn(assignment, 'beneficiaryIds') ? ['beneficiaryIds'] : [])]);
+      validateId(expense.expenseId);
+      validateId(assignment.payerId);
+      check(Array.isArray(assignment.allocations) && assignment.allocations.length);
+      check(op.review === paymentReview(scope, trip, dayId, expense, assignment),
+        'Payment changed. Review the latest trip.');
+      return addExpense(trip, dayId, { ...expense, ...assignment });
+    }
     case 'approveDelay':
       fields(op, ['query', 'candidateId']);
       return approveDelay(trip, op, scope);
@@ -441,6 +503,23 @@ export function createCloudTrips(access) {
       });
     },
 
+    async reviewExpense(token, id, input, expectedScope, googleGuests = false) {
+      return access.withTrip(token, id, 'read', async scope => {
+        verifyScope(scope, expectedScope);
+        check(scope.role !== 'viewer' && scope.permissions.spending, 'Trip access denied.');
+        requireFields(input, ['base', 'dayId', 'expense', 'travelerVersion']);
+        const { value } = await readSharedPlan(scope);
+        const link = await guestLink(scope, googleGuests);
+        check(digest(input.base) === digest(baseOf(value)) && input.travelerVersion === (link?.version ?? null),
+          'Trip or traveler changed. Review the latest plan.');
+        const { dayId } = input;
+        const { expenseId, description, amountMinor, ...assignment } = reviewSharedExpense(value, dayId, input.expense);
+        const expense = { expenseId, description, amountMinor };
+        const review = paymentReview({ ...scope, travelerVersion: link?.version }, value, dayId, expense, assignment);
+        return { operation: { type: 'expense', dayId, expense, assignment, review } };
+      });
+    },
+
     async apply(token, id, input, expectedScope, googleGuests = false) {
       const request = structuredClone(input);
       const submit = contention => access.withTrip(token, id, contention ? 'read' : 'edit', async scope => {
@@ -451,7 +530,7 @@ export function createCloudTrips(access) {
             && request.operation.preview.proposal.operations[0]?.type === 'moveVisit', 'Trip access denied.');
         }
         const link = await guestLink(scope, googleGuests);
-        return forCaller(await applySharedRequest(scope, request, contention), scope, link);
+        return forCaller(await applySharedRequest({ ...scope, travelerVersion: link?.version }, request, contention), scope, link);
       });
       if (!Number.isSafeInteger(request?.base?.revision) || typeof request.key !== 'string') return submit();
       return submitChange(digest([id, request.base.revision]), submit);

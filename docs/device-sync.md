@@ -9,9 +9,10 @@ device's local planner database.
 
 The header shows the current role, selected scenario and its revision, active
 route version, visit revision and shared revision. Owners and editors can add
-and rename activities, review a move or a delay, confirm a visit date, record an
-expense for the first traveler and undo the latest route change. Viewers can
-follow the plan. To try the same proposed move on two devices, open a local
+and rename activities, review a move or a delay, confirm a visit date and undo
+the latest route change. Spending editors can also record reviewed expenses.
+Viewers can follow the plan. To try the same proposed move on two devices,
+open a local
 version 1 [proposal file](proposals.md) containing a single `moveVisit`
 operation on each.
 
@@ -26,6 +27,17 @@ operation on each.
 - **Conflict** keeps the local draft visible with the latest plan. Compare
   before saving again. A stale proposed move requires a new preview. A stale
   undo cannot be redirected to a newer route.
+
+On a dated day with a currency, choose **Add expense**. Check **Paid by**
+even when your verified traveler is selected. Choose **Payer only**,
+**Equal shares** or **Exact amounts**. Optionally name beneficiaries and
+track reimbursements. Select **Review expense** and check the amounts before
+**Save expense**. Recording an expense does not send money. A pending offline
+payment is verified against the server before submission. The saved day
+available after closing the page contains neither payments nor queued
+expense drafts. Shared totals show payments before refunds. The forecast
+adds route estimates. Confirm the balance with the owner before settling.
+See [shared expenses](validation/r15.md) for examples.
 
 Undo keeps later visit confirmations and payments. If someone records
 a visit or expense while you have the undo dialog open, check the updated

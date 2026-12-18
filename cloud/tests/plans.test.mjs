@@ -94,10 +94,133 @@ test('the same recovery contract works in local storage and the emulator', async
   await runRecoveryContract(async trip => local.saveTrip(trip, trip.revision || null));
   await runRecoveryContract(async (trip, previous, operation) => {
     if (!previous) return (await plans.migrate('owner', trip)).trip;
+    if (operation.type === 'expense') {
+      const { expenseId, description } = operation.expense;
+      operation = (await plans.reviewExpense('owner', trip.tripId, {
+        base: baseOf(previous), dayId: operation.dayId, travelerVersion: null,
+        expense: { expenseId, description, amount: '0.75', payerId: previous.participants[0].id,
+          split: 'payer', shares: [], beneficiaryIds: [], reimburse: false },
+      })).operation;
+    }
     return (await plans.apply('owner', trip.tripId, {
       key: crypto.randomUUID(), base: baseOf(previous), operation,
     })).trip;
   });
+});
+
+async function paymentRace() {
+  const { trip } = await plans.migrate('owner', outline());
+  const { tripId } = trip;
+  const invitation = await access.issueInvitation('owner', tripId, { recipientUid: 'payer', role: 'editor',
+    permissions: { spending: true, reservations: false, spendingVersion: 2 } });
+  await access.redeemInvitation('payer', tripId, invitation.code);
+  const base = baseOf(trip);
+  const { operation } = await plans.reviewExpense('payer', tripId, { base, dayId: trip.days[0].dayId, travelerVersion: null,
+    expense: { expenseId: 'fare', description: 'Boat', amount: '125', payerId: trip.participants[0].id,
+      split: 'payer', shares: [], beneficiaryIds: [], reimburse: false } });
+  const request = { key: 'payment-once', operation, base };
+  const ledger = async () => (await plans.load('owner', tripId)).trip;
+  return { tripId, request, ledger };
+}
+
+test('simultaneous payment requests do not compete for the same receipt and each rechecks its own scope', async () => {
+  const { tripId, request, ledger } = await paymentRace();
+  const entered = Promise.withResolvers(), release = Promise.withResolvers();
+  let active = 0, maximum = 0, calls = 0;
+  const guarded = createCloudTrips({
+    async withTrip(...args) {
+      active++;
+      maximum = Math.max(maximum, active);
+      const order = ++calls;
+      try {
+        if (order === 1) {
+          entered.resolve();
+          await release.promise;
+        }
+        return await access.withTrip(...args);
+      } finally { active--; }
+    },
+  });
+  const send = input => guarded.apply('payer', tripId, input);
+  const first = send(request);
+  await entered.promise;
+  const replay = send(request);
+  const altered = structuredClone(request);
+  altered.operation.expense.amountMinor++;
+  const rejected = assert.rejects(send(altered), /Request key already used/);
+  await new Promise(resolve => setImmediate(resolve));
+  release.resolve();
+  const [committed, second] = await Promise.all([first, replay, rejected]);
+  assert.equal(maximum, 1);
+  assert.equal(calls, 3);
+  assert.equal(committed.replayed, false);
+  assert.equal(second.replayed, true);
+  assert.deepEqual(committed.trip, second.trip);
+  const stored = await ledger();
+  assert.deepEqual(stored.expenses.map(item => item.amountMinor), [125]);
+  assert.equal(stored.revision, 2);
+  assert.equal((await db.collection('trips').doc(tripId).collection('requests').get()).size, 1);
+});
+
+test('a queued payment request must pass fresh membership checks after an unconfirmed charge', async () => {
+  const { tripId, request, ledger } = await paymentRace();
+  const committed = Promise.withResolvers(), release = Promise.withResolvers();
+  let calls = 0;
+  const guarded = createCloudTrips({
+    async withTrip(...args) {
+      const order = ++calls;
+      const result = await access.withTrip(...args);
+      if (order === 1) {
+        committed.resolve();
+        await release.promise;
+        throw new Error('Missing payment response');
+      }
+      return result;
+    },
+  });
+  const send = () => guarded.apply('payer', tripId, request);
+  const lost = assert.rejects(send(), /Missing payment response/);
+  await committed.promise;
+  const queued = send().then(result => result.role, error => error.message);
+  await new Promise(resolve => setImmediate(resolve));
+  const early = calls;
+  await access.revoke('owner', tripId, 'payer');
+  release.resolve();
+  await lost;
+  assert.equal(await queued, 'Trip access denied.');
+  assert.equal(early, 1);
+  assert.equal(calls, 2);
+  assert.equal((await ledger()).expenses.length, 1);
+});
+
+test('simultaneous payment on another host permits only a matching committed receipt after contention', async () => {
+  const { tripId, request, ledger } = await paymentRace();
+  const attempts = [];
+  const abort = Object.assign(new Error('Transaction lock timeout'), { code: 10 });
+  const service = createCloudTrips({
+    async withTrip(token, id, permission, work) {
+      attempts.push(permission);
+      if (permission === 'edit') throw abort;
+      return access.withTrip(token, id, permission, work);
+    },
+  });
+  const submit = (input = request) => service.apply('payer', tripId, input);
+  await assert.rejects(submit(), error => error === abort);
+  assert.deepEqual(attempts.splice(0), ['edit', 'read']);
+  assert.equal((await ledger()).expenses.length, 0);
+  const first = await plans.apply('payer', tripId, request);
+  const replay = await submit();
+  assert.equal(replay.replayed, true);
+  assert.deepEqual(replay.trip, first.trip);
+  assert.deepEqual(attempts.splice(0), ['edit', 'read']);
+  const altered = structuredClone(request);
+  altered.operation.expense.amountMinor++;
+  await assert.rejects(submit(altered), /Request key already used/);
+  assert.deepEqual(attempts.splice(0), ['edit', 'read']);
+  await access.revoke('owner', tripId, 'payer');
+  await assert.rejects(submit(), /Trip access denied/);
+  assert.deepEqual(attempts, ['edit', 'read']);
+  assert.equal((await ledger()).expenses.length, 1);
 });
 
 test('an obsolete proposal cannot replace a new confirmed fact', async () => {
@@ -161,7 +284,8 @@ test('a restricted editor cannot restore a fare, including a known zero, or undo
     const { tripId } = trip;
     for (const recipientUid of ['finance', 'route']) {
       const grant = await access.issueInvitation('owner', tripId, { recipientUid, role: 'editor',
-        permissions: { spending: recipientUid === 'finance', reservations: false } });
+        permissions: { spending: recipientUid === 'finance', reservations: false,
+          ...(recipientUid === 'finance' && { spendingVersion: 2 }) } });
       await access.redeemInvitation(recipientUid, tripId, grant.code);
     }
     const load = async () => (await plans.load('owner', tripId)).trip;
@@ -212,6 +336,45 @@ test('equal totals cannot mask an undo that swaps estimates between two activiti
   await assert.rejects(plans.apply('route', tripId, undo), /Undo is unavailable|access denied/);
   assert.deepEqual((await plans.load('owner', tripId)).trip, updated);
   assert.deepEqual((await plans.apply('owner', tripId, undo)).trip.days, trip.days);
+});
+
+test('competing trip approvals wait for a fresh revision without blocking another trip', async () => {
+  const { tripId, request, ledger } = await paymentRace();
+  const { trip: other } = await plans.migrate('owner', outline());
+  const original = await ledger();
+  const grant = await access.issueInvitation('owner', tripId, { recipientUid: 'other', role: 'editor',
+    permissions: { spending: true, reservations: true, spendingVersion: 2 } });
+  await access.redeemInvitation('other', tripId, grant.code);
+  const move = makeProposal(original, [{ type: 'moveVisit', visitId: original.days[0].visits[0].visitId,
+    dayId: original.days[1].dayId }], 'visit');
+  const preview = await plans.preview('other', tripId, move);
+  const entered = Promise.withResolvers(), release = Promise.withResolvers();
+  const calls = [];
+  const host = createCloudTrips({ async withTrip(...args) {
+    calls.push(args[0]);
+    if (args[0] === 'payer') {
+      entered.resolve();
+      await release.promise;
+    }
+    return access.withTrip(...args);
+  } });
+  const payment = host.apply('payer', tripId, request);
+  await entered.promise;
+  const approval = host.apply('other', tripId, {
+    key: 'other-key', operation: { type: 'approve', preview }, base: request.base,
+  }).then(() => 'committed', error => error.message);
+  try {
+    await host.apply('owner', other.tripId, { key: 'third-key', base: baseOf(other),
+      operation: { type: 'add', dayId: other.days[0].dayId, visit: { name: 'Market' } } });
+  } finally { release.resolve(); }
+  const [paid, result] = await Promise.allSettled([payment, approval]);
+  assert.deepEqual(calls, ['payer', 'owner', 'other']);
+  assert.equal(paid.status, 'fulfilled');
+  assert.match(result.value, /Shared trip changed/);
+  const stored = await ledger();
+  assert.equal(stored.expenses.length, 1);
+  assert.equal(stored.revision, 2);
+  assert.deepEqual(stored.days, original.days);
 });
 
 test('two simultaneous moves on one host use distinct transactions in revision order', async () => {
