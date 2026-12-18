@@ -150,6 +150,12 @@ test('the multi-trip build protects its planner, includes only reviewed assets a
     assert.equal(publicRoute('GET', path).dest, '/pilot');
     assert.equal(publicRoute('POST', path).status, 404);
   }
+  for (const name of ['saved.html', 'saved.mjs', 'offline.mjs', 'device-days.mjs']) {
+    assert.equal(publicRoute('GET', '/shared/' + name).dest, '/pilot');
+    assert.equal(publicRoute('POST', '/shared/' + name).status, 404);
+    assert.ok(existsSync(join(output, 'functions/pilot.func/cloud/sync', name)));
+  }
+  assert.equal(publicRoute('GET', '/shared/offline-worker.mjs').status, 404);
   for (const path of ['/app-256.png', '/install.mjs', '/install.js/other']) {
     assert.equal(publicRoute('GET', path).status, 404);
   }

@@ -530,7 +530,7 @@ test('opt in to one day, restart without a network, replay one completion and cl
     return (await cache.keys()).map(r => new URL(r.url).pathname);
   });
   assert.deepEqual(shell.sort(), [
-    '/shared/', '/shared/app.mjs', '/shared/client.mjs', '/shared/i18n/domain.mjs', '/shared/i18n/language.mjs',
+    '/shared/', '/shared/app.mjs', '/shared/client.mjs', '/shared/device-days.mjs', '/shared/i18n/domain.mjs', '/shared/i18n/language.mjs',
     '/shared/i18n/shared.mjs', '/shared/offline-ui.mjs', '/shared/offline.mjs', '/shared/start.mjs', '/shared/style.css',
   ]);
   assert.ok(!shell.some(file => /api|private|files/.test(file)));
@@ -2146,4 +2146,36 @@ test('shared focus resumes the same field after a scoped access check unless the
   await visibility(page, false);
   await text('Confirmed');
   await focused(menu);
+});
+
+test('self-hosted device days preserve the old opt-in and isolate an explicitly selected multi-day reader', async t => {
+  const { phone, origin, trip } = await fixture(t);
+  const device = await phone('partner');
+  await device.page.getByText('Keep days on this device', { exact: true }).click();
+  await device.page.getByRole('checkbox', { name: /^Day 1 ·/ }).check();
+  await device.page.getByRole('checkbox', { name: /^Day 2 ·/ }).check();
+  await device.tap('Save selected days');
+  await device.page.getByText(/2 saved days/).first().waitFor();
+  await device.context.setOffline(true);
+  await device.page.close();
+  const reader = await device.context.newPage();
+  reader.setDefaultTimeout(7500);
+  await reader.goto(origin + '/shared/');
+  await reader.getByRole('button', { name: 'Complete Lookout' }).click();
+  await reader.getByText('Waiting to sync', { exact: true }).waitFor();
+  assert.doesNotMatch(await reader.locator('body').innerText(), /Private traveler|Private diary/);
+  // Chromium can reset navigator.onLine when the worker supplies a new document.
+  const network = await device.context.newCDPSession(reader);
+  const connection = offline => network.send('Network.overrideNetworkState', {
+    offline, latency: 0, uploadThroughput: -1, downloadThroughput: -1,
+  });
+  await connection(true);
+  await device.context.setOffline(false);
+  await connection(false);
+  await reader.getByText('Visits confirmed', { exact: true }).waitFor();
+  await network.detach();
+  assert.equal((await plans.load('host', trip.tripId)).trip.visitFacts.length, 1);
+  await reader.getByRole('button', { name: 'Sign out' }).click();
+  await reader.getByText('Signed out', { exact: true }).waitFor();
+  assert.equal(await reader.evaluate(() => localStorage.getItem('travel-planner:selected-days:v2')), null);
 });

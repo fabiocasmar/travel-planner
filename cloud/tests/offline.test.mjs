@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { offlineStore } from '../sync/offline.mjs';
+import { deviceDays, daysKey, offlineStore, reconcileDays } from '../sync/offline.mjs';
 
 function setup() {
   let raw = null;
@@ -248,4 +248,124 @@ test('offline visibility checks reject a foreign trip, replaced membership or ch
   for (const patch of [{ scope: 'different' }, { role: 'viewer' }, { trip: { tripId: 'different' } }]) {
     assert.equal(savedDay(cache, { ...snapshot, ...patch }), undefined);
   }
+});
+
+function personalDays() {
+  const { snapshot } = setup();
+  snapshot.trip.days.push({ dayId: 'third', offset: 2, date: '2038-03-22',
+    visits: [{ visitId: 'private', name: 'Private day' }] });
+  snapshot.trip.visitFacts.push({ visitId: 'private', actualDate: '2038-04-04' });
+  const values = new Map();
+  const storage = { setItem: (key, value) => values.set(key, value), getItem: key => values.get(key) ?? null,
+    removeItem: key => values.delete(key) };
+  let now = 1000;
+  const reopen = () => deviceDays(storage, () => now);
+  const store = reopen();
+  return { snapshot, values, storage, reopen, store, advance: ms => { now += ms; } };
+}
+
+test('selected days keep only chosen dated visits for 24 hours and reject untrusted or unrelated fields', () => {
+  const { store, reopen, snapshot, values, advance } = personalDays();
+  assert.equal(store.read(), null);
+  for (const ids of [[], ['day0', 'day0'], ['missing']]) assert.throws(() => store.save(snapshot, ids));
+  const floating = structuredClone(snapshot);
+  floating.trip.days[0].date = '';
+  assert.throws(() => store.save(floating, ['day0']));
+  store.save(snapshot, ['day0', 'day1']);
+  assert.equal(values.size, 1);
+  assert.deepEqual(reopen().read().snapshot.trip.days.map(d => d.dayId), ['day0', 'day1']);
+  assert.doesNotMatch(values.get(daysKey), /hidden|Private day|third|2038-04-04|2038-03-22|expenses|participants|traveler|delay|token/);
+  assert.throws(() => store.confirm('private', '2038-03-22'));
+  assert.throws(() => store.confirm('visit0', '2038-02-31'));
+  store.confirm('visit1', '2038-03-21');
+  advance(86400000);
+  assert.equal(reopen().read(), null);
+  assert.equal(values.size, 0);
+  store.save({ ...snapshot, role: 'viewer' }, ['day0']);
+  assert.throws(() => store.confirm('visit0', '2038-03-20'));
+  values.set(daysKey, values.get(daysKey).replace('Tower', 'Tower","note":"secret'));
+  assert.equal(store.read(), null);
+  store.save(snapshot, ['day0']);
+  advance(-1);
+  assert.equal(store.read(), null);
+});
+
+test('selected days seal one batch after a fresh scope check and recover the exact receipt after a lost response', async () => {
+  const { store, snapshot, reopen } = personalDays();
+  store.save(snapshot, ['day0', 'day1']);
+  store.confirm('visit0', '2038-03-20');
+  const key = store.read().pending.key;
+  store.confirm('visit1', '2038-03-21');
+  assert.throws(() => store.confirm('visit0', '2038-03-20'));
+  const writes = [], calls = [];
+  const server = structuredClone(snapshot);
+  async function request(action, { scope, input }) {
+    assert.equal(scope, snapshot.scope);
+    calls.push(action);
+    if (action === 'load') return structuredClone(server);
+    writes.push(structuredClone(input));
+    if (writes.length === 1) {
+      server.trip.revision++;
+      server.trip.factsRevision += 2;
+      server.trip.visitFacts.push(...input.operation.completions);
+      throw new Error('Reply lost');
+    }
+    return { ...server, replayed: true };
+  }
+  assert.equal(await reconcileDays(store, request), 'waiting');
+  assert.throws(() => store.save(snapshot, ['day1']));
+  assert.equal(await reconcileDays(reopen(), request), 'confirmed');
+  assert.deepEqual(calls, ['load', 'apply', 'load', 'apply']);
+  assert.equal(writes[0].key, key);
+  assert.deepEqual(writes[1], writes[0]);
+  assert.equal(store.read().pending, null);
+  assert.equal(store.read().snapshot.trip.visitFacts.length, 2);
+  assert.equal(store.read().snapshot.trip.revision, 10);
+  store.clear();
+  assert.equal(reopen().read(), null);
+});
+
+test('selected days cannot replay after access loss, a conflicting revision, expiry, sign-out or replacement', async () => {
+  for (const issue of ['viewer', 'scope', 'trip', 401, 403, 429, 'stale', 'expire', 'logout', 'replace']) {
+    const { store, snapshot, advance, reopen } = personalDays();
+    store.save(snapshot, ['day0', 'day1']);
+    store.confirm('visit0', '2038-03-20');
+    let count = 0;
+    const status = await reconcileDays(store, async action => {
+      count++;
+      if (typeof issue === 'number') throw Object.assign(new Error('Unavailable'), { status: issue });
+      const other = structuredClone(snapshot);
+      if (issue === 'viewer') other.role = 'viewer';
+      if (issue === 'scope') other.scope = 'b'.repeat(64);
+      if (issue === 'trip') other.trip.tripId = 'foreign';
+      if (issue === 'stale') other.trip.revision++;
+      if (issue === 'expire') advance(86400000);
+      if (issue === 'logout') reopen().clear();
+      if (issue === 'replace') {
+        reopen().clear();
+        reopen().save(snapshot, ['day1']);
+      }
+      return other;
+    });
+    assert.equal(count, 1);
+    if (issue === 'replace') assert.deepEqual(store.read().snapshot.trip.days.map(d => d.dayId), ['day1']);
+    else if (issue === 'stale' || issue === 429) {
+      assert.equal(status, issue === 'stale' ? 'conflict' : 'waiting');
+      assert.ok(store.read().pending);
+    } else assert.equal(store.read(), null);
+  }
+});
+
+test('selected days cannot adopt an old one-day copy or silently discard its queued work on upgrade', () => {
+  const { snapshot, store, storage, values } = personalDays();
+  const original = offlineStore(storage);
+  original.save(snapshot, 'day0');
+  assert.equal(store.read(), null);
+  assert.throws(() => store.save(snapshot, ['day0', 'day1']));
+  assert.equal(original.read().dayId, 'day0');
+  original.clear();
+  store.save(snapshot, ['day1']);
+  assert.equal(original.read(), null);
+  assert.equal(values.size, 1);
+  assert.equal(store.read().snapshot.trip.days[0].dayId, 'day1');
 });

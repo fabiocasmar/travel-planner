@@ -119,6 +119,7 @@ for (const language of ['en', 'es']) {
         ? route.fulfill({ json: { trips: ['Hill', 'Bay'].map(title => ({ title, role: 'editor', tripId: title })) } })
         : route.fulfill({ status: 409 });
       const files = {
+        '/shared/offline.mjs': '../sync/offline.mjs',
         '/guest/': '../guest.html', '/guest/guest.js': '../guest.mjs', '/shared/style.css': '../sync/style.css',
         '/shared/i18n/shared.mjs': '../../src/i18n/shared.mjs', '/shared/i18n/domain.mjs': '../../src/i18n/domain.mjs',
         '/shared/i18n/language.mjs': '../../src/i18n/language.mjs',

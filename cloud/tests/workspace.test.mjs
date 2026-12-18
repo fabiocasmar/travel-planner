@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pilotCases } from '../../scripts/pilot-fixtures.mjs';
 import { buildClient } from '../../scripts/build.mjs';
@@ -59,6 +61,19 @@ async function setup(t, assets = new Map([['index.html', 'Owner planner'], ['app
     // Forward only that fixture's credentials from the dedicated local origin.
     if (browser && /(?:Chrome|AppleWebKit)\//.test(req.headers['user-agent'])) {
       if (browser.disconnected) return req.socket.destroy();
+      if (browser.dropFirstApply && req.url === '/shared/api') {
+        let body = '';
+        req.on('data', chunk => { body += chunk; });
+        const end = res.end.bind(res);
+        res.end = (...args) => {
+          if (body.includes('completeOffline') && res.statusCode === 200 && browser.dropFirstApply) {
+            browser.dropFirstApply = false;
+            browser.disconnected = true;
+            return req.socket.destroy();
+          }
+          return end(...args);
+        };
+      }
       if (req.headers.origin && req.headers.origin !== browser.origin) return res.writeHead(403).end();
       if (req.headers.origin) req.headers.origin = origin;
       req.headers.cookie = [...browser.identity.cookies.values()].join('; ');
@@ -2356,4 +2371,227 @@ test('expiry after a lost payment reply keeps a manual copy and one committed ex
   const { trip: latest } = await owner.json({ action: 'load', tripId: trip.tripId });
   assert.deepEqual(latest.expenses.map(item => [item.expenseId, item.amountMinor]), [[id, 725]]);
   assert.equal(calls.filter(([action]) => action === 'save').length, 1);
+});
+
+async function deviceCase(t, proxy) {
+  const root = fileURLToPath(new URL('../../', import.meta.url));
+  const { client, ownerUid, guest, outsider, advance } = await setup(t, await buildClient(root, { hosted: true }), proxy);
+  const owner = client(), editor = client(), viewer = client();
+  await owner.login(ownerUid);
+  let trip = createTrip({ title: 'Coast', startDate: '2039-01-10', endDate: '2039-01-12', currency: 'EUR' });
+  const names = ['Seaside', 'Pier', 'Third day secret'];
+  for (const day of trip.days) trip = addVisit(trip, day.dayId, {
+    name: names[day.offset], location: 'Beach', note: 'Private reminder', time: '10:00', timeZone: 'UTC',
+  });
+  trip = addExpense(trip, trip.days[0].dayId, { description: 'Private expense', amountMinor: 781 });
+  trip = (await owner.json({ action: 'save', trip, expectedRevision: null })).trip;
+  const { tripId } = trip;
+  const member = input => owner.json({ action: 'invitations', tripId, input });
+  await member({ action: 'invite', email: address(guest), role: 'editor' });
+  await member({ action: 'invite', email: address(outsider), role: 'viewer' });
+  advance();
+  for (const [session, uid] of [[editor, guest], [viewer, outsider]]) {
+    await session.login(uid);
+    await session.json({ action: 'select', tripId });
+  }
+  if (proxy) proxy.identity = editor;
+  return { owner, ownerUid, editor, viewer, trip, advance, member,
+    revoke: () => member({ action: 'revoke', email: address(guest) }),
+    load: async () => (await owner.json({ action: 'load', tripId })).trip };
+}
+
+test('device days commit one atomic, scoped completion batch and never authorize a stale receipt after revocation', async t => {
+  const { editor, viewer, trip, load, revoke } = await deviceCase(t);
+  const shared = (session, input) => session.send('/shared/api', input);
+  const { scope } = await (await shared(editor, { action: 'load' })).json();
+  const operation = { type: 'completeOffline', completions: trip.days.slice(0, 2).map(day =>
+    ({ visitId: day.visits[0].visitId, actualDate: day.date })) };
+  const body = { action: 'apply', scope, input: { base: baseOf(trip), operation, key: randomUUID() } };
+  const readOnly = await (await shared(viewer, { action: 'load' })).json();
+  assert.equal((await shared(viewer, { ...body, scope: readOnly.scope })).status, 403);
+  for (const completions of [[], Array(31).fill(operation.completions[0]), [operation.completions[0], operation.completions[0]],
+    [operation.completions[0], { ...operation.completions[1], visitId: 'foreign' }],
+    [{ ...operation.completions[0], note: 'forged' }], [{ ...operation.completions[0], actualDate: '2039-02-31' }]]) {
+    assert.equal((await shared(editor, { ...body, input: { ...body.input, operation: { ...operation, completions } } })).status, 422);
+    assert.deepEqual(await load(), trip);
+  }
+  const first = await shared(editor, body);
+  assert.equal(first.status, 200);
+  assert.equal((await first.json()).replayed, false);
+  assert.equal((await (await shared(editor, body)).json()).replayed, true);
+  const latest = await load();
+  assert.equal(latest.revision, trip.revision + 1);
+  assert.equal(latest.factsRevision, trip.factsRevision + 2);
+  assert.equal(latest.visitFacts.length, 2);
+  assert.deepEqual(latest.expenses, trip.expenses);
+  assert.equal((await shared(editor, { ...body, input: { ...body.input, key: randomUUID() } })).status, 409);
+  await revoke();
+  assert.equal((await shared(editor, body)).status, 401);
+  assert.deepEqual(await load(), latest);
+});
+
+const daysKey = 'travel-planner:selected-days:v2';
+async function keepTwo(page, proxy) {
+  page.setDefaultTimeout(7500);
+  await page.goto(proxy.origin + '/shared/');
+  await page.getByText('Keep days on this device', { exact: true }).click();
+  await page.getByRole('checkbox', { name: /^Day 1 ·/ }).check();
+  await page.getByRole('checkbox', { name: /^Day 2 ·/ }).check();
+  await page.getByRole('button', { name: 'Save selected days' }).click();
+  await page.getByText(/2 saved days/).first().waitFor();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  const saved = await page.evaluate(key => localStorage.getItem(key), daysKey);
+  assert.match(saved, /Seaside/);
+  assert.match(saved, /Pier/);
+  assert.doesNotMatch(saved, /Third day|Private reminder|Private expense|2039-01-12|expenses|reservations|traveler|scopeToken/);
+  const keys = await page.evaluate(async () => (await (await caches.open('travel-planner-reader-v2')).keys())
+    .map(request => new URL(request.url).pathname));
+  assert.ok(keys.includes('/shared/saved.html'));
+  assert.ok(keys.every(path => /^\/shared\/(?:saved[.]html|style[.]css|(?:client|offline|saved|i18n\/(?:language|shared|domain))[.]mjs)$/.test(path)));
+}
+
+for (const engine of [chromium, webkit]) test(engine.name() + ' device days reopen offline, queue a visit and recover a lost commit once', async t => {
+  const proxy = {};
+  const { load, trip } = await deviceCase(t, proxy);
+  const profile = mkdtempSync(join(tmpdir(), 'device-reader-'));
+  const launch = () => engine.launchPersistentContext(profile, { viewport: { width: 320, height: 750 }, hasTouch: true });
+  let context = await launch();
+  t.after(async () => { await context.close(); rmSync(profile, { recursive: true, force: true }); });
+  const errors = [];
+  const open = async () => {
+    const page = await context.newPage();
+    page.setDefaultTimeout(8500);
+    page.on('pageerror', error => errors.push(error.name));
+    return page;
+  };
+  const first = await open();
+  await keepTwo(first, proxy);
+  await first.locator('#language').selectOption('es');
+  await first.getByText(/2 días guardados/).first().waitFor();
+  await first.close();
+  if (engine === chromium) {
+    await context.close();
+    context = await launch();
+  }
+  proxy.disconnected = true;
+  const page = await open();
+  const url = proxy.origin + '/';
+  await page.goto(url);
+  await page.getByRole('heading', { name: 'Seaside', exact: true }).waitFor();
+  await page.getByRole('heading', { name: 'Pier', exact: true }).waitFor();
+  assert.equal(await page.locator('html').getAttribute('lang'), 'es');
+  assert.doesNotMatch(await page.locator('body').innerText(), /Third day|Private reminder|Private expense/);
+  await page.locator('#language').selectOption('en');
+  await page.getByRole('button', { name: 'Complete Seaside' }).tap();
+  await page.getByText('Waiting to sync', { exact: true }).waitFor();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  const read = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)), daysKey);
+  const queued = await read();
+  assert.equal((await load()).revision, trip.revision);
+  proxy.disconnected = false;
+  proxy.dropFirstApply = true;
+  await page.getByRole('button', { name: 'Sync now' }).tap();
+  await page.getByText(/could not confirm/).waitFor();
+  assert.deepEqual((await read()).pending, queued.pending);
+  assert.equal((await load()).revision, trip.revision + 1);
+  await page.reload();
+  await page.getByText('Waiting to sync', { exact: true }).waitFor();
+  proxy.disconnected = false;
+  await page.getByRole('button', { name: 'Sync now' }).tap();
+  await page.getByText('Visits confirmed', { exact: true }).waitFor();
+  assert.equal((await read()).pending, null);
+  const current = await load();
+  assert.equal(current.revision, trip.revision + 1);
+  assert.equal(current.visitFacts.length, 1);
+  assert.equal(current.visitFacts[0].visitId, trip.days[0].visits[0].visitId);
+  await page.getByRole('button', { name: 'Remove saved days' }).tap();
+  await page.getByText('Saved days removed', { exact: true }).waitFor();
+  assert.equal(await read(), null);
+  assert.deepEqual(errors, []);
+});
+
+for (const outcome of ['conflict', 'revoked', 'expired', 'sign out', 'removed', 'viewer']) {
+  test('device days recheck limits after ' + outcome, async t => {
+    const proxy = {};
+    const { owner, ownerUid, viewer, trip, load, revoke, advance } = await deviceCase(t, proxy);
+    if (outcome === 'viewer') proxy.identity = viewer;
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 320, height: 700 } });
+    await keepTwo(page, proxy);
+    const read = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)), daysKey);
+    if (outcome === 'sign out') {
+      await page.goto(proxy.origin + '/planner/');
+      await page.getByRole('button', { name: 'Sign out' }).click();
+      await page.waitForURL(proxy.origin + '/');
+      assert.equal(await read(), null);
+      return;
+    }
+    proxy.disconnected = true;
+    await page.goto(proxy.origin + '/shared/saved.html');
+    await page.getByRole('heading', { name: 'Pier' }).waitFor();
+    if (outcome === 'viewer') {
+      assert.equal(await page.getByRole('button', { name: /Complete/ }).count(), 0);
+      return;
+    }
+    await page.getByRole('button', { name: 'Complete Seaside' }).click();
+    await page.getByText('Waiting to sync', { exact: true }).waitFor();
+    if (outcome === 'removed') {
+      await page.evaluate(key => {
+        const copy = JSON.parse(localStorage.getItem(key));
+        copy.savedAt -= 86400000;
+        localStorage.setItem(key, JSON.stringify(copy));
+      }, daysKey);
+      await page.getByText('No unexpired saved days on this device.').waitFor();
+      assert.doesNotMatch(await page.locator('body').innerText(), /Seaside|Pier/);
+      assert.equal(await read(), null);
+      return;
+    }
+    if (outcome === 'conflict') {
+      await owner.json({ action: 'save', expectedRevision: trip.revision,
+        trip: addExpense(trip, trip.days[0].dayId, { description: 'New payment', amountMinor: 100 }) });
+    } else if (outcome === 'revoked') await revoke();
+    else advance(31 * 60000);
+    proxy.disconnected = false;
+    await page.getByRole('button', { name: 'Sync now' }).click();
+    if (outcome === 'conflict') {
+      await page.getByText(/The trip changed/).waitFor();
+      assert.ok((await read()).conflict);
+      assert.equal(await page.getByRole('button', { name: 'Sync now' }).count(), 0);
+      assert.equal((await load()).expenses.length, 2);
+    } else {
+      await page.getByText('Access ended. Saved days removed.').waitFor();
+      assert.equal(await read(), null);
+      assert.doesNotMatch(await page.locator('body').innerText(), /Seaside|Pier/);
+    }
+    if (outcome === 'expired') await owner.login(ownerUid);
+    assert.deepEqual((await load()).visitFacts ?? [], []);
+  });
+}
+
+test('device days refuse a foreign deep link and visibly reconcile from the installed online home page', async t => {
+  const proxy = {};
+  const { load, trip } = await deviceCase(t, proxy);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 700 } });
+  await keepTwo(page, proxy);
+  proxy.disconnected = true;
+  await page.goto(proxy.origin + '/planner/#trip=unrelated');
+  await page.getByText('No saved days for this link.').waitFor();
+  assert.doesNotMatch(await page.locator('body').innerText(), /Coast|Seaside|Pier/);
+  await page.goto(proxy.origin + '/shared/saved.html');
+  await page.getByRole('button', { name: 'Complete Pier' }).click();
+  await page.getByText('Waiting to sync', { exact: true }).waitFor();
+  proxy.disconnected = false;
+  await page.goto(proxy.origin + '/');
+  await page.getByText('Visits confirmed', { exact: true }).waitFor();
+  await page.getByRole('link', { name: 'Open saved days' }).waitFor();
+  assert.equal((await load()).revision, trip.revision + 1);
+  assert.equal((await load()).visitFacts[0].visitId, trip.days[1].visits[0].visitId);
+  assert.equal(await page.evaluate(key => JSON.parse(localStorage.getItem(key)).pending, daysKey), null);
+  await page.locator('#language').selectOption('es');
+  await page.getByText('Visitas confirmadas', { exact: true }).waitFor();
+  await page.getByRole('link', { name: 'Abrir días guardados' }).waitFor();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 });

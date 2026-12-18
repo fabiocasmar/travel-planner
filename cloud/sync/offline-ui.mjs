@@ -1,5 +1,6 @@
 import { rejected, retryDelay, syncRequest } from './client.mjs';
-import { offlineStore } from './offline.mjs';
+import { daysKey, offlineStore } from './offline.mjs';
+import { dayControls } from './device-days.mjs';
 
 const shell = 'travel-planner-shared-shell-v1';
 const dayMs = 86400000;
@@ -83,6 +84,7 @@ export async function createOfflineDay({ t, locale, calendarDate, bindText }) {
     return {};
   }
   let state, client, timer, age, saving = false, closed = false;
+  const multiple = dayControls({ t, locale, calendarDate, bindText }, false, () => safely(render));
   let savedRequest = resume.pending?.key;
   let live = false;
   const panel = element('div', '');
@@ -148,7 +150,8 @@ export async function createOfflineDay({ t, locale, calendarDate, bindText }) {
       panel.append(age, remove);
       followAge();
     }
-    if (!navigator.serviceWorker || state.phase !== 'confirmed') return;
+    multiple.refresh();
+    if (!navigator.serviceWorker || state.phase !== 'confirmed' || localStorage.getItem(daysKey)) return;
     const days = state.trip.days.filter(d => d.date);
     if (!days.length) return;
     const details = element('details', '');
@@ -170,6 +173,7 @@ export async function createOfflineDay({ t, locale, calendarDate, bindText }) {
       try {
         await install();
         if (closed || state !== snapshot) return;
+        if (localStorage.getItem(daysKey)) return render();
         store.save(snapshot, selected);
         render();
       } catch {
@@ -240,10 +244,12 @@ export async function createOfflineDay({ t, locale, calendarDate, bindText }) {
       client = context.client;
       state = context.state;
       if (state.trip && !state.trip.offlineDay && !state.refreshing) live = true;
+      multiple.mountOffline(container, context);
       if (!panel.isConnected) container.append(panel);
       safely(render);
     },
     onConfirmed: snapshot => safely(() => {
+      multiple.onConfirmed(snapshot);
       store.refresh(snapshot);
       render();
     }),
@@ -253,6 +259,9 @@ export async function createOfflineDay({ t, locale, calendarDate, bindText }) {
       store.queue(value, scope, key);
       if (value && state?.trip?.offlineDay && store.read()?.pending?.key === value.key) savedRequest = value.key;
     }),
-    onExit: forgetOnExit,
+    onExit(reason) {
+      multiple.onExit(reason);
+      forgetOnExit(reason);
+    },
   };
 }

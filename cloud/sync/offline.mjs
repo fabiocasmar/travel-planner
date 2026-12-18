@@ -23,9 +23,9 @@ function project({ scope, role, trip }, dayId) {
   check(['owner', 'editor', 'viewer'].includes(role));
   const selected = trip.days.find(day => day.dayId === dayId);
   check(id(dayId) && selected && date(selected.date) && counter(selected.offset));
-  const visits = selected.visits.map(({ visitId, name, location = '', time = '', timeZone = '', fixed = false }) => {
-    check(id(visitId) && [name, location, time, timeZone].every(text) && typeof fixed === 'boolean');
-    return { visitId, name, location, time, timeZone, fixed };
+  const visits = selected.visits.map(({ visitId, name, location = '', time = '', timeZone: zone = '', fixed = false }) => {
+    check(id(visitId) && [name, location, time, zone].every(text) && typeof fixed === 'boolean');
+    return { visitId, name, location, time, timeZone: zone, fixed };
   });
   const day = { dayId, offset: selected.offset, date: selected.date, visits };
   const ids = new Set(visits.map(v => v.visitId));
@@ -91,4 +91,135 @@ export function offlineStore(storage, clock = Date.now) {
       storage.setItem(storageKey, JSON.stringify({ savedAt, dayId, snapshot, pending }));
     },
   };
+}
+
+// The multi-day reader uses a separate schema. A previous release must
+// neither broaden its one-day selection nor reinterpret a queued request.
+export const daysKey = 'travel-planner:selected-days:v2';
+export const daysCache = 'travel-planner-reader-v2';
+export const lifetime = dayMs;
+
+function selected(input, ids) {
+  check(Array.isArray(ids) && ids.length > 0 && ids.length <= 14 && new Set(ids).size === ids.length);
+  const rows = ids.map(dayId => project(input, dayId));
+  const { scope, role, trip } = rows[0];
+  const days = rows.map(row => row.trip.days[0]);
+  const visitFacts = rows.flatMap(row => row.trip.visitFacts);
+  const stops = days.flatMap(day => day.visits.map(v => v.visitId));
+  check(new Set(stops).size === stops.length && new Set(days.map(d => d.date)).size === days.length);
+  return { scope, role, trip: { ...trip, days, visitFacts } };
+}
+
+function batch(snapshot, key, entries) {
+  const { role, trip } = snapshot;
+  check(role !== 'viewer' && id(key) && Array.isArray(entries) && entries.length > 0 && entries.length <= 30);
+  const done = new Set(trip.visitFacts.map(f => f.visitId));
+  const completions = entries.map(({ visitId, actualDate }) => {
+    check(date(actualDate) && !done.has(visitId) && trip.days.some(day => day.visits.some(v => v.visitId === visitId)));
+    done.add(visitId);
+    return { visitId, actualDate };
+  });
+  return { key, base: version(trip), operation: { type: 'completeOffline', completions } };
+}
+
+export function deviceDays(storage, clock = Date.now) {
+  const write = value => storage.setItem(daysKey, JSON.stringify(value));
+  const clear = () => storage.removeItem(daysKey);
+  function read() {
+    const raw = storage.getItem(daysKey);
+    if (raw == null) return null;
+    try {
+      const data = JSON.parse(raw);
+      const { selection, savedAt, sealed, conflict } = data;
+      const elapsed = clock() - savedAt;
+      check(id(selection) && counter(savedAt) && elapsed >= 0 && elapsed < dayMs);
+      const snapshot = selected(data.snapshot, data.snapshot.trip.days.map(day => day.dayId));
+      const pending = data.pending ? batch(snapshot, data.pending.key, data.pending.operation.completions) : null;
+      check(typeof sealed === 'boolean' && typeof conflict === 'boolean' && (pending || (!sealed && !conflict)));
+      const value = { selection, savedAt, snapshot, pending, sealed, conflict };
+      check(JSON.stringify(value) === raw);
+      return value;
+    } catch {
+      clear();
+      return null;
+    }
+  }
+  return {
+    read, clear,
+    save(input, ids) {
+      check(!storage.getItem(storageKey) && !read()?.pending);
+      const snapshot = selected(input, ids);
+      write({ selection: crypto.randomUUID(), savedAt: clock(), snapshot, pending: null, sealed: false, conflict: false });
+    },
+    confirm(visitId, actualDate, selection) {
+      const current = read();
+      check(current && !current.sealed && !current.conflict && (!selection || current.selection === selection));
+      const entries = current.pending?.operation.completions ?? [];
+      const pending = batch(current.snapshot, current.pending?.key ?? crypto.randomUUID(), [...entries, { visitId, actualDate }]);
+      write({ ...current, pending });
+    },
+    // Compare the full queue, not just its key. A second tab can append
+    // another visit while the first tab is checking its connection.
+    replace(expected, next) {
+      if (JSON.stringify(read()) !== JSON.stringify(expected)) return false;
+      if (!next) clear();
+      else write(next);
+      return true;
+    },
+  };
+}
+
+function sameMember({ snapshot }, result) {
+  return result.scope === snapshot.scope && result.role === snapshot.role
+    && result.trip?.tripId === snapshot.trip.tripId;
+}
+
+// The load checks live scope before any write. Replaying a sealed request
+// after a lost reply is safe because the server checks its receipt before
+// comparing the base. Never retry a different payload under the same key.
+export async function reconcileDays(store, request) {
+  let current = store.read();
+  if (!current) return 'removed';
+  const { scope, trip } = current.snapshot;
+  const revoke = () => {
+    const latest = store.read();
+    if (latest?.selection === current.selection) store.clear();
+    return 'denied';
+  };
+  const conflict = () => {
+    store.replace(current, { ...current, conflict: true });
+    return 'conflict';
+  };
+  try {
+    let result = await request('load', { scope }, AbortSignal.timeout(8000));
+    if (!sameMember(current, result)) return revoke();
+    if (current.conflict) return 'conflict';
+    if (current.pending) {
+      if (!current.sealed && JSON.stringify(version(trip)) !== JSON.stringify(version(result.trip))) return conflict();
+      const sealed = { ...current, sealed: true };
+      if (!store.replace(current, sealed)) return 'changed';
+      current = sealed;
+      result = await request('apply', { scope, input: current.pending }, AbortSignal.timeout(20000));
+      if (!sameMember(current, result)) return revoke();
+      if (!current.pending.operation.completions.every(entry => result.trip.visitFacts.some(f =>
+        f.visitId === entry.visitId && f.actualDate === entry.actualDate))) return conflict();
+    }
+    if (result.trip.revision < trip.revision) return 'waiting';
+    if (trip.days.some(day => !result.trip.days.some(next => day.dayId === next.dayId && day.date === next.date))) {
+      store.replace(current, null);
+      return 'removed';
+    }
+    const snapshot = selected(result, trip.days.map(day => day.dayId));
+    if (!store.replace(current, { ...current, snapshot, pending: null, sealed: false })) return 'changed';
+    return current.pending ? 'confirmed' : 'ready';
+  } catch (error) {
+    if ([401, 403].includes(error?.status)) return revoke();
+    if (current.pending && [400, 409, 422].includes(error?.status)) return conflict();
+    return 'waiting';
+  }
+}
+
+export function forgetDeviceDays() {
+  try { localStorage.removeItem(daysKey); } catch { /* Sign-out still needs to reach the host. */ }
+  if (globalThis.caches) void caches.delete(daysCache).catch(() => {});
 }

@@ -1,7 +1,10 @@
-// The browser retains the worker itself. Do not store requests, responses,
-// fragments or user information. Only handle the three navigation shells.
+// Only the generic reader and its fixed dependencies may be retrieved
+// from the opt-in cache. No session, API, query or private page falls back.
 self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
 self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
+self.addEventListener('message', event => {
+  if (event.data === 'reader-version') event.ports[0]?.postMessage('travel-planner-reader-v2');
+});
 
 // Reload the current navigation, including its fragment. Never read the
 // fragment into this document or try to restore a previous signed-in view.
@@ -55,10 +58,23 @@ function offline() {
   } });
 }
 
+const reader = '/shared/saved.html';
+const modules = new Set(['saved', 'offline', 'client', 'i18n/language', 'i18n/shared', 'i18n/domain']
+  .map(name => '/shared/' + name + '.mjs'));
+
 self.addEventListener('fetch', event => {
   const { request } = event;
-  if (request.method !== 'GET' || request.mode !== 'navigate') return;
+  if (request.method !== 'GET') return;
   const url = new URL(request.url);
-  if (url.origin !== self.location.origin || url.search || !['/', '/planner/', '/shared/'].includes(url.pathname)) return;
-  event.respondWith(fetch(request).catch(offline));
+  if (url.origin !== self.location.origin || url.search) return;
+  const page = request.mode === 'navigate' && ['/', '/planner/', '/shared/', reader].includes(url.pathname);
+  const script = request.destination === 'script' && modules.has(url.pathname);
+  const style = request.destination === 'style' && url.pathname === '/shared/style.css';
+  if (!page && !script && !style) return;
+  event.respondWith(fetch(request).catch(async error => {
+    const cached = await caches.match(page ? reader : url.href, { cacheName: 'travel-planner-reader-v2' }).catch(() => null);
+    if (cached) return cached;
+    if (page) return offline();
+    throw error;
+  }));
 });

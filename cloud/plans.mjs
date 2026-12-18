@@ -274,6 +274,20 @@ async function applyOperation(trip, op, scope) {
       check(!warning || op.confirmed === true, warning);
       return next;
     }
+    case 'completeOffline': {
+      fields(op, ['completions']);
+      check(Array.isArray(op.completions) && op.completions.length > 0 && op.completions.length <= 30);
+      const seen = new Set(trip.visitFacts?.map(fact => fact.visitId));
+      let next = trip;
+      for (const entry of op.completions) {
+        requireFields(entry, ['visitId', 'actualDate']);
+        const { visitId, actualDate } = entry;
+        check(!seen.has(visitId) && trip.days.some(day => day.date && day.visits.some(v => v.visitId === visitId)));
+        seen.add(visitId);
+        next = confirmVisit(next, visitId, { actualDate });
+      }
+      return next;
+    }
     case 'complete':
       fields(op, ['visitId', 'actualDate']);
       return confirmVisit(trip, op.visitId, { actualDate: op.actualDate });

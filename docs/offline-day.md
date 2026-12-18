@@ -1,4 +1,69 @@
-# One shared day offline
+# Selected days offline
+
+Use this feature only on a **personal device**. It requires HTTPS or a
+loopback test origin, service workers, browser storage and Web Locks.
+The installed shortcut alone saves no trip. Someone with access to this
+browser profile can read the saved itinerary without your password.
+**Revocation cannot reach a disconnected device.** The reader checks
+access on reconnection and stops displaying a copy after 24 hours.
+Clearing site data also removes any unsent changes.
+
+## Choose the days
+
+1. Connect and open **Open shared view** in the owner planner, or open
+   an invited trip. Expand **Keep days on this device**. Check between
+   one and fourteen dated days from one trip. A trip without dates does
+   not offer this control.
+2. Choose **Save selected days**. Wait for the count, age and expiry,
+   then open **Open saved days**. Replacing a selection requires another
+   explicit save and a current connection. Resolve queued visits first.
+3. Reopen the installed Google planner or the shared page when offline.
+   The separate self-hosted reader opens from the shared page. A link
+   for another trip cannot open this copy. The language menu is available
+   in the reader. English and Spanish labels leave your place names intact.
+4. Owners and editors can check the actual date and choose **Complete**
+   for a stop. Up to thirty distinct visits can wait together. A viewer
+   can read saved visits. **Waiting to sync** means this browser has the
+   record and the server has not confirmed it.
+5. Reconnect in the reader or choose **Sync now**. Reopening the Google
+   planner online also checks pending work for the active trip. The
+   service verifies the current membership and trip revision. All queued
+   visits commit together. An interrupted request freezes the batch so
+   retry can use the same key and payload.
+6. When a conflict appears, open the live trip to check the latest facts.
+   The reader does not silently apply visits to a different revision.
+   Check each actual date against the live trip before entering any
+   remaining visits. **Remove saved days** discards the local queue.
+   A request that already reached the server may still have committed.
+7. After **Visits confirmed**, check the live trip and choose **Remove
+   saved days**. Signing out also removes the copy. If disconnected, sign
+   out again when connected to end the host session.
+
+## What stays on the device
+
+The copy is unencrypted. It includes the trip title, day positions and
+dates, activity names, locations, times, zones, fixed status, visit dates,
+record identifiers, the revision, an opaque membership scope, local age
+and any pending completion request. It excludes unselected days, notes,
+participant details, payment and booking records, attachments, chat,
+account credentials and access tokens. The worker keeps a fixed set of
+reader interface files after opt-in. It never caches an API response or
+a personalized page. No background service sends visits while the reader
+and planner are closed.
+
+The expiry window starts with explicit saving. Opening the copy or
+reconciling visits cannot extend it. The browser purges expired records
+when the reader next checks them. A device with a closed browser can
+retain stored bytes beyond expiry. Remove the copy or clear site data
+before lending the device to someone else.
+
+## Earlier self-hosted one-day option
+
+The earlier **Offline access** control is still available on the separate
+self-hosted shared page. It uses an independent format. Finish its pending
+completion and remove that copy before choosing multiple days. Upgrading
+does not silently copy other days or translate an existing request.
+The following instructions apply to that one-day option.
 
 The file planner already works offline. This option is for the separate [shared page](device-sync.md).
 It requires HTTPS or a loopback test origin, browser storage and a service worker.

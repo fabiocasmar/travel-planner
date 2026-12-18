@@ -3,6 +3,43 @@
   const main = document.querySelector('main');
   const standalone = matchMedia('(display-mode: standalone)');
   if (!main) return;
+  // The host returns the root sign-in page only without a live session.
+  // Reopening the installed icon online goes to the planner, which must
+  // reconcile even when the traveler does not reopen the shared page.
+  const days = document.createElement('div');
+  const result = document.createElement('p');
+  result.setAttribute('role', 'status');
+  const link = document.createElement('a');
+  link.href = '/shared/saved.html';
+  days.append(result, link);
+  let outcome;
+  async function resumeSavedDays() {
+    try {
+      const key = 'travel-planner:selected-days:v2';
+      if (!localStorage.getItem(key)) return;
+      if (location.pathname === '/') {
+        localStorage.removeItem(key);
+        if (window.caches) await caches.delete('travel-planner-reader-v2');
+        return;
+      }
+      if (location.pathname !== '/planner/') return;
+      const [{ deviceDays, reconcileDays }, { syncRequest }] = await Promise.all([
+        import('/shared/offline.mjs'), import('/shared/client.mjs'),
+      ]);
+      const store = deviceDays(localStorage);
+      const current = store.read();
+      if (!current || (location.hash.startsWith('#trip=') && location.hash.slice(6) !== current.snapshot.trip.tripId)) return;
+      const checked = await reconcileDays(store, syncRequest);
+      if (store.read()?.selection !== current.selection) return days.remove();
+      outcome = checked;
+      if (!days.isConnected) main.prepend(days);
+      render();
+    } catch { /* A disconnected launch can still use the saved reader. */ }
+  }
+  window.addEventListener('online', resumeSavedDays);
+  window.addEventListener('storage', event => {
+    if (!event.key || event.key === 'travel-planner:selected-days:v2') days.remove();
+  });
   let invitation, installed = false;
   const details = document.createElement('details');
   const label = document.createElement('summary');
@@ -17,6 +54,13 @@
   let unavailable = false;
   function render() {
     const spanish = /^es(-|$)/i.test(document.documentElement.lang || navigator.language);
+    link.textContent = spanish ? 'Abrir días guardados' : 'Open saved days';
+    if (outcome === 'confirmed') result.textContent = spanish ? 'Visitas confirmadas' : 'Visits confirmed';
+    else if (outcome === 'conflict') result.textContent = spanish
+      ? 'El viaje cambió. Revisa las visitas pendientes.' : 'The trip changed. Check your queued visits.';
+    else if (outcome === 'waiting') result.textContent = spanish
+      ? 'No se pudo confirmar la sincronización.' : 'Sync could not be confirmed.';
+    else result.textContent = '';
     details.hidden = installed || standalone.matches || Boolean(navigator.standalone);
     label.textContent = spanish ? 'Instalar Travel Planner' : 'Install Travel Planner';
     instructions.textContent = spanish
@@ -64,4 +108,5 @@
   main.append(details, status);
   render();
   void register();
+  void resumeSavedDays();
 })();

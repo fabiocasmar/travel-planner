@@ -1,0 +1,189 @@
+import { syncRequest } from './client.mjs';
+import { daysCache, daysKey, deviceDays, lifetime, reconcileDays } from './offline.mjs';
+
+const files = ['saved.html', 'saved.mjs', 'offline.mjs', 'client.mjs', 'style.css',
+  'i18n/language.mjs', 'i18n/shared.mjs', 'i18n/domain.mjs'];
+
+// Cache only fixed, non-personal reader resources after explicit opt-in.
+// The service worker always tries the network before using the reader.
+async function prepare(planner) {
+  const path = planner ? '/install-worker.js' : '/shared/offline-worker.mjs';
+  const registration = await navigator.serviceWorker.register(path, {
+    scope: planner ? '/' : '/shared/', updateViaCache: 'none',
+  });
+  const worker = registration.installing ?? registration.waiting ?? registration.active;
+  if (!worker) throw new Error('Unavailable');
+  if (worker.state !== 'activated') await new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error('Unavailable')), 15000);
+    worker.addEventListener('statechange', () => {
+      if (!['activated', 'redundant'].includes(worker.state)) return;
+      clearTimeout(timeout);
+      if (worker.state === 'activated') resolve();
+      else reject(new Error('Unavailable'));
+    });
+  });
+  // Refuse to promise an offline launch if an older worker is still
+  // active during migration or rollback.
+  const channel = new MessageChannel();
+  try {
+    await new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('Unavailable')), 3000);
+      channel.port1.onmessage = event => {
+        if (event.data !== daysCache) return;
+        clearTimeout(timeout);
+        resolve();
+      };
+      worker.postMessage('reader-version', [channel.port2]);
+    });
+  } finally { channel.port1.close(); }
+  const cache = await caches.open(daysCache);
+  await cache.addAll(files.map(file => new Request('/shared/' + file, {
+    cache: 'no-store', credentials: 'same-origin', redirect: 'error', signal: AbortSignal.timeout(12000),
+  })));
+}
+
+export function hostedDays(language) {
+  return dayControls(language, true);
+}
+
+export function dayControls({ t, locale, calendarDate, bindText }, planner = false, changed = () => {}) {
+  const label = (tag, read) => bindText(document.createElement(tag), read);
+  const panel = document.createElement('div');
+  let state, loading = false, closed = false, timer;
+  let store;
+  try { store = deviceDays(localStorage); }
+  catch { /* The online planner remains usable when storage is blocked. */ }
+
+  function forget() {
+    clearInterval(timer);
+    store?.clear();
+    if (window.caches) void caches.delete(daysCache).catch(() => {});
+  }
+
+  function render() {
+    panel.replaceChildren();
+    clearInterval(timer);
+    if (closed || !state?.scope || state.refreshing) return;
+    let saved;
+    try {
+      if (!store || !navigator.serviceWorker || !window.caches || !navigator.locks) throw new Error();
+      saved = store.read();
+      if (saved && (saved.snapshot.scope !== state.scope || saved.snapshot.role !== state.role
+        || saved.snapshot.trip.tripId !== state.trip.tripId)) {
+        forget();
+        saved = null;
+      }
+    } catch {
+      panel.append(label('small', () => t('Offline storage is unavailable on this device.')));
+      return;
+    }
+    if (saved) {
+      const count = saved.snapshot.trip.days.length;
+      const age = () => t('{0} saved days · {1} min ago · Expires {2}', count,
+        Math.floor((Date.now() - saved.savedAt) / 60000), new Date(saved.savedAt + lifetime).toLocaleString(locale()));
+      const stamp = label('small', age);
+      const link = label('a', () => t('Open saved days'));
+      link.href = '/shared/saved.html';
+      const remove = label('button', () => t('Remove saved days'));
+      remove.onclick = () => {
+        forget();
+        render();
+        changed();
+        panel.querySelector('summary')?.focus();
+      };
+      panel.append(stamp, link, remove);
+      if (saved.pending) {
+        panel.append(label('p', () => t(saved.conflict
+          ? 'The trip changed. Review your saved visits before removing this copy.'
+          : 'Open saved days to check queued visits. Removing this copy discards them.')));
+      }
+      timer = setInterval(() => {
+        try {
+          if (store.read()?.selection !== saved.selection) return render();
+          bindText(stamp, age);
+        } catch { render(); }
+      }, 15000);
+    }
+    if (state.phase !== 'confirmed' || saved?.pending) return;
+    const days = state.trip.days.filter(day => day.date);
+    if (!days.length || (!planner && localStorage.getItem('travel-planner:single-day:v1'))) return;
+    const details = document.createElement('details');
+    const group = document.createElement('fieldset');
+    group.append(label('legend', () => t('Choose up to 14 dated days')));
+    const boxes = [];
+    for (const day of days) {
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.checked = Boolean(saved?.snapshot.trip.days.some(row => row.dayId === day.dayId));
+      box.value = day.dayId;
+      boxes.push(box);
+      const row = label('label', () => t('Day ') + (day.offset + 1) + ' · ' + calendarDate(day.date));
+      row.append(box);
+      group.append(row);
+    }
+    const note = label('p', () => t('Personal devices only. Anyone using this browser can see saved locations for 24 hours. Access changes take effect on reconnect. Removal also discards unsent visits.'));
+    const save = label('button', () => t('Save selected days'));
+    const status = document.createElement('p');
+    status.role = 'alert';
+    status.tabIndex = -1;
+    save.onclick = async () => {
+      if (loading || state.phase !== 'confirmed') return;
+      const current = state;
+      const ids = boxes.filter(box => box.checked).map(box => box.value);
+      if (!ids.length || ids.length > 14) {
+        bindText(status, () => t('Select between 1 and 14 days.'));
+        return status.focus();
+      }
+      loading = group.disabled = save.disabled = true;
+      try {
+        await prepare(planner);
+        const fresh = await syncRequest('load', { scope: current.scope }, AbortSignal.timeout(8000));
+        if (closed || current !== state || !panel.isConnected || fresh.scope !== current.scope
+            || fresh.role !== current.role || fresh.trip.revision !== current.trip.revision
+            || fresh.trip.tripId !== current.trip.tripId) throw new Error();
+        if (store.read()?.selection !== saved?.selection) throw new Error();
+        store.save(fresh, ids);
+        render();
+        changed();
+        panel.querySelector('a')?.focus();
+      } catch (error) {
+        if ([401, 403].includes(error.status)) forget();
+        bindText(status, () => t('Could not save these days. Check storage and reconnect to the latest trip.'));
+        status.focus();
+      } finally {
+        loading = group.disabled = save.disabled = false;
+      }
+    };
+    details.append(label('summary', () => t('Keep days on this device')), note, group, save, status);
+    panel.append(details);
+  }
+
+  panel.className = 'device-days';
+  window.addEventListener('storage', event => {
+    if (!closed && (event.key === daysKey || event.key === null)) render();
+  });
+  return {
+    planner,
+    refresh: render,
+    mountOffline(container, context) {
+      state = context.state;
+      if (!panel.isConnected) container.append(panel);
+      render();
+    },
+    onConfirmed(snapshot) {
+      let saved;
+      try { saved = store?.read(); } catch { return; }
+      if (!saved || saved.snapshot.scope !== snapshot.scope) return;
+      // Use the application's scoped read only as a trigger. A queued
+      // confirmation obtains fresh authorization immediately before replay.
+      if (saved.pending && !saved.conflict) {
+        void reconcileDays(store, syncRequest).then(render, render);
+      }
+    },
+    onExit(reason) {
+      closed = true;
+      clearInterval(timer);
+      if (reason === 'signedOut' || reason === 'denied') forget();
+    },
+  };
+}

@@ -60,6 +60,7 @@ export async function checkPrivatePilot(origin, request = fetch, { remote = fals
     for (const name of ['', 'app.js', 'styles.css', 'landscape.svg', 'icon.svg', 'guest.js', 'api']) {
       await check('/planner/' + name, 401);
     }
+    for (const name of ['device-days.mjs', 'offline.mjs', 'saved.html', 'saved.mjs']) await check('/shared/' + name, 401);
     await check('/planner/example.js', 404);
   }
   for (const path of shared) await check(path, 401);

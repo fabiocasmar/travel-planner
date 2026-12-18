@@ -9,6 +9,9 @@ const assets = new Map([
   ['/shared/i18n/language.mjs', ['../../src/i18n/language.mjs', 'text/javascript']],
   ['/shared/i18n/shared.mjs', ['../../src/i18n/shared.mjs', 'text/javascript']],
   ['/shared/i18n/domain.mjs', ['../../src/i18n/domain.mjs', 'text/javascript']],
+  ['/shared/device-days.mjs', ['device-days.mjs', 'text/javascript']],
+  ['/shared/saved.html', ['saved.html', 'text/html']],
+  ['/shared/saved.mjs', ['saved.mjs', 'text/javascript']],
   ['/shared/offline.mjs', ['offline.mjs', 'text/javascript']],
   ['/shared/offline-ui.mjs', ['offline-ui.mjs', 'text/javascript']],
   ['/shared/offline-worker.mjs', ['offline-worker.mjs', 'text/javascript']],
@@ -57,6 +60,7 @@ function validateOperation(op) {
     case 'edit': requireFields(op.changes, ['name']); break;
     case 'approveDelay': requireFields(op, ['type', 'query', 'candidateId']); break;
     case 'complete':
+    case 'completeOffline':
     case 'undo': break;
     case 'expense': requireFields(op.expense, ['expenseId', 'description', 'amountMinor']); break;
     case 'approve':

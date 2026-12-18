@@ -1,3 +1,4 @@
+import { forgetDeviceDays } from '../shared/offline.mjs';
 import { shared } from '../shared/i18n/shared.mjs';
 import { installLanguage, t } from '../shared/i18n/language.mjs';
 const message = document.getElementById('status');
@@ -21,7 +22,10 @@ async function request(input) {
     method: 'POST', cache: 'no-store', redirect: 'error', credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
   });
-  if (response.status === 401) location.replace('/');
+  if (response.status === 401) {
+    forgetDeviceDays();
+    location.replace('/');
+  }
   if (!response.ok) throw new Error();
   return response.json();
 }
@@ -64,6 +68,7 @@ async function start() {
 }
 
 document.getElementById('sign-out').onclick = async () => {
+  forgetDeviceDays();
   try {
     if ((await fetch('/logout', { method: 'POST', redirect: 'error' })).ok) return location.replace('/');
   } catch { /* Keep sign-out available for retry. */ }

@@ -8,6 +8,7 @@ import { createPrivateHost } from './private-host.mjs';
 const assets = new Set(['', 'style.css', 'start.mjs', 'app.mjs', 'client.mjs', 'offline-ui.mjs',
   'i18n/language.mjs', 'i18n/shared.mjs', 'i18n/domain.mjs']
   .map(file => '/shared/' + file));
+const readerAssets = new Set(['/shared/device-days.mjs', '/shared/offline.mjs', '/shared/saved.html', '/shared/saved.mjs']);
 const cookie = '__Host-pilot=';
 const secure = '; Path=/; Secure; HttpOnly; SameSite=Strict';
 const attributes = secure + '; Max-Age=';
@@ -280,7 +281,7 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
       }
       const chat = consent && req.url === '/shared/remote-chat.mjs';
       const invitations = google && req.url === '/shared/invitations.mjs';
-      if (req.method !== 'GET' || (req.url !== '/' && !assets.has(req.url) && !chat && !invitations)) throw new Rejected(404);
+      if (req.method !== 'GET' || (req.url !== '/' && !assets.has(req.url) && !(workspace && readerAssets.has(req.url)) && !chat && !invitations)) throw new Rejected(404);
       const identity = await session(req);
       const active = identity && (google || await membership(identity));
       if (req.url === '/') {
@@ -291,13 +292,13 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         return res.end(workspace ? installPage(loginPage.html) : loginPage.html);
       }
-      if (!active && google && req.url === '/shared/' && req.headers['sec-fetch-mode'] === 'navigate') {
+      if (!active && google && ['/shared/', '/shared/saved.html'].includes(req.url) && req.headers['sec-fetch-mode'] === 'navigate') {
         return res.writeHead(303, { Location: '/' }).end();
       }
       if (!active) throw new Rejected(identity ? 403 : 401);
       if (req.url === '/shared/offline-ui.mjs') {
         res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
-        return res.end(workspace ? 'export function createOfflineDay() { return { planner: true }; }'
+        return res.end(workspace ? "export { hostedDays as createOfflineDay } from './device-days.mjs';"
           : 'export function createOfflineDay() { return {}; }');
       }
       return await planner.handler(req, res);
