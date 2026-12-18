@@ -7939,3 +7939,85 @@ for (const shared of [false, true]) {
     assert.deepEqual(await load(), trip);
   });
 }
+
+for (const outcome of ['accepted', 'rejected', 'lost approval', 'revoke failed', 'revoked', 'lost revocation']) {
+  test('guided assistant preserves the result after repeated dismissal · ' + outcome, async t => {
+    const revoking = outcome.includes('revok') || outcome === 'lost revocation';
+    const spanish = outcome === 'lost revocation';
+    const op = revoking ? 'revokeAssistant' : 'approve';
+    const matches = body => (body?.input?.input?.action ?? body?.action) === op;
+    const drop = (body, response) => outcome.startsWith('lost ') && response.ok && matches(body);
+    const { page, start, tap, consentPreview, grant, assistant, load, trip, registry, calls } =
+      await guidedPhone(t, chromium, { drop });
+    await start();
+    await consentPreview(!revoking);
+    const token = await grant();
+    const dialog = page.locator('dialog.owner-assistant');
+    if (spanish) {
+      await tap('Close');
+      await page.locator('#language').selectOption('es');
+      await tap(ownerMessages['Assistant setup']);
+    }
+    if (!revoking) {
+      await assistant.submit(token);
+      await tap('Check for proposals');
+      await tap('Review chat proposal');
+      await dialog.getByRole('button', { name: 'Approve chat proposal' }).waitFor();
+      if (outcome === 'rejected') {
+        const grants = await registry.firestore.collection('trips').doc(trip.tripId).collection('assistantGrants').get();
+        assert.equal(grants.size, 1);
+        await grants.docs[0].ref.update({ 'active.pending.impactDigest': 'replaced' });
+      }
+    }
+    const url = origin + (revoking ? '/planner/api' : '/shared/api');
+    const pending = request => request.url() === url && matches(request.postDataJSON());
+    const release = Promise.withResolvers();
+    await page.route(url, async route => {
+      if (!pending(route.request())) return route.fallback();
+      await release.promise;
+      if (outcome === 'revoke failed') return route.abort();
+      return route.fallback();
+    });
+    const action = revoking ? 'Revoke chat access' : 'Approve chat proposal';
+    try {
+      await Promise.all([page.waitForRequest(pending), tap(spanish ? sharedMessages[action] : action)]);
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('Escape');
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert.ok(await dialog.isVisible(), 'A second dismissal closed a pending owner operation');
+      // System back gestures can also close a modal without a cancel event.
+      if (outcome !== 'accepted') {
+        await dialog.evaluate(node => node.close());
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        assert.ok(await dialog.isVisible(), 'The pending operation lost its result surface');
+      }
+    } finally { release.resolve(); }
+
+    if (revoking) {
+      if (outcome === 'revoked') await dialog.getByText('Chat access revoked.', { exact: true }).waitFor();
+      else {
+        const message = 'Revocation unconfirmed. Check access to this trip again.';
+        await dialog.getByText(spanish ? ownerMessages[message] : message, { exact: true }).waitFor();
+        await tap(spanish ? sharedMessages['Check access'] : 'Check access');
+        const notice = outcome === 'revoke failed' ? 'Chat access is active for this trip.' : 'No active chat access for this trip.';
+        await dialog.getByText(spanish ? ownerMessages[notice] : notice, { exact: true }).waitFor();
+      }
+      if (outcome === 'revoke failed') assert.ok((await assistant.call(token)).days);
+      else assert.equal(await assistant.call(token), 401);
+      await tap(spanish ? plannerMessages.Close : 'Close');
+    } else if (outcome !== 'accepted') {
+      const message = outcome === 'rejected' ? 'The proposal is unavailable or the trip changed. Reload before approving.'
+        : 'Approval unconfirmed. Check the latest itinerary before trying again.';
+      await dialog.getByText(message, { exact: true }).waitFor();
+      await tap('Reload trip');
+    }
+    await dialog.waitFor({ state: 'detached' });
+    assert.equal(calls.filter(action => action === op).length, 1);
+    if (revoking || outcome === 'rejected') return assert.deepEqual(await load(), trip);
+    const saved = await load();
+    assert.equal(saved.revision, trip.revision + 1);
+    assert.deepEqual(saved.days[1].visits, trip.days[0].visits);
+    await page.locator('select[name=day]').selectOption('1');
+    await page.getByText('Harbor museum', { exact: true }).first().waitFor();
+  });
+}
