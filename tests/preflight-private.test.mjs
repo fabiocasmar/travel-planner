@@ -99,7 +99,10 @@ function fixtures(remote = false) {
         return success(data.aliases);
       }
       if (pathname === '/v7/deployments' && searchParams.get('projectId') === site.projectId
-        && searchParams.get('target') === 'production') return success(data.deployments);
+        && searchParams.get('target') === 'production') {
+        if (state.deploymentFailure) return { status: 1, stderr: hidden };
+        return success(data.deployments);
+      }
       if (pathname === '/v13/deployments/' + site.rollbackId) return success(data.deployment);
       if (pathname === '/v10/projects/' + site.projectId + '/env') return success(data.env);
     }
@@ -453,6 +456,40 @@ for (const [label, change] of [
   expectRedacted(result);
 });
 
+test('the documented packaging commands keep both post-build preflights offline', async () => {
+  const guide = readFileSync(new URL('../docs/private-installation.md', import.meta.url), 'utf8');
+  const section = guide.split('### Package and verify the authorized candidate')[1].split('\n### ')[0];
+  const commands = section.split('\n').filter(line => /^node scripts\/(build-private-pilot|check-private-pilot|preflight-private)\.mjs\b/.test(line));
+  const build = 'node scripts/build-private-pilot.mjs --with-google --with-planner';
+  const check = 'node scripts/check-private-pilot.mjs "${pilot_origin:?}" --with-google --with-planner';
+  const offline = 'node scripts/preflight-private.mjs';
+  assert.deepEqual(commands, [build, offline, build + ' --with-remote', offline, check, check + ' --with-remote']);
+  const state = fixtures(true);
+  const invalid = await state.run(['--with-remote']);
+  assert.equal(invalid.ok, false);
+  assert.match(invalid.report, /offline mode with no options/);
+  for (const line of commands.filter(line => line.startsWith(offline))) {
+    const result = await state.run(line.split(' ').slice(2), { read: () => assert.fail('Offline settings read') });
+    assert.equal(result.ok, true);
+    assert.match(result.report, /Hosted services not checked/);
+  }
+  assert.deepEqual(state.calls, []);
+});
+
+// Vercel's List aliases and List deployments REST references specify
+// separate versions. Check the exact GET queries, including repeated keys.
+function assertInitialQueries(state, sites) {
+  const lists = state.calls.filter(call => call.args?.[0] === 'api')
+    .map(({ args }) => ({ url: new URL(args[1], 'https://api.vercel.com'), args }))
+    .filter(({ url }) => /^\/v\d+\/(aliases|deployments)$/.test(url.pathname));
+  const actual = lists.map(({ url, args }) => [args[args.indexOf('--method') + 1], url.pathname, [...url.searchParams].sort()]);
+  const expected = sites.flatMap(site => [
+    ['GET', '/v4/aliases', [['domain', new URL(site.origin).hostname], ['limit', '2'], ['teamId', teamId]]],
+    ['GET', '/v7/deployments', [['limit', '1'], ['projectId', site.projectId], ['target', 'production'], ['teamId', teamId]]],
+  ]);
+  assert.deepEqual(actual, expected);
+}
+
 function initialFixture(remote = false, firstSites = remote ? ['planner', 'issuer'] : ['planner']) {
   const state = fixtures(remote);
   for (const name of firstSites) {
@@ -476,14 +513,8 @@ for (const remote of [false, true]) test('initial mode checks every selected sit
   const calls = state.calls.filter(call => call.args?.[0] === 'api').map(call => new URL(call.args[1], 'https://api.vercel.com'));
   const sites = remote ? [planner, issuer] : [planner];
   assert.ok(!calls.some(url => url.pathname.startsWith('/v13/deployments/')));
-  const lists = calls.filter(url => ['/v4/aliases', '/v7/deployments'].includes(url.pathname));
-  assert.equal(lists.length, 2 * sites.length);
-  assert.ok(lists.every(url => url.searchParams.get('teamId') === teamId && Number(url.searchParams.get('limit')) > 0));
-  for (const site of sites) {
-    assert.ok(calls.some(url => url.pathname === '/v10/projects/' + site.projectId + '/env'));
-    assert.ok(lists.some(url => url.searchParams.get('domain') === new URL(site.origin).hostname));
-    assert.ok(lists.some(url => url.searchParams.get('projectId') === site.projectId && url.searchParams.get('target') === 'production'));
-  }
+  assertInitialQueries(state, sites);
+  for (const site of sites) assert.ok(calls.some(url => url.pathname === '/v10/projects/' + site.projectId + '/env'));
   assert.equal(state.calls.filter(call => call.url).length, 9);
 });
 
@@ -494,6 +525,7 @@ test('adding a fresh issuer keeps full rollback checks for an existing planner',
   const result = await state.initial();
   assert.equal(result.ok, true, result.report);
   assert.ok(state.calls.some(call => call.args?.[1]?.startsWith('/v13/deployments/' + planner.rollbackId)));
+  assertInitialQueries(state, [issuer]);
   state.metadata[planner.projectId].deployment.readyState = 'ERROR';
   assert.equal((await state.initial()).ok, false);
 });
@@ -518,6 +550,9 @@ for (const [label, change, reason] of [
   ['foreign alias', site => site.aliases.aliases.push({ ...site.alias, deploymentId: null, projectId: hidden }), /alias/],
   ['existing production deployment', site => site.deployments.deployments.push(site.deployment), /production/],
   ['prior production target', site => { site.project.targets = { production: site.deployment }; }, /production/],
+  ['deployment lookup error', (_, state) => { state.deploymentFailure = true; }, /production/],
+  ['incomplete deployment list', site => { site.deployments.pagination.next = 123; }, /production/],
+  ['unknown deployment pagination', site => delete site.deployments.pagination, /production/],
   ['unknown deployment history', site => delete site.deployments.deployments, /production/],
   ['paid hosting team', (_, state) => { state.metadata.team.billing.plan = 'pro'; }, /Hobby/],
   ['billing enabled', (_, state) => { state.metadata.billing.billingEnabled = true; }, /billing/],

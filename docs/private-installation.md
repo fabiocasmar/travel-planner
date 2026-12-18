@@ -228,9 +228,12 @@ the second project. Never supply credentials, keys or access tokens.
 
 **Before a first deployment**, run the initial check. It still checks the
 accounts, billing, variables, authentication, database and seeded owner.
-For each site without a rollback ID it checks the team's
-[aliases for the exact domain](https://vercel.com/docs/rest-api/aliases/list-aliases)
-and the project's [production deployments](https://vercel.com/docs/rest-api/deployments/list-deployments).
+For each site without a rollback ID it uses two team-scoped GET requests.
+[Vercel's alias list](https://vercel.com/docs/rest-api/aliases/list-aliases)
+uses `/v4/aliases` with `domain`, `limit=2` and `teamId`.
+[The deployment list](https://vercel.com/docs/rest-api/deployments/list-deployments)
+uses `/v7/deployments` with `projectId`, `target=production`, `limit=1` and
+`teamId`. A single production deployment is enough to rule out a new site.
 The alias must be absent or explicitly unassigned to a deployment in the
 expected project. A redirect, incomplete response, failed lookup or existing
 production deployment stops the check. Separately confirm domain ownership
@@ -298,30 +301,52 @@ repair it privately.
 
 ### Package and verify the authorized candidate
 
-Build from the tested checkout. Inspect the new directory under `.private/`.
-It must contain only the prebuilt output, without source control metadata,
-operator settings, credentials, backups or a static copy of the planner.
+Build from the tested checkout. Run **one** of the following blocks.
+In both modes the post-packaging `preflight-private.mjs` command runs
+offline and accepts no flags. Use `--with-remote` on a preflight only
+when also using `--hosted` as described above.
+
+**Planner without chat**
 
 ```sh
 node scripts/build-private-pilot.mjs --with-google --with-planner
 node scripts/preflight-private.mjs
 ```
 
-The second command repeats the offline check after packaging. The hosted
-planner is built in memory and staged separately. If the offline package is
-missing or stale, check the source revision, rebuild the default package
-with `npm run build` and repeat the preflight before continuing.
+**Planner with chat and its separate issuer**
 
-For chat add `--with-remote` to the planner build and verification commands.
-Build the separate issuer with `node scripts/build-pilot-issuer.mjs`. Use
+```sh
+node scripts/build-private-pilot.mjs --with-google --with-planner --with-remote
+node scripts/build-pilot-issuer.mjs
+node scripts/preflight-private.mjs
+```
+
+The hosted planner is built in memory and staged separately. If the offline
+package is missing or stale, check the source revision, rebuild the default
+package with `npm run build` and repeat the offline preflight before continuing.
+
+Inspect each new directory under `.private/`. It must contain only the
+prebuilt output, without source control metadata, operator settings,
+credentials, backups or a static copy of the planner. Use
 [prebuilt deployment](private-pilot.md#build-deploy-and-check) only with
 explicit authorization and the already checked personal account, project
-and team. Link only the printed staging directory. Decline environment
-downloads. Never upload the repository root. Confirm each alias actually
-serves the recorded candidate. Verify the issuer first when enabled.
+and team. Link only the printed staging directory for each site. Decline
+environment downloads. Never upload the repository root. Confirm each
+alias actually serves the recorded candidate. Verify the issuer first
+when enabled.
+
+After deployment, run the anonymous check matching the packaged planner.
+
+**Without chat**
 
 ```sh
 node scripts/check-private-pilot.mjs "${pilot_origin:?}" --with-google --with-planner
+```
+
+**With chat**
+
+```sh
+node scripts/check-private-pilot.mjs "${pilot_origin:?}" --with-google --with-planner --with-remote
 ```
 
 Expect the Google sign-in page and denial of anonymous planner, guest
