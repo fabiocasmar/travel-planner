@@ -4,8 +4,6 @@ import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
-import { demoOutputHelp } from './build.mjs';
-import { verifiedDemo } from './distribution.mjs';
 
 const types = new Map([
   ['index.html', 'text/html'], ['app.js', 'text/javascript'], ['styles.css', 'text/css'],
@@ -14,6 +12,7 @@ const types = new Map([
 const host = '127.0.0.1';
 
 export async function serveDemo(root) {
+  const { verifiedDemo } = await import('./distribution.mjs');
   const { files } = await verifiedDemo(root);
   const prefix = '/' + randomBytes(18).toString('base64url') + '/';
   let address;
@@ -54,14 +53,17 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     console.error('The demo accepts no command-line options. Run npm run serve:demo.');
     process.exitCode = 1;
   } else {
+    let outputHelp = '';
     try {
+      outputHelp = (await import('./build.mjs')).demoOutputHelp;
       const demo = await serveDemo(fileURLToPath(new URL('../', import.meta.url)));
       console.log('Open this private demo on this machine. Press Ctrl+C to stop.');
       console.log(demo.url);
       process.once('SIGINT', demo.close);
       process.once('SIGTERM', demo.close);
     } catch {
-      console.error('Demo server could not start.', demoOutputHelp, 'If the package is ready, check loopback access.');
+      console.error('Demo server could not start. Restore any missing tools from the reviewed checkout.',
+        outputHelp, 'If the package is ready, check loopback access.');
       process.exitCode = 1;
     }
   }
