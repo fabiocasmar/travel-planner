@@ -226,7 +226,6 @@ export function mountInvitations(container, { client, state }) {
   function guestPreview({ role, trip, traveler }) {
     const view = el('section');
     bindText(view, () => '', () => t('Guest preview'));
-    if (trip.currency && trip.spending) view.append(spendingSummary(trip));
     const editable = role === 'editor';
     function sample(label, prefix = label, suffix = '') {
       const control = button('', null);
@@ -238,6 +237,7 @@ export function mountInvitations(container, { client, state }) {
     view.append(el('h2', trip.title), el('small', () => [t('Revision ') + trip.revision, t('Route ') + trip.routeRevision,
       t('Visits ') + trip.factsRevision, t(role)].join(' · ')), el('small', () => t('Active version ') + trip.currentVersionId));
     view.append(el('small', () => traveler ? t('Your traveler · ') + travelerLabel(traveler) : t('Your traveler is unresolved.')));
+    if (trip.currency && trip.spending) view.append(spendingSummary(trip));
     if (scenario) view.append(el('small', () => t('Scenario ') + scenario.scenarioId + ' · ' + scenario.revisionId));
     if (editable) {
       const file = el('input');
@@ -279,7 +279,7 @@ export function mountInvitations(container, { client, state }) {
         const number = day.offset + 1;
         const tools = el('div');
         tools.className = 'line';
-        tools.append(sample('Add activity', 'Add activity for day ', number));
+        if (day.scheduleEditable !== false) tools.append(sample('Add activity', 'Add activity for day ', number));
         if (day.delay) tools.append(sample('Compare after a delay', 'Compare after a delay on day ', number));
         if (day.date && trip.currency && trip.travelers) tools.append(sample('Add expense', 'Add expense for day ', number));
         view.append(tools);

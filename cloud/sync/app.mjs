@@ -302,12 +302,16 @@ function moveFields() {
 // Exact shares are created dynamically. Clear their accessible error
 // state just like any other field, including when the split is changed.
 panel.addEventListener('input', ({ target }) => {
-  if (!draft?.invalidField) return;
+  if (!draft?.invalidField && !draft?.splitError) return;
   const changedSplit = target.name === 'split' && draft.invalidField.startsWith('exact-');
-  if (draft.invalidField !== target.name && !changedSplit) return;
+  const changedGroup = draft.splitError && /^(?:equal-|exact-|amount$|split$|benefits-|payerId$|reimburse$)/.test(target.name);
+  if (draft.invalidField !== target.name && !changedSplit && !changedGroup) return;
   draft.invalidField = draft.error = '';
-  target.removeAttribute('aria-invalid');
-  target.removeAttribute('aria-describedby');
+  draft.splitError = false;
+  for (const control of panel.querySelectorAll('[aria-describedby="draft-error"]')) {
+    control.removeAttribute('aria-invalid');
+    control.removeAttribute('aria-describedby');
+  }
   byId('draft-error')?.remove();
 });
 
@@ -588,7 +592,7 @@ function itinerary(day, editable) {
   for (const item of payments) section.append(paymentDetails(trip, item));
   if (editable && !trip.offlineDay) {
     const tools = el('div', null, 'line');
-    tools.append(trigger(t('Add activity'), {
+    if (day.scheduleEditable !== false) tools.append(trigger(t('Add activity'), {
       type: 'add', title: () => t('Add activity for day ') + number, dayId, name: '',
     }, t('Add activity for day ') + number));
     if (day.delay && state.phase === 'confirmed') {

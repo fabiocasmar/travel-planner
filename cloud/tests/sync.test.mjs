@@ -1306,10 +1306,17 @@ test('restricted delay reports require reservation visibility and redact cost di
   const operation = { type: 'approveDelay', candidateId: report.options[0].candidateId, query };
   assert.equal((await post('partner', { action: 'apply', scope: no.scope, input: { base, operation, key: 'delay' } })).status, 422);
   const add = { type: 'add', dayId: trip.days[0].dayId, visit: { name: 'Overlook' } };
+  assert.equal(no.trip.days[0].scheduleEditable, false);
+  const blocked = await post('partner', { action: 'apply', scope: no.scope,
+    input: { base, operation: add, key: 'restricted-add' } });
+  assert.equal(blocked.status, 422);
+  assert.deepEqual(await blocked.json(), { reason: 'protected' });
   const saved = await post('partner', { action: 'apply', scope: no.scope,
-    input: { base, operation: add, key: 'continue-planning' } });
+    input: { base, operation: { ...add, dayId: trip.days[1].dayId }, key: 'continue-planning' } });
   assert.equal(saved.status, 200);
-  assert.equal((await saved.json()).trip.days[0].visits.at(-1).name, 'Overlook');
+  const { trip: updated } = await saved.json();
+  assert.deepEqual(updated.days[0].visits, no.trip.days[0].visits);
+  assert.equal(updated.days[1].visits.at(-1).name, 'Overlook');
 });
 
 test('an itinerary-only editor can review a delay around an ordinary fixed stop without cost access', async t => {
@@ -1424,11 +1431,34 @@ test('an unlinked editor reviews exact shares, changes a mistake and chooses an 
   await payer.selectOption({ label: 'Traveler 2 · Two' });
   assert.notEqual(await border(), 'rgb(135, 47, 33)');
   assert.equal(await payer.getAttribute('aria-invalid'), null);
-  await page.getByRole('combobox', { name: 'Split' }).selectOption('exact');
+  const split = page.getByRole('combobox', { name: 'Split' });
+  await split.selectOption('equal');
+  await tap('Review expense');
+  const first = page.getByLabel('Share with Traveler 1 · One');
+  const error = page.locator('#draft-error');
+  await error.waitFor();
+  assert.equal(await error.innerText(), 'Choose at least one traveler to share the cost.');
+  await focused(first);
+  assert.equal(await first.getAttribute('aria-invalid'), 'true');
+  assert.equal(await first.getAttribute('aria-describedby'), 'draft-error');
+  await page.getByLabel('Share with Traveler 2 · Two').check();
+  assert.equal(await error.count(), 0);
+  assert.equal(await first.getAttribute('aria-invalid'), null);
+  await split.selectOption('exact');
   await fill('Share for Traveler 1 · One', '0.022');
   await fill('Share for Traveler 3 · Three', '1');
   await tap('Review expense');
-  await page.getByText(/Check the amount, shares/).waitFor();
+  await error.waitFor();
+  assert.equal(await error.innerText(), 'The shares must add up to the total paid.');
+  const firstAmount = page.getByLabel('Share for Traveler 1 · One');
+  await focused(firstAmount);
+  assert.equal(await firstAmount.getAttribute('aria-describedby'), 'draft-error');
+  await fill('Share for Traveler 3 · Three', '1.001');
+  assert.equal(await error.count(), 0);
+  assert.equal(await firstAmount.getAttribute('aria-invalid'), null);
+  await fill('Share for Traveler 3 · Three', '1');
+  await tap('Review expense');
+  await error.waitFor();
   const language = page.locator('#language');
   await language.selectOption('es');
   const shares = page.locator('#draft [inputmode=decimal]');
@@ -1545,7 +1575,7 @@ test('another day’s booking permits a scoped delay preview and approval withou
   const { scope, trip: view } = await (await post('partner', { action: 'load' })).json();
   const allowed = value => value.days.map(day => Boolean(day.delay));
   assert.deepEqual(allowed(view), [true, true, false]);
-  assert.deepEqual(view.days.map(day => day.scheduleEditable), [true, true, false]);
+  assert.deepEqual(view.days.map(day => day.scheduleEditable !== false), [true, true, false]);
   const preview = await access.withTrip('host', trip.tripId, 'owner', ctx =>
     previewGuest(ctx, 'editor', { spending: false, reservations: false }));
   assert.deepEqual(preview.trip, view);
@@ -2476,5 +2506,39 @@ for (const scenario of ['extra release', 'missing shell', 'incomplete shell']) {
       assert.equal(await page.evaluate(() => localStorage.getItem('travel-planner:single-day:v1')), before);
       if (scenario === 'missing shell') assert.ok(!await page.evaluate(name => caches.has(name), activeKey));
     }
+  });
+}
+
+for (const kind of ['add', 'move', 'approveDelay']) {
+  test('guest undo cannot change a restricted schedule after ' + kind, async t => {
+    const { trip, post, phone } = await fixture(t, { local: dinnerTrip() });
+    const { tripId } = trip;
+    const dayId = trip.days[0].dayId;
+    const grant = await access.issueInvitation('host', tripId, { recipientUid: 'partner', role: 'editor' });
+    await access.redeemInvitation('partner', tripId, grant.code);
+    const read = async who => (await post(who, { action: 'load' })).json();
+    const { scope } = await read('partner');
+    const send = (base, operation) => post('partner', { action: 'apply', scope,
+      input: { key: crypto.randomUUID(), base, operation } });
+    const add = { type: 'add', dayId, visit: { name: 'Extra stop' } };
+    let operation = add;
+    if (kind === 'move') {
+      operation = { type: 'move', dayId: trip.days[1].dayId, visitId: trip.days[0].visits[1].visitId, confirmed: true };
+    } else if (kind === 'approveDelay') {
+      const query = { dayId, baseTime: '17:20', delayMinutes: 50 };
+      const report = await plans.delay('host', tripId, { base: baseOf(trip), query }, (await read('host')).scope);
+      operation = { type: 'approveDelay', query, candidateId: report.options[0].candidateId };
+    }
+    const result = await plans.apply('host', tripId, { key: crypto.randomUUID(), base: baseOf(trip), operation });
+    const loaded = await read('partner');
+    assert.equal(loaded.trip.undo, null);
+    const { page } = await phone('partner');
+    assert.equal(await page.getByRole('button', { name: 'Add activity for day 1' }).count(), 0);
+    for (const input of [add, { type: 'undo' }]) {
+      const rejected = await send(baseOf(result.trip), input);
+      assert.equal(rejected.status, 422);
+      assert.deepEqual(await rejected.json(), { reason: 'protected' });
+    }
+    assert.deepEqual((await plans.load('host', tripId)).trip, result.trip);
   });
 }

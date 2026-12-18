@@ -1427,7 +1427,11 @@ test('owner previews and changes the open guest view, including a same-role down
   await check('Share spending').check();
   await button('Preview guest view').click();
   await preview.getByText(/Ferry ticket/).waitFor();
-  assert.doesNotMatch(await preview.innerText(), privateValues);
+  assert.deepEqual(await preview.getByRole('heading', { level: 2 }).allTextContents(),
+    ['Harbor visit', 'Shared spending']);
+  const previewText = await preview.innerText();
+  assert.match(previewText, /Harbor visit[\s\S]*Your traveler[\s\S]*Shared spending/);
+  assert.doesNotMatch(previewText, privateValues);
   assert.ok(await host.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await button('Invite').click();
   await panel.getByText(/Invitation saved/).waitFor();

@@ -1,6 +1,8 @@
 import { domain } from './domain.mjs';
 
 export const shared = Object.fromEntries([
+  ["Choose at least one traveler to share the cost.","Elige al menos un viajero para repartir el gasto."],
+  ["The shares must add up to the total paid.","La suma de las partes debe coincidir con el total pagado."],
   ["Traveler {0}","Viajero {0}"],
   ["Traveler {0} · {1}","Viajero {0} · {1}"],
   ["Shared fund","Fondo común"],
