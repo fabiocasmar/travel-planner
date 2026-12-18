@@ -133,6 +133,17 @@ test('a failed registration keeps sign-in available and explains the limitation'
   await page.goto(url);
   await page.getByText('Install Travel Planner', { exact: true }).click();
   assert.match(await page.getByRole('status').innerText(), /Offline launch is unavailable/);
+  await page.evaluate(() => {
+    const event = new Event('beforeinstallprompt', { cancelable: true });
+    event.prompt = async () => { document.title = 'Still installable'; };
+    event.userChoice = Promise.resolve({ outcome: 'dismissed' });
+    window.dispatchEvent(event);
+  });
+  const install = page.getByRole('button', { name: 'Install app' });
+  assert.ok(await install.isVisible());
+  await install.click();
+  assert.equal(await page.title(), 'Still installable');
+  assert.match(await page.getByRole('status').innerText(), /Offline launch is unavailable/);
   assert.ok(await page.getByText('Private title').isVisible());
   assert.deepEqual(await page.evaluate(() => caches.keys()), []);
 });

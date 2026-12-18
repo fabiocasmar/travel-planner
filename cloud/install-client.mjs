@@ -22,7 +22,7 @@
       ? 'En Safari, toca Compartir, elige Agregar a inicio y activa Abrir como app web. En Chrome, abre el menú y elige Instalar aplicación o Agregar a la pantalla principal. Al abrir la app, inicia sesión si se solicita.'
       : 'In Safari, tap Share, choose Add to Home Screen and turn on Open as Web App. In Chrome, open the menu and choose Install app or Add to Home screen. Sign in when prompted after launch.';
     install.textContent = spanish ? 'Instalar aplicación' : 'Install app';
-    install.hidden = !invitation || unavailable;
+    install.hidden = !invitation;
     status.textContent = unavailable ? (spanish ? 'No se pudo activar el modo sin conexión. Puedes usar el navegador.'
       : 'Offline launch is unavailable. You can still use the browser.') : '';
   }
