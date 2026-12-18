@@ -879,7 +879,7 @@ function renderPage() {
 // Optional features are mounted by the host's shared entry module. The file
 // planner never imports this page or creates a connection.
 export function mountSharedTrip({
-  snapshot, pending, wait, request, readSavedDay, canReplay, onChange, onConfirmed, onPending, onExit, mount, mountOffline,
+  snapshot, pending, wait, request, readSavedDay, canReplay, onChange, onConfirmed, onPending, onExit, beforeSignOut, mount, mountOffline,
 } = {}) {
   if (client) throw new Error('A shared trip is already mounted.');
   const extensions = byId('extensions');
@@ -974,12 +974,15 @@ export function mountSharedTrip({
       } else resume?.();
     },
   });
-  signOut.onclick = () => client.signOut().catch(() => {
-    // The client has stopped. Keep just the warning phase so a language
-    // change cannot dismiss the instructions for clearing the device.
-    state = { phase: 'signOutIncomplete' };
-    render();
-  });
+  signOut.onclick = () => {
+    if (beforeSignOut && !beforeSignOut()) return;
+    return client.signOut().catch(() => {
+      // The client has stopped. Keep just the warning phase so a language
+      // change cannot dismiss the instructions for clearing the device.
+      state = { phase: 'signOutIncomplete' };
+      render();
+    });
+  };
   const visibility = () => client.setHidden(document.hidden);
   const { signal } = events;
   document.addEventListener('pointerup', event => {

@@ -1,3 +1,4 @@
+import { confirmSavedSignOut } from '../../cloud/sync/offline.mjs';
 import { mountActivity } from '../../cloud/sync/activity.mjs';
 import { owner } from '../i18n/owner.mjs';
 import { shared as messages } from '../i18n/shared.mjs';
@@ -14,6 +15,7 @@ import { reportError } from './views.mjs';
 import { drafts } from './drafts.mjs';
 
 async function signOut(event) {
+  if (!confirmSavedSignOut(t)) return;
   const control = event.currentTarget;
   control.disabled = true;
   try {

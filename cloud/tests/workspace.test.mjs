@@ -74,6 +74,7 @@ async function setup(t, assets = new Map([['index.html', 'Owner planner'], ['app
     // Forward only that fixture's credentials from the dedicated local origin.
     if (browser && /(?:Chrome|AppleWebKit)\//.test(req.headers['user-agent'])) {
       if (browser.disconnected) return req.socket.destroy();
+      if (browser.unavailable && req.url === '/shared/api') return res.writeHead(503).end();
       if (browser.dropFirstApply && req.url === '/shared/api') {
         let body = '';
         req.on('data', chunk => { body += chunk; });
@@ -3832,6 +3833,7 @@ for (const reason of ['switch', 'missing']) test('offline edge signs out the act
     assert.equal(await read(), null);
   }
   assert.equal((await editor.send('/shared/api', { action: 'load' })).status, 200);
+  if (reason === 'switch') page.once('dialog', prompt => prompt.accept());
   await page.getByRole('button', { name: 'Sign out' }).click();
   await page.getByText('Signed out', { exact: true }).waitFor();
   assert.equal(await read(), null);
@@ -4652,4 +4654,65 @@ for (const role of ['viewer', 'editor']) test('reader isolation login avoids inv
   assert.equal(await status.innerText(), 'Sign in again to check saved days.');
   assert.doesNotMatch(await page.locator('body').innerText(), /queued|Seaside|Pier/);
   assert.equal(await page.evaluate(key => JSON.parse(localStorage.getItem(key)).pending, daysKey), null);
+});
+
+for (const entry of ['owner', 'guest', 'shared', 'reader']) test('sign-out review protects the saved batch on the ' + entry + ' page', async t => {
+  const { page, proxy, owner, editor, saved, read, load, trip } = await queuedDevice(t);
+  if (entry !== 'reader') {
+    // Another tab can finish queuing while the online user is already
+    // looking at their library. Recreate the same validated record.
+    await page.evaluate(key => localStorage.removeItem(key), daysKey);
+    if (entry === 'owner') {
+      await owner.json({ action: 'select', tripId: trip.tripId });
+      proxy.identity = owner;
+    }
+    await page.goto(proxy.origin + (entry === 'shared' ? '/shared/' : '/planner/'));
+    await page.getByRole('button', { name: 'Sign out' }).waitFor();
+    if (entry === 'shared') await page.getByText('Keep days on this device', { exact: true }).waitFor();
+    if (entry === 'owner') await page.getByRole('heading', { name: 'My trips' }).waitFor();
+    await page.evaluate(([key, value]) => localStorage.setItem(key, JSON.stringify(value)), [daysKey, saved]);
+  }
+  const signOut = page.getByRole('button', { name: 'Sign out' });
+  const prompts = [];
+  page.on('dialog', async dialog => {
+    prompts.push(dialog.message());
+    if (prompts.length === 1) await dialog.dismiss();
+    else await dialog.accept();
+  });
+  await signOut.click();
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0], /unsent visits/);
+  assert.deepEqual(await read(), saved);
+  assert.equal((await proxy.identity.send('/shared/api', { action: 'load' })).status, 200);
+  await page.evaluate(key => {
+    const current = JSON.parse(localStorage.getItem(key));
+    localStorage.setItem(key, JSON.stringify({ ...current, sealed: true }));
+  }, daysKey);
+  await signOut.click();
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[1], /already be saved/);
+  if (['owner', 'guest'].includes(entry)) await page.waitForURL(proxy.origin + '/');
+  else await page.getByText('Signed out', { exact: true }).waitFor();
+  assert.equal(await read(), null);
+  assert.equal((await proxy.identity.send('/shared/api', { action: 'load' })).status, 401);
+  if (entry !== 'owner') assert.deepEqual((await load()).visitFacts ?? [], []);
+});
+
+test('an interrupted access check with no queue explains how to retry on the planner and reader', async t => {
+  const proxy = {};
+  await deviceCase(t, proxy);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 740 } });
+  await keepTwo(page, proxy);
+  proxy.unavailable = true;
+  for (const path of ['/planner/', '/shared/saved.html']) {
+    await page.goto(proxy.origin + path);
+    const status = page.getByText(/Sync could not|Offline · showing|Could not check saved days/);
+    await status.waitFor();
+    assert.equal(await status.innerText(), 'Could not check saved days. Try again when connected.');
+  }
+  proxy.unavailable = false;
+  await page.getByRole('button', { name: 'Sync now' }).click();
+  await page.getByText('Saved days checked', { exact: true }).waitFor();
 });

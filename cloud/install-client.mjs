@@ -161,6 +161,9 @@
       : 'Permissions changed. Review the saved visits before sending.';
     else if (outcome === 'conflict') result.textContent = spanish
       ? 'El viaje cambió. Revisa las visitas pendientes.' : 'The trip changed. Check your queued visits.';
+    else if (outcome === 'unchecked') result.textContent = spanish
+      ? 'No se pudieron comprobar los días guardados. Vuelve a intentarlo cuando tengas conexión.'
+      : 'Could not check saved days. Try again when connected.';
     else if (outcome === 'waiting') result.textContent = spanish
       ? 'No se pudo confirmar la sincronización.' : 'Sync could not be confirmed.';
     else result.textContent = '';

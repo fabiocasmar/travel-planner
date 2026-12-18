@@ -1,5 +1,5 @@
 import { syncRequest } from './client.mjs';
-import { daysCache, daysKey, deviceDays, lifetime, reconcileDays, removalControl, sameGrant } from './offline.mjs';
+import { confirmSavedSignOut, daysCache, daysKey, deviceDays, lifetime, reconcileDays, removalControl, sameGrant } from './offline.mjs';
 
 const files = ['saved.html', 'saved.mjs', 'offline.mjs', 'client.mjs', 'style.css',
   'i18n/language.mjs', 'i18n/shared.mjs', 'i18n/domain.mjs'];
@@ -260,6 +260,7 @@ export function dayControls({ t, locale, calendarDate, bindText }, planner = fal
   });
   return {
     planner,
+    beforeSignOut: () => confirmSavedSignOut(t),
     refresh: render,
     mountOffline(container, context) {
       if (state?.scope !== context.state.scope) {
