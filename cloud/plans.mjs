@@ -152,14 +152,16 @@ function canUndo({ role, permissions }, value, operation) {
   // fact would retain a newly added priced visit off the route.
   if (value.proposalUndo) return permissions.spending || sameRoutePrices(value, value.proposalUndo.previous);
   const { visitId, dayId, previous } = value.routeUndo;
-  if (!previous) return !activeReservation(value, visitId) && (permissions.spending || !routePrices(value).has(visitId));
   try {
+    // Apply the same visible locks as a forward rename to every inverse,
+    // including removal of an activity added by the owner.
+    const { day: source } = editableVisit(guestPlanningView(value, permissions), visitId);
+    if (!previous) return !activeReservation(value, visitId) && (permissions.spending || !routePrices(value).has(visitId));
     // Legacy snapshots might invalidate directed fares on restoration.
     const next = undoRoute(value);
     if (!permissions.spending && !sameRoutePrices(value, next)) return false;
-    // A name-only inverse cannot change a hidden booking's timing.
-    if (operation === 'edit' && !permissions.reservations && onlyRestoresName(value)) return true;
-    const { day: source } = editableVisit(value, visitId);
+    // A name-only inverse leaves every existing route conflict unchanged.
+    if (operation === 'edit' && onlyRestoresName(value)) return true;
     const destination = value.days.find(day => day.dayId === dayId);
     if (!destination || previous.fixed || ![source, destination].every(day =>
       canUseReservationTiming(value, permissions.reservations, day))) return false;

@@ -1649,7 +1649,9 @@ test('shared schedule with Google invitations updates the full owner planner wit
     const response = await editor.send('/shared/api', { action, scope, input });
     assert.equal(response.status, 200);
     const value = await response.json();
-    assert.doesNotMatch(JSON.stringify(value), /Private notebook|Private route|9321|estimateMinor|planning|participant|@/);
+    // A random UUID or review digest can contain the same four digits.
+    // Keep checking the private amount as a number or a textual value.
+    assert.doesNotMatch(JSON.stringify(value), /Private notebook|Private route|(?<![\da-f-])9321(?![\da-f-])|estimateMinor|planning|participant|@/);
     return value;
   };
   const { scope } = await send('load');

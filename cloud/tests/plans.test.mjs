@@ -366,3 +366,29 @@ test('the schedule service keeps guest name-only additions and reviewed approval
   assert.equal(scheduled.trip.days[1].visits[0].fixed, true);
   assert.equal(scheduled.trip.days[1].visits[0].estimateMinor, 20);
 });
+
+test('when the owner adds a locked stop no guest can remove it by undo, even with all permissions', async () => {
+  const { trip } = await plans.migrate('owner', outline());
+  const { tripId } = trip;
+  const editors = ['basic', 'booking', 'spending', 'both'];
+  for (const recipientUid of editors) {
+    const permissions = { reservations: ['both', 'booking'].includes(recipientUid), spending: ['both', 'spending'].includes(recipientUid) };
+    const grant = await access.issueInvitation('owner', tripId, { recipientUid, role: 'editor', permissions });
+    await access.redeemInvitation(recipientUid, tripId, grant.code);
+  }
+  let current = trip;
+  for (const priced of [false, true]) {
+    const visit = { name: 'Timed entry', time: '10:00', timeZone: 'UTC', fixed: true, durationMinutes: 30,
+      ...(priced && { estimateMinor: 550 }) };
+    const { trip: added } = await plans.apply('owner', tripId, { key: crypto.randomUUID(), base: baseOf(current),
+      operation: { type: 'add', dayId: trip.days[1].dayId, visit } });
+    const undo = { key: crypto.randomUUID(), base: baseOf(added), operation: { type: 'undo' } };
+    for (const editor of editors) {
+      assert.equal((await plans.load(editor, tripId)).trip.undo, null);
+      await assert.rejects(plans.apply(editor, tripId, undo), /Undo is unavailable/);
+    }
+    assert.deepEqual((await plans.load('owner', tripId)).trip, added);
+    current = (await plans.apply('owner', tripId, undo)).trip;
+    assert.deepEqual(current.days, trip.days);
+  }
+});

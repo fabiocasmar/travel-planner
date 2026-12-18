@@ -1749,7 +1749,9 @@ test('the owner can still rename a fixed stop without changing its schedule', as
   const local = scheduleTrip();
   const stop = local.days[0].visits[1];
   Object.assign(stop, { fixed: true, time: '13:00', durationMinutes: 20 });
-  const { phone, trip } = await fixture(t, { local });
+  const { phone, trip, post } = await fixture(t, { local });
+  const grant = await access.issueInvitation('host', trip.tripId, { recipientUid: 'partner', role: 'editor' });
+  await access.redeemInvitation('partner', trip.tripId, grant.code);
   const owner = await phone('host');
   const guest = await phone('partner');
   const blocked = { name: /Edit schedule Gallery|Move Gallery/ };
@@ -1764,6 +1766,23 @@ test('the owner can still rename a fixed stop without changing its schedule', as
   const { trip: updated } = await plans.load('host', trip.tripId);
   assert.deepEqual(updated.days[0].visits[1], { ...trip.days[0].visits[1], name: 'Riverside gallery' });
   assert.equal(updated.revision, trip.revision + 1);
+  const button = { name: 'Undo last edit', exact: true };
+  assert.equal(await owner.page.getByRole('button', button).count(), 1);
+  assert.equal(await guest.page.getByRole('button', button).count(), 0);
+  await guest.page.reload();
+  await guest.text('Revision 2');
+  assert.equal(await guest.page.getByRole('button', button).count(), 0);
+  const latest = await (await post('partner', { action: 'load' })).json();
+  assert.equal(latest.trip.undo, null);
+  const denied = await post('partner', { action: 'apply', scope: latest.scope,
+    input: { key: 'locked-name', base: baseOf(updated), operation: { type: 'undo' } } });
+  assert.equal(denied.status, 409);
+  assert.deepEqual(await denied.json(), {});
+  assert.deepEqual((await plans.load('host', trip.tripId)).trip, updated);
+  await owner.tap('Undo last edit');
+  await owner.tap('Confirm undo');
+  await guest.text('Revision 3');
+  assert.deepEqual((await plans.load('host', trip.tripId)).trip.days, trip.days);
 });
 
 test('shared schedule keeps the actual booked slot protected after an owner moves the visit', async t => {
@@ -2328,4 +2347,62 @@ test('legacy undo requires an unbroken revision and an older host cannot reopen 
   assert.equal(added.trip.undo, 'edit');
   await checkPublic();
   assert.equal((await undo(added.trip)).status, 200);
+});
+
+for (const conflict of ['closing time', 'fixed overlap']) {
+  test('an authorized rename stays reversible despite an existing ' + conflict, async t => {
+    let local = scheduleTrip();
+    const [first] = local.days;
+    const [target, other] = first.visits;
+    if (conflict === 'closing time') {
+      local = configureRoute(local, { stops: [{ visitId: target.visitId, opens: '07:00', closes: '09:10' }] });
+    } else {
+      Object.assign(other, { fixed: true, time: '09:15', timeZone: 'UTC', durationMinutes: 30 });
+    }
+    const { trip, post, phone } = await fixture(t, { local });
+    const { tripId } = trip;
+    const editor = await phone('partner');
+    const incoming = editor.page.waitForRequest(req => sharedAction(req) === 'apply');
+    await editor.tap('Rename Lookout');
+    await editor.fill('Activity name', 'Roof garden');
+    await editor.tap('Save activity');
+    await editor.text('Revision 2');
+    const request = (await incoming).postDataJSON();
+    const receipt = await (await post('partner', request)).json();
+    assert.equal(receipt.replayed, true);
+    assert.equal(receipt.trip.undo, 'edit');
+    assert.deepEqual(receipt.trip, (await plans.load('partner', tripId)).trip);
+    for (const reservations of [true, false]) {
+      const preview = await access.withTrip('host', tripId, 'owner',
+        context => previewGuest(context, 'editor', { reservations, spending: false }));
+      assert.equal(preview.trip.undo, 'edit');
+    }
+    await editor.tap('Undo last edit');
+    await editor.tap('Confirm undo');
+    await editor.text('Revision 3');
+    const restored = (await plans.load('host', tripId)).trip;
+    assert.deepEqual(restored.days, trip.days);
+    assert.deepEqual(restored.routeData, trip.routeData);
+    assert.deepEqual(restored.expenses, trip.expenses);
+  });
+}
+
+test('rename undo respects a visible booking or later completion even for an otherwise eligible name change', async t => {
+  const local = scheduleTrip();
+  const [day] = local.days;
+  const [{ visitId }] = day.visits;
+  const { trip } = await fixture(t, { local: reserveSlot(local, day, day.visits[0]) });
+  const { tripId } = trip;
+  const invitation = await access.issueInvitation('host', tripId, { recipientUid: 'limited', role: 'editor' });
+  await access.redeemInvitation('limited', tripId, invitation.code);
+  const apply = (uid, key, before, operation) => plans.apply(uid, tripId, { key, base: baseOf(before), operation });
+  const changed = await apply('limited', 'rename', trip, { type: 'edit', visitId, changes: { name: 'Tower' } });
+  assert.equal(changed.trip.undo, 'edit');
+  assert.equal((await plans.load('partner', tripId)).trip.undo, null);
+  await assert.rejects(apply('partner', 'blocked', changed.trip, { type: 'undo' }), /Undo is unavailable/);
+  const done = await apply('host', 'complete', changed.trip, { type: 'complete', visitId, actualDate: day.date });
+  assert.equal((await plans.load('limited', tripId)).trip.undo, null);
+  await assert.rejects(apply('limited', 'completed', done.trip, { type: 'undo' }), /Undo is unavailable/);
+  assert.deepEqual((await plans.load('host', tripId)).trip, done.trip);
+  assert.deepEqual(done.trip.reservations, trip.reservations);
 });
