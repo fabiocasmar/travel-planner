@@ -12,7 +12,7 @@ import { createCloudTrips, baseOf, previewGuest } from '../plans.mjs';
 import { createLibrary } from '../library.mjs';
 import { createPrivateFileHandler } from '../files.mjs';
 import { createSyncHandler } from '../sync-handler.mjs';
-import { addVisit, createTrip, endDateFor, updateTrip } from '../../src/domain/trips.mjs';
+import { addExpense, addVisit, createTrip, endDateFor, updateTrip } from '../../src/domain/trips.mjs';
 import { configureRoute } from '../../src/domain/routes.mjs';
 import { makeProposal } from '../../src/domain/proposals.mjs';
 import { pilotCases } from '../../scripts/pilot-fixtures.mjs';
@@ -536,6 +536,7 @@ test('opt in to one day, restart without a network, replay one completion and cl
   assert.deepEqual(shell.sort(), [
     '/shared/', '/shared/app.mjs', '/shared/client.mjs', '/shared/i18n/domain.mjs', '/shared/i18n/language.mjs',
     '/shared/i18n/shared.mjs', '/shared/offline-ui.mjs', '/shared/offline.mjs', '/shared/start.mjs', '/shared/style.css',
+    '/shared/ui/print.mjs',
   ]);
   assert.ok(!shell.some(file => /api|private|files/.test(file)));
   await a.context.setOffline(true);
@@ -2162,4 +2163,50 @@ test('shared focus resumes the same field after a scoped access check unless the
   await visibility(page, false);
   await text('Confirmed');
   await focused(menu);
+});
+
+test('shared print preview follows current permissions and closes during revocation', async t => {
+  const base = dinnerTrip();
+  const local = addExpense(base, base.days[0].dayId, { description: 'Private purchase', amountMinor: 895 });
+  const { phone, trip } = await fixture(t, { local });
+  await access.revoke('host', trip.tripId, 'reader');
+  const grant = await access.issueInvitation('host', trip.tripId, { recipientUid: 'reader', role: 'viewer' });
+  await access.redeemInvitation('reader', trip.tripId, grant.code);
+  const restricted = await phone('reader');
+  await restricted.tap('Print itinerary');
+  const preview = restricted.page.getByRole('dialog', { name: 'Print preview' });
+  assert.equal(await preview.getByLabel('Reservation status and times').count(), 0);
+  assert.equal(await preview.getByLabel('Payments in trip currency').count(), 0);
+  assert.doesNotMatch(await preview.innerText(), /Private|shared reference|8\.95/);
+  await restricted.page.keyboard.press('Escape');
+
+  const { page, tap } = await phone('partner');
+  await tap('Print itinerary');
+  const dialog = page.getByRole('dialog', { name: 'Print preview' });
+  const paper = dialog.locator('.itinerary-paper');
+  assert.doesNotMatch(await paper.innerText(), /Private|shared reference|8\.95/);
+  await dialog.getByLabel('Reservation status and times').check();
+  await dialog.getByLabel('Payments in trip currency').check();
+  assert.match(await paper.innerText(), /8\.95/);
+  assert.ok(await paper.getByText(/booking/).count() > 0);
+  assert.doesNotMatch(await paper.innerText(), /Private|shared reference/);
+  await page.evaluate(() => {
+    const open = window.open;
+    window.open = (...args) => {
+      const child = open(...args);
+      child.print = () => {};
+      return child;
+    };
+  });
+  const [output] = await Promise.all([page.waitForEvent('popup'), tap('Print or save PDF')]);
+  assert.match(await output.locator('body').innerText(), /8\.95/);
+  assert.doesNotMatch(await output.content(), /Private|shared reference/);
+  const closed = output.waitForEvent('close');
+  await access.revoke('host', trip.tripId, 'partner');
+  await visibility(page, true);
+  await visibility(page, false);
+  await page.getByText('Access ended', { exact: true }).waitFor();
+  await dialog.waitFor({ state: 'detached' });
+  await closed;
+  assert.doesNotMatch(await page.locator('body').innerText(), /Private|Print itinerary|8\.95/);
 });

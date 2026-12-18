@@ -1,4 +1,5 @@
 import { calendarDate, decimalInput, decimalText, feedback, money, t, watchValues } from './i18n/language.mjs';
+import { printButton } from './ui/print.mjs';
 import { baseOf, createSyncClient } from './client.mjs';
 
 const byId = name => document.getElementById(name);
@@ -642,6 +643,7 @@ function renderPage() {
     summary.append(el('small', person ? t('Your traveler · ') + t('Traveler ') + person.number
       + (person.name ? ' · ' + person.name : '') : t('Your traveler is unresolved.')));
   }
+  if (phase === 'confirmed' && !state.refreshing && !trip.offlineDay) summary.append(printButton(trip));
   const scenario = trip.selectedScenario;
   if (scenario) summary.append(el('small', t('Scenario ') + scenario.scenarioId + ' · ' + scenario.revisionId));
   const editable = role !== 'viewer' && !state.pending && !draft;

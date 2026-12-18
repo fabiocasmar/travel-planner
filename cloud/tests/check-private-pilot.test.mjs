@@ -10,7 +10,7 @@ const login = createPilotLogin('a'.repeat(36));
 const headers = { 'Cache-Control': 'private, no-store' };
 const assets = ['/shared/', '/shared/style.css', '/shared/start.mjs', '/shared/app.mjs',
   '/shared/client.mjs', '/shared/offline-ui.mjs',
-  '/shared/i18n/language.mjs', '/shared/i18n/shared.mjs', '/shared/i18n/domain.mjs'];
+  '/shared/i18n/language.mjs', '/shared/i18n/shared.mjs', '/shared/i18n/domain.mjs', '/shared/ui/print.mjs'];
 const missing = ['/mcp', '/shared/offline-worker.mjs', '/shared/integrations/private-files.mjs'];
 
 function serve(path) {

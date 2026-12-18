@@ -398,3 +398,11 @@ select:not(#language, #trip-controls select) {
 }
 label .full-value { order: 1; color: #48675f; font-size: .9375rem; font-weight: 400; }
 .full-value::after { content: attr(data-value); }
+
+/* Native print on the live page must not expose other days or account data.
+   The selected itinerary has its own isolated print document. */
+@media print {
+  @page { margin: 0; }
+  body > * { display: none !important; }
+  body::before { content: attr(data-print-hint); display: block; padding: 20mm; }
+}

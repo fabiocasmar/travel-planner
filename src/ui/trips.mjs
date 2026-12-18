@@ -4,6 +4,7 @@ import { scenariosButton } from './scenarios.mjs';
 import { site } from './site.mjs';
 import { summaryButton } from './wrap-up.mjs';
 import { shortlistButton } from './shortlist.mjs';
+import { printButton } from './print.mjs';
 import { calendarButton } from './calendar.mjs';
 import { checklist } from './checklist.mjs';
 import { renderReservations } from './reservations.mjs';
@@ -202,7 +203,7 @@ export function showTrip(container, trip, index, { home, save, duplicate, remove
   actions.append(
     button(t('Trip preferences'), () => preferences.editTrip(trip.tripId), 'quiet'),
     button(t('Duplicate trip'), () => duplicateForm(trip, duplicate), 'quiet'),
-    calendarButton(trip),
+    printButton(trip, day), calendarButton(trip),
     button(t('Download backup'), () => download('backup'), 'quiet'));
   if (storage.canDelete?.(trip.tripId) !== false) {
     actions.append(button(t('Delete trip'), () => editor(t('Delete trip?'), t('Confirm deletion'), [

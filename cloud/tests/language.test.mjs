@@ -12,7 +12,7 @@ test('hosted controls, sign-in and shared modules have translated message keys',
     [{ ...planner, ...shared, ...owner }, ['../src/ui/hosted', '../src/ui/cloud-usage', '../src/ui/cloud-trash',
       '../src/ui/draft-fields', '../src/ui/drafts', '../src/ui/owner-conflicts']],
     [shared, ['guest', 'sync/app', 'sync/start', 'sync/offline-ui', 'sync/invitations', 'sync/remote-chat',
-      '../src/integrations/private-files']],
+      '../src/ui/print', '../src/integrations/private-files']],
   ]) {
     for (const [key, translation] of Object.entries(catalog)) {
       assert.deepEqual(translation.match(/\{\d+\}/g)?.sort(), key.match(/\{\d+\}/g)?.sort(), key);

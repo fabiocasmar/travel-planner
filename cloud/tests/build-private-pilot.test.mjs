@@ -13,7 +13,7 @@ function fixture(t) {
   for (const file of readdirSync(new URL('../', import.meta.url))) {
     if (file.endsWith('.mjs')) cpSync(new URL('../' + file, import.meta.url), join(cloud, file));
   }
-  for (const path of ['cloud/sync', 'cloud/guest.html', 'src/domain', 'src/i18n', 'scripts/mcp-tools.mjs']) {
+  for (const path of ['cloud/sync', 'cloud/guest.html', 'src/domain', 'src/i18n', 'src/ui/print.mjs', 'scripts/mcp-tools.mjs']) {
     cpSync(new URL('../../' + path, import.meta.url), join(root, path), { recursive: true });
   }
   // Exercise npm ci in an isolated dependency-free fixture. No project login,
@@ -40,7 +40,7 @@ test('the private bundle routes only the login and authenticated surface to one 
     (!route.methods || route.methods.includes(method)) && new RegExp(route.src).test(path));
   for (const [method, paths] of [
     ['GET', ['/', '/shared/', '/shared/start.mjs', '/shared/style.css', '/shared/app.mjs', '/shared/client.mjs', '/shared/offline-ui.mjs',
-      '/shared/i18n/language.mjs', '/shared/i18n/shared.mjs', '/shared/i18n/domain.mjs']],
+      '/shared/i18n/language.mjs', '/shared/i18n/shared.mjs', '/shared/i18n/domain.mjs', '/shared/ui/print.mjs']],
     ['POST', ['/session', '/logout', '/shared/api']],
   ]) {
     for (const path of paths) assert.equal(match(method, path)?.dest, '/pilot');
@@ -53,7 +53,7 @@ test('the private bundle routes only the login and authenticated surface to one 
     maxDuration: 45, regions: ['iad1'], shouldAddHelpers: false,
   });
   const func = join(output, 'functions/pilot.func');
-  for (const path of ['cloud/pilot-runtime.mjs', 'cloud/sync/index.html', 'scripts/mcp-tools.mjs', 'src/domain/trips.mjs']) {
+  for (const path of ['cloud/pilot-runtime.mjs', 'cloud/sync/index.html', 'scripts/mcp-tools.mjs', 'src/domain/trips.mjs', 'src/ui/print.mjs']) {
     assert.ok(existsSync(join(func, path)));
   }
   for (const path of ['cloud/.env', 'cloud/unlisted.mjs', 'src/domain/unlisted.mjs', 'cloud/sync/unlisted.html',
