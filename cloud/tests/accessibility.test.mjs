@@ -331,3 +331,31 @@ test('an invalid invitation stays described across language changes without shif
   assert.equal(await field.getAttribute('aria-invalid'), null);
   assert.equal(await field.evaluate(node => node.validity.valid), true);
 });
+
+test('a narrow day picker reveals the full selected date across zoom, translation and a day change', async t => {
+  const { page, url, button } = await setup(t);
+  await page.goto(url);
+  await button('Edit trip').waitFor();
+  const picker = page.locator('.picker > select');
+  const value = page.locator('.picker > .full-value');
+  await scale(page);
+  for (const language of ['en', 'es']) {
+    await page.locator('#language').selectOption(language);
+    for (const offset of ['0', '1']) {
+      await picker.selectOption(offset);
+      const text = await picker.evaluate(control => control.selectedOptions[0].text);
+      const date = offset === '0' ? '09' : '10';
+      const number = Number(offset) + 1;
+      assert.equal(text, language === 'es' ? 'Día ' + number + ' · ' + date + '/09/2030'
+        : 'Day ' + number + ' · 2030-09-' + date);
+      await value.waitFor({ timeout: 1500 });
+      assert.equal(await value.getAttribute('data-value'), text);
+      assert.equal(await value.getAttribute('aria-hidden'), 'true');
+      assert.ok(await value.evaluate(el => el.scrollWidth <= el.clientWidth));
+      await fits(page);
+    }
+  }
+  await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await value.waitFor({ state: 'detached', timeout: 1500 });
+});

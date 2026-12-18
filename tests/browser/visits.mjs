@@ -51,6 +51,9 @@ test('phone editor previews fixed moves, completion and undo without dropping vi
   await click('Save activity');
   await click('Edit activity');
   const warning = page.locator('#activity-warning');
+  assert.equal(await warning.getAttribute('role'), 'status');
+  assert.equal(await warning.evaluate(node => Boolean(node.closest('[hidden]'))), false);
+  assert.equal(await warning.textContent(), '');
   await warning.evaluate(node => {
     window.warningUpdates = [];
     new MutationObserver(changes => {
