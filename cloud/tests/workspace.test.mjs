@@ -2473,6 +2473,7 @@ test('disrupted day on the private planner uses one requested forecast, rechecks
   await review.getByText(/Booking · Dinner/).waitFor();
   assert.doesNotMatch(await review.innerText(), /Private table|providerReference/);
   assert.deepEqual(await load(), initial);
+  await page.clock.fastForward(75000);
   await tap('Approve changes');
   await dialog.waitFor({ state: 'detached' });
   const approved = await load();

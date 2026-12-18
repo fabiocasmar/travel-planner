@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { compareDisruption } from '../src/domain/delay.mjs';
+import { compareDelay, compareDisruption } from '../src/domain/delay.mjs';
 import { approveProposal, makeProposal, previewProposal, undoProposal } from '../src/domain/proposals.mjs';
 import { configureRoute, dayRules, routeClock } from '../src/domain/routes.mjs';
 import { addExpense, addVisit, createTrip, toBackup } from '../src/domain/trips.mjs';
@@ -207,4 +207,35 @@ test('18:00 in Tokyo has passed at 20:00 on the same local date', () => {
   assert.throws(() => compareDisruption(trip, dayId, {
     reason: 'cancel', baseTime: '18:00', now: Date.parse('2034-06-01T11:00Z'), delayMinutes: 0, visitId, replacementId,
   }), /has passed/);
+});
+
+for (const kind of ['replanDay', 'delayChoice']) test('a reviewed ' + kind + ' survives a later minute without losing stale-impact checks', async () => {
+  const { trip: input, dayId, dinner, book } = gallery();
+  const trip = configureRoute(input, { days: [{ dayId, startTime: '17:00' }] });
+  const query = { reason: 'delay', baseTime: '17:25', delayMinutes: 20, now: Date.parse('2034-06-01T17:25:49Z') };
+  const report = kind === 'replanDay' ? compareDisruption(trip, dayId, query) : compareDelay(trip, dayId, query);
+  const original = kind === 'replanDay' ? report.original : report.original.route;
+  const choice = report.options.find(row => row.route.order.length === 1);
+  const access = minute => ({ now: minute, canEdit: true,
+    ...(kind === 'replanDay' && { disruption: { query, proof: report.proof } }) });
+  const proposal = action(trip, choice);
+  const preview = await previewProposal(trip, proposal, access(query.now));
+  const later = access(query.now + 125000);
+  const approved = await approveProposal(trip, preview, later);
+  assert.equal(dayRules(approved, approved.days[0]).startTime, '17:45');
+  assert.deepEqual(upcomingVisits(approved, approved.days[0]).map(item => item.visitId), [dinner]);
+  assert.deepEqual(preview.days[0].before.timeline, original.timeline);
+  assert.deepEqual(preview.days[0].after.timeline, choice.route.timeline);
+  assert.equal(await approveProposal(approved, preview, later), approved);
+  const stale = access(Date.parse('2034-06-01T17:46:00Z'));
+  await assert.rejects(approveProposal(trip, preview, stale), /has passed/);
+  const changed = structuredClone(trip);
+  changed.routeData.legs.find(leg => leg.toId === book && leg.dayId === dayId).minutes++;
+  await assert.rejects(approveProposal(changed, preview, later), /impact changed/);
+  const blocked = structuredClone(trip);
+  blocked.routeData.days.find(day => day.dayId === dayId).walkingLimit = 5;
+  await assert.rejects(approveProposal(blocked, preview, later), /verified|changed/);
+  const tampered = structuredClone(preview);
+  tampered.days[0].before.timeline[0].arrival = '00:00';
+  await assert.rejects(approveProposal(trip, tampered, later), /impact changed/);
 });

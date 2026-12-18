@@ -215,10 +215,10 @@ function replanDay(trip, day, review, readWeather) {
     && !stopRules(trip, stop.visitId).breakMinutes;
   const { startTime, timeZone } = dayRules(trip, day);
   const zone = timeZone || active[0]?.timeZone;
-  let start = startTime;
+  let start = startTime ?? '';
   try {
     const current = zone && localClock(Date.now(), zone);
-    if (current?.date === day.date && current.time > start) start = current.time;
+    if (current?.date === day.date && (!start || current.time > start)) start = current.time;
   } catch { /* The comparison will ask for a supported time zone. */ }
   const reason = select(t('Disruption'), 'reason', [
     ['delay', t('Delay')], ['rain', t('Rain')], ['fatigue', t('Fatigue')], ['cancel', t('Canceled stop')],

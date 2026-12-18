@@ -212,3 +212,22 @@ for (const example of zones.filter(row => row.zone !== 'UTC' && row.start !== '0
     assert.deepEqual(errors, []);
   });
 }
+
+for (const configured of [true, false]) test('day replanning uses the current trip time and allows a careful review · saved start ' + configured, async t => {
+  const sample = zones.find(item => item.zone === 'Asia/Tokyo' && item.start === '18:10');
+  const example = { ...sample, baseTime: configured ? '17:00' : '', now: '2034-06-01T08:25:00Z' };
+  const { page, dialog, review, tap, saved, errors } = await openDay(t, configured ? chromium : webkit, { example });
+  await tap('Replan this day');
+  assert.equal(await dialog.getByLabel('Local time').inputValue(), '17:25');
+  await tap('Compare options');
+  await dialog.getByText('Start at 17:45 · Asia/Tokyo', { exact: true }).waitFor();
+  await tap('Review option 1');
+  await review.waitFor();
+  await page.clock.fastForward(125000);
+  await tap('Approve changes');
+  await dialog.waitFor({ state: 'detached' });
+  const updated = await saved();
+  assert.equal(updated.routeData.days[0].startTime, '17:45');
+  assert.equal(updated.proposalReceipts.length, 1);
+  assert.deepEqual(errors, []);
+});
