@@ -94,6 +94,20 @@ export function recordAccess(scope, operation) {
 const changed = (before, after, fields) =>
   fields.some(key => before[key] !== after[key] && canonical(before[key] ?? null) !== canonical(after[key] ?? null));
 
+// Treat fields outside the item projection as private, including fields
+// added by future planners. Never store their names or values in the log.
+function privateChange(before, after, classified) {
+  const fields = new Set([...Object.keys(before), ...Object.keys(after)]);
+  for (const key of classified) fields.delete(key);
+  return changed(before, after, [...fields]);
+}
+
+const tripFields = ['title', 'startDate', 'endDate'];
+const visitFields = ['name', 'location', 'city', 'timeZone', 'time', 'durationMinutes', 'mode', 'fixed'];
+const classifiedVisit = [...visitFields, 'day', 'number', 'visitId', 'estimateMinor'];
+const classifiedTrip = [...tripFields, 'days', 'pendingVisits', 'visitFacts', 'expenses', 'reservations', 'settlements',
+  'tripId', 'revision', 'routeRevision', 'factsRevision', 'currentVersionId', 'routeUndo', 'proposalUndo', 'proposalReceipts'];
+
 function visits(trip) {
   const rows = [];
   for (const day of trip.days) {
@@ -119,11 +133,10 @@ function differences(before, next, operation, reviewedVisitId) {
   }
   const routeAction = { approve: 'approved', approveDelay: 'approved', undo: 'undone',
     reschedule: 'rescheduled' }[operation];
-  if (changed(before, next, ['title', 'startDate', 'endDate']) || before.days.length !== next.days.length) {
+  if (changed(before, next, tripFields) || before.days.length !== next.days.length) {
     add('trip', 'edited');
   }
-  let privateEdit = changed(before, next, ['planning', 'destinations', 'checklist', 'budgetMinor', 'forecastSettings',
-    'wrapUp', 'reconciliation', 'participants', 'currency', 'selectedScenario']);
+  let privateEdit = privateChange(before, next, classifiedTrip);
   const prior = new Map(visits(before).map(row => [row.visitId, row]));
   const facts = new Map((before.visitFacts ?? []).map(row => [row.visitId, row]));
   const updated = new Map((next.visitFacts ?? []).map(row => [row.visitId, row]));
@@ -135,7 +148,7 @@ function differences(before, next, operation, reviewedVisitId) {
     else if (fact && !confirmed) add('visitRecord', 'removed', row.number, row.day);
     else if (fact) {
       if (fact.actualDate !== confirmed.actualDate) add('visitRecord', 'edited', row.number, row.day);
-      if (fact.note !== confirmed.note) privateEdit = true;
+      privateEdit ||= privateChange(fact, confirmed, ['visitId', 'actualDate']);
     }
     const old = prior.get(row.visitId);
     prior.delete(row.visitId);
@@ -144,16 +157,21 @@ function differences(before, next, operation, reviewedVisitId) {
       continue;
     }
     if (old.day !== row.day) add('visit', routeAction ?? 'moved', row.number, row.day);
-    else if (changed(old, row, ['name', 'location', 'city', 'timeZone', 'time', 'durationMinutes', 'mode', 'fixed'])) {
+    else if (changed(old, row, visitFields)) {
       add('visit', routeAction ?? 'edited', row.number, row.day);
     } else if (old.number !== row.number) sameDay.push(row);
-    if (old.note !== row.note) privateEdit = true;
+    privateEdit ||= privateChange(old, row, classifiedVisit);
     if (old.estimateMinor !== row.estimateMinor) add('estimate', routeAction ?? 'edited', row.number, row.day);
   }
   for (const row of prior.values()) add('visit', routeAction ?? 'removed', row.number, row.day);
   // Adding or removing a stop also shifts the remaining ordinal positions.
   if (sameDay.length && ![...groups.values()].some(change => change.item === 'visit')) {
-    const target = reviewedVisitId ?? next.routeUndo?.visitId ?? (operation === 'undo' && before.routeUndo?.visitId);
+    // An old inverse can outlive unrelated planner edits. Only the
+    // operation that created or consumed it identifies a single stop.
+    let target;
+    if (operation === 'approve') target = reviewedVisitId;
+    if (operation === 'move') target = next.routeUndo?.visitId;
+    if (operation === 'undo' && !before.proposalUndo) target = before.routeUndo?.visitId;
     const moved = sameDay.find(item => item.visitId === target);
     // Without an explicit target a bulk reorder can only identify the
     // set of changed positions. Count them together instead of guessing.
@@ -166,8 +184,10 @@ function differences(before, next, operation, reviewedVisitId) {
       const row = old.get(value[id]);
       old.delete(value[id]);
       if (!row) add(item, 'added', index + 1);
-      else if (changed(row.value, value, visible)) add(item, field === 'settlements' ? 'reversed' : 'edited', index + 1);
-      else if (canonical(row.value) !== canonical(value)) privateEdit = true;
+      else {
+        if (changed(row.value, value, visible)) add(item, field === 'settlements' ? 'reversed' : 'edited', index + 1);
+        privateEdit ||= privateChange(row.value, value, [id, ...visible]);
+      }
     }
     for (const row of old.values()) add(item, 'removed', row.number);
   }

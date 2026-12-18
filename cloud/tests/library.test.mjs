@@ -3,6 +3,7 @@ import { after, test } from 'node:test';
 import { deleteApp, initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { setForecastSettings } from '../../src/domain/forecast.mjs';
+import { configureRoute } from '../../src/domain/routes.mjs';
 import { makeProposal } from '../../src/domain/proposals.mjs';
 import { approveCharge, previewCharge } from '../../src/domain/reconciliation.mjs';
 import { recordRefund, saveReservation } from '../../src/domain/reservations.mjs';
@@ -307,4 +308,55 @@ test('activity history repairs bad JSON on planner save and preserves valid reco
   const full = (await call({ action: 'load', tripId })).trip;
   await save({ ...full, title: 'Owner update' });
   assert.deepEqual((await visible()).entries.map(row => row.revision), [4, 3, 2]);
+});
+
+test('activity history groups all positions after an owner reorders a route with a previous editor undo', async () => {
+  const { ownerUid, save, load } = await fixture();
+  let trip = createTrip({ title: 'Three stops', relativeDays: 1 });
+  for (const name of ['One', 'Two', 'Three']) trip = addVisit(trip, trip.days[0].dayId, { name });
+  trip = await save(trip);
+  const { tripId } = trip;
+  const { code } = await access.issueInvitation(ownerUid, tripId, { recipientUid: 'guest', role: 'editor' });
+  await access.redeemInvitation('guest', tripId, code);
+  const visitId = trip.days[0].visits[0].visitId;
+  await shared.apply('guest', tripId, { key: 'earlier', base: baseOf(trip),
+    operation: { type: 'edit', visitId, changes: { name: 'Renamed' } } });
+  const planner = await load(tripId);
+  assert.equal(planner.routeUndo.visitId, visitId);
+  const visits = planner.days[0].visits;
+  visits.unshift(visits.pop());
+  const latest = await save(planner);
+  assert.equal(latest.routeUndo.visitId, visitId);
+  for (const user of [ownerUid, 'guest']) {
+    const history = await shared.history(user, tripId, { topic: 'all', before: null });
+    assert.deepEqual(history.entries[0].changes,
+      [{ item: 'visit', operation: 'moved', number: 1, day: 1, count: 3 }]);
+  }
+});
+
+test('activity history keeps a simultaneous title and transfer fare edit visible only within the respective permissions', async () => {
+  const { ownerUid, save, call } = await fixture();
+  const outline = createTrip({ title: 'Outing', currency: 'EUR', relativeDays: 1 });
+  const { dayId } = outline.days[0];
+  const planned = addVisit(outline, dayId, { name: 'Point', mode: 'walking' });
+  const { visitId } = planned.days[0].visits[0];
+  const plan = configureRoute(planned, { days: [{ dayId, origin: 'Private start' }], legs: [
+    { dayId, fromId: null, toId: visitId, mode: 'walking', minutes: 12, estimateMinor: 0 },
+  ] });
+  const trip = await save(plan);
+  const { tripId } = trip;
+  const { code } = await access.issueInvitation(ownerUid, tripId, { recipientUid: 'reader', role: 'viewer',
+    permissions: { spending: true, reservations: true } });
+  await access.redeemInvitation('reader', tripId, code);
+  trip.title = 'New outing';
+  trip.routeData.legs[0].estimateMinor = 1731;
+  await save(trip);
+  const history = topic => call({ action: 'history', tripId, input: { topic, before: null } });
+  const ownerPage = await history('all');
+  assert.deepEqual(ownerPage.entries[0].changes, [{ item: 'trip', operation: 'edited' }, { item: 'details', operation: 'edited' }]);
+  assert.equal((await history('private')).entries[0].revision, 2);
+  const reader = await shared.history('reader', tripId, { topic: 'all', before: null });
+  assert.deepEqual(reader.entries[0].changes, [{ item: 'trip', operation: 'edited' }]);
+  assert.deepEqual((await shared.history('reader', tripId, { topic: 'private', before: null })).entries, []);
+  assert.doesNotMatch(JSON.stringify([ownerPage, reader]), /Private start|New outing|estimateMinor|routeData/);
 });

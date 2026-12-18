@@ -161,3 +161,49 @@ test('activity history reserves storage for a full log when the registry summary
     ({ dayId: crypto.randomUUID(), date: '', offset })) };
   assert.throws(() => tripSummary(huge), /summary/);
 });
+
+test('activity history uses only move hints that belong to the current operation', () => {
+  let before = createTrip({ title: 'Trip', relativeDays: 1 });
+  for (const name of ['First', 'Second', 'Third']) before = addVisit(before, before.days[0].dayId, { name });
+  const [first, second, third] = before.days[0].visits;
+  before.routeUndo = { visitId: first.visitId };
+  const after = structuredClone(before);
+  after.days[0].visits = [third, first, second];
+  after.revision = 8;
+  const changes = (operation, old = before, scope = owner) =>
+    page(revisionActivity(scope, after, old, operation)).entries[0].changes;
+  for (const operation of ['planner', 'approveDelay', 'approve']) {
+    const [change] = changes(operation);
+    assert.equal(change.number, 1, operation);
+    assert.equal(change.count, 3, operation);
+  }
+  assert.deepEqual(changes('undo', { ...before, proposalUndo: {} }),
+    [{ item: 'visit', operation: 'undone', number: 1, day: 1, count: 3 }]);
+  assert.deepEqual(changes('move'), [{ item: 'visit', operation: 'moved', number: 2, day: 1 }]);
+  assert.deepEqual(changes('undo'), [{ item: 'visit', operation: 'undone', number: 2, day: 1 }]);
+  assert.deepEqual(changes('approve', before, { ...owner, reviewedVisitId: second.visitId }),
+    [{ item: 'visit', operation: 'approved', number: 3, day: 1 }]);
+});
+
+test('activity history records hidden portions of mixed changes to a visit, completion, payment and reservation', () => {
+  const original = threePayments(true);
+  const [visit] = original.days[0].visits;
+  original.visitFacts = [{ visitId: visit.visitId, note: '', plannedDate: original.startDate, actualDate: original.startDate }];
+  for (const [item, change] of [
+    ['visit', next => Object.assign(next.days[0].visits[0], { name: 'Changed', placeId: crypto.randomUUID() })],
+    ['visitRecord', next => Object.assign(next.visitFacts[0], { actualDate: next.endDate, plannedDate: next.endDate })],
+    ['payment', next => Object.assign(next.expenses[0], { description: 'Changed', category: 'Other' })],
+    ['reservationRecord', next => Object.assign(next.reservations[0], { time: '14:30', providerReference: 'Hidden code' })],
+  ]) {
+    const next = structuredClone(original);
+    next.revision = 3;
+    change(next);
+    const log = revisionActivity(owner, next, original, 'planner');
+    assert.deepEqual(items(page(log, owner, 'private')), ['details'], item);
+    assert.deepEqual(items(page(log, guest(true, true))), [item]);
+    assert.doesNotMatch(log, /Hidden code|Changed|14:30|Other/);
+  }
+  const publicOnly = { ...original, title: 'New title', revision: 3, routeRevision: 2, factsRevision: 2,
+    currentVersionId: crypto.randomUUID(), routeUndo: {}, proposalReceipts: [{}] };
+  assert.deepEqual(items(page(revisionActivity(owner, publicOnly, original, 'planner'))), ['trip']);
+});
