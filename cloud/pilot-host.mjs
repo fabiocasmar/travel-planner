@@ -264,9 +264,10 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
     const name = guest && file === 'index.html' ? 'guest.html' : file;
     if (!Object.hasOwn(types, file) || (guest && file === 'app.js') || !workspace.assets.has(name)) throw new Rejected(404);
     res.setHeader('Content-Type', types[file] + '; charset=utf-8');
-    const tiles = name === 'index.html' ? ' https://tile.openstreetmap.org' : '';
+    const providers = name === 'index.html'
+      ? ' https://tile.openstreetmap.org https://api.open-meteo.com/v1/forecast' : '';
     res.setHeader('Content-Security-Policy', "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
-      + "script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'" + tiles + "; form-action 'none'; "
+      + "script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'" + providers + "; form-action 'none'; "
       + "manifest-src 'self'; worker-src 'self'");
     const content = workspace.assets.get(name);
     return res.end(file === 'index.html' ? installPage(content) : content);

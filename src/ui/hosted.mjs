@@ -9,6 +9,7 @@ import { confirmOversizedDeletion, trashButton } from './cloud-trash.mjs';
 import { versionsButton } from './itineraries.mjs';
 import { usageButton } from './cloud-usage.mjs';
 import { createTripStorage, plannerUsage, request, requestedTrip, signOut as endSession } from '../storage/cloud.mjs';
+import { hostedWeather } from './hosted-weather.mjs';
 import { usePrivateWeather } from '../storage/weather.mjs';
 import { loadPrivate, readPrivate, savePrivate } from '../storage/cloud-private.mjs';
 import { button, el } from './controls.mjs';
@@ -84,7 +85,7 @@ function sharing(container, tripId, readRevision, openTrip) {
 
 export const site = {
   mode: 'cloud', streets: mountStreets, messages: { ...messages, ...owner }, readPrivate, savePrivate,
-  createTripStorage, setup, sharing, requestedTrip, drafts, confirmOversizedDeletion,
+  createTripStorage, setup, sharing, hostedWeather, requestedTrip, drafts, confirmOversizedDeletion,
   loadPrivate: async () => drafts.connect(await loadPrivate()),
   get loading() { return t('Loading your planner…'); },
   setTrip: tripId => history.replaceState(null, '', location.pathname + (tripId ? '#trip=' + tripId : '')),
