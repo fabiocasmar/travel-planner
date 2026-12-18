@@ -46,6 +46,8 @@ const rollback = rehearsal(root, process.argv.slice(2));
 if (rollback) {
   console.log('Previous, candidate and rollback', rollback.before, rollback.after, rollback.before);
   console.log('Previous and candidate trees', rollback.beforeTree, rollback.afterTree);
+  console.log('Previous and candidate runtime SHA-256', rollback.beforeRuntime, rollback.afterRuntime);
+  console.log('Changed runtime modules', ...rollback.changedModules);
 }
 await install();
 const socket = createServer();

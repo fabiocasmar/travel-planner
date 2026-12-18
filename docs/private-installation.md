@@ -78,14 +78,14 @@ Use the pinned Node version, Java 21 and the checksum-verified emulator
 cache from the cloud tests in step 1. The rehearsal will stop if that cache
 is absent. It has no URL, credentials, backup path or live project input.
 
-The example uses the earlier activity-history server, before itinerary
-restore. For an actual release substitute the exact known-good revision.
+The example uses the R21 server, before group polls and the newer shared
+day projection. For a release substitute the exact known-good revision.
 Start from the candidate root. Use an unused private directory for the
 earlier checkout or pass an existing clean checkout to the last command.
 
 ```sh
 previous=../planner-before
-git worktree add --detach "$previous" e7735f14632bb7665cade141810f97eb35424751
+git worktree add --detach "$previous" a57ac92951a8b72b821b3129d49e9923c198d0d7
 npm ci --prefix "$previous/cloud" --ignore-scripts --no-audit --no-fund
 npm run test:rollback -- "$previous"
 ```
@@ -101,11 +101,21 @@ Install the entire lock, including development and optional dependencies.
 The comparison does not authenticate package contents. Start from trusted
 installs and keep both checkouts unchanged during the trial.
 
-Record both commit IDs and both tree IDs. Require five successful phases,
-zero skips and a successful exit. The [driver](../cloud/rehearsal/verify.mjs)
+The [checkout check](../cloud/rehearsal/checkouts.mjs) also compares eight
+modules exercised by both servers. It reads each file, checks the bytes
+against the committed Git blob and computes a SHA-256 fingerprint over
+the ordered module names and their SHA-256 digests. At least one of those
+modules must differ. Documentation, tests, the rehearsal harness and
+client-only changes cannot supply this evidence. Inspect the reported
+differences for meaningful behavior changes. A fingerprint alone cannot
+distinguish an implementation change from an edited comment.
+
+Record both commit IDs, both tree IDs, the two runtime fingerprints and the
+changed module names. Require both backup reader checks, five successful
+phases, zero skips and a successful exit. The [driver](../cloud/rehearsal/verify.mjs)
 starts a new Node process and HTTP server on loopback for each phase.
 The selected checkout supplies the actual host, library, access adapter,
-backup reader and dependencies. All phases use one disposable Firestore
+backup reader, serializer, validators and dependencies. All phases use one disposable Firestore
 emulator, isolated home directory, simulated verified identities and
 synthetic records. No live authentication or hosting is tested.
 
@@ -113,9 +123,9 @@ synthetic records. No live authentication or hosting is tested.
 | --- | --- |
 | Seed | The previous build creates a pilot and two other owner trips. An invited editor has explicit access. Anonymous and uninvited pilot reads fail. |
 | Upgrade | The candidate completes a visit, records one EUR 12 payment, restores a prior itinerary and leaves the new stop pending. The owner applies a poll choice as a new stop. Only the owner can undo it. The editor cannot read the private recovery file. The owner backs up both other trips through the version 1 format. |
-| Interrupt | Truncated bytes and a newer trip schema fail validation. The test deletes and purges **only its own two synthetic sources**. The first restore commits without using the response. An exception aborts the second transaction before commit. Exactly one restored trip exists. Its former editor loses access in the same session. After checking the recovered record, the owner grants viewer access. |
+| Interrupt | Truncated bytes fail integrity checks. The candidate reader rejects a newer schema and a corrupt trip directly and inside batches with matching checksums. The test deletes and purges **only its own two synthetic sources**. The first restore commits without using the response. An exception aborts the second transaction before commit. Exactly one restored trip exists. Its former editor loses access in the same session. After checking the recovered record, the owner grants viewer access. |
 | Restore | A fresh candidate process checks the first trip, inserts only the missing one and rejects duplicate inserts and stale writes. Old access and pending invitations fail. Only the new restricted viewer scope works for the former editor on the first trip. |
-| Rollback | The earlier build opens the recovered library, verifies trip contents, refunds, settlement and access, and reads the candidate's pilot changes. Retrying the exact pilot payment returns its original receipt. The editor loses pilot access on revocation. Owner sign-out ends access. |
+| Rollback | The earlier build independently rejects the same incompatible and corrupt fixtures, opens the recovered library, verifies trip contents, refunds, settlement and access, and reads the candidate's pilot changes. Retrying the exact pilot payment returns its original receipt. The editor loses pilot access on revocation. Owner sign-out ends access. |
 
 A failure blocks rollback. Investigate the reported phase with disposable
 data. Do not print child-process output or archive contents. The runner
