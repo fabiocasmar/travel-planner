@@ -115,7 +115,7 @@ async function paymentRace() {
   const { trip } = await plans.migrate('owner', outline());
   const { tripId } = trip;
   const invitation = await access.issueInvitation('owner', tripId, { recipientUid: 'payer', role: 'editor',
-    permissions: { spending: true, reservations: false } });
+    permissions: { spending: true, reservations: false, spendingVersion: 2 } });
   await access.redeemInvitation('payer', tripId, invitation.code);
   const base = baseOf(trip);
   const { operation } = await plans.reviewExpense('payer', tripId, { base, dayId: trip.days[0].dayId, travelerVersion: null,
@@ -287,7 +287,8 @@ test('a restricted editor cannot restore a fare, including a known zero, or undo
     const { tripId } = trip;
     for (const recipientUid of ['finance', 'route']) {
       const grant = await access.issueInvitation('owner', tripId, { recipientUid, role: 'editor',
-        permissions: { spending: recipientUid === 'finance', reservations: false } });
+        permissions: { spending: recipientUid === 'finance', reservations: false,
+          ...(recipientUid === 'finance' && { spendingVersion: 2 }) } });
       await access.redeemInvitation(recipientUid, tripId, grant.code);
     }
     const load = async () => (await plans.load('owner', tripId)).trip;
@@ -364,7 +365,7 @@ test('the schedule service limits raw editor changes to one name even with confi
   }));
   const { tripId } = trip;
   const grant = await access.issueInvitation('owner', tripId, { recipientUid: 'editor', role: 'editor',
-    permissions: { spending: true, reservations: false } });
+    permissions: { spending: true, reservations: false, spendingVersion: 2 } });
   await access.redeemInvitation('editor', tripId, grant.code);
   const base = baseOf(trip), { visitId } = visit;
   const send = changes => plans.apply('editor', tripId, { key: 'rename', base,
@@ -429,7 +430,8 @@ for (const kind of ['moves', 'additions']) {
     const base = baseOf(trip);
     const requests = db.doc('trips/' + tripId).collection('requests');
     for (const actor of ['route', 'finance']) {
-      const permissions = { spending: actor === 'finance', reservations: actor === 'finance' };
+      const spending = actor === 'finance';
+      const permissions = { spending, reservations: spending, ...(spending && { spendingVersion: 2 }) };
       const invite = await access.issueInvitation('owner', tripId, { recipientUid: actor, role: 'editor', permissions });
       await access.redeemInvitation(actor, tripId, invite.code);
       const add = extra => ({ type: 'add', dayId: second.dayId, visit: { name: 'Walk', ...extra }, confirmed: true });
@@ -487,7 +489,9 @@ test('when the owner adds a locked stop no guest can remove it by undo, even wit
   const { tripId } = trip;
   const editors = ['basic', 'booking', 'spending', 'both'];
   for (const recipientUid of editors) {
-    const permissions = { reservations: ['both', 'booking'].includes(recipientUid), spending: ['both', 'spending'].includes(recipientUid) };
+    const spending = ['both', 'spending'].includes(recipientUid);
+    const permissions = { reservations: ['both', 'booking'].includes(recipientUid), spending,
+      ...(spending && { spendingVersion: 2 }) };
     const grant = await access.issueInvitation('owner', tripId, { recipientUid, role: 'editor', permissions });
     await access.redeemInvitation(recipientUid, tripId, grant.code);
   }
@@ -513,7 +517,7 @@ test('competing trip approvals wait for a fresh revision without blocking anothe
   const { trip: other } = await plans.migrate('owner', outline());
   const original = await ledger();
   const grant = await access.issueInvitation('owner', tripId, { recipientUid: 'other', role: 'editor',
-    permissions: { spending: true, reservations: true } });
+    permissions: { spending: true, reservations: true, spendingVersion: 2 } });
   await access.redeemInvitation('other', tripId, grant.code);
   const move = makeProposal(original, [{ type: 'moveVisit', visitId: original.days[0].visits[0].visitId,
     dayId: original.days[1].dayId }], 'visit');

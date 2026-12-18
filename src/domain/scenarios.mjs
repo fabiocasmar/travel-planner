@@ -127,10 +127,11 @@ export function approveEstimate(list, approval, now = Date.now()) {
   return upsertScenario(list, input, monitor.scenarioId);
 }
 
-export function duplicateScenario(list, scenarioId) {
+export function duplicateScenario(list, scenarioId, translate = label => label) {
   const original = find(list, scenarioId);
   const copy = Object.fromEntries(fields.map(key => [key, original[key]]));
-  copy.name = original.name.slice(0, 193) + ' (copy)';
+  const suffix = translate(' (copy)');
+  copy.name = original.name.slice(0, 200 - suffix.length) + suffix;
   return upsertScenario(list, copy);
 }
 
@@ -169,18 +170,18 @@ export function compareScenarios(list, baseCurrency) {
 
 // Build from an allowlisted scenario, never clone its parent trip. Category
 // estimates cover the entire party, so included stops add no incremental cost.
-export function scenarioTrip(scenario) {
+export function scenarioTrip(scenario, translate = label => label) {
   const s = validateScenario(scenario);
   check(!s.archived, 'Restore this scenario before promotion.');
   const notes = [
-    s.pace && 'Planned pace · ' + s.pace,
-    s.travelMinutes !== null && 'Estimated travel time · ' + s.travelMinutes + ' min',
-    'Group estimates start on day one. Reduce the group estimate before pricing a covered stop or transfer separately.',
+    s.pace && translate('Planned pace · ') + s.pace,
+    s.travelMinutes !== null && translate('Estimated travel time · ') + s.travelMinutes + translate(' min'),
+    translate('Group estimates start on day one. Reduce the group estimate before pricing a covered stop or transfer separately.'),
   ].filter(Boolean).join('\n');
   const trip = createTrip({
     title: s.name, destinations: [s.destination], currency: s.currency, budgetMinor: s.budgetMinor,
     startDate: s.startDate, endDate: s.startDate ? endDateFor(s.startDate, s.days) : '', relativeDays: s.days,
-    participants: Array.from({ length: s.people }, (_, index) => 'Traveler ' + (index + 1)),
+    participants: Array.from({ length: s.people }, (_, index) => translate('Traveler ') + (index + 1)),
     planning: { stage: 'Planning', timeWindow: s.window, notes, archived: false },
   });
   trip.selectedScenario = { scenarioId: s.scenarioId, revisionId: s.revisionId };
@@ -200,7 +201,7 @@ export function scenarioTrip(scenario) {
   const prices = s.packageMinor === null ? categories.map(key => [categoryLabels[key], s.costs[key]])
     : [['Complete package', s.packageMinor]];
   const items = prices.map(([label, estimateMinor]) => ({
-    kind: 'manual', itemId: id(), dayId: trip.days[0].dayId, label, estimateMinor,
+    kind: 'manual', itemId: id(), dayId: trip.days[0].dayId, label: translate(label), estimateMinor,
     minimumMinor: 0, released: false, paymentIds: [],
   }));
   return validateTrip(setForecastSettings(trip, { items, bufferMinor: s.bufferMinor }));

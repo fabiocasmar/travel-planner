@@ -1,7 +1,7 @@
 // Authentication records alone never grant access. The owner invites a
 // specific email and Firebase UID. Only a fresh Google sign-in activates it.
 import { randomUUID } from 'node:crypto';
-import { guestPermissions } from './access.mjs';
+import { guestPermissions, readGuestPermissions } from './access.mjs';
 import { digest } from './records.mjs';
 import { previewGuest, travelerChoices } from './plans.mjs';
 import { requireFields, validateId } from '../src/domain/validation.mjs';
@@ -14,7 +14,7 @@ function samePermissions(a, b) {
 }
 
 function recordPermissions(doc) {
-  try { return guestPermissions(doc.get('permissions')); }
+  try { return readGuestPermissions(doc.get('permissions')); }
   catch (error) {
     if (!(error instanceof TypeError)) throw error;
     return null;
@@ -38,7 +38,9 @@ function invitationRow(doc, member) {
   // A stale form must not silently reverse a later operator change. Repair
   // requires the owner to have reviewed this exact pair of stored records.
   const version = blocked ? digest([changedAt(doc), changedAt(member)]) : doc.get('version') ?? changedAt(doc);
-  return { email, role, status, permissions, version, ...(blocked && { blocked }), ...(reinvite && { reinvite }) };
+  const reviewSpending = !blocked && doc.get('permissions')?.spending === true && !permissions.spending;
+  return { email, role, status, permissions, version, ...(reviewSpending && { reviewSpending }),
+    ...(blocked && { blocked }), ...(reinvite && { reinvite }) };
 }
 
 function check(valid) {
@@ -240,7 +242,7 @@ export function createGoogleRoster({ auth, db, access, ownerUid, tripId, now = D
         if (index < 0 || rows[index].version !== input.expectedVersion) throw new Error('Invitation changed.');
         const guest = entries[index], member = memberships[index], row = rows[index];
         if (row.reinvite) throw new Error('Invitation changed.');
-        if (!row.blocked && row.role === role && samePermissions(row.permissions, permissions)) {
+        if (!row.blocked && !row.reviewSpending && row.role === role && samePermissions(row.permissions, permissions)) {
           return result();
         }
         const grants = await tx.get(trip.collection('assistantGrants').where('ownerUid', '==', guest.id).select());
@@ -253,6 +255,7 @@ export function createGoogleRoster({ auth, db, access, ownerUid, tripId, now = D
         if (member.exists) tx.update(member.ref, change);
         Object.assign(row, change);
         delete row.blocked;
+        delete row.reviewSpending;
       }
       if (action === 'revoke' && index >= 0) {
         const guest = entries[index];

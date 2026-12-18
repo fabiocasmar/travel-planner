@@ -216,21 +216,24 @@ function canUndo({ role, permissions }, value, operation) {
   }
 }
 
+// Renaming a venue can implicitly remove walking times, including on
+// routes without a fare. Check protected timing after every operation.
+function protectedDays(plan) {
+  return plan.days.filter(day => !canUseReservationTiming(plan, false, day)).map(day => {
+    const ids = new Set(day.visits.map(v => v.visitId));
+    return {
+      day: { ...day, visits: day.visits.map(({ name, ...visit }) => visit) },
+      rules: plan.routeData?.days.filter(row => row.dayId === day.dayId) ?? [],
+      legs: plan.routeData?.legs.filter(row => row.dayId === day.dayId) ?? [],
+      stops: plan.routeData?.stops.filter(row => ids.has(row.visitId)) ?? [],
+    };
+  });
+}
+
 // Undo is another schedule change. Check the actual inverse on both
 // versions, including moved stops, day settings and transfer details.
 function undoKeepsSchedule(value, permissions) {
   if (canUseReservationTiming(value, permissions.reservations) || (!value.routeUndo && !value.proposalUndo)) return true;
-  function protectedDays(plan) {
-    return plan.days.filter(day => !canUseReservationTiming(plan, false, day)).map(day => {
-      const ids = new Set(day.visits.map(v => v.visitId));
-      return {
-        day: { ...day, visits: day.visits.map(({ name, ...visit }) => visit) },
-        rules: plan.routeData?.days.filter(row => row.dayId === day.dayId) ?? [],
-        legs: plan.routeData?.legs.filter(row => row.dayId === day.dayId) ?? [],
-        stops: plan.routeData?.stops.filter(row => ids.has(row.visitId)) ?? [],
-      };
-    });
-  }
   try {
     const next = value.proposalUndo ? undoProposal(value, { canEdit: true }) : undoRoute(value);
     return digest(protectedDays(value)) === digest(protectedDays(next));
@@ -290,7 +293,22 @@ function checkDelayAccess(trip, permissions, query) {
   checkProtectedDetails(canUseReservationTiming(trip, permissions.reservations, day));
 }
 
-// Use the same gross amounts for shared receipts, shares, debts and totals.
+// Reimbursements in the shared ledger offset opposite payments between
+// the same two people. They never reveal private refunds or settlements.
+function netDebts(debts) {
+  const pairs = new Map();
+  for (const { fromId, toId, amountMinor } of debts) {
+    const [a, b] = fromId < toId ? [fromId, toId] : [toId, fromId];
+    const key = JSON.stringify([a, b]);
+    const net = (pairs.get(key)?.net ?? 0) + (fromId === a ? amountMinor : -amountMinor);
+    check(Number.isSafeInteger(net));
+    pairs.set(key, { a, b, net });
+  }
+  return [...pairs.values()].filter(pair => pair.net !== 0).map(({ a, b, net }) => ({
+    fromId: net > 0 ? a : b, toId: net > 0 ? b : a, amountMinor: Math.abs(net),
+  }));
+}
+
 // Paid and forecast totals are gross for everyone. Only the owner can
 // see group balances adjusted for private refunds and repayments.
 function spendingView(trip, owner) {
@@ -333,7 +351,7 @@ function spendingView(trip, owner) {
     spending: {
       paidMinor: ledger.spentMinor, knownMinor: report.knownMinor, incomplete: report.incomplete,
       accounts: ledger.participants.map(({ id, paidMinor, spentMinor }) => ({ id, paidMinor, spentMinor })),
-      sharedPaidMinor: ledger.sharedPaidMinor, sharedSpentMinor: ledger.sharedSpentMinor, debts: ledger.debts,
+      sharedPaidMinor: ledger.sharedPaidMinor, sharedSpentMinor: ledger.sharedSpentMinor, debts: netDebts(ledger.debts),
     },
   };
 }
@@ -704,6 +722,9 @@ export async function applySharedRequest(scope, input, contention) {
   // A venue edit can remove a priced transfer even without a price field
   // in the request. Check the actual effect before queuing any writes.
   if (!scope.permissions.spending) checkProtectedDetails(sameRoutePrices(current.value, next));
+  if (scope.role !== 'owner' && !scope.permissions.reservations) {
+    checkProtectedDetails(digest(protectedDays(current.value)) === digest(protectedDays(next)));
+  }
   next.revision = current.value.revision + 1;
   checkTrip(next);
   // Project the new version with the same checks used by load and replay.
