@@ -1146,3 +1146,33 @@ for (const condition of ['changed permissions', 'uncertain rejection', 'partial'
     }
   });
 }
+
+for (const role of ['owner', 'editor', 'viewer']) test('same-revision timing is restored without renewing or replacing ' + role + ' days', () => {
+  const { snapshot, store, values, reopen, advance } = personalDays();
+  snapshot.role = role;
+  const first = snapshot.trip.days[0].visits[0];
+  first.timeZone = '';
+  store.save(snapshot, ['day0']);
+  const original = values.get(daysKey);
+  const timing = daysKey + ':approach';
+  assert.equal(values.has(timing), false);
+  Object.assign(first, { lead: 12, zone: 'Europe/Paris' });
+  advance(60000);
+  for (const loss of ['older reader', 'evicted']) {
+    if (loss === 'evicted') values.delete(timing);
+    const reader = reopen();
+    assert.equal(reader.refresh(snapshot), 'ready');
+    assert.equal(values.get(daysKey), original);
+    const refreshed = reopen().read().snapshot.trip.days[0].visits[0];
+    assert.equal(refreshed.zone, first.zone);
+    assert.equal(refreshed.lead, 12);
+    assert.equal(reader.refresh(snapshot), undefined);
+  }
+  if (role === 'viewer') return;
+  store.confirm('visit0', '2038-03-20');
+  const queued = values.get(daysKey);
+  values.delete(timing);
+  store.refresh(snapshot);
+  assert.equal(values.get(daysKey), queued);
+  assert.equal(values.has(timing), false);
+});
