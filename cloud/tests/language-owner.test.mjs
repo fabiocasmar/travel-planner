@@ -4,6 +4,7 @@ import { shared } from '../../src/i18n/shared.mjs';
 import { owner } from '../../src/i18n/owner.mjs';
 import { planner as offline } from '../../src/i18n/planner.mjs';
 import { addExpense, addVisit, createTrip, updateTrip } from '../../src/domain/trips.mjs';
+import { editVisit, moveVisit } from '../../src/domain/visits.mjs';
 import { setup } from './helpers/owner-page.mjs';
 
 const planner = { ...offline, ...shared, ...owner };
@@ -745,3 +746,76 @@ test('a Spanish reload after a confirmed payment cannot revoke its receipt offli
   assert.equal(writes().length, 1);
   assert.deepEqual((await db.loadTrip(trip.tripId)).expenses.map(item => item.amountMinor), [875]);
 });
+
+test('Spanish passive offline checks keep selection and Save, then return focus after retry', async t => {
+  const { page, url, click, field, button, control, db, trip, writes, errors } = await setup(t);
+  await page.setViewportSize({ width: 320, height: 680 });
+  await page.goto(url);
+  await button('Edit trip').waitFor();
+  await page.locator('#language').selectOption('es');
+  await click(planner['Edit trip']);
+  const notes = field(planner.Notes);
+  const text = 'Café · Check again';
+  await notes.fill(text);
+  await notes.evaluate(node => node.setSelectionRange(1, 4));
+  const save = button(planner['Save changes']);
+  const retry = button(planner['Check again']);
+  const warning = page.getByRole('dialog').getByRole('status')
+    .filter({ hasText: planner['Could not check the latest trip. Check your connection.'] });
+  control.interrupt = true;
+  for (let i = 0; i < 2; i++) {
+    const failed = page.waitForEvent('requestfailed', req => req.postDataJSON()?.action === 'load');
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await failed;
+    await page.getByText(planner['Could not check the latest trip. Check your connection.'], { exact: true }).waitFor();
+    assert.deepEqual(await notes.evaluate(n => [document.activeElement === n, n.selectionStart, n.selectionEnd]), [true, 1, 4]);
+    assert.equal(await notes.inputValue(), text);
+    assert.ok(await save.isVisible() && await save.isEnabled());
+    assert.ok(await retry.isVisible());
+    assert.equal(await warning.innerText(), planner['Could not check the latest trip. Check your connection.']);
+    assert.equal(writes().length, 0);
+  }
+  control.interrupt = false;
+  await retry.focus();
+  await retry.scrollIntoViewIfNeeded();
+  await page.keyboard.press('Enter');
+  await retry.waitFor({ state: 'detached' });
+  assert.ok(await save.evaluate(node => {
+    const box = node.getBoundingClientRect();
+    const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+    return document.activeElement === node && node.contains(hit);
+  }));
+  await page.keyboard.press('Enter');
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  assert.deepEqual(writes().map(row => row.expectedRevision), [trip.revision]);
+  assert.equal((await db.loadTrip(trip.tripId)).planning.notes, text);
+  assert.deepEqual(errors, []);
+});
+
+for (const moved of [false, true]) {
+  test('Spanish blocked comparison isolates the changed field when the activity ' + (moved ? 'moved' : 'date changed'), async t => {
+    const { page, url, trip, db, click, field, button, writes, errors } = await setup(t);
+    const base = await db.saveTrip(addVisit(trip, trip.days[0].dayId, { name: 'Garden', note: 'Original' }), trip.revision);
+    const id = base.days[0].visits[0].visitId;
+    await page.goto(url);
+    await button('Edit activity').waitFor();
+    await page.locator('#language').selectOption('es');
+    await click(planner['Edit activity']);
+    const mine = 'Café · Unavailable';
+    await field(planner.Note).fill(mine);
+    const next = moved ? moveVisit(base, id, trip.days[1].dayId)
+      : updateTrip(editVisit(base, id, { note: 'Walk' }), { startDate: '2030-09-10', endDate: '2030-09-11' });
+    await db.saveTrip(next, base.revision);
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    const issue = moved ? 'This item was moved, removed or completed.' : 'The day changed. Check the date in a new form.';
+    await page.getByText(planner[issue], { exact: true }).waitFor();
+    const rows = page.getByRole('table', { name: planner['Review changes'] }).locator('tbody');
+    assert.equal(await rows.count(), 1);
+    assert.equal(await rows.locator('th').textContent(), planner.Note + planner['Originally · '] + 'Original');
+    assert.deepEqual(await rows.locator('td').allTextContents(), [mine, moved ? planner.Unavailable : 'Walk']);
+    assert.equal(await button(planner['Reapply reviewed changes']).count(), 0);
+    assert.ok(await button(planner['Discard draft and reload']).isVisible());
+    assert.equal(writes().length, 0);
+    assert.deepEqual(errors, []);
+  });
+}
