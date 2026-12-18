@@ -1,6 +1,7 @@
 // The full planner is available only to the configured owner. Collaborators
 // continue to use the projected day view and its typed edit operations.
-import { invalidate, refresh } from './manifest.mjs';
+import { archive, listTrash, takeFromTrash } from './trash.mjs';
+import { invalidate, marker, refresh } from './manifest.mjs';
 import { requireFields, validateId } from '../src/domain/validation.mjs';
 import { readSharedPlan, tripSummary, writeSharedPlan } from './plans.mjs';
 import { checkTrip, digest } from './records.mjs';
@@ -33,7 +34,7 @@ function references(db, uid, id) {
 
 // Also used for atomic scenario promotion. The caller must already hold
 // the owner's verified transaction. Never adopt orphaned data or access.
-export async function insertTrip({ db, tx, uid }, value) {
+export async function insertTrip({ db, tx, uid }, value, minimumRevision = 0) {
   const next = structuredClone(checkTrip(value));
   if (next.revision !== 0) throw new TypeError('Expected a new trip.');
   const { trip, registry, counter, settings, collections } = references(db, uid, next.tripId);
@@ -42,7 +43,11 @@ export async function insertTrip({ db, tx, uid }, value) {
   for (const collection of collections) {
     if (!(await tx.get(collection.limit(1).select())).empty) throw new Error('Trip storage already exists.');
   }
-  next.revision = last.exists ? last.get('revision') + 1 : 1;
+  const previous = last.exists ? last.get('revision') : 0;
+  if (!Number.isSafeInteger(previous) || previous < minimumRevision || previous === Number.MAX_SAFE_INTEGER) {
+    throw new TypeError('Invalid trip revision counter.');
+  }
+  next.revision = previous + 1;
   writeSharedPlan({ db, tx, trip, uid, role: 'owner' }, next, null, 'create');
   tx.create(registry, { ownerUid: uid, summary: tripSummary(next) });
   tx.create(registry.collection('members').doc(uid), { role: 'owner' });
@@ -50,17 +55,30 @@ export async function insertTrip({ db, tx, uid }, value) {
   return next;
 }
 
-async function remove({ db, uid, tx, trip }, expectedRevision) {
-  sameRevision((await tx.get(trip)).get('revision'), expectedRevision);
+async function remove(scope, { expectedRevision, confirmedPermanent }, now) {
+  const { db, uid, tx, trip } = scope;
+  const { value, parts } = await readSharedPlan(scope);
+  sameRevision(value.revision, expectedRevision);
   const { registry, settings, counter, collections, guests } = references(db, uid, trip.id);
   const refs = [trip, registry, ...settings];
+  const privateRows = await tx.getAll(...settings);
+  const options = [];
   for (const collection of collections) {
-    for (const doc of (await tx.get(collection.select())).docs) {
+    if (collection.id === 'parts') {
+      for (const key of parts.keys()) refs.push(collection.doc(key));
+      continue;
+    }
+    const research = collection.id === 'ownerOptions';
+    for (const doc of (await tx.get(research ? collection : collection.select())).docs) {
+      if (research) options.push(doc);
       refs.push(doc.ref);
       if (collection === guests) refs.push(db.collection('plannerGuests').doc(doc.id).collection('trips').doc(trip.id));
     }
   }
-  invalidate({ db, tx, uid }, 'trips', 'entries');
+  await archive(scope, now(), {
+    trip: value, partCount: parts.size, settings: privateRows, options, confirmedPermanent,
+  });
+  invalidate(scope, 'trips', 'entries');
   for (const ref of refs) tx.delete(ref);
   tx.set(counter, { revision: expectedRevision });
   return {};
@@ -68,7 +86,7 @@ async function remove({ db, uid, tx, trip }, expectedRevision) {
 
 // Repair only owner summaries selected by the verified registry query. Read
 // core fields in batches and finish all reads before updating any documents.
-async function repairDestinations({ db, tx }, trips) {
+async function prepareDestinationRepairs({ db, tx }, trips) {
   const missing = trips.filter(row => !Array.isArray(row.destinations));
   const repairs = [];
   let bytes = 0;
@@ -87,12 +105,10 @@ async function repairDestinations({ db, tx }, trips) {
       if (repairs.length < 100 && bytes <= 4000000) repairs.push(row);
     }
   }
-  for (const { tripId, destinations } of repairs) {
-    tx.update(db.collection('tripAccess').doc(tripId), { 'summary.destinations': destinations });
-  }
+  return repairs;
 }
 
-export function createLibrary({ db, access, ownerUid, pilotTripId }) {
+export function createLibrary({ db, access, ownerUid, pilotTripId, now = Date.now }) {
   validateId(pilotTripId);
   return async function library({ uid, token }, input) {
     authorize(uid === ownerUid);
@@ -103,19 +119,31 @@ export function createLibrary({ db, access, ownerUid, pilotTripId }) {
     switch (input?.action) {
       case 'list':
         requireFields(input, Object.hasOwn(input, 'manifest') ? ['action', 'manifest'] : ['action']);
-        return owner(pilotTripId, async scope => ({ pilotTripId, ...await refresh(scope, 'trips', input.manifest, async () => {
-          const query = db.collection('tripAccess').where('ownerUid', '==', ownerUid).select('summary');
-          const { docs } = await scope.tx.get(query);
-          const trips = [];
-          for (const doc of docs) {
-            const summary = doc.get('summary');
-            if (summary?.tripId === doc.id) trips.push(summary);
-            // The pilot predates summaries. Read it without requiring a migration.
-            else if (doc.id === pilotTripId) trips.push(tripSummary((await readSharedPlan(scope)).value));
+        return owner(pilotTripId, async scope => {
+          const state = await scope.tx.get(marker(db, ownerUid));
+          let repairs = [];
+          const result = await refresh(scope, 'trips', input.manifest, async () => {
+            const query = db.collection('tripAccess').where('ownerUid', '==', ownerUid).select('summary');
+            const { docs } = await scope.tx.get(query);
+            const trips = [];
+            for (const doc of docs) {
+              const summary = doc.get('summary');
+              if (summary?.tripId === doc.id) trips.push(summary);
+              // The pilot predates summaries. Read it without requiring a migration.
+              else if (doc.id === pilotTripId) trips.push(tripSummary((await readSharedPlan(scope)).value));
+            }
+            repairs = await prepareDestinationRepairs(scope, trips);
+            return trips;
+          }, state);
+          const expiry = state.get('trashExpiresAt');
+          if (expiry != null && expiry <= now()) await listTrash(scope, now(), state);
+          // The expiry sweep reads the bin before queuing its deletes.
+          // All library writes must wait until those reads have finished.
+          for (const { tripId, destinations } of repairs) {
+            scope.tx.update(db.collection('tripAccess').doc(tripId), { 'summary.destinations': destinations });
           }
-          await repairDestinations(scope, trips);
-          return trips;
-        }) }));
+          return { pilotTripId, ...result };
+        });
       case 'load':
         requireFields(input, ['action', 'tripId']);
         return owner(input.tripId, async scope => ({ trip: (await readSharedPlan(scope)).value }));
@@ -136,9 +164,38 @@ export function createLibrary({ db, access, ownerUid, pilotTripId }) {
         });
       }
       case 'delete':
-        requireFields(input, ['action', 'tripId', 'expectedRevision']);
+        requireFields(input, ['action', 'tripId', 'expectedRevision',
+          ...(input.confirmedPermanent === true ? ['confirmedPermanent'] : [])]);
         authorize(input.tripId !== pilotTripId);
-        return owner(input.tripId, scope => remove(scope, input.expectedRevision));
+        try {
+          return await owner(input.tripId, scope => remove(scope, input, now));
+        } catch (error) {
+          if (error.message !== 'Trip access denied.') throw error;
+          // Authenticate against the pilot before checking an owner-specific
+          // tombstone. Never reveal whether another owner's trip exists.
+          return owner(pilotTripId, async ({ tx }) => {
+            const { registry, counter } = references(db, uid, input.tripId);
+            const [active, removed] = await tx.getAll(registry, counter);
+            if (active.exists || !removed.exists) throw error;
+            throw Object.assign(new Error('Trip already removed.'), { code: 'TRASH_GONE' });
+          });
+        }
+      case 'trash':
+        requireFields(input, ['action']);
+        return owner(pilotTripId, scope => listTrash(scope, now()));
+      case 'restoreTrash':
+      case 'purgeTrash': {
+        const purge = input.action === 'purgeTrash';
+        requireFields(input, ['action', 'trashId', ...(purge ? ['confirmed'] : [])]);
+        if (purge && input.confirmed !== true) throw new TypeError('Confirm permanent deletion.');
+        const trashId = validateId(input.trashId);
+        const result = await owner(pilotTripId, scope => takeFromTrash(scope, now(), trashId, purge ? null : trip => {
+          authorize(trip.tripId !== pilotTripId);
+          return insertTrip(scope, { ...trip, revision: 0 }, trip.revision);
+        }));
+        if (!result) throw Object.assign(new Error('Trash changed.'), { code: 'TRASH_GONE' });
+        return result;
+      }
       default: throw new TypeError('Unknown library action.');
     }
   };

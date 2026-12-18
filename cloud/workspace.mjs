@@ -4,6 +4,7 @@ import { requireFields, validateId } from '../src/domain/validation.mjs';
 import { normalizePreferences } from '../src/domain/preferences.mjs';
 import { validateWishlist } from '../src/domain/wishlist.mjs';
 import { createGoogleRoster } from './google-roster.mjs';
+import { listTrash } from './trash.mjs';
 import { createLibrary } from './library.mjs';
 import { validateOuting } from './outings.mjs';
 import { createOptions } from './options.mjs';
@@ -17,7 +18,7 @@ function allow(valid) {
 // for the original installation. Check every candidate against its own ACL.
 export function createWorkspace({ db, auth, access, ownerUid, tripId, now = Date.now, assets }) {
   const roster = id => createGoogleRoster({ db, auth, access, ownerUid, now, tripId: validateId(id) });
-  const library = createLibrary({ db, access, ownerUid, pilotTripId: tripId });
+  const library = createLibrary({ db, access, ownerUid, pilotTripId: tripId, now });
   const options = createOptions({ db, access, ownerUid });
   const entries = db.collection('plannerPrivate').doc(ownerUid).collection('entries');
 
@@ -105,7 +106,15 @@ export function createWorkspace({ db, auth, access, ownerUid, tripId, now = Date
     }
   }
 
-  return { ...roster(tripId), initial, authorizeSelection, extension, dispatch,
+  // The scheduled path never takes an owner ID, date or entry from a
+  // request. Use the same server clock and transaction as the owner dialog.
+  async function expireTrash() {
+    await db.runTransaction(async tx => {
+      await listTrash({ db, tx, uid: ownerUid }, now());
+    });
+  }
+
+  return { ...roster(tripId), expireTrash, initial, authorizeSelection, extension, dispatch,
     isMember: (uid, id = tripId) => roster(id).isMember(uid),
     ownerUid, assets };
 }

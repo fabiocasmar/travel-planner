@@ -51,6 +51,27 @@ export async function request(body) {
     throw new Error('Your session expired. Sign in again.');
   }
   if (response.status === 403) throw new Error('Access denied. Check your Google account and reopen the planner.');
+  if (response.status === 507) throw new Error('Trash is full. Go to My trips and open Trash to restore a trip or delete one forever.');
+  if (response.status === 410 && body.action === 'delete') {
+    throw new Error('This trip was already removed. Go to My trips and open Trash to check for a recovery copy.');
+  }
+  if (response.status === 410) {
+    throw Object.assign(new Error('This Trash entry has expired or was already removed.'), { code: 'TRASH_GONE' });
+  }
+  if (response.status === 409 && body.action === 'restoreTrash') {
+    throw new Error('A trip with this ID already exists. The deleted copy stays in Trash. Check My trips before trying again.');
+  }
+  if (response.status === 413 && body.action === 'delete') {
+    const error = new Error('This trip is too large for Trash. It stays active. Download a backup before reducing its size.');
+    // A proxy or a rejected request can also return 413. Only the owner
+    // service's recovery check can offer a second deletion decision.
+    if (!body.confirmedPermanent && bytes) {
+      try {
+        if (JSON.parse(new TextDecoder().decode(bytes))?.code === 'TRASH_SIZE') error.code = 'TRASH_SIZE';
+      } catch { /* Ignore unrecognized response details. */ }
+    }
+    throw error;
+  }
   if (response.status === 409) throw new Error('The saved version changed or already exists. Reload before trying again.');
   if (response.status === 413) throw new Error('This change is too large. Try a smaller trip or update.');
   if (response.status === 422) throw new Error('The planner could not accept this change. Check the details and try again.');
@@ -69,6 +90,8 @@ export function createTripStorage() {
     loadTrip: async tripId => (await request({ action: 'load', tripId })).trip,
     saveTrip: async (trip, expectedRevision) =>
       (await request({ action: 'save', trip, expectedRevision })).trip,
-    deleteTrip: (tripId, expectedRevision) => request({ action: 'delete', tripId, expectedRevision }),
+    deleteTrip: (tripId, expectedRevision, confirmedPermanent) => request({
+      action: 'delete', tripId, expectedRevision, ...(confirmedPermanent === true && { confirmedPermanent }),
+    }),
   };
 }

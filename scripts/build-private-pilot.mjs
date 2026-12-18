@@ -73,7 +73,7 @@ export function buildPrivatePilot(directory, { remote = false, google = false, p
     const inputs = [...files];
     if (remote) inputs.push('cloud/pilot-consent.mjs', 'cloud/sync/remote-chat.mjs');
     if (google) inputs.push('cloud/google-login.mjs', 'cloud/google-roster.mjs', 'cloud/sync/invitations.mjs');
-    if (planner) inputs.push('cloud/guest.html', ...modules('cloud', ['guest', 'workspace', 'library', 'options', 'outings']),
+    if (planner) inputs.push('cloud/guest.html', ...modules('cloud', ['guest', 'workspace', 'library', 'trash', 'options', 'outings']),
       ...modules('src/domain', ['wishlist', 'shortlist', 'scenarios', 'quotes', 'weather']));
     for (const name of inputs) {
       const source = join(root, name);
@@ -114,7 +114,9 @@ export function buildPrivatePilot(directory, { remote = false, google = false, p
         if (!text || privateCategories(text).length) throw new Error('Invalid planner asset.');
         writeFileSync(join(target, name), text, { flag: 'wx' });
       }
+      config.crons = [{ path: '/planner/expire-trash', schedule: '0 6 * * *' }];
       config.routes.push(
+        { src: '^/planner/expire-trash$', methods: ['GET'], caseSensitive: true, dest: '/pilot' },
         { src: '^/planner/(?:(?:app|guest)[.]js|styles[.]css|(?:icon|landscape)[.]svg)?$',
           methods: ['GET'], caseSensitive: true, dest: '/pilot' },
         { src: '^/planner/api$', methods: ['POST'], caseSensitive: true, dest: '/pilot' },
