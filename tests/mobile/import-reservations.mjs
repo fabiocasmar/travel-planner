@@ -81,3 +81,94 @@ for (const engine of [chromium, webkit]) test(engine.name() + ' reviews booking 
   await button('Cancel').click();
   assert.deepEqual(errors, []);
 });
+
+for (const [engine, language, timezoneId] of [[chromium, 'es', 'Pacific/Auckland'], [webkit, 'en', 'Pacific/Honolulu']]) {
+  test(engine.name() + ' requires a local visit choice across midnight, then rechecks the saved instant · ' + language, async t => {
+    const { planner } = await import('../../src/i18n/planner.mjs');
+    const text = key => language === 'es' ? planner[key] : key;
+    const day = n => language === 'es' ? n + '/04/2031' : '2031-04-' + n;
+    const { root, dist } = workspace(t);
+    await buildClient(root);
+    const browser = await engine.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 320, height: 720 }, hasTouch: true, timezoneId });
+    await page.route('**/*', route => route.request().url().startsWith('file:') ? route.continue() : route.abort());
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.name));
+    page.on('request', req => { if (!req.url().startsWith('file:')) errors.push('Unexpected request'); });
+    page.setDefaultTimeout(5000);
+    await page.goto(pathToFileURL(join(dist, 'index.html')).href);
+    let trip = createTrip({ title: 'Summer', startDate: '2031-04-18', endDate: '2031-04-19',
+      participants: ['River'], currency: 'USD' });
+    for (const [index, time, timeZone] of [[0, '18:30', 'America/New_York'], [1, '00:30', 'Europe/Madrid']]) {
+      trip = addVisit(trip, trip.days[index].dayId, { name: 'Café, North', time, timeZone });
+    }
+    await page.locator('#restore-file').setInputFiles({
+      name: 'plan.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(toBackup(trip))),
+    });
+    await page.getByRole('heading', { name: 'Summer', level: 1 }).waitFor();
+    await page.locator('#language').selectOption(language);
+    const button = key => page.getByRole('button', { name: text(key), exact: true });
+    const open = async () => {
+      await page.getByText(text('Reservations'), { exact: true }).click();
+      await button('Import reservations').tap();
+    };
+    const read = async buffer => {
+      await page.getByLabel(text('Booking file')).setInputFiles({ name: 'sample.ics', mimeType: 'text/calendar', buffer });
+      await button('Read file').tap();
+    };
+    const event = ['BEGIN:VEVENT', 'SUMMARY:Café\\, North', 'DTSTART:20310418T223000Z',
+      'DESCRIPTION:Total: USD 12.50\\nDeposit: USD 0\\nPenalty: USD 0\\nGuests: River\\nCancel by: 2031-04-17 22:15Z',
+      'END:VEVENT'];
+    const bytes = Buffer.from(['BEGIN:VCALENDAR', 'VERSION:2.0', ...event, ...event, 'END:VCALENDAR'].join('\r\n'));
+    const cut = bytes.indexOf('é') + 1;
+    const folded = Buffer.concat([bytes.subarray(0, cut), Buffer.from('\r\n '), bytes.subarray(cut)]);
+    await open();
+    await read(Buffer.from(bytes.toString().replace('Café', 'Café\\nGuests: River')));
+    const invalid = text('Use a plain UTF-8 text or iCalendar file with up to 20 confirmed visits and no active content.');
+    assert.equal(await page.getByRole('dialog').getByRole('alert').innerText(), invalid);
+    assert.equal(await page.getByLabel(text('Booking file')).inputValue(), '');
+    await read(folded);
+    const dialog = page.getByRole('dialog', { name: text('Review reservations') });
+    const include = n => dialog.getByLabel(text('Include entry {0}').replace('{0}', n));
+    await dialog.waitFor();
+    assert.ok(await include(1).isEnabled());
+    assert.ok(!await include(1).isChecked() && await include(2).isDisabled());
+    await include(1).check();
+    const picker = dialog.getByRole('combobox', { name: text('Activity') });
+    assert.equal(await picker.inputValue(), '');
+    const options = await picker.locator('option').allTextContents();
+    assert.equal(options.length, 3);
+    for (const [i, date, zone] of [[1, day(18), 'America/New_York'], [2, day(19), 'Europe/Madrid']]) {
+      for (const part of ['Café, North', date, zone]) assert.ok(options[i].includes(part), part);
+    }
+    const submit = button('Save selected reservations');
+    const review = button('Review selection');
+    await review.tap();
+    assert.ok(await submit.isDisabled());
+    const verified = dialog.locator('[name=verified]');
+    await picker.selectOption(trip.days[0].visits[0].visitId);
+    await review.tap();
+    const status = dialog.getByRole('status');
+    assert.ok((await status.innerText()).includes(day(18) + ' · 18:30 · America/New_York'));
+    assert.ok((await status.innerText()).includes(day(17) + ' 18:15 America/New_York'));
+    await verified.check();
+    assert.ok(await submit.isEnabled());
+    await picker.selectOption(trip.days[1].visits[0].visitId);
+    assert.ok(!(await verified.isChecked()) && await submit.isDisabled());
+    await review.tap();
+    assert.ok((await status.innerText()).includes(day(19) + ' · 00:30 · Europe/Madrid'));
+    assert.ok((await status.innerText()).includes(day(18) + ' 00:15 Europe/Madrid'));
+    assert.ok((await status.innerText()).includes(language === 'es' ? '12,50' : '12.50'));
+    assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth));
+    await verified.check();
+    await submit.tap();
+    await dialog.waitFor({ state: 'hidden' });
+    await page.reload();
+    await page.getByRole('button', { name: 'Summer', exact: true }).click();
+    await open();
+    await read(folded);
+    assert.ok(await include(1).isDisabled() && await include(2).isDisabled());
+    assert.deepEqual(errors, []);
+  });
+}

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { addExpense, addVisit, createTrip } from '../src/domain/trips.mjs';
+import { configureRoute } from '../src/domain/routes.mjs';
 import { readBookingFile, reviewBookings } from '../src/domain/import-reservations.mjs';
 
 const startDate = '2030-03-09';
@@ -32,7 +33,9 @@ test('both formats yield the same proposed fields with no original document or c
   assert.equal(fromText[0].total, '32.10');
   assert.doesNotMatch(JSON.stringify(fromText), /Sample only|Internal message|synthetic-1|DESCRIPTION/);
   const zulu = ics(calendar(event.replace('DTSTART;TZID=America/New_York:20300309T110000', 'DTSTART:20300309T110000Z')));
-  assert.equal(zulu[0].timeZone, 'UTC');
+  assert.equal(zulu[0].timeZone, 'America/New_York');
+  assert.equal(zulu[0].time, '06:00');
+  assert.equal(zulu[0].deadline, '2030-03-08T14:00');
 });
 
 test('explicit subset approval creates a stable reservation once and detects a reimport across formats', () => {
@@ -123,4 +126,132 @@ test('repeated or ambiguous labelled fields and unsupported calendar controls fa
     'DESCRIPTION:again', 'DTSTART:20300201T120000Z', 'LOCATION:javascript:alert(1)']) {
     assert.throws(() => ics(calendar(event.replace('END:VEVENT', content + '\r\nEND:VEVENT'))), undefined, content);
   }
+});
+
+function scheduled(visits, startDate = '2031-04-18', endDate = '2031-04-19') {
+  let plan = createTrip({ title: 'Spring', startDate, endDate, currency: 'EUR', participants: ['Alex'] });
+  for (const [index, name, time, timeZone] of visits) plan = addVisit(plan, plan.days[index].dayId, { name, time, timeZone });
+  return plan;
+}
+
+const timedEvent = (summary, start = ':20310418T223000Z', cancel = '2031-04-17 22:15') => [
+  'BEGIN:VEVENT', 'SUMMARY:' + summary, 'DTSTART' + start,
+  'DESCRIPTION:Guests: Alex\\nTotal: EUR 32.10\\nDeposit: EUR 10\\nPenalty: EUR 5' + (cancel ? '\\nCancel by: ' + cancel : ''),
+  'END:VEVENT',
+].join('\r\n');
+const imported = (plan, ...events) => read(calendar(...events), plan, 'local.ics');
+const pick = (source, visitId) => ({ ...select(0, visitId), attendeeIds: [source.participants[0].id] });
+
+test('UTC start and cancellation resolve across midnight before matching and deduplication', () => {
+  const plan = scheduled([[0, 'Other', '22:30', 'UTC'], [1, 'Late show', '00:30', 'Europe/Madrid']]);
+  const target = plan.days[1].visits[0];
+  const utc = timedEvent('Late show');
+  const local = timedEvent('Late show', ';TZID=Europe/Madrid:20310419T003000', '2031-04-18 00:15');
+  const rows = imported(plan, utc, local);
+  const { date, time, timeZone, deadline, visitId, dayId } = rows[0];
+  assert.deepEqual([date, time, timeZone, deadline], ['2031-04-19', '00:30', 'Europe/Madrid', '2031-04-18T00:15']);
+  assert.equal(dayId, plan.days[1].dayId);
+  assert.equal(visitId, target.visitId);
+  assert.equal(rows[1].duplicate, true);
+  assert.throws(() => reviewBookings(plan, rows, [pick(plan, plan.days[0].visits[0].visitId)]));
+  const reviewed = reviewBookings(plan, rows, [pick(plan, visitId)]);
+  assert.equal(reviewed.summaries[0].warning, '');
+  const saved = reviewed.approve(true);
+  assert.equal(saved.reservations[0].deadline, deadline);
+  assert.equal(imported(saved, utc)[0].duplicate, true);
+  assert.equal(imported(saved, local)[0].duplicate, true);
+  assert.equal(imported(saved, timedEvent('Unknown'))[0].duplicate, true);
+});
+
+test('matching visits on different local days require an explicit choice with the selected deadline', () => {
+  const plan = scheduled([[0, 'Show', '18:30', 'America/New_York'], [1, 'Show', '00:30', 'Europe/Madrid']]);
+  const rows = imported(plan, timedEvent('Show'));
+  assert.equal(rows[0].visitId, '');
+  assert.throws(() => reviewBookings(plan, rows, [pick(plan, '')]));
+  for (const [day, time, deadline] of [[0, '18:30', '2031-04-17T18:15'], [1, '00:30', '2031-04-18T00:15']]) {
+    const visit = plan.days[day].visits[0];
+    const reviewed = reviewBookings(plan, rows, [pick(plan, visit.visitId)]);
+    assert.throws(() => reviewed.approve(false));
+    const record = reviewed.approve(true).reservations[0];
+    assert.deepEqual([record.dayId, record.date, record.time, record.timeZone, record.deadline],
+      [plan.days[day].dayId, plan.days[day].date, time, visit.timeZone, deadline]);
+  }
+  assert.equal(plan.reservations, undefined);
+});
+
+test('a visit or day zone can move a UTC start to yesterday, with UTC as the explicit fallback', () => {
+  for (const fromDay of [false, true]) {
+    let plan = scheduled([[0, 'Night', '19:45', fromDay ? '' : 'America/Los_Angeles']]);
+    if (fromDay) plan = configureRoute(plan, { days: [{ dayId: plan.days[0].dayId, timeZone: 'America/Los_Angeles' }] });
+    const [row] = imported(plan, timedEvent('Night', ':20310419T024500Z', '2031-04-19 01:45'));
+    assert.equal(row.visitId, plan.days[0].visits[0].visitId);
+    assert.deepEqual([row.date, row.time, row.timeZone, row.deadline],
+      ['2031-04-18', '19:45', 'America/Los_Angeles', '2031-04-18T18:45']);
+  }
+  const plan = scheduled([[0, 'No zone', '22:30', '']]);
+  const [row] = imported(plan, timedEvent('No zone'));
+  assert.deepEqual([row.date, row.time, row.timeZone], ['2031-04-18', '22:30', 'UTC']);
+});
+
+test('cancellation and start use independent DST offsets and reject repeated local clocks', () => {
+  const spring = scheduled([[0, 'Lunch', '13:00', 'America/New_York']], '2030-03-10', '2030-03-10');
+  const [row] = imported(spring, timedEvent('Lunch', ':20300310T170000Z', '2030-03-09 17:00'));
+  assert.equal(row.time, '13:00');
+  assert.equal(row.deadline, '2030-03-09T12:00');
+  const fall = scheduled([[0, 'Lunch', '13:00', 'America/New_York']], '2030-11-03', '2030-11-03');
+  for (const start of [':20301103T053000Z', ':20301103T063000Z']) {
+    assert.throws(() => imported(fall, timedEvent('Lunch', start, '')), /Ambiguous/);
+  }
+  assert.throws(() => imported(fall, timedEvent('Lunch', ':20301103T180000Z', '2030-11-03 05:30')), /Ambiguous/);
+});
+
+test('calendar TEXT escapes match the literal title and cannot inject extra confirmation fields', () => {
+  const title = String.raw`Ridge, North; Café \ Bay`;
+  const escaped = String.raw`Ridge\, North\; Café \\ Bay`;
+  const plan = scheduled([[0, title, '22:30', 'UTC']]);
+  const rows = imported(plan, timedEvent(escaped), timedEvent(escaped));
+  assert.equal(rows[0].label, title);
+  assert.equal(rows[0].visitId, plan.days[0].visits[0].visitId);
+  assert.ok(rows[1].duplicate);
+  for (const label of ['Ridge\\nTotal: EUR 1', 'Ridge\\NGuests: Alex', 'Ridge\r\nRaw newline']) {
+    assert.throws(() => imported(plan, timedEvent(label)), /plain UTF-8/);
+  }
+});
+
+test('calendar unfolding repairs split UTF-8 sequences before strict decoding and never repairs text files', () => {
+  const title = 'Café 橋 🌊';
+  const plan = scheduled([[0, title, '22:30', 'UTC']]);
+  const bytes = Buffer.from(calendar(timedEvent(title)));
+  const before = Buffer.from(bytes);
+  for (const symbol of ['é', '橋', '🌊']) {
+    for (let i = 1; i < Buffer.byteLength(symbol); i++) {
+      const cut = bytes.indexOf(symbol) + i;
+      for (const fold of ['\r\n ', '\n\t']) {
+        const raw = Buffer.concat([bytes.subarray(0, cut), Buffer.from(fold), bytes.subarray(cut)]);
+        const original = Buffer.from(raw);
+        const [row] = readBookingFile(plan, 'event.ics', raw);
+        assert.equal(row.label, title);
+        assert.equal(row.visitId, plan.days[0].visits[0].visitId);
+        assert.deepEqual(raw, original);
+        assert.throws(() => readBookingFile(plan, 'event.txt', raw), /plain UTF-8/);
+        raw[cut + fold.length] = 0xff;
+        assert.throws(() => readBookingFile(plan, 'event.ics', raw), /plain UTF-8/);
+      }
+    }
+  }
+  assert.deepEqual(bytes, before);
+});
+
+test('UTC cancellation suffixes stay bound to the event and unrelated zones cannot invalidate a match', () => {
+  const plan = scheduled([[0, 'Unrelated', '01:30', 'America/New_York'], [0, 'Tower', '06:30', 'Europe/Madrid']],
+    '2030-11-03', '2030-11-03');
+  const start = ':20301103T053000Z';
+  const [row] = imported(plan, timedEvent('Tower', start, '2030-11-02T21:00Z'));
+  assert.equal(row.visitId, plan.days[0].visits[1].visitId);
+  assert.equal(row.deadline, '2030-11-02T22:00');
+  assert.equal(row.time, '06:30');
+  for (const invalid of ['2030-11-03 05:31Z', '2030-02-29T12:00Z', '2030-11-02 09:00ZZ']) {
+    assert.throws(() => imported(plan, timedEvent('Tower', start, invalid)), /Ambiguous/);
+  }
+  assert.throws(() => imported(plan, timedEvent('Tower', ';TZID=Europe/Madrid:20301103T063000', '2030-11-02T21:00Z')), /Ambiguous/);
 });

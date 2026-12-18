@@ -41,11 +41,20 @@ function entry(trip, row, index) {
   const include = choice(t('Include entry {0}', index + 1), prefix + 'selected');
   group.append(include);
   if (row.label) group.append(el('strong', row.label));
-  group.append(el('p', [calendarDate(row.date), row.time, row.timeZone].join(' · ')));
-  group.append(el('p', row.deadline ? t('Cancel by ') + calendarDate(row.deadline).replace('T', ' ')
-    + ' ' + row.timeZone : t('No cancellation deadline supplied.')));
-  const day = trip.days.find(d => d.dayId === row.dayId);
-  const available = day?.visits.filter(visit => !trip.reservations?.some(r => r.visitId === visit.visitId)) ?? [];
+  const timing = el('div');
+  timing.setAttribute('aria-live', 'polite');
+  group.append(timing);
+  const when = value => [calendarDate(value.date), value.time, value.timeZone].join(' · ');
+  function showTime(value) {
+    timing.replaceChildren(el('p', when(value)),
+      el('p', value.deadline ? t('Cancel by ') + calendarDate(value.deadline).replace('T', ' ')
+        + ' ' + value.timeZone : t('No cancellation deadline supplied.')));
+  }
+  showTime(row);
+  const options = row.choices && new Map(row.choices.map(slot => [slot.visitId, slot]));
+  const reserved = new Set(trip.reservations?.map(r => r.visitId));
+  const available = trip.days.flatMap(day => day.visits.filter(visit =>
+    (options ? options.has(visit.visitId) : day.dayId === row.dayId) && !reserved.has(visit.visitId)));
   if (row.duplicate || !available.length) {
     include.lastChild.disabled = true;
     group.append(el('p', row.duplicate ? t('Already reserved or repeated in this file.')
@@ -55,8 +64,15 @@ function entry(trip, row, index) {
 
   const inputs = el('fieldset', null, 'fields');
   inputs.disabled = true;
-  const visit = select(t('Activity'), prefix + 'visit', [['', t('Choose an activity')],
-    ...available.map(v => [v.visitId, v.name])], row.visitId);
+  const names = new Map();
+  for (const { name } of available) names.set(name, (names.get(name) ?? 0) + 1);
+  const labels = available.map((visit, index) => {
+    const slot = options?.get(visit.visitId);
+    const detail = slot && available.length > 1 ? ' · ' + when({ ...slot, time: visit.time || slot.time }) : '';
+    const number = names.get(visit.name) > 1 ? (index + 1) + ' · ' : '';
+    return [visit.visitId, number + visit.name + detail];
+  });
+  const visit = select(t('Activity'), prefix + 'visit', [['', t('Choose an activity')], ...labels], row.visitId);
   visit.lastChild.required = true;
   const price = (label, name) => field(label, prefix + name, decimalText(row[name]),
     { inputMode: 'decimal', required: true, maxLength: 40 });
@@ -68,6 +84,7 @@ function entry(trip, row, index) {
   group.append(inputs);
   function refresh() {
     inputs.disabled = !include.lastChild.checked;
+    if (options) showTime(options.get(visit.lastChild.value) ?? row);
     if (!inputs.disabled) payments.selectVisit(visit.lastChild.value);
   }
   include.lastChild.oninput = visit.lastChild.oninput = refresh;
@@ -97,7 +114,7 @@ function selectionForm(trip, rows, save) {
       const result = reviewBookings(trip, rows, choices);
       result.summaries.forEach((info, i) => {
         const choice = choices[i];
-        const day = trip.days.find(day => day.dayId === rows[choice.index].dayId);
+        const day = trip.days.find(day => day.date === info.date);
         const visit = day.visits.find(v => v.visitId === choice.visitId);
         const price = n => money(n, trip.currency);
         preview.append(el('strong', [visit.name, calendarDate(info.date), info.time, info.timeZone].join(' · ')),
