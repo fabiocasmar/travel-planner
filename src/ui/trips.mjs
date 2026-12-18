@@ -249,7 +249,7 @@ export function showTrip(container, trip, index, { home, save, duplicate, remove
   container.replaceChildren(toolbar, el('p', summary.filter(Boolean).join('  ·  '), 'summary'));
   container.append(todayCard(trip, {
     weather: (plan, now) => todayWeather(trip, plan, now),
-    complete: ({ stop, clock, offset }) => save(confirmVisit(trip, stop.visitId, { actualDate: clock.date }), offset),
+    complete: ({ stop, clock }) => save(confirmVisit(trip, stop.visitId, { actualDate: clock.date }), index),
   }));
   const overview = tripOverview(trip);
   container.append(renderOverview(trip, overview, {

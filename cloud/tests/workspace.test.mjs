@@ -24,6 +24,7 @@ import { configureRoute } from '../../src/domain/routes.mjs';
 import { recordRefund, saveReservation } from '../../src/domain/reservations.mjs';
 import { setForecastSettings } from '../../src/domain/forecast.mjs';
 import { ledgerSummary, recordSettlement } from '../../src/domain/ledger.mjs';
+import { previewCharge, approveCharge } from '../../src/domain/reconciliation.mjs';
 import { baseOf } from '../plans.mjs';
 import { createEmulatorAccess } from '../access.mjs';
 import { createPilotHost } from '../pilot-host.mjs';
@@ -3975,6 +3976,27 @@ async function todayCase(t, proxy) {
 
 test('Today respects booking and spending grants while the owner, viewer and editor follow three stops', async t => {
   const { owner, editor, viewer, tripId, load } = await todayCase(t);
+  const initial = await load();
+  const { dayId, date } = initial.days[0];
+  const payerId = initial.participants[0].id;
+  const { expenseId } = initial.expenses[0];
+  const item = initial.reservations[0];
+  const linked = saveReservation(initial, { ...item, paymentIds: [expenseId] });
+  const refunded = recordRefund(linked, item.reservationId, { expenseId, date, amountMinor: 170 });
+  const pending = previewCharge(refunded, { expenseId: randomUUID(),
+    entry: { entryId: randomUUID(), kind: 'authorization', currency: 'EUR', date,
+      subtotalMinor: 2490, tipMinor: 0, rate: '1', rateDate: '' },
+    payment: { dayId, description: 'Private hold', payerId, budgetOwnerId: payerId } });
+  const held = approveCharge(refunded, pending, { confirmed: true });
+  await owner.json({ action: 'save', trip: held, expectedRevision: initial.revision });
+  const saved = await load();
+  assert.equal(saved.reservations[0].refunds[0].amountMinor, 170);
+  assert.equal(saved.reconciliation[0].pending.description, 'Private hold');
+  assert.deepEqual(saved.expenses, initial.expenses);
+  assert.equal(ledgerSummary(saved).spentMinor, 715 + 909 - 170);
+  const spending = await (await viewer.send('/shared/api', { action: 'load' })).json();
+  assert.deepEqual(spending.trip.expenses.map(row => row.amountMinor), [715, 909]);
+  assert.doesNotMatch(JSON.stringify(spending), /Private hold|reconciliation|refunds|subtotalMinor/);
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const errors = [];
@@ -3998,6 +4020,9 @@ test('Today respects booking and spending grants while the owner, viewer and edi
   assert.match(await full.card.innerText(), /7\.15/);
   assert.doesNotMatch(await full.card.innerText(), /9\.09|Private code|Private origin/);
   assert.match(await readOnly.card.innerText(), /7\.15/);
+  for (const panel of [full.card, readOnly.card]) {
+    assert.doesNotMatch(await panel.innerText(), /5\.45|24\.90|Private hold/);
+  }
   assert.doesNotMatch(await guest.card.innerText(), /EUR|Day payments|07:15/);
   assert.match(await guest.card.innerText(), /Itinerary time only/);
   assert.doesNotMatch(await guest.card.innerText(), /min late|Leave now|Leave by/);

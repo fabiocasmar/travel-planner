@@ -9,8 +9,8 @@ import { configureRoute } from '../../src/domain/routes.mjs';
 import { workspace } from '../client-fixture.mjs';
 
 const at = '2030-03-01T06:40:00Z';
-function tour() {
-  let trip = createTrip({ title: 'Three walks', startDate: '2030-03-01', endDate: '2030-03-01', currency: 'EUR' });
+function tour(endDate = '2030-03-01') {
+  let trip = createTrip({ title: 'Three walks', startDate: '2030-03-01', endDate, currency: 'EUR' });
   const { dayId } = trip.days[0];
   for (const [index, name] of ['Market', 'Garden', 'Ferry'].entries()) {
     trip = addVisit(trip, dayId, { name, location: index === 2 ? '' : 'Place #' + index,
@@ -24,7 +24,7 @@ function tour() {
 }
 
 for (const engine of [chromium, webkit]) test(engine.name() + ' Today follows three stops, keeps direction requests explicit and finishes the day', async t => {
-  const trip = tour();
+  const trip = tour('2030-03-03');
   const { root, dist } = workspace(t);
   await buildClient(root);
   const browser = await engine.launch();
@@ -61,8 +61,11 @@ for (const engine of [chromium, webkit]) test(engine.name() + ' Today follows th
   assert.equal(new URL(target).searchParams.get('destination'), 'Place #0');
   assert.doesNotMatch(target, /Private|hotel|Market/);
   assert.deepEqual([where, policy], ['_blank', 'noopener,noreferrer']);
+  const selected = page.locator('select[name=day]');
+  await selected.selectOption('2');
   await click('Mark visited');
   await stop('Garden');
+  assert.equal(await selected.inputValue(), '2');
   assert.match(await panel.innerText(), /07:35/);
   await page.locator('#language').selectOption('es');
   await panel.getByText('Hoy', { exact: true }).waitFor();
@@ -73,6 +76,7 @@ for (const engine of [chromium, webkit]) test(engine.name() + ' Today follows th
   assert.match(await panel.innerText(), /ubicación/);
   await click('Marcar como visitada');
   await panel.getByText('Visitas de hoy completadas', { exact: true }).waitFor();
+  assert.equal(await selected.inputValue(), '2');
   assert.equal(await panel.getByRole('button').count(), 0);
   assert.equal(await page.evaluate(() => window.opened.length), 1);
   assert.deepEqual(errors, []);
@@ -138,7 +142,7 @@ test('Today shows an overnight departure before midnight and enables completion 
 });
 
 test('Today keeps the previous night’s stop available after local midnight and records the new date', async t => {
-  const trip = tour();
+  const trip = tour('2030-03-02');
   trip.days[0].visits[2].time = '23:30';
   const { root, dist } = workspace(t);
   await buildClient(root);
@@ -153,9 +157,12 @@ test('Today keeps the previous night’s stop available after local midnight and
   });
   const panel = page.locator('#mobile-today');
   await panel.getByRole('heading', { name: 'Ferry' }).waitFor();
+  const picker = page.locator('select[name=day]');
+  await picker.selectOption('1');
   assert.match(await panel.innerText(), /Yesterday.*23:30.*40 min late/s);
   await panel.getByRole('button', { name: 'Mark visited' }).tap();
   await panel.getByText('No stops scheduled for today.', { exact: true }).waitFor();
+  assert.equal(await picker.inputValue(), '1');
   const [file] = await Promise.all([page.waitForEvent('download'),
     page.getByRole('button', { name: 'Download backup', exact: true }).tap()]);
   const { readFile } = await import('node:fs/promises');

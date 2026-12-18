@@ -56,6 +56,8 @@ export function pacedLeg(leg, pacePercent = 100) {
 
 function spending(trip, day) {
   if (trip.offlineDay || !trip.currency || !Array.isArray(trip.expenses)) return {};
+  // Both planner and shared rows are posted payments. Holds live in
+  // reconciliation and refunds on reservations, outside this gross total.
   const paidMinor = trip.expenses.reduce((sum, e) => sum + (e.dayId === day.dayId ? e.amountMinor : 0), 0);
   return Number.isSafeInteger(paidMinor) ? { paidMinor, currency: trip.currency } : {};
 }
@@ -74,6 +76,10 @@ export function todayPlan(trip, now = Date.now(), approach) {
   };
   let inactive, early, previous;
   let unknown = false;
+  // A local date can differ from UTC by a day in either direction.
+  // A device on the other side of the date line is not a safe reference.
+  const utcDay = Math.floor(now / 86400000);
+  const couldBeToday = date => Math.abs(Date.parse(date + 'T00:00:00Z') / 86400000 - utcDay) <= 1;
   const considered = new Set(), unresolved = new Set();
   const itineraryOnly = trip.itineraryOnly || trip.offlineDay;
   if (trip.planning?.stage === 'Completed') return { state: 'completed' };
@@ -82,7 +88,7 @@ export function todayPlan(trip, now = Date.now(), approach) {
     const fallback = trip.routeData?.days.find(rule => rule.dayId === day.dayId)?.timeZone || day.timeZone;
     if (!day.visits.length) {
       const clock = nowHere(fallback);
-      if (!clock) unknown = true;
+      if (!clock) unknown ||= couldBeToday(day.date);
       else if (day.date === clock.date) inactive ??= { state: 'open', clock, zone: fallback, ...spending(trip, day) };
       continue;
     }
@@ -94,7 +100,7 @@ export function todayPlan(trip, now = Date.now(), approach) {
       const zone = appointment?.timeZone || visit.timeZone || visit.zone || fallback;
       const clock = nowHere(zone);
       if (!clock) {
-        if (!done.has(visit.visitId)) {
+        if (!done.has(visit.visitId) && couldBeToday(date)) {
           unknown = true;
           unresolved.add(date);
         }

@@ -75,7 +75,9 @@ test('today uses only permitted spending, explicit locations and directed transf
   assert.equal(todayPlan(trip, now).problem, 'time');
   first.timeZone = '';
   delete trip.routeData;
-  assert.equal(todayPlan(trip, Date.parse('2030-03-01T12:00Z')).problem, 'zone');
+  // With no stop or day zone the date comes from the device clock.
+  const localNoon = new Date(2030, 2, 1, 12).getTime();
+  assert.equal(todayPlan(trip, localNoon).problem, 'zone');
   trip.days[0].date = '';
   assert.equal(todayPlan(trip, now).state, 'undated');
   assert.equal(todayPlan({ days: [] }, now).state, 'undated');
@@ -258,4 +260,35 @@ test('Today uses canonical travel modes and refuses unknown or ambiguous saved d
   assert.equal(todayPlan(trip, now).departure, null);
   visit.mode = 'car';
   assert.equal(todayPlan(trip, now).departure.time, '06:25');
+});
+
+test('unavailable zones matter only on plausible local dates within one day of UTC', () => {
+  const unknown = 'Unsupported/Place';
+  const date = '2030-03-01';
+  for (const instant of ['2030-03-01T00:10Z', '2030-03-01T23:50Z']) {
+    const now = Date.parse(instant);
+    for (const visits of [[], [{ visitId: 'next', timeZone: unknown }]]) {
+      const trip = { days: [{ dayId: 'other', date, timeZone: unknown, visits }] };
+      for (const day of ['2030-02-28', date, '2030-03-02']) {
+        trip.days[0].date = day;
+        assert.equal(todayPlan(trip, now).state, 'unknown', day);
+      }
+      for (const day of ['2030-02-25', '2030-02-27', '2030-03-03', '2030-03-12']) {
+        trip.days[0].date = day;
+        assert.equal(todayPlan(trip, now).state, 'outside', day);
+        const empty = { dayId: 'today', date, timeZone: 'UTC', visits: [] };
+        assert.equal(todayPlan({ days: [...trip.days, empty] }, now).state, 'open');
+      }
+    }
+  }
+});
+
+test('unknown appointment zones use the actual booking date even when it differs from the itinerary', () => {
+  const trip = tour('2030-03-12');
+  const now = Date.parse('2030-03-01T23:58Z');
+  const booking = { visitId: 'v0', date: '2030-03-02', timeZone: 'Unsupported/Place', status: 'confirmed' };
+  trip.reservations = [booking];
+  assert.equal(todayPlan(trip, now).state, 'unknown');
+  booking.date = '2030-03-03';
+  assert.equal(todayPlan(trip, now).state, 'outside');
 });
