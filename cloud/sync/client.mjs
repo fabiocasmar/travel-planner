@@ -9,9 +9,12 @@ export async function syncRequest(action, { input, scope } = {}, signal) {
     method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal,
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, input, scope }),
   });
-  if (!response.ok) throw Object.assign(new Error('Shared request failed.'), {
-    status: response.status, retryAfter: response.headers.get('Retry-After'),
-  });
+  if (!response.ok) {
+    const detail = response.status === 422 ? await response.json().catch(() => null) : null;
+    throw Object.assign(new Error('Shared request failed.'), {
+      status: response.status, retryAfter: response.headers.get('Retry-After'), protectedDetails: detail?.reason === 'protected',
+    });
+  }
   return response.json();
 }
 
@@ -123,7 +126,8 @@ export function createSyncClient({
       if (state.refreshing) return update({ phase: 'refreshFailed', showSavedDay: false });
       const hadWrite = state.pending !== null;
       if (hadWrite) onPending(null, state.scope, state.pending.key);
-      update({ pending: null, phase: error.status === 409 ? 'conflict' : 'rejected' });
+      update({ pending: null, phase: error.status === 409 ? 'conflict' : 'rejected',
+        protectedDetails: error.protectedDetails === true });
       // A definitely rejected write leaves its draft for comparison. Never
       // silently rebase or automatically submit against a different revision.
       // Reuse the scoped read when a replay conflicts on resume. A watch

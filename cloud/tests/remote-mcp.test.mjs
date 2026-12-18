@@ -836,7 +836,8 @@ test('a hidden booking on the second day still restricts whole-trip delegation',
 test('a protected reminder permits delegated cost reads and blocks whole-trip proposals', async () => {
   const { native, grant, trip } = await booked('confirmed', { day: 1, spending: true, reminder: true });
   assert.equal(trip.checklist[0].reservationId, trip.reservations[0].reservationId);
-  await assert.rejects(native('preview', { fields: { ...fields, costs: true } }), /unavailable/);
+  await assert.rejects(native('preview', { fields: { ...fields, costs: true } }),
+    error => error.status === 422 && /unavailable/.test(error.message));
   const { token } = await grant({ ...fields, proposals: false, times: true, costs: true });
   const context = await tool(token, read);
   const [visit] = context.days[1].visits;

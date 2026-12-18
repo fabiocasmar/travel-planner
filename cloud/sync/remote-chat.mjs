@@ -60,8 +60,9 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
     message.textContent = '';
     try {
       await work();
-    } catch {
-      message.textContent = unavailable;
+    } catch (error) {
+      message.textContent = error.protectedDetails
+        ? 'These choices affect protected details. Review the available chat permissions.' : unavailable;
     } finally {
       if (token === sequence) {
         select.disabled = false;

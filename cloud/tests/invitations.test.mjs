@@ -168,3 +168,24 @@ test('the guest preview keeps a legacy receipt with an unknown amount or currenc
     assert.doesNotMatch(await panel.innerText(), /Could not preview/);
   }
 });
+
+test('a duplicate invite keeps proposed rights for review in Change access without an extra write', async t => {
+  const { page, button, mount, reply, calls } = await fixture(t);
+  await mount(owner);
+  await button('Manage access').click();
+  const guest = { email, role: 'viewer', status: 'active', version: 'original',
+    permissions: { spending: false, reservations: false } };
+  await reply([guest]);
+  await page.getByLabel('Google account email').fill(email.toUpperCase());
+  await page.getByRole('combobox', { name: 'Permission', exact: true }).selectOption('editor');
+  await page.getByLabel('Share spending').check();
+  await button('Invite').click();
+  assert.deepEqual(await calls(), [['invitations', { action: 'list' }]]);
+  assert.match(await page.getByRole('status').innerText(), /already invited.*Change access/i);
+  assert.equal(await page.getByLabel('Google account email').inputValue(), email);
+  assert.ok(await page.getByLabel('Share spending').isChecked());
+  assert.equal(await page.getByRole('combobox', { name: 'Permission', exact: true }).inputValue(), 'editor');
+  await button('Save access').click();
+  assert.deepEqual((await calls()).at(-1), ['invitations', { action: 'update', email, role: 'editor',
+    permissions: { spending: true, reservations: false }, expectedVersion: guest.version }]);
+});
