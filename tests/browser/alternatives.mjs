@@ -200,3 +200,71 @@ test('a blank plan discloses its buffer and missing itinerary in both comparison
   }
   assert.deepEqual(errors, []);
 });
+
+for (const language of ['en', 'es']) {
+  const label = key => language === 'es' ? planner[key] : key;
+  test('keyboard focus follows the last available plan or the fourth column · ' + language, async t => {
+    const input = alternativesFixture();
+    const limit = language === 'es';
+    if (limit) {
+      for (const name of ['First stop', 'Second stop', 'Spare']) {
+        input.list = upsertScenario(input.list, { ...estimate, name });
+      }
+    }
+    const { page, errors } = await openFixture(t, input);
+    await page.locator('#language').selectOption(language);
+    await page.getByRole('button', { name: label('Compare trips'), exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    const add = dialog.getByRole('button', { name: label('Add plan'), exact: true });
+    const option = dialog.getByRole('combobox', { name: label('Add a saved plan'), exact: true });
+    await option.selectOption({ label: label('Scenario · ') + estimate.name });
+    await add.focus();
+    if (limit) {
+      for (let i = 0; i < 2; i++) {
+        await page.keyboard.press('Enter');
+        assert.ok(await add.evaluate(node => node === document.activeElement));
+      }
+    }
+    await page.keyboard.press('Enter');
+    assert.ok(await add.isDisabled());
+    assert.equal(await dialog.getByRole('columnheader').count(), limit ? 5 : 3);
+    if (limit) assert.ok((await option.textContent()).includes('Spare'));
+    const region = dialog.getByRole('region', { name: label('Plan details') });
+    assert.ok(await region.evaluate(node => node === document.activeElement));
+    await page.keyboard.press('Tab');
+    assert.ok(await dialog.getByRole('button', { name: label('Start from {0}').replace('{0}', input.first.title) })
+      .evaluate(node => node === document.activeElement));
+    assert.deepEqual(errors, []);
+  });
+
+  test('a whitespace-only copy title asks for a name and retains the correct privacy warning · ' + language, async t => {
+    const input = alternativesFixture();
+    const { page, query, original, errors } = await openFixture(t, input);
+    const click = name => page.getByRole('button', { name, exact: true }).click();
+    await page.locator('#language').selectOption(language);
+    await click(label('Compare trips'));
+    const dialog = page.getByRole('dialog');
+    await dialog.getByLabel(label('Add a saved plan')).selectOption({ label: label('Scenario · ') + estimate.name });
+    await click(label('Add plan'));
+    await click(label('Start from {0}').replace('{0}', input.first.title));
+    const name = dialog.getByLabel(label('New trip name'));
+    for (const [title, warning] of [
+      ['  \u00a0 ', 'Please complete this field.'],
+      ['https://example.invalid/', 'Remove contact or booking details from the copy name.'],
+    ]) {
+      await name.fill(title);
+      await click(label('Create private trip'));
+      assert.equal(await dialog.getByRole('alert').textContent(), label(warning));
+      assert.ok(await name.evaluate(node => node === document.activeElement));
+      assert.deepEqual(await query('read'), original);
+    }
+    await click(label('Back to comparison'));
+    assert.equal(await dialog.getByRole('alert').textContent(), '');
+    await click(label('Start from {0}').replace('{0}', input.first.title));
+    await name.fill('  Fresh start  ');
+    await click(label('Create private trip'));
+    await dialog.waitFor({ state: 'detached' });
+    assert.equal((await query('read')).filter(row => row.title === 'Fresh start').length, 1);
+    assert.deepEqual(errors, []);
+  });
+}
