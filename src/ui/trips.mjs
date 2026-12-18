@@ -1,15 +1,21 @@
+import { exportTemplateButton } from './copy-template.mjs';
 import { calendarDate, feedback, t, watchValues } from '../i18n/language.mjs';
 import { delayButton } from './delay.mjs';
+import { alternativesButton } from './alternatives.mjs';
 import { scenariosButton } from './scenarios.mjs';
 import { site } from './site.mjs';
+import { journalButton } from './journal.mjs';
 import { summaryButton } from './wrap-up.mjs';
 import { shortlistButton } from './shortlist.mjs';
+import { printButton } from './print.mjs';
 import { calendarButton } from './calendar.mjs';
 import { checklist } from './checklist.mjs';
 import { renderReservations } from './reservations.mjs';
 import { briefButton } from './brief.mjs';
 import { createReview } from './proposals.mjs';
-import { renderWeather } from './weather.mjs';
+import { planningWeather, renderWeather, todayWeather } from './weather.mjs';
+import { disruptionButton } from './recovery.mjs';
+import { todayCard } from './today.mjs';
 import { renderRoute } from './routes.mjs';
 import { tripOverview } from '../domain/overview.mjs';
 import { renderOverview } from './overview.mjs';
@@ -19,7 +25,7 @@ import { copyName, inspectDuplicate } from '../domain/ideas.mjs';
 import { preparation } from '../domain/checklist.mjs';
 import { expenseForm, renderLedger } from './ledger.mjs';
 import { visitForm, renderPending, renderVisitTools } from './visits.mjs';
-import { editVisit, upcomingVisits } from '../domain/visits.mjs';
+import { confirmVisit, editVisit, upcomingVisits } from '../domain/visits.mjs';
 import { renderDirections } from './transport.mjs';
 import { parseAmount } from '../domain/trips.mjs';
 import { button, decimal, editor, el, field, money, select } from './controls.mjs';
@@ -209,7 +215,7 @@ function duplicateForm(trip, duplicate) {
   render();
 }
 
-export function showTrip(container, trip, index, { home, save, duplicate, remove, download, preferences, wishlist, storage, openTrip, sharing, readRevision }) {
+export function showTrip(container, trip, index, { home, save, duplicate, remove, download, preferences, wishlist, storage, openTrip, reportCopy, sharing, readTrip, pollApplied }) {
   index = Math.max(0, Math.min(index, trip.days.length - 1));
   const day = trip.days[index];
   const settings = ideaPanel(trip, index, save, preferences);
@@ -229,29 +235,37 @@ export function showTrip(container, trip, index, { home, save, duplicate, remove
   toolbar.append(button(t('My trips'), home, 'quiet back'), edit);
   actions.append(
     button(t('Trip preferences'), () => preferences.editTrip(trip.tripId), 'quiet'),
+    journalButton(trip, storage),
     copyAction(container, trip, duplicate),
-    calendarButton(trip),
+    printButton(trip, day), calendarButton(trip),
     button(t('Download backup'), () => download('backup'), 'quiet'));
+  if (trip.days.some(day => day.visits.length)) actions.append(exportTemplateButton(trip));
   if (storage.canDelete?.(trip.tripId) !== false) {
     actions.append(button(t('Delete trip'), () => editor(t('Delete trip?'), t('Confirm deletion'), [
       el('p', site.deletion, 'wide'),
+      el('p', t('Deleting this trip also removes its journal. Trip backups exclude journal entries.'), 'wide'),
     ], remove), 'quiet danger'));
   }
   if (trip.planning?.stage === 'Completed') actions.prepend(summaryButton(trip, next => save(next, index), wishlist));
   const planning = el('div', null, 'actions tools');
-  planning.append(shortlistButton(trip, preferences), scenariosButton(trip, openTrip), briefButton(trip, preferences, review, storage));
+  planning.append(shortlistButton(trip, preferences), scenariosButton(trip, openTrip),
+    alternativesButton(trip, { storage, preferences, openTrip, reportCopy }), briefButton(trip, preferences, review, storage));
   settings.append(planning, actions, review.controls(), ...(site.chatControls?.(trip, storage, review) ?? []));
   settings.append(checklist(trip, next => save(next, index), container));
   if (trip.reservations?.length) {
     settings.append(el('small', t('Backups preserve reservation status and payments. Provider confirmation codes stay ') + site.privateLocation + '.'));
   }
   container.replaceChildren(toolbar, el('p', summary.filter(Boolean).join('  ·  '), 'summary'));
+  container.append(todayCard(trip, {
+    weather: (plan, now) => todayWeather(trip, plan, now),
+    complete: ({ stop, clock }) => save(confirmVisit(trip, stop.visitId, { actualDate: clock.date }), index),
+  }));
   const overview = tripOverview(trip);
   container.append(renderOverview(trip, overview, {
     index, save, editBudget: () => tripForm(trip, false, next => save(next, index)).elements.budget.focus(),
   }));
   if (sharing) container.append(sharing);
-  else site.sharing?.(container, trip.tripId, readRevision, openTrip);
+  else site.sharing?.(container, trip.tripId, readTrip, openTrip, pollApplied);
   if (!day) {
     container.append(settings);
     return;
@@ -259,7 +273,10 @@ export function showTrip(container, trip, index, { home, save, duplicate, remove
 
   const picker = select(t('Trip day'), 'day', trip.days.map(d => [d.offset, t('Day ') + (d.offset + 1) + (d.date ? ' · ' + calendarDate(d.date) : '')]), index);
   picker.querySelector('select').onchange = e => {
-    showTrip(container, trip, Number(e.target.value), { home, save, duplicate, remove, download, preferences, wishlist, storage, openTrip, readRevision });
+    showTrip(container, trip, Number(e.target.value), {
+      home, save, duplicate, remove, download, preferences, wishlist, storage, openTrip, reportCopy, readTrip, pollApplied,
+      sharing: container.querySelector('.trip-sharing'),
+    });
     container.querySelector('select[name=day]').focus();
   };
   picker.className = 'picker';
@@ -291,10 +308,29 @@ export function showTrip(container, trip, index, { home, save, duplicate, remove
     stops.append(row);
   }
   visits.append(stops.children.length ? stops : el('p', t('This day is open.')));
-  if (day.date && stops.children.length) visits.append(delayButton(trip, day, preferences, review));
+  const weather = day.date && renderWeather(trip, day, preferences);
+  if (day.date && stops.children.length) {
+    visits.append(delayButton(trip, day, preferences, review),
+      disruptionButton(trip, day, review, (current, selected, id) => planningWeather(weather, current, selected, id)));
+  }
   visits.append(renderPending(trip, day, save, preferences, review.recover));
   const forecast = trip.currency ? renderForecast(trip, day, persist, { legs: overview.legs, plan: overview.plan, onExport: () => download('forecast') }) : null;
-  const route = renderRoute(trip, day, save);
+  const route = renderRoute(trip, day, save, {
+    streets: site.streets,
+    navigate(offset, visitId) {
+      if (offset !== index) {
+        const control = picker.querySelector('select');
+        control.value = String(offset);
+        control.dispatchEvent(new Event('change'));
+      }
+      const target = document.getElementById(visitId ? 'activity-' + visitId : 'day-map')
+        ?? document.getElementById('heading-route');
+      if (!target) return;
+      target.tabIndex = -1;
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: 'center' });
+    },
+  });
   const map = route.querySelector('svg[role="img"]');
   if (map) {
     map.id = 'day-map';
@@ -312,7 +348,7 @@ export function showTrip(container, trip, index, { home, save, duplicate, remove
     expenses.append(trip.currency ? renderLedger(trip, day, persist)
       : el('p', t('Choose a currency in Edit trip to record expenses.')));
     grid.append(visits, expenses);
-    container.append(grid, renderReservations(trip, day, save), renderWeather(trip, day, preferences));
+    container.append(grid, renderReservations(trip, day, save), weather);
     sections.push(['costs', t('Costs'), expenses]);
   } else {
     container.append(visits);

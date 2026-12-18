@@ -32,8 +32,9 @@ and default `dist/` against a fresh in-memory build. It does not repair files.
 The separate [distribution audit](privacy.md#private-distribution-audit)
 adds history and reference checks. Open `dist/index.html` offline, create a
 fictional trip and reopen it. Stop here for offline-only use. Keep the whole
-directory together. A build replaces `dist/`, so retain the checked package
-elsewhere before running other build variants.
+directory together. A standalone `npm run build` replaces `dist/`, so retain
+the checked package elsewhere before building another standalone variant.
+The private packaging command below leaves `dist/` in place.
 
 For the hosted planner, install Java 21 and the locked cloud dependencies.
 Run the tests in a disposable checkout with the same revision.
@@ -178,6 +179,12 @@ format is never an application import or a database snapshot.
 
 ## 2. Prepare the personal projects
 
+Run hosted checks on macOS, Linux or WSL. In WSL install the Linux builds
+of Node, Git, the Google Cloud CLI and the Vercel CLI. Sign in to the
+personal accounts inside that same environment. Native Windows command
+wrappers need a shell, so the hosted preflight stops before reading the
+private settings on Windows. The offline check has no such restriction.
+
 These are operator actions. The preflight never creates projects, enables
 APIs, signs in, writes Firestore data, sets variables, links repositories
 or changes traffic. Start with the planner alone.
@@ -225,8 +232,13 @@ or changes traffic. Start with the planner alone.
    rules. Never upload a service account key or share the identity with
    the optional issuer.
 5. Configure production variables in the dashboard. Keep values out of
-   Git, shell arguments, screenshots and build directories. Check the
-   following names against the trusted installation record.
+   Git, shell arguments, screenshots and build directories. The following
+   table and the selected chat settings below are the complete list for
+   each project. Use each required name once, with only the production
+   target and no branch or custom environment. An unrelated entry, even
+   in preview or development, stops the check. Review unexpected entries
+   with the project owner before making changes. Check hidden values
+   against the trusted installation record.
 
 | Planner variables | Operator check |
 | --- | --- |
@@ -286,14 +298,21 @@ Set `private_settings` to the private file path.
 Use the immutable personal user ID and Vercel IDs beginning with `team_`,
 `prj_` and `dpl_`. The rollback ID identifies the **current known-good
 production deployment** serving the alias before the candidate rollout.
-For chat only, add `issuer` alongside `planner` with the same fields for
-the second project. Never supply credentials, keys or access tokens.
+For chat, supply both `--with-remote` and an `issuer` object alongside
+`planner` with the same fields for the second project. For the planner
+alone, omit the flag and the entire `issuer` field. A null, false or empty
+value still counts as a supplied field. The preflight rejects mismatched
+modes before calling either provider. Never supply credentials, keys or
+access tokens.
 
 **Before a first deployment**, run the initial check. It still checks the
 accounts, billing, variables, authentication, database and seeded owner.
-For each site without a rollback ID it checks the team's
-[aliases for the exact domain](https://vercel.com/docs/rest-api/aliases/list-aliases)
-and the project's [production deployments](https://vercel.com/docs/rest-api/deployments/list-deployments).
+For each site without a rollback ID it uses two team-scoped GET requests.
+[Vercel's alias list](https://vercel.com/docs/rest-api/aliases/list-aliases)
+uses `/v4/aliases` with `domain`, `limit=2` and `teamId`.
+[The deployment list](https://vercel.com/docs/rest-api/deployments/list-deployments)
+uses `/v7/deployments` with `projectId`, `target=production`, `limit=1` and
+`teamId`. A single production deployment is enough to rule out a new site.
 The alias must be absent or explicitly unassigned to a deployment in the
 expected project. A redirect, incomplete response, failed lookup or existing
 production deployment stops the check. Separately confirm domain ownership
@@ -321,8 +340,9 @@ CLOUDSDK_CONFIG="${google_profile:?}" node scripts/preflight-private.mjs \
   --vercel-cli "${vercel_binary:?}" < "${private_settings:?}"
 ```
 
-The hosted check repeats the offline audit and checks the installed cloud
-packages. It uses a short-lived gcloud credential in memory and sends
+The hosted check repeats the offline audit and checks the names and locked
+versions of `firebase-admin`, `firebase` and `jose` in `cloud/node_modules/`
+before reading settings. It uses a short-lived gcloud credential in memory and sends
 `X-Goog-User-Project` for the selected project. The Vercel CLI performs
 GET requests using its own profile. The checks compare both accounts,
 project and billing metadata, team ownership, Node runtime, production
@@ -355,29 +375,89 @@ installation isolated with only its synthetic owner. Complete the manual
 checks and initial preflight before an authorized deployment. Establish a
 known-good baseline using the checks below, record its deployment ID, and
 rerun the hosted preflight **without** `--initial` before inviting another
-person or upgrading. If the first installation fails, block access and
-repair it privately.
+person or upgrading.
+
+### Recover from a failed first installation
+
+A production attempt in `ERROR` or `CANCELED` state still counts as history.
+It cannot be a rollback target. An assigned alias or a production target
+also blocks `--initial`. Preserve the deployment records. Never delete
+history, bypass an alias check or invent a rollback ID to force a pass.
+
+1. Stop the rollout, block access to the failed site and keep invitations
+   off. Inspect the exact team, project, alias, deployment history and
+   failure privately. If there is a verified, known-good serving baseline,
+   follow [the rollback procedure](#5-roll-back-and-clean-up) and the established
+   site checks. If any deployment might have served traffic, a deployment
+   is still in progress or the history is uncertain, stop and have the
+   operator investigate before continuing.
+2. Only for a confirmed failed first attempt that never served traffic,
+   correct the cause and repeat the local checks. Obtain authorization for
+   a **new isolated project** in the approved personal team with a fresh
+   project ID, a new unassigned HTTPS alias and no deployment history.
+   Leave the failed project isolated, revoke its runtime access and rotate
+   affected secrets. Do not copy its environment or move a serving alias.
+3. Repeat the project setup in step 2 for the replacement. Record the new
+   `projectId` and `origin` privately. For a planner, replace the failed
+   project's workload identity binding and authorized planner hostname,
+   then recheck the Google sign-in configuration and existing owner.
+   Keep the issuer isolated from Google. With chat, verify both origins,
+   keys and counterpart settings in the coordinated rollout. Preserve the
+   known-good rollback ID for any established companion site.
+4. Omit `rollbackId` only for a new site. Repeat the offline check and
+   the hosted `--initial` check, including `--with-remote` for chat.
+   Require separate deployment approval. Once the replacement passes its
+   live checks, record its serving deployment and rerun the hosted
+   preflight without `--initial` before granting access.
 
 ### Package and verify the authorized candidate
 
-Build from the tested checkout. Inspect the new directory under `.private/`.
-It must contain only the prebuilt output, without source control metadata,
-operator settings, credentials, backups or a static copy of the planner.
+Build from the tested checkout. Run **one** of the following blocks.
+In both modes the post-packaging `preflight-private.mjs` command runs
+offline and accepts no flags. Use `--with-remote` on a preflight only
+when also using `--hosted` as described above.
+
+**Planner without chat**
 
 ```sh
 node scripts/build-private-pilot.mjs --with-google --with-planner
+node scripts/preflight-private.mjs
 ```
 
-For chat add `--with-remote` to the planner build and verification commands.
-Build the separate issuer with `node scripts/build-pilot-issuer.mjs`. Use
+**Planner with chat and its separate issuer**
+
+```sh
+node scripts/build-private-pilot.mjs --with-google --with-planner --with-remote
+node scripts/build-pilot-issuer.mjs
+node scripts/preflight-private.mjs
+```
+
+The hosted planner is built in memory and staged separately. If the offline
+package is missing or stale, check the source revision, rebuild the default
+package with `npm run build` and repeat the offline preflight before continuing.
+
+Inspect each new directory under `.private/`. It must contain only the
+prebuilt output, without source control metadata, operator settings,
+credentials, backups or a static copy of the planner. Use
 [prebuilt deployment](private-pilot.md#build-deploy-and-check) only with
 explicit authorization and the already checked personal account, project
-and team. Link only the printed staging directory. Decline environment
-downloads. Never upload the repository root. Confirm each alias actually
-serves the recorded candidate. Verify the issuer first when enabled.
+and team. Link only the printed staging directory for each site. Decline
+environment downloads. Never upload the repository root. Confirm each
+alias actually serves the recorded candidate. Verify the issuer first
+when enabled.
+
+After deployment, run the anonymous check matching the packaged planner.
+
+**Without chat**
 
 ```sh
 node scripts/check-private-pilot.mjs "${pilot_origin:?}" --with-google --with-planner
+```
+
+**With chat**
+
+```sh
+node scripts/check-private-pilot.mjs "${pilot_origin:?}" --with-google --with-planner --with-remote
 ```
 
 Expect the Google sign-in page and denial of anonymous planner, guest

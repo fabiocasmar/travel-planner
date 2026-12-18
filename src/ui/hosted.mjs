@@ -1,3 +1,5 @@
+import { mountPoll } from '../../cloud/sync/polls.mjs';
+import { mountStreets } from './street-map.mjs';
 import { mountActivity } from '../../cloud/sync/activity.mjs';
 import { owner } from '../i18n/owner.mjs';
 import { shared as messages } from '../i18n/shared.mjs';
@@ -7,11 +9,13 @@ import { confirmOversizedDeletion, trashButton } from './cloud-trash.mjs';
 import { versionsButton } from './itineraries.mjs';
 import { usageButton } from './cloud-usage.mjs';
 import { createTripStorage, plannerUsage, request, requestedTrip, signOut as endSession } from '../storage/cloud.mjs';
+import { hostedWeather } from './hosted-weather.mjs';
 import { usePrivateWeather } from '../storage/weather.mjs';
 import { loadPrivate, readPrivate, savePrivate } from '../storage/cloud-private.mjs';
 import { button, el } from './controls.mjs';
 import { reportError } from './views.mjs';
 import { drafts } from './drafts.mjs';
+import { assistantButton } from './owner-assistant.mjs';
 
 async function signOut(event) {
   const control = event.currentTarget;
@@ -52,7 +56,10 @@ function setup({ home, isEditing }) {
   window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
 }
 
-function sharing(container, tripId, readRevision, openTrip) {
+function sharing(container, tripId, readTrip, openTrip, pollApplied) {
+  // Sharing controls can outlive a same-trip save. Read the displayed
+  // days and revision at review time, then pin the submitted decision.
+  const readRevision = () => readTrip()?.revision;
   const controls = el('div', null, 'sharing');
   const shared = button(t('Open shared view'), async () => {
     shared.disabled = true;
@@ -70,18 +77,23 @@ function sharing(container, tripId, readRevision, openTrip) {
     state: { phase: 'confirmed', role: 'owner', features: ['invitations'], trip: { tripId } },
     client: { extension: (_, input) => request({ action: 'invitations', tripId, input }) },
   });
-  controls.append(shared);
+  controls.append(shared, assistantButton(tripId, readTrip, openTrip));
   const group = el('div', null, 'trip-sharing');
   const activity = el('div', null, 'history-control');
   mountActivity(activity, input => request({ action: 'history', tripId, input }));
   activity.prepend(versionsButton(request, tripId, readRevision, openTrip));
-  group.append(controls, activity);
+  const polls = el('div', null, 'history-control');
+  mountPoll(polls, {
+    role: 'owner', trip: readTrip, request: input => request({ action: 'poll', tripId, input }),
+    applied: (revision, panel) => pollApplied(tripId, revision, panel),
+  });
+  group.append(controls, activity, polls);
   container.append(group);
 }
 
 export const site = {
-  mode: 'cloud', messages: { ...messages, ...owner }, readPrivate, savePrivate,
-  createTripStorage, setup, sharing, requestedTrip, drafts, confirmOversizedDeletion,
+  mode: 'cloud', streets: mountStreets, messages: { ...messages, ...owner }, readPrivate, savePrivate,
+  createTripStorage, setup, sharing, hostedWeather, requestedTrip, drafts, confirmOversizedDeletion,
   loadPrivate: async () => drafts.connect(await loadPrivate()),
   get loading() { return t('Loading your planner…'); },
   setTrip: tripId => history.replaceState(null, '', location.pathname + (tripId ? '#trip=' + tripId : '')),

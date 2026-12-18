@@ -4,7 +4,19 @@ import { createUsage } from './cloud-usage.mjs';
 
 export const plannerUsage = createUsage();
 
+// The independent planner can test cloud storage without shipping the
+// shared reader. Only its versioned storage keys cross this boundary.
+function forgetDeviceDays() {
+  try {
+    localStorage.removeItem('travel-planner:selected-days:v2');
+    localStorage.removeItem('travel-planner:selected-days:v2:clock');
+  } catch { /* Continue server sign-out. */ }
+  try { localStorage.removeItem('travel-planner:selected-days:v2:approach'); } catch { /* Continue server sign-out. */ }
+  if (globalThis.caches) void caches.delete('travel-planner-reader-v2').catch(() => {});
+}
+
 export async function signOut() {
+  forgetDeviceDays();
   const result = await fetch('/logout', { method: 'POST', credentials: 'same-origin', redirect: 'error' });
   if (!result.ok) throw new Error('Could not sign out.');
   clearCollections();
@@ -69,6 +81,7 @@ export async function request(body, { deferSignIn = false } = {}) {
       throw Object.assign(failure(message), { code: 'ITINERARY_VERSION' });
     }
   }
+  if (body.action === 'poll') throw failure('The planner could not confirm this request. Reload before trying again.');
   if (response.status === 403) throw failure('Access denied. Check your Google account and reopen the planner.');
   if (response.status === 507) throw new Error('Trash is full. Go to My trips and open Trash to restore a trip or delete one forever.');
   if (response.status === 410 && body.action === 'duplicate') {

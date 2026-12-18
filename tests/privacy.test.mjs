@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -204,4 +204,46 @@ test('object store overrides block a private audit even when pointing at the nor
     assert.match(result.stderr, /object directory/i);
     assert.ok(!(result.stdout + result.stderr).includes(cwd));
   }
+});
+
+test('signature display cannot contaminate the Git metadata and message inputs', t => {
+  const { cwd, git, scan } = fixture(t);
+  // A synthetic signature gives Git a reason to call its verifier without
+  // loading a maintainer key or changing a personal configuration file.
+  const base = git('cat-file', 'commit', 'HEAD').toString();
+  const sample = base.replace('\n\n', '\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n ZmFrZQ==\n -----END PGP SIGNATURE-----\n\n');
+  const commit = execFileSync('git', ['hash-object', '-w', '-t', 'commit', '--stdin'],
+    { cwd, stdio: 'pipe', input: sample }).toString().trim();
+  git('update-ref', 'HEAD', commit);
+  const verifier = join(cwd, '.git', 'test-verifier');
+  const invoked = join(cwd, '.git', 'checked-signature');
+  writeFileSync(verifier, '#!/bin/sh\n' +
+    'echo called >.git/checked-signature\n' +
+    'echo "Fixture diagnostic" >&2\nexit 1\n');
+  chmodSync(verifier, 0o700);
+  git('config', 'gpg.program', verifier);
+  git('config', 'log.showSignature', 'false');
+  const baseline = scan('--metadata');
+  assert.equal(baseline.status, 0);
+  git('config', 'log.showSignature', 'true');
+  git('log', '-1');
+  assert.equal(existsSync(invoked), true);
+  rmSync(invoked);
+  const result = scan('--metadata');
+  assert.equal(existsSync(invoked), false);
+  assert.equal(result.status, baseline.status, result.stderr);
+  assert.equal(result.stderr, baseline.stderr);
+  assert.equal(result.stdout, baseline.stdout);
+});
+
+test('the generated demo output is excluded from tracked files and historical snapshots', t => {
+  const { cwd, git, write, scan } = fixture(t);
+  mkdirSync(join(cwd, 'dist-demo'));
+  write('dist-demo/index.html', 'Demo output');
+  git('add', 'dist-demo/index.html');
+  assert.match(scan().stderr, /index: excluded file/);
+  git('commit', '-qm', 'Generated output fixture');
+  git('rm', '-q', 'dist-demo/index.html');
+  git('commit', '-qm', 'Remove generated file');
+  assert.match(scan().stderr, /history .*: excluded file/);
 });

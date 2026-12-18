@@ -60,6 +60,7 @@ export function createMemoryTripStorage() {
   };
 }
 
+export const journalKey = id => 'journal:v1:' + validateId(id);
 export const scenariosKey = id => 'scenarios:v1:' + validateId(id);
 export const shortlistKey = id => 'shortlist:v1:' + validateId(id);
 
@@ -144,6 +145,7 @@ export function createTripStorage() {
         guard(current, expectedRevision);
         store.delete(id);
         const metadata = store.transaction.objectStore('metadata');
+        metadata.delete(journalKey(id));
         metadata.delete(shortlistKey(id));
         metadata.delete(scenariosKey(id));
       });

@@ -5,7 +5,7 @@ import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { privateCategories } from './privacy-rules.mjs';
 
-const excluded = /(?:^|\/)(?:\.env(?:\..*)?|\.private|\.firebase|\.firebaserc|firebase\.json|(?:service[-_]?account|credentials).*\.json|receipts?|tickets?|backups?|exports?|logs?|dist|node_modules)(?:\/|$)|\.(?:log|pdf|csv|ics|zip|pem|key|p12|map|bundle\.js|min\.js)$/i;
+const excluded = /(?:^|\/)(?:\.env(?:\..*)?|\.private|\.firebase|\.firebaserc|firebase\.json|(?:service[-_]?account|credentials).*\.json|receipts?|tickets?|backups?|exports?|logs?|dist|dist-demo|node_modules)(?:\/|$)|\.(?:log|pdf|csv|ics|zip|pem|key|p12|map|bundle\.js|min\.js)$/i;
 
 // Only these visually reviewed, synthetic Chromium captures belong in source.
 const screenshots = Object.freeze({
@@ -62,9 +62,37 @@ function verifySnapshot(git, before) {
   }
 }
 
-function auditReferences(git, refs, strict) {
+// A merge can embed a complete annotated tag even after its ref is
+// removed. Check each distinct tag once across both representations.
+function tagReview(strict) {
   const seen = new Set();
-  let names = 0, tags = 0;
+  let count = 0;
+  function inspect(content) {
+    const split = content.indexOf('\n\n');
+    if (split === -1) throw new Error('Missing tag header.');
+    const header = content.slice(0, split);
+    const target = /^object ([a-f0-9]{40,64})$/m.exec(header)?.[1];
+    if (!target) throw new Error('Missing tag target.');
+    const fingerprint = createHash('sha256').update(content.replace(/\n$/, '')).digest('hex');
+    if (!seen.has(fingerprint)) {
+      seen.add(fingerprint);
+      const tagger = /^tagger (.*) <([^<>\n]+)> \d+ [+-]\d{4}$/m.exec(header);
+      if (!tagger || !relay.test(tagger[2])) {
+        count++;
+        console.error('Annotated tag requires Git identity review before publication.');
+        if (strict) process.exitCode = 1;
+      }
+      const cleanHeader = tagger ? header.replace(tagger[0], () => tagger[1]) : header;
+      scan('tag', '', Buffer.from(cleanHeader + content.slice(split)));
+    }
+    return target;
+  }
+  return { inspect, count: () => count };
+}
+
+function auditReferences(git, refs, review) {
+  const seen = new Set();
+  let names = 0;
   for (const ref of refs.toString().trim().split('\n')) {
     if (!ref) continue;
     let [hash, name] = ref.split(' ');
@@ -85,24 +113,11 @@ function auditReferences(git, refs, strict) {
         break;
       }
       if (kind !== 'tag') throw new Error('Unknown Git object.');
-      const content = git('cat-file', 'tag', hash).toString();
-      const split = content.indexOf('\n\n');
-      if (split === -1) throw new Error('Missing tag header.');
-      const header = content.slice(0, split);
-      hash = /^object ([a-f0-9]{40,64})$/m.exec(header)?.[1];
-      if (!hash) throw new Error('Missing tag target.');
-      const tagger = /^tagger (.*) <([^<>\n]+)> \d+ [+-]\d{4}$/m.exec(header);
-      if (!tagger || !relay.test(tagger[2])) {
-        tags++;
-        console.error('Annotated tag requires Git identity review before publication.');
-        if (strict) process.exitCode = 1;
-      }
-      const cleanHeader = tagger ? header.replace(tagger[0], () => tagger[1]) : header;
-      scan('tag', '', Buffer.from(cleanHeader + content.slice(split)));
+      hash = review.inspect(git('cat-file', 'tag', hash).toString());
     }
   }
   console.log('Checked ' + names + ' local references, including annotated tags.');
-  return tags;
+  return review.count();
 }
 
 function auditIdentities(records, strict) {
@@ -118,7 +133,7 @@ function auditIdentities(records, strict) {
   return count;
 }
 
-function auditGit(git, commits) {
+function auditGit(git, commits, review) {
   if (git('rev-parse', '--is-shallow-repository').toString().trim() !== 'false') {
     throw new Error('Full history required');
   }
@@ -131,7 +146,15 @@ function auditGit(git, commits) {
   const seen = new Set();
   for (const commit of commits) {
     const scope = 'history ' + commit.slice(0, 8);
-    scan(scope, '', git('show', '-s', '--format=%B', commit));
+    const raw = git('cat-file', 'commit', commit);
+    const split = raw.indexOf('\n\n');
+    if (split < 0 || !isUtf8(raw)) throw new Error('Commit review required.');
+    // A leading space continues the previous field. Decode only one
+    // level, including the space-only lines inside a tag message.
+    for (const field of raw.subarray(0, split).toString().split(/\n(?! )/)) {
+      if (field.startsWith('mergetag ')) review.inspect(field.slice(9).replaceAll('\n ', '\n'));
+    }
+    scan(scope, '', raw.subarray(split + 2));
     for (const { regular, hash, name } of entries(git('ls-tree', '-rz', commit))) {
       const key = hash + ':' + name;
       if (seen.has(key)) continue;
@@ -152,6 +175,7 @@ function auditPackage(directory, name = '') {
   scan('package', name, stat.isFile() ? readFileSync(path) : null);
 }
 
+let failure = 'Privacy review incomplete. Check the full checkout, tracked files and requested package directories.';
 try {
   const { git, findings } = auditRepository(process.cwd());
   for (const finding of findings) {
@@ -164,15 +188,20 @@ try {
   if (records.pop() !== '' || records.length % 3) throw new Error('Incomplete Git metadata.');
   const commits = records.filter((value, i) => i % 3 === 0);
   if (!commits.includes(before.head)) throw new Error('Missing revision.');
-  auditGit(git, commits);
   const args = process.argv.slice(2);
   const strict = args.includes('--metadata');
-  const identityAdvisories = { commits: auditIdentities(records, strict), tags: auditReferences(git, before.refs, strict) };
+  const review = tagReview(strict);
+  auditGit(git, commits, review);
+  const identityAdvisories = { commits: auditIdentities(records, strict), tags: auditReferences(git, before.refs, review) };
   if (args.includes('--distribution')) {
-    if (args.some(arg => !['--metadata', '--distribution', '--with-example'].includes(arg))) throw new Error();
+    const demo = args.includes('--demo');
+    if (args.some(arg => !['--metadata', '--distribution', '--with-example', '--demo'].includes(arg))
+        || (demo && args.includes('--with-example'))) throw new Error();
     if (!process.exitCode) {
-      const { auditDistribution } = await import('./distribution.mjs');
-      const summary = await auditDistribution(process.cwd(), args.includes('--with-example'), before.head);
+      const { auditDistribution, auditDemo } = await import('./distribution.mjs');
+      if (demo) failure += ' ' + (await import('./build.mjs')).demoOutputHelp;
+      const summary = demo ? await auditDemo(process.cwd(), before.head)
+        : await auditDistribution(process.cwd(), args.includes('--with-example'), before.head);
       verifySnapshot(git, before);
       const exclusions = ['Git history', 'Git metadata', 'Hosting configuration', 'Server dependencies',
         'Documentation images', 'Credentials', 'Issue and PR text', 'Actions logs'];
@@ -183,6 +212,6 @@ try {
     if (strict) verifySnapshot(git, before);
   }
 } catch {
-  console.error('Privacy review incomplete. Check the full checkout, tracked files and requested package directories.');
+  console.error(failure);
   process.exitCode = 2;
 }

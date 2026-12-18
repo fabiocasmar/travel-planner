@@ -35,10 +35,10 @@ function mountAccess(container, context) {
   });
 }
 
-let historyPanel, historyKey;
+let historyPanel, historyKey, pollTrip;
 function closeHistory() {
   historyPanel?.remove();
-  historyPanel = historyKey = undefined;
+  historyPanel = historyKey = pollTrip = undefined;
 }
 
 window.addEventListener('offline', closeHistory);
@@ -49,7 +49,10 @@ function mountHistory(container, { state, client }) {
   // Hold a reader's current page and focus while edits arrive, including
   // this client's pending save. A different scope must fetch its own page.
   if (historyKey === key && !state.refreshing && !state.showSavedDay
-      && ['confirmed', 'pending', 'conflict', 'rejected', 'offline'].includes(state.phase)) return;
+      && ['confirmed', 'pending', 'conflict', 'rejected', 'offline'].includes(state.phase)) {
+    pollTrip = state.trip;
+    return;
+  }
   closeHistory();
   if (state.phase !== 'confirmed') return;
   const panel = document.createElement('div');
@@ -58,10 +61,18 @@ function mountHistory(container, { state, client }) {
   // Every active role can read itinerary history, independently of the
   // optional files, chat and invitation features.
   container.after(panel);
+  pollTrip = state.trip;
+  const polls = document.createElement('div');
+  panel.append(polls);
+  import('./polls.mjs').then(({ mountPoll }) => {
+    if (polls.isConnected) mountPoll(polls, { role: state.role, trip: () => pollTrip, request: client.poll });
+  }).catch(() => {
+    if (polls.isConnected) bindText(polls, () => t('Poll unavailable. Reload to try again.'));
+  });
   import('./activity.mjs').then(({ mountActivity }) => {
     if (panel.isConnected) mountActivity(panel, client.history);
   }).catch(() => {
-    if (panel.isConnected) bindText(panel, () => t('History unavailable. Reload to try again.'));
+    if (panel.isConnected) panel.append(bindText(document.createElement('p'), () => t('History unavailable. Reload to try again.')));
   });
 }
 
@@ -209,6 +220,8 @@ installLanguage(shared, () => {
   refreshNotice();
   refreshLanguage();
 });
+// Apply the stored language to direct-print guidance before any access read.
+refreshLanguage();
 const offline = await createOfflineDay({ t, locale, calendarDate, bindText });
 if (offline.planner) {
   let owner = false, signOut;

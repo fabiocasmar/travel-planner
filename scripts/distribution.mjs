@@ -3,7 +3,7 @@ import { auditRepository } from './audit-git.mjs';
 import { version as esbuild } from 'esbuild';
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { buildClient } from './build.mjs';
+import { buildClient, buildDemo, examplePaths } from './build.mjs';
 import { privateCategories } from './privacy-rules.mjs';
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -23,9 +23,23 @@ function regular(path) {
 
 // Verify an already staged package. Never repair or replace the bytes under review.
 export async function inspectDistribution(root, directory, withExample) {
-  check(lstatSync(directory).isDirectory());
   const expected = await buildClient(root, { withExample, write: false });
   check(expected.has('example.js') === withExample);
+  return inspectFiles(directory, expected);
+}
+
+export async function verifiedDemo(root) {
+  const files = await buildDemo(root, { write: false });
+  const report = inspectFiles(join(root, 'dist-demo'), files);
+  return { files, report };
+}
+
+export async function inspectDemo(root) {
+  return (await verifiedDemo(root)).report;
+}
+
+function inspectFiles(directory, expected) {
+  check(lstatSync(directory).isDirectory());
   const names = readdirSync(directory).sort();
   check(names.length === expected.size);
   const files = names.map(name => {
@@ -94,19 +108,41 @@ function sourceRevision(root) {
   return revision;
 }
 
-export async function auditDistribution(root, withExample, expectedRevision) {
+export function reviewedExamples(root) {
+  const reviewed = new Map([
+    ['examples/new-york/template.json', 'fc342dd1c20244e00d968e72df3fd42f843aeaf338a6838d2dde2a5197073780'],
+    ['examples/harbor/template.json', '53bf1e0c52015bddeaeb5da07a34413552febdbaed5e1d0a397907513e222f22'],
+    ['examples/highlands/template.json', '9006aff577abe65b73b44ec863267b93ba80c509074042074bdc2e00109295bf'],
+  ]);
+  check(examplePaths.length === reviewed.size && new Set(examplePaths).size === reviewed.size);
+  return examplePaths.map(path => {
+    const sha256 = digest(regular(join(root, path)));
+    check(sha256 === reviewed.get(path));
+    return { path, sha256 };
+  });
+}
+
+export function auditDistribution(root, withExample, expectedRevision) {
+  return audit(root, withExample, false, expectedRevision);
+}
+
+export function auditDemo(root, expectedRevision) {
+  return audit(root, false, true, expectedRevision);
+}
+
+async function audit(root, withExample, demo, expectedRevision) {
   const revision = sourceRevision(root);
   if (expectedRevision !== undefined) check(revision === expectedRevision);
   const node = process.versions.node;
   check(node === regular(join(root, '.nvmrc')).toString().trim());
   const lock = JSON.parse(regular(join(root, 'package-lock.json')));
   check(esbuild === lock.packages['node_modules/esbuild'].version);
-  const exampleSha256 = withExample ? digest(regular(join(root, 'examples/new-york/template.json'))) : null;
-  if (withExample) check(exampleSha256 === 'fc342dd1c20244e00d968e72df3fd42f843aeaf338a6838d2dde2a5197073780');
+  const examples = withExample ? reviewedExamples(root) : [];
+  const exampleSha256 = examples[0]?.sha256 ?? null;
   const report = inventory(root);
   check(regular(join(root, 'docs/dependencies.md')).equals(Buffer.from(report)));
-  const result = await inspectDistribution(root, join(root, 'dist'), withExample);
+  const result = demo ? await inspectDemo(root) : await inspectDistribution(root, join(root, 'dist'), withExample);
   check(sourceRevision(root) === revision);
-  return { ...result, inventorySha256: digest(report), revision, node, esbuild, exampleSha256,
-    scope: 'Standalone client only', publicationApproved: false };
+  return { ...result, inventorySha256: digest(report), revision, node, esbuild, exampleSha256, examples,
+    scope: demo ? 'Isolated demo only' : 'Standalone client only', publicationApproved: false };
 }

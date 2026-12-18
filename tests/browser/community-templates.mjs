@@ -1,0 +1,46 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
+import { chromium } from 'playwright-core';
+import { buildClient } from '../../scripts/build.mjs';
+import { addVisit, createTrip, toBackup } from '../../src/domain/trips.mjs';
+import { workspace } from '../client-fixture.mjs';
+
+const upload = input => ({ name: 'local.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(input)) });
+const approval = 'I checked the title, credit and every included stop for personal details.';
+
+test('the export form accepts re-entered public text only after review and rejects a traveler identity', async t => {
+  const { root, dist } = workspace(t);
+  await buildClient(root);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 740 }, offline: true });
+  page.setDefaultTimeout(3000);
+  await page.goto(pathToFileURL(join(dist, 'index.html')).href);
+  let trip = createTrip({ destinations: ['East Bay'], relativeDays: 1, participants: ['Traveler One'] });
+  trip = addVisit(trip, trip.days[0].dayId, { name: 'Garden walk', city: 'East Bay', note: 'Garden walk' });
+  await page.locator('#library').waitFor();
+  await page.locator('#restore-file').setInputFiles(upload(toBackup(trip)));
+  const click = name => page.getByRole('button', { name, exact: true }).click();
+  await click('Export template');
+  await page.getByLabel('Public title').fill('East Bay');
+  assert.equal(await page.getByLabel('Day 1 · Stop 1 · City').inputValue(), 'East Bay');
+  const field = page.getByLabel('Day 1 · Stop 1 · Name');
+  assert.equal(await field.inputValue(), '');
+  await page.getByLabel('Include day 1 · Stop 1').check();
+  await field.fill('Traveler One');
+  const reviewed = page.getByLabel(approval);
+  await reviewed.check();
+  await click('Download template');
+  await page.getByRole('alert').filter({ hasText: /Remove personal/ }).waitFor();
+  await field.fill('Garden walk');
+  assert.ok(!await reviewed.isChecked());
+  await reviewed.check();
+  const download = page.waitForEvent('download');
+  await click('Download template');
+  const data = JSON.parse(readFileSync(await (await download).path()));
+  assert.equal(data.title, 'East Bay');
+  assert.deepEqual(data.days[0].stops, [{ kind: 'visit', name: 'Garden walk', city: 'East Bay' }]);
+});

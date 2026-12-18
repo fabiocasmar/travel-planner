@@ -22,6 +22,10 @@ function sameRevision(actual, expected, code) {
   }
 }
 
+export function removedRevision(db, uid, id) {
+  return db.collection('plannerRevisions').doc(digest([uid, id]));
+}
+
 // The planner saves a full trip. Recreate a settlement change from the
 // stored revision so that the same limits apply as in the shared view.
 function checkSettlementEdit(current, next) {
@@ -45,7 +49,7 @@ function references(db, uid, id) {
     db.collection('plannerPrivate').doc(uid).collection('entries').doc(prefix + id));
   // A restored backup has the same trip ID. Preserve only a counter so an
   // old tab can never write to a restored trip with a matching revision.
-  const counter = db.collection('plannerRevisions').doc(digest([uid, id]));
+  const counter = removedRevision(db, uid, id);
   const guests = registry.collection('googleGuests');
   const collections = [
     guests, registry.collection('members'), registry.collection('invitations'),

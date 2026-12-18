@@ -100,6 +100,7 @@ export function confirmOversizedDeletion(trip, remove) {
     { type: 'checkbox', required: true });
   confirm.className = 'choice wide';
   editor(t('Delete without recovery?'), t('Delete permanently (no recovery)'), [
+    el('p', t('Deleting this trip also removes its journal. Trip backups exclude journal entries.'), 'wide'),
     el('p', t('“{0}” is too large for Trash and is still active. Cancel to download a backup first.', trip.title), 'wide'),
     el('p', t('Permanent deletion removes this trip, private settings, shortlist and scenarios. Guest and assistant access ends immediately. This cannot be undone.'), 'wide'),
     confirm,

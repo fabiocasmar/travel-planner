@@ -16,10 +16,10 @@ import { shared } from '../../src/i18n/shared.mjs';
 test('hosted controls, sign-in and shared modules have translated message keys', () => {
   for (const [catalog, files] of [
     [login, ['google-start']],
-    [{ ...planner, ...shared, ...owner }, ['../src/ui/hosted', '../src/ui/cloud-usage', '../src/ui/cloud-trash', '../src/ui/itineraries',
-      '../src/ui/draft-fields', '../src/ui/drafts', '../src/ui/owner-conflicts']],
-    [shared, ['guest', 'sync/app', 'sync/activity', 'sync/start', 'sync/offline-ui', 'sync/invitations', 'sync/itinerary', 'sync/payments', 'sync/remote-chat',
-      '../src/integrations/private-files']],
+    [{ ...planner, ...shared, ...owner }, ['../src/ui/hosted', '../src/ui/hosted-weather', '../src/ui/cloud-usage', '../src/ui/cloud-trash', '../src/ui/itineraries',
+      '../src/ui/draft-fields', '../src/ui/drafts', '../src/ui/owner-conflicts', '../src/ui/owner-assistant']],
+    [shared, ['guest', 'sync/app', 'sync/activity', 'sync/polls', 'sync/start', 'sync/offline-ui', 'sync/invitations', 'sync/itinerary', 'sync/payments', 'sync/remote-chat',
+      '../src/ui/print', '../src/integrations/private-files']],
   ]) {
     for (const [key, translation] of Object.entries(catalog)) {
       assert.deepEqual(translation.match(/\{\d+\}/g)?.sort(), key.match(/\{\d+\}/g)?.sort(), key);

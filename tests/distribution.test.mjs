@@ -6,8 +6,8 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symli
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { buildClient } from '../scripts/build.mjs';
-import { auditDistribution, inspectDistribution, inventory } from '../scripts/distribution.mjs';
+import { buildClient, buildDemo } from '../scripts/build.mjs';
+import { auditDemo, auditDistribution, inspectDistribution, inventory } from '../scripts/distribution.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -92,7 +92,7 @@ async function stagedPackage(t) {
   for (const path of ['LICENSE', 'src', 'cloud/package-lock.json', 'package-lock.json', 'docs/dependencies.md']) {
     cpSync(join(root, path), join(cwd, path), { recursive: true });
   }
-  put('.gitignore', 'dist/\n');
+  put('.gitignore', 'dist/\ndist-demo/\n');
   put('.nvmrc', process.versions.node);
   git('add', '.');
   git('commit', '-qm', 'Baseline');
@@ -126,6 +126,28 @@ test('the CLI binds the exact private package to source and tools separately fro
   const guide = readFileSync(join(root, 'docs/privacy.md'), 'utf8');
   const section = guide.split('### Distribution exclusions')[1].split('### ')[0];
   assert.deepEqual(report.exclusions, [...section.matchAll(/^- (.+)$/gm)].map(match => match[1]));
+  await buildDemo(cwd);
+  const sandbox = audit('--demo');
+  assert.equal(sandbox.status, 0, sandbox.stderr);
+  const identity = JSON.parse(sandbox.stdout.trim().split('\n').at(-1));
+  assert.equal(identity.revision, report.revision);
+  assert.equal(identity.scope, 'Isolated demo only');
+  assert.equal(identity.publicationApproved, false);
+  assert.notEqual(identity.sha256, report.sha256);
+  assert.deepEqual(identity.examples, []);
+  assert.deepEqual(identity.exclusions, report.exclusions);
+  assert.deepEqual(identity.identityAdvisories, report.identityAdvisories);
+  assert.notEqual(audit('--with-example', '--demo').status, 0);
+  put('dist-demo/.DS_Store', 'private-fixture');
+  const extra = audit('--demo');
+  assert.notEqual(extra.status, 0);
+  assert.match(extra.stderr, /hidden.*\.DS_Store/);
+  assert.match(extra.stderr, /npm run build:demo/);
+  assert.doesNotMatch(extra.stderr, /private-fixture|Error:|planner-candidate-/);
+  assert.equal(readFileSync(join(cwd, 'dist-demo/.DS_Store'), 'utf8'), 'private-fixture');
+  rmSync(join(cwd, 'dist-demo/.DS_Store'));
+  put('dist-demo/app.js', 'Unverified');
+  assert.notEqual(audit('--demo').status, 0);
   git('commit', '-qm', 'Historical author', '--allow-empty', '--author', 'Other <' + privateEmail + '>');
   assert.equal(audit('--metadata').status, 1);
   const advisory = audit();
@@ -206,6 +228,46 @@ for (const kind of ['commit', 'tag']) test('the distribution CLI refuses a late 
 test('a previously scanned commit must still be the staged source even when the bytes match', async t => {
   const { cwd, git } = await stagedPackage(t);
   const previous = git('rev-parse', 'HEAD');
+  await buildDemo(cwd);
+  assert.equal((await auditDemo(cwd, previous)).revision, previous);
   git('commit', '--allow-empty', '-qm', 'Same source, different history');
   await assert.rejects(auditDistribution(cwd, false, previous));
+  await assert.rejects(auditDemo(cwd, previous));
+});
+
+test('a merged signed tag remains in the privacy audit after its ref is deleted', async t => {
+  const { cwd, git, audit, privateEmail } = await stagedPackage(t);
+  const side = git('rev-parse', 'HEAD');
+  const tree = git('rev-parse', 'HEAD^{tree}');
+  const merge = text => {
+    // Preserve the exact multiline mergetag layout without a signing key.
+    const input = ['object ' + side, 'type commit', 'tag archived',
+      'tagger Fixture <' + privateEmail + '> 1700000000 +0000', '', text,
+      '-----BEGIN SSH SIGNATURE-----', 'ZmFrZQ==', '-----END SSH SIGNATURE-----'].join('\n') + '\n';
+    const object = (kind, value) => execFileSync('git', ['hash-object', '-t', kind, '-w', '--stdin'],
+      { cwd, input: value, stdio: 'pipe' }).toString().trim();
+    git('update-ref', 'refs/tags/archived', object('tag', input));
+    const stamp = 'Fixture <' + ['fixture', 'users.noreply.github.com'].join('@') + '> 1700000001 +0000';
+    const commit = ['tree ' + tree, 'parent ' + git('rev-parse', 'HEAD'), 'parent ' + side,
+      'author ' + stamp, 'committer ' + stamp, 'mergetag ' + input.trimEnd().replaceAll('\n', '\n '),
+      '', 'Merge archived', ''].join('\n');
+    git('update-ref', 'HEAD', object('commit', commit));
+  };
+  git('commit', '--allow-empty', '-qm', 'Another parent');
+  merge('Audit after tag deletion');
+  const count = () => {
+    const result = audit();
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout.trim().split('\n').at(-1)).identityAdvisories.tags;
+  };
+  assert.equal(count(), 1);
+  git('tag', '-d', 'archived');
+  assert.equal(count(), 1);
+  assert.equal(audit('--metadata').status, 1);
+  merge(['pass', 'word'].join('') + ' = "hidden-example"');
+  git('tag', '-d', 'archived');
+  const result = audit();
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /tag.*credential/);
+  assert.doesNotMatch(result.stdout + result.stderr, /hidden-example/);
 });
