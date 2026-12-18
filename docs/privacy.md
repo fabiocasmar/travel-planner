@@ -65,6 +65,28 @@ before and after comparing the staged client to the committed source.
 Use a clean checkout to resolve a local overlay. Never modify shared refs
 or rewrite history as part of this check.
 
+### Commit message encodings
+
+The scanner reads the original commit object. It separates the headers,
+including any embedded annotated tag, from the message. A legacy author
+name does not change how the message is decoded. The tag retains its
+own UTF-8 bytes. The Git identity checks still apply independently.
+
+An undeclared message must be UTF-8. The scanner also accepts a single
+explicit encoding such as ISO-8859-1, ASCII, Windows-1252 or a supported
+canonical Node decoder name with strict error handling. It does not
+guess an encoding or trust a local Git display setting. If a legacy
+message is also valid UTF-8, both readings are checked. UTF-16 and
+user-defined mappings are unsupported. Ordinary files and packages
+still require UTF-8 except for reviewed documentation captures.
+
+A binary message, a malformed or repeated declaration, or an unsupported
+encoding blocks distribution and publication. The diagnostic gives a
+short commit ID and a fixed category. Inspect the original object only
+in a private environment. Confirm the declared encoding and tool support
+before rerunning. Keep unresolved findings private and do not rewrite
+shared history to clear the check.
+
 ## Reviewed documentation captures
 
 Only `docs/screenshots/start.png` and `docs/screenshots/day-plan.png` have a

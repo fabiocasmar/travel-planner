@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { isUtf8 } from 'node:buffer';
+import { isAscii, isUtf8 } from 'node:buffer';
 import { auditRepository } from './audit-git.mjs';
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -13,7 +13,12 @@ const screenshots = Object.freeze({
   'docs/screenshots/day-plan.png': '7501e473b5c4e1bbcbc21250b5040973fa2ec51f8a2f12a72f263cd062bd11da',
 });
 
-function scan(scope, name, data) {
+function finding(scope, category) {
+  console.error(`${scope}: ${category}`);
+  process.exitCode = 1;
+}
+
+function scan(scope, name, data, original = data) {
   const issues = new Set();
   if (excluded.test(name)) issues.add('excluded file');
   if (data === null) issues.add('link or special file');
@@ -34,10 +39,12 @@ function scan(scope, name, data) {
     text = text.replace(['// even at the same revision to drop reservation', 'derived lock flags.'].join('-'), '');
   }
   for (const category of privateCategories(text)) issues.add(category);
-  for (const category of issues) {
-    console.error(`${scope}: ${category}`);
-    process.exitCode = 1;
+  // When the original message is also valid UTF-8, a conflicting legacy
+  // declaration must never conceal an existing finding.
+  if (original !== data && isUtf8(original)) {
+    for (const category of privateCategories(original.toString())) issues.add(category);
   }
+  for (const category of issues) finding(scope, category);
 }
 
 function entries(data) {
@@ -58,7 +65,7 @@ function snapshot(git) {
   return {
     head: git('rev-parse', '--verify', 'HEAD').toString().trim(),
     refs: git('for-each-ref', '--format=%(objectname) %(refname)'),
-    log: git('log', '--all', '-z', '--format=%H%x00%ae%x00%ce'),
+    log: git('log', '--all', '--encoding=none', '-z', '--format=%H%x00%ae%x00%ce'),
   };
 }
 
@@ -74,7 +81,9 @@ function verifySnapshot(git, before) {
 function tagReview(strict) {
   const seen = new Set();
   let count = 0;
-  function inspect(content) {
+  function inspect(data) {
+    if (data.includes(0) || !isUtf8(data)) finding('tag', 'binary file');
+    const content = data.toString();
     const split = content.indexOf('\n\n');
     if (split === -1) throw new Error('Missing tag header.');
     const header = content.slice(0, split);
@@ -120,7 +129,7 @@ function auditReferences(git, refs, review) {
         break;
       }
       if (kind !== 'tag') throw new Error('Unknown Git object.');
-      hash = review.inspect(git('cat-file', 'tag', hash).toString());
+      hash = review.inspect(git('cat-file', 'tag', hash));
     }
   }
   console.log('Checked ' + names + ' local references, including annotated tags.');
@@ -140,6 +149,39 @@ function auditIdentities(records, strict) {
   return count;
 }
 
+// The encoding header applies to the message. Never let a Git output
+// preference or a lossy conversion decide which text gets scanned.
+// On a bad declaration, block the report and still check the raw bytes.
+function commitMessage(scope, fields, body) {
+  const declarations = fields.filter(field => /^encoding(?:\s|$)/i.test(field));
+  if (!declarations.length) return body;
+  const label = /^encoding ([A-Za-z0-9][A-Za-z0-9._-]*)$/.exec(declarations[0])?.[1].toLowerCase();
+  if (declarations.length !== 1 || !label) {
+    finding(scope, 'ambiguous commit encoding');
+    return body;
+  }
+  if (/^utf-?8$/.test(label)) return body;
+  function undecodable() {
+    // The ordinary scan already reports binary bytes in a raw fallback.
+    if (isUtf8(body) && !body.includes(0)) finding(scope, 'binary file');
+    return body;
+  }
+  // TextDecoder maps both ASCII and Latin-1 labels to Windows-1252.
+  if (/^(?:us-)?ascii$/.test(label)) return isAscii(body) ? body : undecodable();
+  if (/^(?:iso[-_]?8859[-_]1|latin-?1)$/.test(label)) return Buffer.from(body.toString('latin1'));
+
+  const name = label.replace(/^cp(125[0-8])$/, 'windows-$1');
+  let decoder;
+  try { decoder = new TextDecoder(name, { fatal: true, ignoreBOM: true }); }
+  catch { /* Unknown label or unavailable converter. */ }
+  if (!decoder?.fatal || decoder.encoding !== name || name.startsWith('utf-16') || name === 'x-user-defined') {
+    finding(scope, 'unsupported commit encoding');
+    return body;
+  }
+  try { return Buffer.from(decoder.decode(body)); }
+  catch { return undecodable(); }
+}
+
 function auditGit(git, commits, review) {
   if (git('rev-parse', '--is-shallow-repository').toString().trim() !== 'false') {
     throw new Error('Full history required');
@@ -155,13 +197,16 @@ function auditGit(git, commits, review) {
     const scope = 'history ' + commit.slice(0, 8);
     const raw = git('cat-file', 'commit', commit);
     const split = raw.indexOf('\n\n');
-    if (split < 0 || !isUtf8(raw)) throw new Error('Commit review required.');
-    // A leading space continues the previous field. Decode only one
-    // level, including the space-only lines inside a tag message.
-    for (const field of raw.subarray(0, split).toString().split(/\n(?! )/)) {
-      if (field.startsWith('mergetag ')) review.inspect(field.slice(9).replaceAll('\n ', '\n'));
+    if (split < 0) throw new Error('Commit review required.');
+    // Split raw header bytes one-to-one. Author names may contain legacy
+    // bytes. Embedded tags retain their own bytes and one continuation
+    // space per line, independently of the enclosing commit's encoding.
+    const fields = raw.toString('latin1', 0, split).split(/\n(?! )/);
+    for (const field of fields) {
+      if (field.startsWith('mergetag ')) review.inspect(Buffer.from(field.slice(9).replaceAll('\n ', '\n'), 'latin1'));
     }
-    scan(scope, '', raw.subarray(split + 2));
+    const body = raw.subarray(split + 2);
+    scan(scope, '', commitMessage(scope, fields, body), body);
     for (const { regular, hash, name } of entries(git('ls-tree', '-rz', commit))) {
       const key = hash + ':' + name;
       if (seen.has(key)) continue;
