@@ -13,6 +13,7 @@ function setup() {
   const clock = () => now;
   const snapshot = {
     scope: 'a'.repeat(64), role: 'editor', token: 'hidden token',
+    traveler: { id: 'hidden-id', name: 'hidden traveler', number: 1 }, travelerVersion: 'b'.repeat(64),
     trip: {
       tripId: 'trip', title: 'Day trip', revision: 9, routeRevision: 7, factsRevision: 3,
       currentVersionId: 'current', expenses: [{ description: 'hidden transaction' }],
@@ -39,7 +40,7 @@ test('offline storage keeps one opt-in day, a precise version and only an explic
   assert.equal(value(), null);
   cache.save(snapshot, 'day0');
   const stored = value();
-  assert.doesNotMatch(stored, /hidden|Other day|expenses|reservations|participants|attachments|pendingVisits|delay/);
+  assert.doesNotMatch(stored, /hidden|Other day|expenses|reservations|participants|traveler|attachments|pendingVisits|delay/);
   assert.equal(reopen().read().snapshot.trip.days[0].visits[0].name, 'Tower');
   tick(180000);
   cache.queue({ ...pending, operation: { type: 'expense', description: 'hidden' } }, snapshot.scope);

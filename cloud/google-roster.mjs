@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { guestPermissions } from './access.mjs';
 import { digest } from './records.mjs';
-import { previewGuest } from './plans.mjs';
+import { previewGuest, travelerChoices } from './plans.mjs';
 import { requireFields, validateId } from '../src/domain/validation.mjs';
 
 const uidOK = uid => typeof uid === 'string' && /^[\w-]{1,128}$/.test(uid) && !/^__.*__$/.test(uid);
@@ -79,6 +79,31 @@ async function provision(auth, email) {
   }
 }
 
+// The editor can reuse IDs by position. If one of two identical entries
+// disappears, even a surviving ID at the same position may now represent
+// a different person. Use labels only to invalidate ambiguous links, never
+// to select or reassign the account. Payment identities remain untouched.
+export function changedLinkTargets(before, after) {
+  const label = person => person.name.trim().normalize().toLowerCase();
+  const changed = new Set();
+  for (let i = 0; i < Math.max(before.length, after.length); i++) {
+    const old = before[i], next = after[i];
+    if (old && next && old.id === next.id && old.name === next.name) continue;
+    if (old) changed.add(label(old));
+    if (next) changed.add(label(next));
+  }
+  return new Set(before.filter(person => changed.has(label(person))).map(person => person.id));
+}
+
+export async function clearChangedLinks({ tx, db, trip }, before, after) {
+  const removed = changedLinkTargets(before, after);
+  if (!removed.size) return;
+  const entries = await tx.get(db.collection('tripAccess').doc(trip.id).collection('googleGuests'));
+  for (const row of entries.docs) {
+    if (removed.has(row.get('participantId'))) tx.update(row.ref, { participantId: null, version: randomUUID() });
+  }
+}
+
 export function createGoogleRoster({ auth, db, access, ownerUid, tripId, now = Date.now }) {
   validateId(tripId);
   check(uidOK(ownerUid));
@@ -123,16 +148,18 @@ export function createGoogleRoster({ auth, db, access, ownerUid, tripId, now = D
       return work(scope);
     });
     const { action, role } = input ?? {};
-    check(['invite', 'revoke', 'list', 'preview', 'update'].includes(action));
+    check(['invite', 'revoke', 'list', 'preview', 'update', 'link'].includes(action));
     const fields = {
-      list: [], revoke: ['email'], preview: ['role', 'permissions'],
+      list: [], revoke: ['email'],
+      preview: ['role', 'permissions', ...(Object.hasOwn(input, 'email') ? ['email', 'expectedVersion'] : [])],
       invite: ['email', 'role', ...(Object.hasOwn(input, 'permissions') ? ['permissions'] : [])],
       update: ['email', 'role', 'permissions', 'expectedVersion'],
+      link: ['email', 'participantId', 'expectedVersion', 'expectedRosterVersion'],
     };
     requireFields(input, ['action', ...fields[action]]);
     const permissions = guestPermissions(input.permissions);
     if (fields[action].includes('role') && !guestRole(role)) throw new TypeError('Invalid role.');
-    if (action === 'preview') return owner(scope => previewGuest(scope, role, permissions));
+    if (action === 'preview' && !Object.hasOwn(input, 'email')) return owner(scope => previewGuest(scope, role, permissions));
     const email = normalize(input.email);
     if (action !== 'list' && (!email || email === normalize(claims.email))) throw new TypeError('Invalid invitation.');
     let uid;
@@ -150,8 +177,26 @@ export function createGoogleRoster({ auth, db, access, ownerUid, tripId, now = D
       check((account.providerData ?? []).every(({ providerId }) =>
         providerId === 'google.com' || (provisioned && providerId === 'password')));
     }
-    return owner(async ({ tx, trip }) => {
+    return owner(async scope => {
+      const { tx, trip } = scope;
       const entries = (await tx.get(roster)).docs;
+      if (action === 'preview') {
+        const entry = entries.find(row => row.get('email') === email);
+        if (!entry) throw new Error('Invitation changed.');
+        const member = await tx.get(members.doc(entry.id));
+        if (invitationRow(entry, member).version !== input.expectedVersion) throw new Error('Invitation changed.');
+        return previewGuest(scope, role, permissions, entry.get('participantId'));
+      }
+      // The access-only pilot can have a membership before plan migration.
+      const plan = (await tx.get(trip.collection('parts').doc('core'))).get('trip');
+      const core = plan?.tripId === tripId && Array.isArray(plan.participants) ? plan : null;
+      const travelers = core ? travelerChoices(core.participants) : [];
+      // Check the ordered choices, independently of itinerary and budget
+      // changes. Use the stored names before hiding contact-like labels.
+      const rosterVersion = core && digest([tripId, core.participants.map(({ id, name }) => [id, name])]);
+      const participant = id => travelers.some(person => person.id === id) ? id : null;
+      const result = () => ({ members: rows.sort((a, b) => a.email.localeCompare(b.email)),
+        ...(core && { travelers, rosterVersion }) });
       // The invitation and the live membership can change independently.
       // Read only the invited accounts, before enqueuing any writes.
       const memberships = entries.length ? await tx.getAll(...entries.map(doc => members.doc(doc.id)),
@@ -160,7 +205,8 @@ export function createGoogleRoster({ auth, db, access, ownerUid, tripId, now = D
         const { email, role, status } = doc.data();
         check(doc.id !== ownerUid && uidOK(doc.id) && guestRole(role)
           && normalize(email) && (status === 'pending' || status === 'active'));
-        return invitationRow(doc, memberships[index]);
+        return { ...invitationRow(doc, memberships[index]),
+          ...(core && { participantId: participant(doc.get('participantId')) }) };
       });
       const index = rows.findIndex(row => row.email === email);
       if (action === 'invite') {
@@ -173,7 +219,21 @@ export function createGoogleRoster({ auth, db, access, ownerUid, tripId, now = D
           tx.create(roster.doc(uid), { ...invitation, issuedAt: now() });
           tx.set(discovery(uid), { tripId });
           tx.delete(invitations.doc(uid));
-          rows.push(invitation);
+          rows.push({ ...invitation, ...(core && { participantId: null }) });
+        }
+      }
+      if (action === 'link') {
+        if (index < 0 || rows[index].version !== input.expectedVersion) throw new Error('Invitation changed.');
+        if (!core || rosterVersion !== input.expectedRosterVersion) throw new Error('Traveler list changed.');
+        const { participantId } = input;
+        if (participantId !== null && !participant(participantId)) throw new TypeError('Choose a traveler on this trip.');
+        const guest = entries[index], row = rows[index];
+        if (row.blocked) throw new Error('Invitation changed.');
+        if (row.participantId !== participantId) {
+          // A link confers no access. Preserve the membership and its session.
+          const change = { participantId, version: randomUUID() };
+          tx.update(guest.ref, change);
+          Object.assign(row, change);
         }
       }
       if (action === 'update') {
@@ -181,7 +241,7 @@ export function createGoogleRoster({ auth, db, access, ownerUid, tripId, now = D
         const guest = entries[index], member = memberships[index], row = rows[index];
         if (row.reinvite) throw new Error('Invitation changed.');
         if (!row.blocked && row.role === role && samePermissions(row.permissions, permissions)) {
-          return { members: rows.sort((a, b) => a.email.localeCompare(b.email)) };
+          return result();
         }
         const grants = await tx.get(trip.collection('assistantGrants').where('ownerUid', '==', guest.id).select());
         for (const grant of grants.docs) tx.delete(grant.ref);
@@ -204,7 +264,7 @@ export function createGoogleRoster({ auth, db, access, ownerUid, tripId, now = D
         tx.delete(guest.ref);
         rows.splice(index, 1);
       }
-      return { members: rows.sort((a, b) => a.email.localeCompare(b.email)) };
+      return result();
     });
   }
 

@@ -766,6 +766,11 @@ function renderPage() {
   meta.append(el('span', t('Revision ') + trip.revision), el('span', t('Route ') + trip.routeRevision),
     el('span', t('Visits ') + trip.factsRevision), el('span', t(role)));
   summary.append(Object.assign(el('h1', trip.title), { id: 'shared-title', tabIndex: -1 }), meta, el('small', t('Active version ') + trip.currentVersionId));
+  if (state.travelerVersion && !trip.offlineDay) {
+    const person = state.traveler;
+    summary.append(el('small', person ? t('Your traveler · ') + t('Traveler ') + person.number
+      + (person.name ? ' · ' + person.name : '') : t('Your traveler is unresolved.')));
+  }
   const scenario = trip.selectedScenario;
   if (scenario) summary.append(el('small', t('Scenario ') + scenario.scenarioId + ' · ' + scenario.revisionId));
   const editable = role !== 'viewer' && !state.pending && !draft;

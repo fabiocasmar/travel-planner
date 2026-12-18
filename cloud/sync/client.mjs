@@ -90,7 +90,8 @@ export function createSyncClient({
   }
   function accept(result, discarded = false) {
     const { scope, trip, role } = result;
-    const snapshot = { scope, trip, role, features: result.features ?? [] };
+    const snapshot = { scope, trip, role, features: result.features ?? [],
+      traveler: result.traveler, travelerVersion: result.travelerVersion };
     const pending = state.pending;
     // A resume read cannot acknowledge a write. With read-only access even
     // retrying is forbidden, and the outcome of an earlier attempt is unknown.
@@ -114,7 +115,8 @@ export function createSyncClient({
   async function listen(signal) {
     try {
       while (!signal.aborted) {
-        const hint = await rpc('watch', { revision: state.trip.revision, role: state.role }, signal);
+        const hint = await rpc('watch', { revision: state.trip.revision, role: state.role,
+          ...(state.travelerVersion && { travelerVersion: state.travelerVersion }) }, signal);
         if (signal.aborted) return;
         // A successful reload alone does not mean the listener recovered.
         failures = 0;

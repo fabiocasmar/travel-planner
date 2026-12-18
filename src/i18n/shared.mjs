@@ -1,6 +1,18 @@
 import { domain } from './domain.mjs';
 
 export const shared = Object.fromEntries([
+  ["Traveler ","Viajero "],
+  ["Your traveler · ","Tu viajero · "],
+  ["Your traveler is unresolved.","Aún no tienes un viajero asignado."],
+  ["Traveler for {0}","Viajero de {0}"],
+  ["No linked traveler","Sin viajero vinculado"],
+  ["Save traveler","Guardar viajero"],
+  ["Save traveler for {0}","Guardar viajero de {0}"],
+  ["Traveler unresolved","Viajero sin asignar"],
+  ["Choose a traveler by their position on this trip. Linking does not change access. Choose No linked traveler to remove a link.","Elige un viajero por su posición en este viaje. Vincularlo no cambia el acceso. Elige «Sin viajero vinculado» para quitar el vínculo."],
+  ["Traveler linked for this trip.","Viajero vinculado para este viaje."],
+  ["Traveler link removed.","Se quitó el vínculo del viajero."],
+  ["The traveler list or invitation changed. Refresh access and review the travelers before saving.","Cambió la lista de viajeros o la invitación. Actualiza el acceso y revisa los viajeros antes de guardar."],
   ["Schedule changes are unavailable on this day.", "No se puede cambiar el horario de este día."],
   ["Editors see which days allow schedule changes. Restrictions may suggest a private commitment.", "Los editores ven qué días permiten cambios de horario. Una restricción puede indicar un compromiso privado."],
   ["Access blocked","Acceso bloqueado"],
