@@ -322,6 +322,9 @@ test('changing day ordinals leaves retained stops in place and still identifies 
   const moved = structuredClone(earlier);
   moved.days[0].visits.push(moved.days[1].visits.pop());
   assert.deepEqual(changes(trip, moved), [edit, { item: 'visit', operation: 'moved', number: 1, day: 1 }]);
+  moved.days[0].visits[0].name = 'Market changed';
+  assert.deepEqual(changes(trip, moved), [edit, { item: 'visit', operation: 'moved', number: 1, day: 1 },
+    { item: 'visit', operation: 'edited', number: 1, day: 1 }]);
   const swapped = structuredClone(trip);
   swapped.days.reverse();
   swapped.days.forEach((day, index) => Object.assign(day, { offset: index, date: trip.days[index].date }));
