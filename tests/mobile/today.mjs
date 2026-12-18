@@ -6,6 +6,7 @@ import { chromium, webkit } from 'playwright-core';
 import { buildClient } from '../../scripts/build.mjs';
 import { addExpense, addVisit, createTrip, toBackup } from '../../src/domain/trips.mjs';
 import { configureRoute } from '../../src/domain/routes.mjs';
+import { domain } from '../../src/i18n/domain.mjs';
 import { planner } from '../../src/i18n/planner.mjs';
 import { workspace } from '../client-fixture.mjs';
 
@@ -169,6 +170,45 @@ test('Today keeps the previous night’s stop available after local midnight and
   const { readFile } = await import('node:fs/promises');
   const backup = JSON.parse(await readFile(await file.path(), 'utf8'));
   assert.equal(backup.trip.visitFacts[0].actualDate, '2030-03-02');
+});
+
+for (const engine of [chromium, webkit]) test(engine.name() + ' Today explains a rejected local change and reloads instead of retrying invalid input', async t => {
+  const { root, dist } = workspace(t);
+  await buildClient(root);
+  const browser = await engine.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 720 }, hasTouch: true });
+  page.setDefaultTimeout(6000);
+  await page.clock.setFixedTime(new Date(at));
+  await page.goto(pathToFileURL(join(dist, 'index.html')).href);
+  await page.locator('#restore-file').setInputFiles({
+    name: 'trip.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(toBackup(tour()))),
+  });
+  const card = page.locator('#mobile-today');
+  await card.getByRole('heading', { name: 'Market' }).waitFor();
+  const spanish = engine === webkit;
+  if (spanish) await page.locator('#language').selectOption('es');
+  // Inject a domain rejection inside the save. This differs from a
+  // transaction abort and must not be described as a storage problem.
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) {
+      if (this.name !== 'trips') return put.apply(this, args);
+      IDBObjectStore.prototype.put = put;
+      throw new RangeError('Total spending is too large.');
+    };
+  });
+  const mark = card.locator('#today-done');
+  await mark.tap();
+  const alert = card.getByRole('alert');
+  await alert.waitFor();
+  const message = 'Total spending is too large.';
+  assert.equal(await alert.innerText(), spanish ? domain[message] : message);
+  assert.equal(await mark.isEnabled(), false);
+  await card.getByRole('button', { name: spanish ? planner['Reload trip'] : 'Reload trip' }).tap();
+  await alert.waitFor({ state: 'hidden' });
+  assert.equal(await card.locator('#today-stop').innerText(), 'Market');
+  assert.ok(await mark.isEnabled());
 });
 
 for (const engine of [chromium, webkit]) test(engine.name() + ' Today permits retry after an aborted local planner write', async t => {
