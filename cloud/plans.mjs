@@ -13,7 +13,7 @@ import { allocationsOf, groupBalances, ledgerSummary, recordSettlement, reverseS
 import { forecast, paymentTargets } from '../src/domain/forecast.mjs';
 import { tripLegs } from '../src/domain/routes.mjs';
 import { pendingVisits } from '../src/domain/visits.mjs';
-import { checkTrip, digest, joinTrip, sharedCopy, splitTrip } from './records.mjs';
+import { checkTrip, digest, guestPlanningView, joinTrip, sharedCopy, splitTrip } from './records.mjs';
 
 function check(valid, message = 'Invalid shared operation.') {
   if (!valid) throw new TypeError(message);
@@ -340,7 +340,10 @@ async function applyOperation(trip, op, scope) {
     case 'edit':
       fields(op, ['visitId', 'changes'], ['confirmed']);
       validateVisitInput(op.changes);
-      if (scope.role !== 'owner') editableVisit(trip, op.visitId);
+      // Guest edits here are name-only. Match the visible lock state
+      // so renaming cannot distinguish a hidden booking. Apply the edit
+      // to the original trip to preserve the booking and fare checks.
+      if (scope.role !== 'owner') editableVisit(guestPlanningView(trip, scope.permissions), op.visitId);
       return editVisit(trip, op.visitId, op.changes, { confirmed: op.confirmed });
     case 'add': {
       fields(op, ['dayId', 'visit'], ['confirmed']);

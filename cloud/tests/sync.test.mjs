@@ -1528,7 +1528,8 @@ test('shared schedule protects locked and reserved visits and keeps private cost
   const other = day.visits.find(item => item.visitId !== booked.visitId);
   Object.assign(other, { fixed: true, time: '08:00', durationMinutes: 15 });
   const { trip, post } = await fixture(t, { local });
-  const grant = await access.issueInvitation('host', trip.tripId, { recipientUid: 'partner', role: 'editor' });
+  const grant = await access.issueInvitation('host', trip.tripId, { recipientUid: 'partner', role: 'editor',
+    permissions: { spending: false, reservations: true } });
   await access.redeemInvitation('partner', trip.tripId, grant.code);
   const { scope } = await (await post('partner', { action: 'load' })).json();
   for (const visitId of [booked.visitId, other.visitId]) {
@@ -2014,4 +2015,83 @@ test('an editor must acknowledge a domain scheduling warning even without a chan
   await save.tap();
   await text('Revision 2');
   assert.equal((await plans.load('host', trip.tripId)).trip.days[0].visits[0].time, '09:30');
+});
+
+function renamePair() {
+  const trip = dinnerTrip();
+  // A separate location keeps a rename independent of priced leg edits.
+  for (const visit of trip.days[0].visits) visit.location = visit.name + ' entrance';
+  return trip;
+}
+
+test('the rename service treats same-name probes and actual renames identically across a hidden booking day', async t => {
+  const { trip, post } = await fixture(t, { local: renamePair() });
+  const { tripId, days: [day, next] } = trip;
+  const [done, plain, , booked] = day.visits;
+  assert.ok(trip.reservations.some(row => row.visitId === booked.visitId));
+  const invitation = await access.issueInvitation('host', tripId, { recipientUid: 'partner', role: 'editor' });
+  await access.redeemInvitation('partner', tripId, invitation.code);
+  const { scope } = await (await post('partner', { action: 'load' })).json();
+  let current = trip;
+  const projected = (actor, input) => plans.apply(actor, tripId, input);
+  for (const visit of [plain, booked]) {
+    const { visitId, name } = visit;
+    const base = baseOf(current);
+    const input = { key: crypto.randomUUID(), base, operation: { type: 'edit', visitId, changes: { name } } };
+    const first = await projected('partner', input);
+    assert.equal(first.replayed, false);
+    assert.equal(first.trip.revision, current.revision + 1);
+    assert.equal(first.trip.reservations, undefined);
+    assert.equal(first.trip.days[0].visits.find(item => item.visitId === visitId).fixed, false);
+    const receipt = await post('partner', { action: 'apply', scope, input });
+    assert.equal(receipt.status, 200);
+    assert.equal((await receipt.json()).replayed, true);
+    const schedule = await post('partner', { action: 'reviewSchedule', scope, input: {
+      base: baseOf(first.trip), visitId, dayId: day.dayId, changes: { time: '13:15' },
+    } });
+    assert.equal(schedule.status, 422);
+    assert.deepEqual(await schedule.json(), {});
+    const changed = await post('partner', { action: 'apply', scope, input: {
+      key: crypto.randomUUID(), base: baseOf(first.trip), operation: { type: 'edit', visitId, changes: { name: 'New ' + name } },
+    } });
+    assert.equal(changed.status, 200);
+    const value = await changed.json();
+    assert.doesNotMatch(JSON.stringify(value), /reservation|providerReference|Not a shared reference|Private diary/i);
+    current = (await plans.load('host', tripId)).trip;
+    assert.deepEqual(current.days[0].visits.find(item => item.visitId === visitId), { ...visit, name: 'New ' + name });
+    assert.deepEqual(current.reservations, trip.reservations);
+  }
+  for (const visitId of [done.visitId, next.visits[0].visitId]) {
+    await assert.rejects(projected('partner', { key: crypto.randomUUID(), base: baseOf(current),
+      operation: { type: 'edit', visitId, changes: { name: 'Not allowed' } } }), /editable activity/);
+  }
+  assert.deepEqual((await plans.load('host', tripId)).trip, current);
+});
+
+test('rename controls match the editor projection for both stops on a hidden booking day', async t => {
+  const { trip, phone } = await fixture(t, { local: renamePair() });
+  const { tripId } = trip;
+  const invitation = await access.issueInvitation('host', tripId, { recipientUid: 'partner', role: 'editor',
+    permissions: { spending: true, reservations: false } });
+  await access.redeemInvitation('partner', tripId, invitation.code);
+  const { page, tap, fill } = await phone('partner');
+  assert.equal(await page.getByRole('button', { name: /Rename (Museum|Gallery)/ }).count(), 0);
+  const [, plain, , booked] = trip.days[0].visits;
+  for (const visit of [plain, booked]) {
+    const name = 'New ' + visit.name;
+    await tap('Rename ' + visit.name);
+    await fill('Activity name', name);
+    const saved = page.waitForResponse(reply => sharedAction(reply.request()) === 'apply');
+    await tap('Save activity');
+    assert.equal((await saved).status(), 200);
+    await page.getByRole('button', { name: 'Rename ' + name }).waitFor();
+    assert.doesNotMatch(await page.locator('body').innerText(), /Not a shared reference|Private diary|change was rejected/i);
+  }
+  await page.reload();
+  await page.getByRole('button', { name: 'Rename New Dinner' }).waitFor();
+  const saved = (await plans.load('host', tripId)).trip;
+  assert.equal(saved.revision, trip.revision + 2);
+  assert.deepEqual(saved.reservations, trip.reservations);
+  assert.deepEqual(saved.expenses, trip.expenses);
+  assert.equal(await page.locator('#plan').getByText(/Fixed/).count(), 1);
 });
