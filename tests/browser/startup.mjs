@@ -312,3 +312,22 @@ test('local midnight retains a focused trip in filtered results without taking f
   await setDate('2032-03-02');
   assert.ok(await search.evaluate(node => node === document.activeElement));
 });
+
+test('local midnight returns focus to My trips only when Clear filters disappears', async t => {
+  const { page, cards, setDate } = await overlappingDepartures(t);
+  await setDate('2032-02-27');
+  const filter = page.getByRole('combobox', { name: 'Filter trips' });
+  await filter.selectOption('past');
+  const clear = page.getByRole('button', { name: 'Clear filters' });
+  await clear.focus();
+  await setDate('2032-02-28');
+  assert.equal(await cards.count(), 0);
+  assert.ok(await clear.evaluate(button => button === document.activeElement));
+  await setDate('2032-02-29');
+  assert.equal(await filter.inputValue(), 'past');
+  assert.equal(await cards.count(), 1);
+  assert.equal(await cards.getByRole('button', { name: 'Today only' }).count(), 1);
+  assert.ok(await clear.isHidden());
+  const heading = page.getByRole('heading', { level: 1, name: 'My trips' });
+  assert.ok(await heading.evaluate(node => node === document.activeElement));
+});
