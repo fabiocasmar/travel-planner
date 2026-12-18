@@ -144,6 +144,11 @@ function closeOutput(session) {
   session.child = null;
 }
 
+function discardSelection(session) {
+  closeOutput(session);
+  session.selection = null;
+}
+
 // Native modal blocking does not set the inert attribute. Only explicit
 // workspace restrictions should retire a preview that is already open.
 export function printAvailability(control) {
@@ -301,26 +306,21 @@ function preview(trip, current, opener, session) {
     }
   }
   function detach() {
-    observer?.disconnect();
+    observer.disconnect();
     window.removeEventListener('pagehide', retire);
     dialog.removeEventListener('close', retire);
     // A render can intervene between dismissal and the queued close event.
-    if (!dialog.open) {
-      closeOutput(session);
-      session.selection = null;
-    }
+    if (!dialog.open) discardSelection(session);
     dialog.remove();
     session.detach = session.update = session.submit = null;
   }
   function retire() {
     if (dialog.open) dialog.close();
     detach();
-    closeOutput(session);
-    session.selection = null;
   }
-  // The owner planner navigates by replacing the workspace. Shared pages
-  // explicitly manage their preview through scoped access checks instead.
-  const observer = session.shared ? null : new MutationObserver(() => {
+  // Shared access checks detach explicitly before rebuilding the page.
+  // Other changes that hide or remove the opener end either preview.
+  const observer = new MutationObserver(() => {
     if (!available()) retire();
   });
   session.detach = detach;
@@ -332,7 +332,7 @@ function preview(trip, current, opener, session) {
   document.body.append(dialog);
   refresh(Boolean(previous));
   dialog.showModal();
-  observer?.observe(document.documentElement, {
+  observer.observe(document.documentElement, {
     childList: true, subtree: true, attributeFilter: ['class', 'hidden', 'inert', 'disabled'],
   });
 }
@@ -353,30 +353,34 @@ export function printButton(trip, current = trip.days[0], session = {}) {
 
 export function createSharedPrinter() {
   let session, generation = 0;
-  return ({ phase, trip, role, scope, refreshing } = {}) => {
+  function endSession() {
+    if (!session) return;
+    session.detach?.();
+    discardSelection(session);
+    session = null;
+  }
+  return ({ phase, trip, role, scope, refreshing, pending, showSavedDay } = {}) => {
     // Multiple states can arrive before the page attaches its controls.
     // Invalidate older restores even when a loading render reuses the DOM.
     const currentRender = ++generation;
     const previousButton = session?.button;
-    const ready = phase === 'confirmed' && !refreshing && trip && !trip.offlineDay;
+    const fullPlan = trip && !trip.offlineDay && !showSavedDay && !pending;
+    const ready = fullPlan && phase === 'confirmed' && !refreshing;
     const permissions = ready && [Array.isArray(trip.expenses), Array.isArray(trip.reservations)].join('/');
     if (session && (!trip || session.tripId !== trip.tripId || session.scope !== scope || session.role !== role
-        || (ready && session.permissions !== permissions))) {
-      session.detach?.();
-      closeOutput(session);
-      session = null;
-    }
+        || (ready && session.permissions !== permissions))) endSession();
     if (!ready) {
       if (previousButton) previousButton.disabled = true;
       document.body.dataset.printHint = t('Printing is unavailable until trip access is confirmed.');
-      // Do not leave trip content or an active print action in the page.
-      // Returning from a print tab triggers this check even on cancellation.
-      session?.detach?.();
-      if (session && phase !== 'loading') closeOutput(session);
+      // A brief access check on return from the print tab can resume.
+      // Offline and pending views let people start other work instead.
+      if (phase === 'loading' && fullPlan) session?.detach?.();
+      else endSession();
       return;
     }
-    session ??= { shared: true, tripId: trip.tripId, scope, role, permissions };
-    if (!session.button || session.language !== locale()) {
+    session ??= { tripId: trip.tripId, scope, role, permissions };
+    const translating = session.language !== locale();
+    if (!session.button || translating) {
       session.detach?.();
       session.language = locale();
       session.button = printButton(trip, trip.days[0], session);
@@ -393,10 +397,14 @@ export function createSharedPrinter() {
     if (session.selection && !session.detach) {
       const current = session;
       queueMicrotask(() => {
-        if (currentRender === generation && session === current && current.button.isConnected
-            && !current.detach && current.selection) {
-          preview(trip, trip.days[0], current.button, current);
-        }
+        if (currentRender !== generation || session !== current || current.detach || !current.selection) return;
+        // The host temporarily focuses a status or heading while checking
+        // access. Respect a deliberate move to a different control.
+        const focused = document.activeElement;
+        const resume = !focused || focused === document.body || focused === current.button
+          || focused.matches('#status, #shared-title, #draft-heading') || (translating && focused.id === 'language');
+        if (!resume || printAvailability(current.button) !== 'ready') return discardSelection(current);
+        preview(trip, trip.days[0], current.button, current);
       });
     }
     return session.button;

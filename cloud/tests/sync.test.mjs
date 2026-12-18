@@ -46,7 +46,7 @@ function dinnerTrip() {
   return dinner;
 }
 
-async function fixture(t, { files = false, invitations, remoteMcp, local = museumWeekend() } = {}) {
+async function fixture(t, { files = false, invitations, remoteMcp, local = museumWeekend(), apiReachable } = {}) {
   const { trip } = await plans.migrate('host', local);
   const { tripId } = trip;
   const sessions = new Map();
@@ -70,7 +70,10 @@ async function fixture(t, { files = false, invitations, remoteMcp, local = museu
     extensions: { invitations, remoteMcp, privateFiles: createPrivateFileHandler({ enabled: files, access }),
       active: ({ tripId }) => ({ tripId }) },
   });
-  server.on('request', handler);
+  server.on('request', (request, response) => {
+    if (request.url === '/shared/api' && apiReachable?.() === false) return request.socket.destroy();
+    return handler(request, response);
+  });
   let browser;
   t.after(async () => {
     await browser?.close();
@@ -1218,7 +1221,14 @@ test('an offline return never exposes an unsaved trip or its open draft', async 
 });
 
 test('an unreachable resume uses a valid saved day and masks unrelated draft data until reconnection', async t => {
-  const { phone } = await fixture(t);
+  // The offline worker may claim the page during this test. Drop requests
+  // at the server so a change of controller cannot bypass the outage.
+  let reachable = true;
+  let dropped = 0;
+  const { phone } = await fixture(t, { apiReachable() {
+    if (!reachable) dropped++;
+    return reachable;
+  } });
   const { page, tap, text, fill } = await phone('partner');
   await page.getByText('Offline access', { exact: true }).click();
   await tap('Save day offline');
@@ -1226,10 +1236,10 @@ test('an unreachable resume uses a valid saved day and masks unrelated draft dat
   await tap('Add activity for day 2');
   await fill('Activity name', 'Other day draft');
   await visibility(page, true);
-  let reachable = false;
-  await page.route('**/shared/api', route => reachable ? route.continue() : route.abort());
+  reachable = false;
   await visibility(page, false);
   await text('Offline · waiting to check access');
+  assert.ok(dropped > 0, 'The server must have dropped the access check');
   assert.ok(await page.getByText('Gallery', { exact: true }).isVisible());
   assert.equal(await page.getByLabel('Activity name').count(), 0);
   assert.doesNotMatch(await page.locator('body').innerText(), /Day 2/);
@@ -1247,9 +1257,11 @@ test('an unreachable resume uses a valid saved day and masks unrelated draft dat
   await text('Confirmed');
   assert.equal(await page.getByLabel('Activity name').inputValue(), 'Other day draft');
   await visibility(page, true);
+  const before = dropped;
   reachable = false;
   await visibility(page, false);
   await text('Offline · waiting to check access');
+  assert.ok(dropped > before, 'The second access check must fail independently');
   await tap('Discard hidden draft');
   await tap('Complete Gallery');
   assert.ok(await page.getByRole('button', { name: 'Confirm visit' }).isVisible());
@@ -3755,6 +3767,52 @@ test('shared print keeps the same preview, focused choice, warning and scroll po
   await tap('Select all');
   const fresh = await dialog.locator('.itinerary-paper').innerText();
   for (const name of ['Latest stop', 'Second day stop', 'Third day stop']) assert.ok(fresh.includes(name));
+});
+
+test('shared print stays closed while an editor continues an offline rename after reconnecting', async t => {
+  const { phone } = await fixture(t);
+  const { page, tap, fill, text, context } = await phone('partner', undefined, 320);
+  await tap('Print itinerary');
+  const dialog = page.getByRole('dialog', { name: 'Print preview' });
+  await dialog.getByLabel('Addresses and time zones').check();
+  await dialog.getByLabel('Trip title').check();
+  await context.setOffline(true);
+  await text('Offline · last confirmed plan');
+  assert.equal(await dialog.count(), 0);
+  assert.equal(await page.locator('#print-itinerary').count(), 0);
+  await tap('Rename Gallery');
+  await fill('Activity name', 'New gallery name');
+  const field = page.getByLabel('Activity name', { exact: true });
+  await field.evaluate(node => node.setSelectionRange(1, 4, 'backward'));
+  await context.setOffline(false);
+  await text('Confirmed');
+  assert.equal(await dialog.count(), 0);
+  await focused(field);
+  assert.equal(await field.inputValue(), 'New gallery name');
+  assert.deepEqual(await field.evaluate(node => [node.selectionStart, node.selectionEnd, node.selectionDirection]),
+    [1, 4, 'backward']);
+  await tap('Print itinerary');
+  assert.ok(!await dialog.getByLabel('Trip title').isChecked());
+  assert.ok(!await dialog.getByLabel('Addresses and time zones').isChecked());
+  await tap('Close preview');
+  assert.equal(await field.inputValue(), 'New gallery name');
+});
+
+test('shared print leaves a newly focused control alone during a scoped check', async t => {
+  const { phone } = await fixture(t);
+  const { page, tap, text } = await phone('partner');
+  await tap('Print itinerary');
+  const dialog = page.getByRole('dialog', { name: 'Print preview' });
+  await dialog.getByLabel('Trip title').check();
+  await visibility(page, true);
+  const menu = page.locator('#language');
+  await menu.focus();
+  await visibility(page, false);
+  await text('Confirmed');
+  assert.equal(await dialog.count(), 0);
+  await focused(menu);
+  await tap('Print itinerary');
+  assert.ok(!await dialog.getByLabel('Trip title').isChecked());
 });
 
 test('shared print survives a tab return, unrelated edits and cancellation without exposing a stale preview', async t => {

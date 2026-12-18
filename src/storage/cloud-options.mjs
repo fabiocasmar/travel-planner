@@ -33,7 +33,7 @@ export function loadAlternative(storage, tripId, tripRevision) {
   return compare('loadAlternative', tripId, tripRevision);
 }
 
-export function startAlternative(selection) {
+export function startAlternative(selection, language) {
   const { tripId, revision } = selection.choices[selection.winner];
-  return compare('branch', tripId, revision, { selection });
+  return compare('branch', tripId, revision, { selection, language });
 }
