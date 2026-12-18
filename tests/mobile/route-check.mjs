@@ -1,9 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { chromium, webkit } from 'playwright-core';
 import { buildRouteCheck } from '../../scripts/route-check.mjs';
 import { workspace } from '../client-fixture.mjs';
+
+test('the one-file route check preserves the print hint and embeds all three images with its panel', async t => {
+  const { root } = workspace(t);
+  const html = readFileSync(await buildRouteCheck(root), 'utf8');
+  const markup = html.split('<script>')[0];
+  assert.ok(/<body [^>]*data-print-hint="[^"]+"[^>]*>\s*<aside id="route-check"/.test(markup));
+  assert.equal(markup.match(/(?:href|src)="data:image\/svg\+xml;base64,/g)?.length, 3);
+  assert.equal(/(?:href|src)="\.\//.test(markup), false);
+});
 
 async function start(t, engine) {
   const { root } = workspace(t);
