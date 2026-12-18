@@ -10,8 +10,9 @@ and the [planner consent boundaries](remote-mcp.md) before testing.
 ## Traveler steps
 
 1. Sign in as the private planner owner and open a fictional trip.
-   Choose **Assistant setup**. The planner checks the HTTPS resource and
-   advertised scopes on its own site. Choose **Use this trip** to select
+   Choose **Assistant setup**. The planner checks the current grant for
+   this trip separately from the HTTPS resource and advertised scopes on
+   its own site. Choose **Use this trip** to select
    it for this browser, then explicitly select **Claude**. Confirm that
    you are using your own account, that your client supports remote MCP,
    OAuth and PKCE S256, and that you want to share the anonymous itinerary.
@@ -52,9 +53,13 @@ and the [planner consent boundaries](remote-mcp.md) before testing.
    or conversation content.
 6. Grant fresh read-only access and reconnect. Choose **Revoke chat access**
    once, then verify the client can no longer read. Closing the dialog
-   leaves a grant active. To resume or revoke, open **Assistant setup**,
-   select the same trip and provider and check the current access. The
-   owner can also use **Remote chat** in this trip's shared view.
+   leaves a grant active. To revoke after closing, open **Assistant setup**
+   for that trip and choose **Revoke chat access** directly. You can do
+   this even if the site cannot check connector support. The shared trip
+   selection stays unchanged. If the reply is lost or another tab replaced
+   the grant, choose **Check access** to see whether a grant remains.
+   To resume a connection, choose **Use this trip** and **Claude**.
+   The owner can also use **Remote chat** in this trip's shared view.
 
 Access lasts up to 15 minutes. A proposal lasts at most two minutes and
 cannot outlive the relevant credentials. A manual edit or approval ends

@@ -216,6 +216,10 @@ for personal, noncommercial trips. The forecast stays in the open panel
 for up to one hour. **Forget forecast** removes it. A current manual entry
 takes priority for clothing and pace. When it expires, an available fresh
 forecast can supply those suggestions without changing your saved entry.
+The suggestions still use the packed items, break and accessibility
+choices saved for that stop. Turn on **Use trip preferences** to include
+your trip settings. These choices stay in the planner and are never sent
+to Open-Meteo.
 See [weather consent, timing and validation](docs/validation/r24.md).
 
 Choose **Trip** → **Export calendar** to review dated activities and download

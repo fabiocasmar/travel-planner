@@ -164,14 +164,23 @@ export function mountPoll(container, { role, request, trip, applied }) {
     add();
     const share = choice('checkbox', node('span', 'These choices are safe to share with everyone on this trip.'));
     const key = crypto.randomUUID();
+    let opening;
     const open = button('Open poll', () => {
       const labels = fields.map(field => field.value.trim()).filter(Boolean);
       if (labels.length < 2) return report('Enter at least two options.', fields.find(field => !field.value.trim()));
       if (!share.input.checked) return report('Confirm that everyone can see these choices.', share.input);
       const publish = () => {
-        const expectedRevision = Math.max(trip().revision, openRevision);
-        void send({ op: 'open', previous: previous?.id ?? null, key, kind: topic.menu.value,
-          expectedRevision, labels, confirmed: true }, show, 'Poll opened.');
+        // The server identifies an opening by the entire request. After
+        // an unknown result retry it exactly, even if a watch has advanced.
+        // Only a verified conflict or different choices need a new revision.
+        const kind = topic.menu.value;
+        if (!opening || recheckOpening || opening.kind !== kind || opening.labels.length !== labels.length
+            || labels.some((label, index) => label !== opening.labels[index])) {
+          opening = { op: 'open', previous: previous?.id ?? null, key, kind,
+            expectedRevision: Math.max(trip().revision, openRevision), labels, confirmed: true };
+        }
+        recheckOpening = false;
+        void send(opening, show, 'Poll opened.');
       };
       if (!recheckOpening) return publish();
       // Only retry against the decision the owner actually saw. Never
