@@ -6713,7 +6713,7 @@ for (const engine of [chromium, webkit]) for (const dialogOpen of [false, true])
   });
 }
 
-async function rainPlanner(t, engine = chromium, corrupt = false) {
+async function rainPlanner(t, engine = chromium, { corrupt = false, rain = 75 } = {}) {
   const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
   const { client, ownerUid, ownerDoc } = await setup(t, assets);
   const owner = client();
@@ -6748,7 +6748,7 @@ async function rainPlanner(t, engine = chromium, corrupt = false) {
       utc_offset_seconds: 0,
       hourly_units: { time: 'unixtime', apparent_temperature: '°C', wind_speed_10m: 'km/h', precipitation_probability: '%' },
       hourly: { time: [Date.parse('2034-06-01T18:00Z') / 1000], apparent_temperature: [8], wind_speed_10m: [35],
-        precipitation_probability: [75] },
+        precipitation_probability: [rain] },
     } });
   });
   const tap = name => page.getByRole('button', { name, exact: true }).tap();
@@ -6841,7 +6841,8 @@ test('disrupted day on the private planner uses one requested forecast, rechecks
   assert.deepEqual(approved.visitFacts, initial.visitFacts);
   assert.deepEqual(approved.reservations, initial.reservations);
   assert.doesNotMatch(JSON.stringify(approved), /Warm layer|step-free|Open-Meteo/);
-  assert.ok(approved.pendingVisits.some(visit => visit.visitId === book));
+  assert.deepEqual(approved.pendingVisits.map(visit => visit.visitId), [book]);
+  assert.deepEqual(approved.days[0].visits.map(visit => visit.name), ['Gallery', 'Lookout', 'Dinner']);
   const paid = addExpense(approved, dayId, { description: 'Coffee', amountMinor: 637 });
   await owner.json({ action: 'save', trip: paid, expectedRevision: approved.revision });
   await open();
@@ -6864,6 +6865,69 @@ test('disrupted day on the private planner uses one requested forecast, rechecks
   assert.deepEqual((await load()).expenses, newer.expenses);
   assert.equal(urls.length, 1);
   assert.doesNotMatch(urls[0], /Coffee|Bookshop|Dinner|Gallery|Warm|step-free|packed|accessible/);
+  assert.deepEqual(errors, []);
+});
+
+for (const [engine, language] of [[chromium, 'en'], [webkit, 'es']]) {
+  test('disrupted day distinguishes a fresh low rain forecast from missing weather · ' + language, async t => {
+    const { page, tap, book, urls, errors, load, initial } = await rainPlanner(t, engine, { rain: 20 });
+    const label = key => language === 'en' ? key : ownerMessages[key] ?? plannerMessages[key];
+    if (language === 'es') await page.locator('#language').selectOption(language);
+    await tap(label('Review forecast request'));
+    await page.getByLabel(label('Allow one request to Open-Meteo')).check();
+    await tap(label('Get forecast'));
+    await page.getByRole('button', { name: label('Forget forecast') }).waitFor();
+    await tap(label('Replan this day'));
+    const dialog = page.getByRole('dialog', { name: label('Replan this day') });
+    await dialog.locator('select[name=reason]').selectOption('rain');
+    await dialog.locator('select[name=target]').selectOption(book);
+    await tap(label('Compare options'));
+    const warning = dialog.getByRole('alert').filter({ hasText: /\S/ });
+    await warning.waitFor();
+    assert.equal(await warning.innerText(), label('The open forecast shows less than 40% rain. Confirm that you see rain at this stop to continue.'));
+    assert.ok(await warning.evaluate(node => document.activeElement === node));
+    assert.equal(await dialog.locator('section.panel').count(), 0);
+    assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth));
+    await dialog.getByLabel(label('I see rain at this stop')).check();
+    await tap(label('Compare options'));
+    await dialog.getByText(label('Observed rain'), { exact: true }).waitFor();
+    await dialog.locator('section.panel').first().waitFor();
+    assert.equal(urls.length, 1);
+    assert.deepEqual(await load(), initial);
+    assert.deepEqual(errors, []);
+  });
+}
+
+for (const field of ['name', 'city']) test('disrupted day reports a newer owner revision before rechecking the old rain stop · ' + field, async t => {
+  const { page, tap, compare, dialog, review, initial, saveElsewhere, book, urls, load, errors } = await rainPlanner(t);
+  await tap('Add weather');
+  for (const [name, value] of [['age', '0'], ['temperature', '12'], ['wind', '20'], ['rain', '80']]) {
+    await page.locator('dialog input[name=' + name + ']').fill(value);
+  }
+  await tap('Save weather');
+  await page.getByText('Fresh manual entry', { exact: true }).waitFor();
+  await compare();
+  await dialog.getByText(/Manual weather · 80%/).waitFor();
+  await tap('Review option 1');
+  await review.waitFor();
+  const changed = structuredClone(initial);
+  changed.days[0].visits.find(item => item.visitId === book)[field] = 'Changed label';
+  const latest = await saveElsewhere(changed);
+  assert.equal(latest.revision, initial.revision + 1);
+  assert.equal(latest.currentVersionId, initial.currentVersionId);
+  await tap('Approve changes');
+  const warning = review.getByRole('alert').filter({ hasText: /\S/ });
+  await warning.waitFor();
+  assert.equal(await warning.innerText(), 'This replan changed. Compare the day again.');
+  assert.deepEqual(await load(), latest);
+  await tap('Decline');
+  await tap('Compare options');
+  if (field === 'name') {
+    await dialog.getByText(/The route changed/).waitFor();
+    await tap('Compare options');
+  }
+  await dialog.getByText(/Manual weather · 80%/).waitFor();
+  assert.equal(urls.length, 0);
   assert.deepEqual(errors, []);
 });
 
@@ -7016,7 +7080,7 @@ for (const change of ['coordinates', 'time', 'name', 'city']) {
 
 for (const engine of [chromium, webkit]) {
   test('disrupted day recovers from a damaged manual weather entry using the open forecast · ' + engine.name(), async t => {
-    const { page, owner, initial, load, dialog, urls, errors, tap, allow, compare } = await rainPlanner(t, engine, true);
+    const { page, owner, initial, load, dialog, urls, errors, tap, allow, compare } = await rainPlanner(t, engine, { corrupt: true });
     const saved = (await owner.json({ action: 'private' })).entries;
     await page.getByText(/Saved weather is unavailable/).waitFor();
     await allow();
@@ -7723,4 +7787,58 @@ test('a hosted community template crosses owner sessions without copying grants 
   assert.deepEqual((await visitor.json({ action: 'list' })).trips, [{ tripId, title: trip.title, role: 'viewer' }]);
   assert.equal((await visitor.api({ action: 'select', tripId: copyId })).status, 403);
   assert.equal((await visitor.api({ action: 'select', tripId })).status, 200);
+});
+
+test('an unreadable poll has a private, explicit owner replacement path on mobile', async t => {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const { client, ownerUid, tripId, registry, guest, advance } = await setup(t, assets);
+  const owner = client();
+  await owner.login(ownerUid);
+  await owner.json({ action: 'invitations', tripId, input: { action: 'invite', email: address(guest), role: 'viewer' } });
+  advance();
+  const viewer = client();
+  assert.equal((await viewer.login(guest)).status, 204);
+  await viewer.json({ action: 'select', tripId });
+  const damaged = JSON.stringify({ labels: ['Hidden result'], ballots: { member: 'Hidden ballot' } });
+  await registry.update({ groupPoll: damaged });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 680 } });
+  page.setDefaultTimeout(4000);
+  const shared = await browser.newPage();
+  shared.setDefaultTimeout(4000);
+  await routeSession(shared, viewer);
+  await shared.goto(origin + '/shared/');
+  await shared.getByRole('button', { name: 'Group poll', exact: true }).click();
+  const guestPanel = shared.locator('#group-poll');
+  await guestPanel.getByRole('alert').waitFor();
+  assert.doesNotMatch(await guestPanel.innerText(), /Hidden result|Hidden ballot/);
+  assert.equal(await guestPanel.getByRole('button', { name: 'Replace unreadable poll' }).count(), 0);
+  assert.match(await guestPanel.getByRole('alert').innerText(), /Ask the owner/);
+  await routeSession(page, owner);
+  const button = name => page.getByRole('button', { name, exact: true });
+  await page.goto(origin + '/planner/#trip=' + tripId);
+  await button('Group poll').press('Enter');
+  const panel = page.locator('#group-poll');
+  const error = panel.locator('[role=alert]');
+  await error.waitFor();
+  assert.doesNotMatch(await panel.innerText(), /Hidden result|Hidden ballot/);
+  await button('Replace unreadable poll').press('Enter');
+  await panel.getByLabel('Option 1').fill('Gallery');
+  await panel.getByLabel('Option 2').fill('Beach');
+  await panel.getByLabel('These choices are safe to share with everyone on this trip.').check();
+  await button('Open poll').press('Enter');
+  const consent = 'I understand that replacing this unreadable poll deletes its votes and results.';
+  assert.ok(await panel.getByLabel(consent).evaluate(node => node === document.activeElement));
+  assert.equal((await registry.get()).get('groupPoll'), damaged);
+  await page.locator('#language').selectOption('es');
+  assert.ok(await panel.getByLabel(sharedMessages[consent]).isVisible());
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await panel.getByLabel(sharedMessages[consent]).press('Space');
+  await button(sharedMessages['Open poll']).press('Enter');
+  await panel.getByRole('radio', { name: 'Gallery' }).waitFor();
+  assert.deepEqual(JSON.parse((await registry.get()).get('groupPoll')).labels, ['Gallery', 'Beach']);
+  assert.ok(await error.isHidden());
+  await guestPanel.getByRole('button', { name: 'Refresh poll' }).click();
+  await guestPanel.getByRole('radio', { name: 'Beach' }).waitFor();
 });
