@@ -5576,6 +5576,72 @@ test('one planner revision privately groups only the traveler links it actually 
   assert.doesNotMatch(JSON.stringify(visible), /access|unlinked|details|private/);
 });
 
+for (const outcome of ['applied', 'conflict', 'interrupted', 'day change']) {
+  test('destination poll preserves the decision after ' + outcome, async t => {
+    const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+    const { client, ownerUid } = await setup(t, assets);
+    const owner = client();
+    assert.equal((await owner.login(ownerUid)).status, 204);
+    const original = await guestTrip(owner, 'Two days');
+    const { tripId } = original;
+    const poll = input => owner.json({ action: 'poll', tripId, input });
+    const label = 'Portland, Oregon';
+    const { poll: { id } } = await poll({ op: 'open', kind: 'destination', previous: null,
+      key: crypto.randomUUID(), confirmed: true, expectedRevision: original.revision, labels: [label, 'Paris'] });
+    await poll({ op: 'vote', id, choice: 0, version: 0 });
+    await poll({ op: 'close', id });
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    const click = name => page.getByRole('button', { name, exact: true }).click();
+    const load = async () => (await owner.json({ action: 'load', tripId })).trip;
+    page.setDefaultTimeout(5000);
+    await routeSession(page, owner);
+    await page.goto(origin + '/planner/#trip=' + tripId);
+    await click('Group poll');
+    await click('Review outcome');
+    if (outcome === 'applied') {
+      await click('Apply to trip');
+      await page.getByText('Applied in revision 2.', { exact: true }).waitFor();
+      const expected = [...original.destinations, label];
+      assert.deepEqual((await load()).destinations, expected);
+      await click('Edit trip');
+      await page.getByLabel('Trip name').fill('Updated name');
+      await click('Save changes');
+      await page.getByRole('heading', { level: 1, name: 'Updated name' }).waitFor();
+      assert.deepEqual((await load()).destinations, expected);
+      return;
+    }
+    const started = Promise.withResolvers(), release = Promise.withResolvers();
+    t.after(() => release.resolve());
+    await page.route('**/*', async route => {
+      const body = route.request().method() === 'POST' && route.request().postDataJSON();
+      if (body?.action !== 'poll' || body.input.op !== 'apply') return route.fallback();
+      started.resolve();
+      await release.promise;
+      if (outcome === 'interrupted') return route.abort();
+      return route.fulfill({ status: 409, json: {} });
+    });
+    await click('Apply to trip');
+    await started.promise;
+    await page.locator('select[name=day]').selectOption('1');
+    if (outcome === 'day change') {
+      release.resolve();
+      await page.locator('#group-poll [role=alert]').filter({ hasText: /poll or trip changed/ }).waitFor();
+      assert.equal(await page.locator('select[name=day]').inputValue(), '1');
+      assert.ok(await page.locator('#earlier-save').isHidden());
+      assert.deepEqual(await load(), original);
+      return;
+    }
+    await click('My trips');
+    await page.locator('#workspace #group-poll').waitFor({ state: 'detached' });
+    release.resolve();
+    await page.locator('#earlier-save').waitFor();
+    assert.equal(await page.locator('#group-poll').count(), 0);
+    assert.deepEqual(await load(), original);
+  });
+}
+
 for (const engine of [chromium, webkit]) {
   test('group poll on mobile ' + engine.name() + ' keeps public choices separate, counts changed votes and needs final approval', async t => {
     const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
@@ -8482,6 +8548,88 @@ for (const shared of [false, true]) {
     assert.match(await panel.innerText(), /Pairing code/);
     assert.equal(calls.filter(action => action === 'grant').length, 1);
     assert.deepEqual(await load(), trip);
+  });
+}
+
+for (const outcome of ['accepted', 'rejected', 'lost approval', 'revoke failed', 'revoked', 'lost revocation']) {
+  test('guided assistant preserves the result after repeated dismissal · ' + outcome, async t => {
+    const revoking = outcome.includes('revok') || outcome === 'lost revocation';
+    const spanish = outcome === 'lost revocation';
+    const op = revoking ? 'revokeAssistant' : 'approve';
+    const matches = body => (body?.input?.input?.action ?? body?.action) === op;
+    const drop = (body, response) => outcome.startsWith('lost ') && response.ok && matches(body);
+    const { page, start, tap, consentPreview, grant, assistant, load, trip, registry, calls } =
+      await guidedPhone(t, chromium, { drop });
+    await start();
+    await consentPreview(!revoking);
+    const token = await grant();
+    const dialog = page.locator('dialog.owner-assistant');
+    if (spanish) {
+      await tap('Close');
+      await page.locator('#language').selectOption('es');
+      await tap(ownerMessages['Assistant setup']);
+    }
+    if (!revoking) {
+      await assistant.submit(token);
+      await tap('Check for proposals');
+      await tap('Review chat proposal');
+      await dialog.getByRole('button', { name: 'Approve chat proposal' }).waitFor();
+      if (outcome === 'rejected') {
+        const grants = await registry.firestore.collection('trips').doc(trip.tripId).collection('assistantGrants').get();
+        assert.equal(grants.size, 1);
+        await grants.docs[0].ref.update({ 'active.pending.impactDigest': 'replaced' });
+      }
+    }
+    const url = origin + (revoking ? '/planner/api' : '/shared/api');
+    const pending = request => request.url() === url && matches(request.postDataJSON());
+    const release = Promise.withResolvers();
+    await page.route(url, async route => {
+      if (!pending(route.request())) return route.fallback();
+      await release.promise;
+      if (outcome === 'revoke failed') return route.abort();
+      return route.fallback();
+    });
+    const action = revoking ? 'Revoke chat access' : 'Approve chat proposal';
+    try {
+      await Promise.all([page.waitForRequest(pending), tap(spanish ? sharedMessages[action] : action)]);
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('Escape');
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert.ok(await dialog.isVisible(), 'A second dismissal closed a pending owner operation');
+      // System back gestures can also close a modal without a cancel event.
+      if (outcome !== 'accepted') {
+        await dialog.evaluate(node => node.close());
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        assert.ok(await dialog.isVisible(), 'The pending operation lost its result surface');
+      }
+    } finally { release.resolve(); }
+
+    if (revoking) {
+      if (outcome === 'revoked') await dialog.getByText('Chat access revoked.', { exact: true }).waitFor();
+      else {
+        const message = 'Revocation unconfirmed. Check access to this trip again.';
+        await dialog.getByText(spanish ? ownerMessages[message] : message, { exact: true }).waitFor();
+        await tap(spanish ? sharedMessages['Check access'] : 'Check access');
+        const notice = outcome === 'revoke failed' ? 'Chat access is active for this trip.' : 'No active chat access for this trip.';
+        await dialog.getByText(spanish ? ownerMessages[notice] : notice, { exact: true }).waitFor();
+      }
+      if (outcome === 'revoke failed') assert.ok((await assistant.call(token)).days);
+      else assert.equal(await assistant.call(token), 401);
+      await tap(spanish ? plannerMessages.Close : 'Close');
+    } else if (outcome !== 'accepted') {
+      const message = outcome === 'rejected' ? 'The proposal is unavailable or the trip changed. Reload before approving.'
+        : 'Approval unconfirmed. Check the latest itinerary before trying again.';
+      await dialog.getByText(message, { exact: true }).waitFor();
+      await tap('Reload trip');
+    }
+    await dialog.waitFor({ state: 'detached' });
+    assert.equal(calls.filter(action => action === op).length, 1);
+    if (revoking || outcome === 'rejected') return assert.deepEqual(await load(), trip);
+    const saved = await load();
+    assert.equal(saved.revision, trip.revision + 1);
+    assert.deepEqual(saved.days[1].visits, trip.days[0].visits);
+    await page.locator('select[name=day]').selectOption('1');
+    await page.getByText('Harbor museum', { exact: true }).first().waitFor();
   });
 }
 

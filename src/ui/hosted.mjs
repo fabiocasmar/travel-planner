@@ -58,7 +58,7 @@ function setup({ home, isEditing }) {
   window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
 }
 
-function sharing(container, tripId, readTrip, openTrip, pollApplied) {
+function sharing(container, tripId, readTrip, openTrip, pollApplied, pollFailed) {
   // Sharing controls can outlive a same-trip save. Read the displayed
   // days and revision at review time, then pin the submitted decision.
   const readRevision = () => readTrip()?.revision;
@@ -88,6 +88,7 @@ function sharing(container, tripId, readTrip, openTrip, pollApplied) {
   mountPoll(polls, {
     role: 'owner', trip: readTrip, request: input => request({ action: 'poll', tripId, input }),
     applied: (revision, panel) => pollApplied(tripId, revision, panel),
+    applyFailed: pollFailed,
   });
   group.append(controls, activity, polls);
   container.append(group);

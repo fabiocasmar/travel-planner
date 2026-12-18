@@ -30,15 +30,30 @@ import { button, decimal, editor, el, field, money, select } from './controls.mj
 
 const parts = text => text ? text.split(',').map(value => value.trim()) : [];
 
+// A poll or imported trip can contain a comma within a single name.
+// Keep that distinction when reopening a reviewed draft on a newer trip.
+function destinationLines(trip, draft) {
+  return trip?.destinations.some(value => value.includes(','))
+    || draft?.fields.some(field => field.name === 'destinations' && field.onePerLine);
+}
 
-export function tripFields(trip, idea) {
+function destinationField(trip, draft) {
+  if (!destinationLines(trip, draft)) {
+    return field(t('Destinations'), 'destinations', trip?.destinations.join(', '), { placeholder: t('Cities, separated by commas') });
+  }
+  const label = el('label', t('Destinations · one per line'), 'wide');
+  label.append(Object.assign(el('textarea'), { name: 'destinations', value: trip.destinations.join('\n'), rows: 3 }));
+  return label;
+}
+
+export function tripFields(trip, idea, draft) {
   const currency = field(t('Currency'), 'currency', trip?.currency, { maxLength: 3 });
   currency.querySelector('input').setAttribute('list', 'currencies');
   const people = field(t('Travelers'), 'travelers', trip?.participants.map(p => p.name).join(', '),
     { placeholder: t('Names, separated by commas') });
   const inputs = [
     field(t('Trip name'), 'title', trip?.title, { maxLength: 200, required: idea }),
-    field(t('Destinations'), 'destinations', trip?.destinations.join(', '), { placeholder: t('Cities, separated by commas') }),
+    destinationField(trip, draft),
     ...(idea || (trip && !trip.startDate) ? [] : [
       field(t('Start date'), 'startDate', trip?.startDate, { type: 'date' }),
       field(t('End date'), 'endDate', trip?.endDate, { type: 'date' }),
@@ -52,7 +67,7 @@ export function tripFields(trip, idea) {
 }
 
 export function tripForm(trip, idea, save, preferences, recovered) {
-  const inputs = tripFields(trip, idea);
+  const inputs = tripFields(trip, idea, recovered);
   const chooser = el('div', null, 'wide');
   const selected = trip ? () => ({}) : preferences.setupSelection(chooser);
   if (chooser.hasChildNodes()) inputs.push(chooser);
@@ -64,7 +79,9 @@ export function tripForm(trip, idea, save, preferences, recovered) {
   return editor(title, submit, inputs, data => {
     const currency = data.currency.trim().toUpperCase();
     const input = {
-      title: data.title, destinations: parts(data.destinations), startDate: data.startDate, endDate: data.endDate,
+      title: data.title, startDate: data.startDate, endDate: data.endDate,
+      destinations: destinationLines(trip, recovered)
+        ? data.destinations.split('\n').map(name => name.trim()).filter(Boolean) : parts(data.destinations),
       currency, budgetMinor: data.budget.trim() ? parseAmount(data.budget, currency) : null,
       participants: parts(data.travelers),
     };
@@ -84,6 +101,18 @@ function section(heading, action) {
 // A system back gesture can dismiss the dialog before the write returns.
 // Keep the lock on the source across day changes and trips opened meanwhile.
 const pendingCopies = new Set();
+
+// A new load of the same revision must join its in-flight visit. Once
+// settled, keep a failure only through redraws of that loaded trip.
+const pendingVisits = new Map();
+const visitStates = new WeakMap();
+function visitState(trip) {
+  const pending = pendingVisits.get(trip.tripId);
+  const state = pending?.revision === trip.revision ? pending
+    : visitStates.get(trip) ?? { revision: trip.revision };
+  visitStates.set(trip, state);
+  return state;
+}
 
 function copyAction(container, trip, duplicate) {
   const id = trip.tripId;
@@ -213,7 +242,7 @@ function duplicateForm(trip, duplicate) {
   render();
 }
 
-export function showTrip(container, trip, index, { home, save, duplicate, remove, download, preferences, wishlist, storage, openTrip, reportCopy, sharing, readTrip, pollApplied }) {
+export function showTrip(container, trip, index, { home, save, duplicate, remove, download, preferences, wishlist, storage, openTrip, reportCopy, sharing, readTrip, pollApplied, pollFailed }) {
   index = Math.max(0, Math.min(index, trip.days.length - 1));
   const day = trip.days[index];
   const settings = ideaPanel(trip, index, save, preferences);
@@ -251,9 +280,17 @@ export function showTrip(container, trip, index, { home, save, duplicate, remove
     settings.append(el('small', t('Backups preserve reservation status and payments. Provider confirmation codes stay ') + site.privateLocation + '.'));
   }
   container.replaceChildren(toolbar, el('p', summary.filter(Boolean).join('  ·  '), 'summary'));
+  const completion = visitState(trip);
   container.append(todayCard(trip, {
+    completion,
     weather: (plan, now) => todayWeather(trip, plan, now),
-    complete: ({ stop, clock }) => save(confirmVisit(trip, stop.visitId, { actualDate: clock.date }), index),
+    complete({ stop, clock }) {
+      const next = confirmVisit(trip, stop.visitId, { actualDate: clock.date });
+      pendingVisits.set(trip.tripId, completion);
+      return save(next, () => Number(container.querySelector('select[name=day]')?.value ?? index)).finally(() => {
+        if (pendingVisits.get(trip.tripId) === completion) pendingVisits.delete(trip.tripId);
+      });
+    },
     completionFailure(error) {
       // Never resubmit an obsolete revision or the same rejected payload.
       // Reopen from storage first so a second tap uses the latest stop.
@@ -275,7 +312,7 @@ export function showTrip(container, trip, index, { home, save, duplicate, remove
     index, save, editBudget: () => tripForm(trip, false, next => save(next, index)).elements.budget.focus(),
   }));
   if (sharing) container.append(sharing);
-  else site.sharing?.(container, trip.tripId, readTrip, openTrip, pollApplied);
+  else site.sharing?.(container, trip.tripId, readTrip, openTrip, pollApplied, pollFailed);
   if (!day) {
     container.append(settings);
     return;
@@ -284,7 +321,7 @@ export function showTrip(container, trip, index, { home, save, duplicate, remove
   const picker = select(t('Trip day'), 'day', trip.days.map(d => [d.offset, t('Day ') + (d.offset + 1) + (d.date ? ' · ' + calendarDate(d.date) : '')]), index);
   picker.querySelector('select').onchange = e => {
     showTrip(container, trip, Number(e.target.value), {
-      home, save, duplicate, remove, download, preferences, wishlist, storage, openTrip, reportCopy, readTrip, pollApplied,
+      home, save, duplicate, remove, download, preferences, wishlist, storage, openTrip, reportCopy, readTrip, pollApplied, pollFailed,
       sharing: container.querySelector('.trip-sharing'),
     });
     container.querySelector('select[name=day]').focus();
