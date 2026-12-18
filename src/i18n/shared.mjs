@@ -25,6 +25,8 @@ export const shared = Object.fromEntries([
   ["Read access and proposals", "Lectura y propuestas"],
   ["Read-only access", "Solo lectura"],
   ["Check access", "Comprobar acceso"],
+  ["Revocation unconfirmed. Check access before trying again.", "Revocación sin confirmar. Comprueba el acceso antes de volver a intentarlo."],
+  ["Chat access unconfirmed. Check access before trying again.", "Acceso al chat sin confirmar. Comprueba el acceso antes de volver a intentarlo."],
   ["Unsent visits expired. Check the live trip before recording them again.","Las visitas sin enviar vencieron. Revisa el viaje antes de registrarlas de nuevo."],
   ["Saved days expired. Sent visits may already be saved. Check the live trip.","Los días guardados vencieron. Es posible que las visitas enviadas ya estén guardadas. Revisa el viaje."],
   ["Sign in to sync","Inicia sesión para sincronizar"],
