@@ -1,6 +1,6 @@
 import { knownMode } from './route-data.mjs';
 import { normalizeMode } from './transport.mjs';
-import { directionsForStop as directions, pacedLeg, todayPlan as plan } from './today-plan.mjs';
+import { dayClockZone, directionsForStop as directions, pacedLeg, todayPlan as plan } from './today-plan.mjs';
 
 export { calendarClock, localClock, pacedLeg } from './today-plan.mjs';
 
@@ -13,7 +13,8 @@ export function directionsForStop(stop) {
 export function approach(trip, day, index) {
   const visit = day.visits[index];
   const { timeZone, pacePercent, origin } = trip.routeData?.days.find(row => row.dayId === day.dayId) ?? {};
-  const timing = !visit.timeZone && timeZone ? { zone: timeZone } : {};
+  const zone = dayClockZone(day, timeZone);
+  const timing = !visit.timeZone && zone ? { zone } : {};
   const fromId = day.visits[index - 1]?.visitId ?? null;
   if (fromId === null && !origin) return timing;
   const mode = normalizeMode(visit.mode);
