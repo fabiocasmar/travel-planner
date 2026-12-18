@@ -146,15 +146,15 @@ export function reviewedExamples(root, read = name => regular(join(root, name)))
   });
 }
 
-export function auditDistribution(root, withExample, expectedRevision) {
-  return audit(root, withExample, false, expectedRevision);
+export function auditDistribution(root, withExample, expectedRevision, directory = join(root, 'dist')) {
+  return audit(root, { withExample, expectedRevision, directory });
 }
 
 export function auditDemo(root, expectedRevision) {
-  return audit(root, false, true, expectedRevision);
+  return audit(root, { demo: true, expectedRevision });
 }
 
-async function audit(root, withExample, demo, expectedRevision) {
+async function audit(root, { withExample, demo, expectedRevision, directory }) {
   const { revision, verifyInput } = sourceRevision(root);
   // A clean status alone misses ignored replacements for files no longer
   // in HEAD. Verify the raw bytes actually consumed, including lazy imports.
@@ -173,7 +173,7 @@ async function audit(root, withExample, demo, expectedRevision) {
   const report = inventory(root, read);
   check(read('docs/dependencies.md').equals(Buffer.from(report)));
   const result = demo ? await inspectDemo(root, verifyInput)
-    : await inspectDistribution(root, join(root, 'dist'), withExample, verifyInput);
+    : await inspectDistribution(root, directory, withExample, verifyInput);
   check(sourceRevision(root).revision === revision);
   return { ...result, inventorySha256: digest(report), revision, node, esbuild, exampleSha256, examples,
     scope: demo ? 'Isolated demo only' : 'Standalone client only', publicationApproved: false };

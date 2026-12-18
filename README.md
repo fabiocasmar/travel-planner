@@ -4,8 +4,21 @@
 a name, add dates when you're ready and rearrange stops as plans change. The
 standard planner works offline without a server, account or AI connection.
 
-This is a private, unreleased build. Read the [draft release notes](RELEASE_NOTES.md)
-for the tested clients and remaining checks.
+**Private candidate 1.0.0-rc.1 · Release blocked.** R12 is deferred. No
+publication is authorized. See the [release notes](RELEASE_NOTES.md),
+[private package checklist](docs/release-checklist.md) and
+[support policy](SECURITY.md#support-policy).
+
+## Try the walkthroughs
+
+In **My trips**, open **Planner walkthroughs**. Select English or Spanish
+from the language menu at any point. The first guide takes you through
+a dated day and an expense. The second explains how to keep a private
+backup and test it in an empty planner. Both guides work offline and
+reading them creates no records. Use fictional details for a trial.
+
+[Open the local client](#open-the-local-client) or follow the
+[private installation guide](docs/private-installation.md).
 
 ## Try a fictional trip
 
@@ -91,9 +104,12 @@ deletes trips directly.
 
 ## Open the local client
 
-If you already have a trusted build, keep its files together and open
-**`dist/index.html`** in Chromium. To build from source, use Node.js 24.14.0
-and npm in the repository root.
+For a trusted private archive, extract each ZIP into its own new empty
+directory. The files have no enclosing folder. Keep the standard and
+example versions separate so that neither overwrites the other. Open
+**`index.html`** in the extracted directory in Chromium.
+
+To build from source, use Node.js 24.14.0 and npm in the repository root.
 
 ```sh
 npm ci
@@ -390,7 +406,9 @@ Use the version pinned in `.nvmrc` (currently Node.js 24.14.0) to reproduce pull
 request checks. After `npm ci` and installing Chromium and WebKit, run `npm run verify`
 from a full checkout. The [read-only workflow](.github/workflows/verify.yml) runs
 without deployment permissions or provider secrets. The separate local
-`npm run verify:release` also checks Git identities. Neither command publishes files.
+`npm run verify:release` also checks Git identities and requires the
+[private release evidence](docs/release-checklist.md#input-contract). Neither
+command publishes files.
 
 For individual checks, use the commands below.
 

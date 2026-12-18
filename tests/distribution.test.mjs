@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { copyDistributionInputs } from './distribution-fixture.mjs';
 import { buildClient, buildDemo } from '../scripts/build.mjs';
 import { auditDemo, auditDistribution, inspectDistribution, inventory } from '../scripts/distribution.mjs';
 
@@ -79,21 +80,6 @@ test('dependency licenses cover both lockfiles, include the reviewed exception a
   writeFileSync(join(directory, 'LICENSE'), 'MIT License');
   assert.throws(() => inventory(directory));
 });
-
-function copyDistributionInputs(source, destination) {
-  // The no-example suite runs in a nested copy without its own index.
-  // Use the top-level tracked names, but read the copy being tested.
-  const inputs = ['LICENSE', 'src', 'scripts', 'cloud/package-lock.json', 'package-lock.json', 'docs/dependencies.md'];
-  const names = execFileSync('git', ['ls-files', '--full-name', '-z', '--', ...inputs.map(path => ':(top)' + path)],
-    { cwd: source, encoding: 'utf8' }).split('\0').filter(Boolean);
-  assert.ok(names.includes('LICENSE') && names.some(path => path.startsWith('src/')));
-  for (const path of names) {
-    const from = join(source, path), to = join(destination, path);
-    assert.ok(lstatSync(from).isFile() && realpathSync(from) === join(realpathSync(source), path));
-    mkdirSync(dirname(to), { recursive: true });
-    copyFileSync(from, to);
-  }
-}
 
 test('the audit fixture excludes ignored and untracked inputs even in a no-example copy', t => {
   const source = temporary(t);

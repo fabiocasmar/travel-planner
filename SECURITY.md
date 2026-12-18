@@ -4,6 +4,23 @@ The planner is in private preparation. There is no supported public release yet.
 Report suspected data exposure, unauthorized changes, cross-trip access or
 unexpected network activity privately.
 
+## Support policy
+
+The private 1.0.0-rc.1 candidate is available for authorized evaluation
+only. Support covers reproducing problems on the exact reviewed candidate
+and checking rollback compatibility with the recorded previous build.
+Older previews have no ongoing maintenance commitment. No public release,
+response deadline or continuous hosted service is promised.
+
+Verify [the private packages](docs/release-checklist.md) against a trusted
+independent record before opening them. A checksum alone cannot identify
+the sender. A missing or failed check blocks handoff. Keep the earlier
+compatible build, protected backups and access to the original browser
+profile until recovery is verified. Use the [private installation guide](docs/private-installation.md)
+to pause changes, reconcile pending payments, restore access deliberately
+and recover a compatible version. Never publish an incident record or
+downloaded backup as release evidence.
+
 ## Report a problem
 
 Use **Report a vulnerability** in the repository's Security tab if available.
