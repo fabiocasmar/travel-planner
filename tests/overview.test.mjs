@@ -183,3 +183,17 @@ test('completed trips suppress outstanding preparation and cancellation reminder
   assert.equal(before.reservations.length, 1);
   assert.equal(tripOverview(trip).at(Date.parse('2030-03-01T11:00Z')).overdue, 1);
 });
+
+test('unknown task takes priority over a future deadline until a task is overdue', () => {
+  let trip = createTrip({ title: 'Spring', startDate: '2030-03-10', endDate: '2030-03-10' });
+  trip = saveTask(trip, { title: 'Known', daysBefore: 5, time: '09:00', zone: 'UTC' });
+  trip = saveTask(trip, { title: 'Skipped hour', daysBefore: 0, time: '02:30', zone: 'America/New_York' });
+  const summary = tripOverview(trip);
+  const before = summary.at(Date.parse('2030-03-04T12:00Z'));
+  assert.equal(before.unknownTasks, 1);
+  assert.equal(before.task.problem, 'clock');
+  const after = summary.at(Date.parse('2030-03-06T12:00Z'));
+  assert.equal(after.overdue, 1);
+  assert.notEqual(after.task.taskId, before.task.taskId);
+  assert.equal(after.unknownTasks, 1);
+});
