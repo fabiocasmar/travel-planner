@@ -3311,7 +3311,7 @@ test('expiry after a lost payment reply keeps a manual copy and one committed ex
   assert.equal(calls.filter(([action]) => action === 'save').length, 1);
 });
 
-async function forecastClient(t, engine, serve, missing = false) {
+async function forecastClient(t, engine, serve, missing = false, clock = { time: '10:10', timeZone: 'Asia/Tokyo' }) {
   const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
   const { client, ownerUid, guest, advance } = await setup(t, assets);
   const owner = client(), visitor = client();
@@ -3319,7 +3319,7 @@ async function forecastClient(t, engine, serve, missing = false) {
   let trip = createTrip({ title: 'Private itinerary', startDate: '2040-08-10', endDate: '2040-08-10' });
   const { dayId } = trip.days[0];
   for (const name of ['Harbor', 'Terrace']) {
-    trip = addVisit(trip, dayId, { name, location: 'Private location', note: 'Private note', time: '10:10', timeZone: 'Asia/Tokyo' });
+    trip = addVisit(trip, dayId, { name, location: 'Private location', note: 'Private note', ...clock });
   }
   if (!missing) trip = configureRoute(trip, { stops: trip.days[0].visits.map(({ visitId }, i) => ({
     visitId, latitude: 35.678912 + i, longitude: 139.321057 + i,
@@ -3370,12 +3370,46 @@ async function forecastClient(t, engine, serve, missing = false) {
 }
 
 const forecastHeaders = { 'Access-Control-Allow-Origin': '*' };
-const forecastResponse = route => route.fulfill({ headers: forecastHeaders, json: {
+const forecastResponse = (route, sample = '2040-08-10T01:00Z') => route.fulfill({ headers: forecastHeaders, json: {
   utc_offset_seconds: 0, ignored: 'Untrusted provider text',
   hourly_units: { time: 'unixtime', apparent_temperature: '°C', wind_speed_10m: 'km/h', precipitation_probability: '%' },
-  hourly: { time: [Date.parse('2040-08-10T01:00Z') / 1000], apparent_temperature: [8], wind_speed_10m: [35],
+  hourly: { time: [Date.parse(sample) / 1000], apparent_temperature: [8], wind_speed_10m: [35],
     precipitation_probability: [70] },
 } });
+
+for (const engine of [chromium, webkit]) {
+  test(engine.name() + ' forecast status stays rendered and silent across an unchanged refresh', async t => {
+    const { page, forecast, allow, manual, errors } = await forecastClient(t, engine, forecastResponse);
+    const status = forecast.getByRole('status', { includeHidden: true });
+    assert.notEqual(await status.evaluate(node => getComputedStyle(node).display), 'none');
+    await allow();
+    await forecast.getByText(/Warm coat/).waitFor();
+    await status.evaluate(node => {
+      window.forecastAnnouncements = 0;
+      new MutationObserver(() => window.forecastAnnouncements++).observe(node, { childList: true, characterData: true, subtree: true });
+    });
+    await manual();
+    await forecast.getByText(/Manual entry takes priority/).waitFor();
+    assert.equal(await page.evaluate(() => window.forecastAnnouncements), 0);
+    assert.deepEqual(errors, []);
+  });
+
+  test(engine.name() + ' forecast advice expires at the local period boundary within the UTC sample hour', async t => {
+    const sample = '2040-08-10T00:00Z';
+    const { page, forecast, allow, requests, errors } = await forecastClient(t, engine,
+      route => forecastResponse(route, sample), false, { time: '05:50', timeZone: 'Asia/Kolkata' });
+    await page.clock.setSystemTime(new Date('2040-08-10T00:05:20Z'));
+    await allow();
+    await forecast.getByText(/Warm coat/).waitFor();
+    await page.clock.fastForward(24 * 60000);
+    assert.match(await forecast.innerText(), /Warm coat/);
+    await page.clock.fastForward(42000);
+    assert.doesNotMatch(await forecast.innerText(), /Warm coat|Rain shell|Consider packing/);
+    assert.match(await forecast.innerText(), /Feels like/);
+    assert.equal(requests.length, 1);
+    assert.deepEqual(errors, []);
+  });
+}
 
 for (const engine of [chromium, webkit]) test(engine.name() + ' weather consent sends only one forecast and preserves a manual override', async t => {
   const { owner, trip, page, panel, forecast, tap, allow, manual, requests, errors, home } =

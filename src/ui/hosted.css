@@ -193,5 +193,5 @@ main.access-restricted > .restricted-draft > :not(.owner-conflict, .actions) {
 .forecast-request { margin-top: 1rem; padding: 1rem; border-radius: .9rem; background: #edf5f1; overflow-wrap: anywhere; }
 .forecast-request h3, .forecast-request p { margin: 0 0 .65rem; }
 .forecast-request small { margin: .55rem 0; }
-.forecast-request p:empty { display: none; }
+.forecast-request p:empty { margin: 0; }
 .forecast-request h3:focus-visible { outline: 2px solid #a34314; outline-offset: 4px; }
