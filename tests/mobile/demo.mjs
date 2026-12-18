@@ -59,3 +59,45 @@ for (const engine of [chromium, webkit]) {
     assert.deepEqual(failures, []);
   });
 }
+
+async function doubleTap(page, target, fraction) {
+  await target.tap({ trial: true });
+  const bounds = await target.boundingBox();
+  const x = Math.round(bounds.x + bounds.width / 2);
+  const y = Math.round(bounds.y + bounds.height * fraction);
+  // Tap the same screen position twice. A locator retry would wait until
+  // the next action is ready and turn a double-tap into two separate choices.
+  await page.touchscreen.tap(x, y);
+  const fresh = await target.boundingBox();
+  assert.ok(x >= fresh.x && x <= fresh.x + fresh.width && y >= fresh.y && y <= fresh.y + fresh.height);
+  await page.touchscreen.tap(x, y);
+}
+
+for (const engine of [chromium, webkit]) {
+  test('a double-tap at the same point takes only one step, changes trips once and resets once · ' + engine.name(), async t => {
+    const { open } = await demoFile(t, engine, 320);
+    const page = await open(true);
+    const guide = page.locator('#guide button');
+    await doubleTap(page, guide, 0.75);
+    assert.equal(await guide.innerText(), 'Mark as visited');
+    assert.equal(await page.locator('.visited').count(), 0);
+    await tap(page, 'Mark as visited');
+    await tap(page, 'Save lunch split');
+    assert.equal(await guide.innerText(), 'Try the other trip');
+    await doubleTap(page, guide, 0.25);
+    assert.equal(await page.locator('#trip').inputValue(), '1');
+    assert.equal(await guide.innerText(), 'Move to day 2');
+    assert.equal(await page.locator('[data-day="1"] li').count(), 3);
+    await page.locator('#trip').selectOption('0');
+    assert.equal(await money(page.locator('#spent')), '€48.01');
+    await page.evaluate(() => {
+      window.resetCount = 0;
+      new MutationObserver(records => { window.resetCount += records.length; })
+        .observe(document.getElementById('status'), { childList: true });
+    });
+    await doubleTap(page, page.locator('#reset'), 0.5);
+    assert.equal(await page.evaluate(() => window.resetCount), 1);
+    assert.equal(await money(page.locator('#spent')), '€18.00');
+    assert.equal(await guide.innerText(), 'Move to day 2');
+  });
+}

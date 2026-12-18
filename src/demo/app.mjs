@@ -47,6 +47,21 @@ function showShares() {
   }));
 }
 
+// A second tap can hit a different button after rendering and still have
+// a click count of one. Keep the new action reachable by keyboard.
+function guardRepeatTap(button, event) {
+  if (!event.detail) return;
+  button.setAttribute('aria-disabled', 'true');
+  button.onpointerdown = press => press.preventDefault();
+  const resume = () => {
+    clearTimeout(timer);
+    button.removeAttribute('aria-disabled');
+    button.onpointerdown = button.onkeydown = null;
+  };
+  const timer = setTimeout(resume, 500);
+  button.onkeydown = resume;
+}
+
 function showGuide() {
   const { stage, trip, payer, amount } = active();
   const [first, next] = trip.days;
@@ -67,10 +82,11 @@ function showGuide() {
   description.append(steps, title, element('p', detail));
   const action = element('button', t(['Move to day 2', 'Mark as visited', 'Save lunch split', 'Try the other trip'][stage]));
   action.type = 'button';
-  action.onclick = () => {
-    if (!action.isConnected) return;
+  action.onclick = event => {
+    if (!action.isConnected || action.hasAttribute('aria-disabled')) return;
     session = updateDemo(session, { type: ['move', 'visit', 'split', 'trip'][stage], value: 1 - session.selected });
     render();
+    guardRepeatTap(guide.querySelector('button'), event);
     byId('step-title').focus();
   };
   guide.replaceChildren(description);
@@ -172,10 +188,12 @@ byId('trip').onchange = event => {
   render();
   byId('status').textContent = byId('step-title').textContent;
 };
-byId('reset').onclick = () => {
+byId('reset').onclick = event => {
+  if (event.currentTarget.hasAttribute('aria-disabled')) return;
   session = updateDemo(session, { type: 'reset' });
   render();
   byId('status').replaceChildren(t('Both demo trips have been reset.'));
+  guardRepeatTap(event.currentTarget, event);
   byId('reset').focus();
 };
 byId('language').onchange = event => language(event.target.value);

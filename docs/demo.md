@@ -36,6 +36,10 @@ without resetting progress.
    schedules, expense examples and choices. The language remains selected.
    Reloading the page also restarts the walkthrough and returns to English.
 
+A click or tap advances one step. After a pointer action, the new guide
+button briefly ignores repeated taps in the same place. Reset also ignores
+a second tap in that interval. Keyboard navigation remains available.
+
 Each tab is independent. Reset never clears browser data. The demo has
 no free-text input, file import, export, sign-in, sharing grant, assistant
 connection or planner storage adapter. There is no interaction with a

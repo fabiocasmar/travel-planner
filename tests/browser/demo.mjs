@@ -83,3 +83,31 @@ test('a loopback browser loads only the five local resources, then finishes and 
   assert.deepEqual(await page.evaluate(async () => [localStorage.length, sessionStorage.length, document.cookie,
     (await indexedDB.databases()).length, (await caches.keys()).length]), [0, 0, '', 0, 0]);
 });
+
+test('a desktop double-click never advances the new guide or changes the other trip', async t => {
+  const { open } = await demoFile(t, chromium, 1240);
+  const page = await open(true);
+  const guide = page.locator('#guide button');
+  const title = page.locator('#step-title');
+  const selected = page.locator('#trip');
+  await guide.dblclick();
+  assert.equal(await title.innerText(), 'Record a visit');
+  assert.equal(await page.locator('.visited').count(), 0);
+  assert.equal(await title.evaluate(node => node === document.activeElement), true);
+  // A keyboard user can follow the focused heading immediately.
+  await page.keyboard.press('Tab');
+  assert.equal(await guide.evaluate(node => node === document.activeElement), true);
+  await page.keyboard.press('Enter');
+  assert.equal(await title.innerText(), 'Split lunch three ways');
+  await guide.dblclick();
+  assert.equal(await title.innerText(), 'Walkthrough complete');
+  assert.equal(await selected.inputValue(), '0');
+  assert.equal(await page.locator('#expenses li').count(), 2);
+  await guide.dblclick();
+  assert.equal(await selected.inputValue(), '1');
+  assert.equal(await title.innerText(), 'Make time for the view');
+  assert.equal(await page.locator('[data-day="1"] li').count(), 3);
+  await selected.selectOption('0');
+  assert.equal(await title.innerText(), 'Walkthrough complete');
+  assert.equal(await page.locator('#expenses li').count(), 2);
+});
