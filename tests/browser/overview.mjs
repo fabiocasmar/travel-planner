@@ -159,3 +159,21 @@ test('desktop departures stay outside the mobile overview media query', async t 
   await panel.waitFor();
   assert.equal(await panel.evaluate(node => getComputedStyle(node).display), 'grid');
 });
+
+test('the cancellation card does not count the displayed unknown deadline twice', async t => {
+  let trip = createTrip({ title: 'Different deadlines', startDate: '2030-03-01', endDate: '2030-03-01', currency: 'JPY' });
+  const { dayId, date } = trip.days[0];
+  for (const [name, time, deadline] of [['Gallery', '09:00', ''], ['Park', '15:00', '2030-02-28T15:00']]) {
+    trip = addVisit(trip, dayId, { name, time, timeZone: 'UTC' });
+    trip = saveReservation(trip, {
+      visitId: trip.days[0].visits.at(-1).visitId, dayId, date, time, timeZone: 'UTC', deadline,
+      attendeeIds: [trip.participants[0].id], status: 'confirmed',
+      amountMinor: 100, depositMinor: 0, penaltyMinor: 0, feeMinor: 0, providerReference: '', paymentIds: [],
+    });
+  }
+  const { panel, fits } = await open(t, trip);
+  assert.match(await panel.innerText(), /Check deadline · Gallery/);
+  assert.equal(await panel.locator('#overview-deadline-note').innerText(), 'Deadline unknown');
+  assert.ok(await panel.getByRole('button', { name: 'All bookings · 2' }).isVisible());
+  await fits();
+});
