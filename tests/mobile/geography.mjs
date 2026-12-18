@@ -247,3 +247,30 @@ for (const engine of [chromium, webkit]) {
     assert.ok(await focused(control('Geographic map')));
   });
 }
+
+for (const engine of [chromium, webkit]) {
+  test(engine.name() + ' preserves zoom and keyboard movement during a pointer drag', async t => {
+    const { page, canvas, state } = await mapSession(t, engine);
+    const frame = await canvas.boundingBox();
+    const x = Math.floor(frame.x + frame.width / 2);
+    const y = Math.floor(frame.y + 30);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 20, y);
+    await canvas.focus();
+    const before = await state();
+    await page.keyboard.press('=');
+    await page.keyboard.press('ArrowRight');
+    const moved = await state();
+    assert.notEqual(moved.status, before.status);
+    assert.notEqual(moved.center, before.center);
+    // Move away and back to the point at which the keyboard was used.
+    await page.mouse.move(x + 30, y);
+    assert.notEqual((await state()).center, moved.center);
+    await page.mouse.move(x + 20, y);
+    await page.mouse.up();
+    const released = await state();
+    assert.equal(released.status, moved.status);
+    assert.equal(released.center, moved.center);
+  });
+}
