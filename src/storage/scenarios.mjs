@@ -1,3 +1,4 @@
+import { buildAlternative, validateSelection } from '../domain/alternatives.mjs';
 import { domainTranslator } from '../i18n/domain.mjs';
 import { approveEstimate, emptyScenarios, scenarioTrip, validateScenarios } from '../domain/scenarios.mjs';
 import { openDatabase, prepareTrip, scenariosKey, shortlistKey } from './trips.mjs';
@@ -81,4 +82,56 @@ export function promoteScenario(list, tripRevision, scenarioId, language) {
 export function saveApprovedEstimate(list, tripRevision, approval) {
   if (!approval) throw new Error('Review a comparable quote first.');
   return transact(list.tripId, tripRevision, { revision: list.revision }, { approval: structuredClone(approval) });
+}
+
+export async function loadAlternative(storage, id, revision) {
+  const trip = await storage.loadTrip(id);
+  if (!trip || trip.revision !== revision) throw new Error('A saved plan changed or was removed. Reopen the comparison.');
+  return { trip, list: await loadScenarios(id, revision) };
+}
+
+// Read every reviewed source and add the copy inside one IndexedDB
+// transaction. No outstanding asynchronous work can close the transaction.
+export async function startAlternative(selection, language) {
+  const translate = domainTranslator(language);
+  const chosen = structuredClone(selection);
+  validateSelection(chosen);
+  let db;
+  try {
+    db = await openDatabase();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(['trips', 'metadata'], 'readwrite');
+      const trips = tx.objectStore('trips');
+      const meta = tx.objectStore('metadata');
+      const reads = new Map();
+      for (const { tripId, scenarioId } of chosen.choices) {
+        if (!reads.has(tripId)) reads.set(tripId, { trip: trips.get(tripId) });
+        const read = reads.get(tripId);
+        if (scenarioId) read.list ??= meta.get(scenariosKey(tripId));
+      }
+      const sequence = meta.get('revision');
+      let result;
+      sequence.onsuccess = () => {
+        try {
+          const persisted = new Map();
+          for (const [id, read] of reads) persisted.set(id, { trip: read.trip.result, list: read.list?.result });
+          result = prepareTrip(buildAlternative(chosen, persisted, translate), null);
+          result.revision = (sequence.result ?? 0) + 1;
+          trips.add(result);
+          meta.put(result.revision, 'revision');
+        } catch (error) {
+          // The browser may already have aborted the transaction.
+          try { tx.abort(); } catch { return; }
+          reject(error);
+        }
+      };
+      tx.oncomplete = () => resolve(result);
+      tx.onabort = () => reject(new Error('Local copy aborted.'));
+    });
+  } catch (error) {
+    if (error instanceof TypeError || error.message?.includes('changed')) throw error;
+    throw Object.assign(new Error('The trip was not created. Check browser storage and try again.'), { code: 'LOCAL_ABORT' });
+  } finally {
+    db?.close();
+  }
 }

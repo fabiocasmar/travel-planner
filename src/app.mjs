@@ -353,6 +353,14 @@ async function downloadTrip(id, kind) {
   }
 }
 
+function reportCopy(failure) {
+  afterNavigation(() => {
+    if (failure) return reportError(failure);
+    storageStatus(() => t('Copy saved. Open My trips to find it.'));
+    void refreshVisibleLibrary(() => t('Copy saved. Reload My trips to see it.'));
+  });
+}
+
 // Keep a live poll and its pinned review through an inline save. A full
 // navigation or an explicit reload must mount fresh controls instead.
 function displaySaved(trip, index, ordinarySave) {
@@ -386,7 +394,7 @@ function display(trip, index = 0, redraw = false) {
   showTrip(workspace, trip, index, {
     sharing,
     readTrip: () => activeTrip,
-    home: () => home(), save, preferences, wishlist, storage, openTrip, pollApplied,
+    home: () => home(), save, preferences, wishlist, storage, openTrip, reportCopy, pollApplied,
     pollFailed: () => afterNavigation(() => { byId('earlier-save').hidden = false; }),
     duplicate: async (options, isOpen) => {
       const current = navigation;
@@ -396,15 +404,9 @@ function display(trip, index = 0, redraw = false) {
         copy = await storage.duplicateTrip(trip, options);
       } catch (error) {
         if (isOpen()) throw error;
-        afterNavigation(() => reportError(() => t('Could not confirm the copy. Check My trips before trying again.')));
-        return;
+        return reportCopy(() => t('Could not confirm the copy. Check My trips before trying again.'));
       }
-      if (!onSource() || !isOpen()) {
-        return afterNavigation(() => {
-          storageStatus(() => t('Copy saved. Open My trips to find it.'));
-          void refreshVisibleLibrary(() => t('Copy saved. Reload My trips to see it.'));
-        });
-      }
+      if (!onSource() || !isOpen()) return reportCopy();
       display(copy);
       storageStatus(() => site.saved);
     },

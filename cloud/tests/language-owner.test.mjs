@@ -1805,3 +1805,134 @@ for (const mode of ['inline', 'editor', 'newer alert']) {
     assert.deepEqual(errors, []);
   });
 }
+
+async function compareSavedTrips(t, language, preferences) {
+  const { page, trip, db, url, click, writes, errors, control } = await setup(t);
+  const other = await db.saveTrip(createTrip({ title: 'Second plan', currency: 'JPY' }));
+  const slow = await db.saveTrip(createTrip({ title: 'Delayed plan' }));
+  if (preferences) control.entries = [{ key: 'trip-' + trip.tripId, value: preferences, revision: 'saved' }];
+  const held = Promise.withResolvers(), sent = Promise.withResolvers();
+  t.after(() => held.resolve());
+  await page.route('**/planner/api', async route => {
+    const { operation, tripId } = route.request().postDataJSON();
+    if (operation !== 'loadAlternative') return route.fallback();
+    if (tripId === slow.tripId) {
+      sent.resolve();
+      await held.promise;
+      if (language === 'es') return route.fulfill({ status: 409, body: 'Private failure text' });
+    }
+    return route.fulfill({ json: { value: { trip: await db.loadTrip(tripId), list: null } } });
+  });
+  const label = key => language === 'es' ? planner[key] : key;
+  await page.goto(url);
+  await page.locator('#language').selectOption(language);
+  await click(label('Compare trips'));
+  const dialog = page.getByRole('dialog', { name: label('Compare trips') });
+  const saved = dialog.getByRole('combobox', { name: label('Saved trip'), exact: true });
+  await saved.selectOption(other.tripId);
+  await dialog.getByLabel(label('Add a saved plan')).selectOption({ label: label('Trip · ') + other.title });
+  await click(label('Add plan'));
+  return { page, trip, slow, held, sent, click, writes, errors, dialog, saved, label };
+}
+
+for (const language of ['en', 'es']) {
+  test('choosing a plan clears a delayed secondary load and ignores its late result · ' + language, async t => {
+    const { page, trip, slow, held, sent, click, writes, errors, dialog, saved, label } =
+      await compareSavedTrips(t, language);
+    await saved.selectOption(slow.tripId);
+    await sent.promise;
+    const status = dialog.locator('[role=status]');
+    assert.equal(await status.textContent(), label('Loading saved plans…'));
+    await click(label('Start from {0}').replace('{0}', trip.title));
+    const name = dialog.getByLabel(label('New trip name'));
+    await name.fill('My draft');
+    const onEntry = await status.textContent();
+    const reply = page.waitForResponse(response => response.url().endsWith('/planner/api')
+      && response.request().postDataJSON().tripId === slow.tripId);
+    held.resolve();
+    await (await reply).finished();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(onEntry, '');
+    assert.equal(await status.textContent(), '');
+    assert.equal(await dialog.locator('[role=alert]').textContent(), '');
+    assert.equal(await name.inputValue(), 'My draft');
+    assert.ok(await name.evaluate(node => node === document.activeElement));
+    assert.equal(writes().length, 0);
+    assert.deepEqual(errors, []);
+  });
+
+  test('comparison preference cells keep literal text and guard against malformed values · ' + language, async t => {
+    const preferences = { transport: 'Train', interests: 'art,food', meals: [], accommodation: ['Stay', 'Walk'],
+      accessibility: '   ' };
+    const { dialog, label, errors, writes } = await compareSavedTrips(t, language, preferences);
+    for (const [key, expected] of [
+      ['Transport', 'Train'], ['Interests', 'art,food'], ['Meals', label('Unknown')],
+      ['Accommodation', label('Unknown')], ['Accessibility', label('Unknown')],
+    ]) {
+      await dialog.getByRole('checkbox', { name: label(key), exact: true }).check();
+      const row = dialog.getByRole('rowheader', { name: label(key), exact: true }).locator('..');
+      assert.deepEqual(await row.getByRole('cell').allTextContents(), [expected, label('Unknown')]);
+    }
+    assert.equal(writes().length, 0);
+    assert.deepEqual(errors, []);
+  });
+
+  test('comparison redraws preserve loading feedback until the latest read settles · ' + language, async t => {
+    const { trip, slow, held, sent, writes, errors, dialog, saved, label } = await compareSavedTrips(t, language);
+    const status = dialog.getByRole('status');
+    const add = dialog.getByRole('button', { name: label('Add plan'), exact: true });
+    await saved.selectOption(slow.tripId);
+    await sent.promise;
+    assert.equal(await status.textContent(), label('Loading saved plans…'));
+    await dialog.getByRole('checkbox', { name: label('Interests'), exact: true }).check();
+    const afterPreference = await status.textContent();
+    const currency = dialog.getByRole('combobox', { name: label('Comparison currency'), exact: true });
+    await currency.selectOption('JPY');
+    const afterCurrency = await status.textContent();
+    assert.ok(await add.isDisabled());
+    const start = dialog.getByRole('button', { name: label('Start from {0}').replace('{0}', trip.title) });
+    await start.focus();
+    held.resolve();
+    if (language === 'es') {
+      const warning = label('A saved plan changed or was removed. Reopen the comparison.');
+      await dialog.getByRole('alert').getByText(warning, { exact: true }).waitFor();
+      assert.equal(await status.textContent(), '');
+      assert.ok(await add.isDisabled());
+    } else {
+      await dialog.getByText('2 of 4 plans selected', { exact: true }).waitFor();
+      assert.equal(await status.textContent(), '2 of 4 plans selected');
+      assert.ok(await add.isEnabled());
+    }
+    assert.ok(await start.evaluate(node => node === document.activeElement));
+    assert.deepEqual([afterPreference, afterCurrency], Array(2).fill(label('Loading saved plans…')));
+    assert.equal(await currency.inputValue(), 'JPY');
+    await dialog.getByRole('checkbox', { name: label('Interests'), exact: true }).uncheck();
+    if (language === 'es') {
+      assert.equal(await status.textContent(), '');
+      assert.equal(await dialog.getByRole('alert').textContent(),
+        label('A saved plan changed or was removed. Reopen the comparison.'));
+    }
+    assert.equal(writes().length, 0);
+    assert.deepEqual(errors, []);
+  });
+}
+
+for (const language of ['en', 'es']) {
+  test('the comparison currency stays hidden after a failed first read · ' + language, async t => {
+    const { page, url, click, writes, errors } = await setup(t);
+    const label = text => language === 'es' ? planner[text] : text;
+    await page.route('**/planner/api', route => route.request().postDataJSON().operation === 'loadAlternative'
+      ? route.fulfill({ status: 409, body: 'Private failure text' }) : route.fallback());
+    await page.goto(url);
+    await page.locator('#language').selectOption(language);
+    await click(label('Compare trips'));
+    const dialog = page.getByRole('dialog', { name: label('Compare trips') });
+    await dialog.getByText(label('A saved plan changed or was removed. Reopen the comparison.')).waitFor();
+    assert.ok(await dialog.getByLabel(label('Comparison currency')).isHidden());
+    assert.equal(await dialog.getByRole('combobox', { name: label('Comparison currency') }).count(), 0);
+    await dialog.getByRole('button', { name: label('Cancel'), exact: true }).press('Enter');
+    await dialog.waitFor({ state: 'detached' });
+    assert.equal(writes().length, 0);
+    assert.deepEqual(errors, []);
+  });
+}

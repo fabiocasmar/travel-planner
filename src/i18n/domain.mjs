@@ -586,6 +586,8 @@ export const domain = Object.fromEntries([
   ["Enter a value of at least {0}.", "Introduce un valor de al menos {0}."],
   ["Enter a value of at most {0}.", "Introduce un valor de {0} como máximo."],
   ["Enter a valid web address.", "Introduce una dirección web válida."],
+  ["Choose two to four different saved plans.", "Elige entre dos y cuatro planes guardados diferentes."],
+  ["A saved plan changed or was removed. Reopen the comparison.", "Un plan guardado cambió o se eliminó. Vuelve a abrir la comparación."],
   ["Open a trip with at least one day to print an itinerary.", "Abre un viaje de al menos un día para imprimir un itinerario."],
   ["Printing requires at least one trip day.", "Para imprimir, el viaje debe tener al menos un día."],
   ["Print itinerary", "Imprimir itinerario"],
@@ -618,6 +620,7 @@ export const domain = Object.fromEntries([
   ["Accommodation", "Alojamiento"],
   ["Flights", "Vuelos"],
   ["Traveler ", "Viajero "],
+  ["Estimate ", "Estimación "],
 ]);
 
 // Capture the requested language once, including across transaction retries.

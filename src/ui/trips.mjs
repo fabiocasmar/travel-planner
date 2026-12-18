@@ -1,5 +1,6 @@
 import { calendarDate, feedback, t, watchValues } from '../i18n/language.mjs';
 import { delayButton } from './delay.mjs';
+import { alternativesButton } from './alternatives.mjs';
 import { scenariosButton } from './scenarios.mjs';
 import { site } from './site.mjs';
 import { summaryButton } from './wrap-up.mjs';
@@ -241,7 +242,7 @@ function duplicateForm(trip, duplicate) {
   render();
 }
 
-export function showTrip(container, trip, index, { home, save, duplicate, remove, download, preferences, wishlist, storage, openTrip, sharing, readTrip, pollApplied, pollFailed }) {
+export function showTrip(container, trip, index, { home, save, duplicate, remove, download, preferences, wishlist, storage, openTrip, reportCopy, sharing, readTrip, pollApplied, pollFailed }) {
   index = Math.max(0, Math.min(index, trip.days.length - 1));
   const day = trip.days[index];
   const settings = ideaPanel(trip, index, save, preferences);
@@ -271,7 +272,8 @@ export function showTrip(container, trip, index, { home, save, duplicate, remove
   }
   if (trip.planning?.stage === 'Completed') actions.prepend(summaryButton(trip, next => save(next, index), wishlist));
   const planning = el('div', null, 'actions tools');
-  planning.append(shortlistButton(trip, preferences), scenariosButton(trip, openTrip), briefButton(trip, preferences, review, storage));
+  planning.append(shortlistButton(trip, preferences), scenariosButton(trip, openTrip),
+    alternativesButton(trip, { storage, preferences, openTrip, reportCopy }), briefButton(trip, preferences, review, storage));
   settings.append(planning, actions, review.controls(), ...(site.chatControls?.(trip, storage, review) ?? []));
   settings.append(checklist(trip, next => save(next, index), container));
   if (trip.reservations?.length) {
@@ -319,7 +321,7 @@ export function showTrip(container, trip, index, { home, save, duplicate, remove
   const picker = select(t('Trip day'), 'day', trip.days.map(d => [d.offset, t('Day ') + (d.offset + 1) + (d.date ? ' · ' + calendarDate(d.date) : '')]), index);
   picker.querySelector('select').onchange = e => {
     showTrip(container, trip, Number(e.target.value), {
-      home, save, duplicate, remove, download, preferences, wishlist, storage, openTrip, readTrip, pollApplied, pollFailed,
+      home, save, duplicate, remove, download, preferences, wishlist, storage, openTrip, reportCopy, readTrip, pollApplied, pollFailed,
       sharing: container.querySelector('.trip-sharing'),
     });
     container.querySelector('select[name=day]').focus();

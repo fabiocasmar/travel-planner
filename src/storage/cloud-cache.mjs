@@ -58,7 +58,7 @@ export function saved(body) {
     library.cancelRead();
     preferences.cancelRead();
   } else if (['save', 'duplicate', 'restoreItinerary'].includes(body.action)
-      || (body.action === 'poll' && body.input?.op === 'apply') || (body.action === 'options' && body.operation === 'promote')) {
+      || (body.action === 'poll' && body.input?.op === 'apply') || (body.action === 'options' && ['promote', 'branch'].includes(body.operation))) {
     library.cancelRead();
   } else if (body.action === 'putPrivate') {
     preferences.cancelRead();

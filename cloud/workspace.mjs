@@ -20,7 +20,7 @@ function allow(valid) {
 export function createWorkspace({ db, auth, access, ownerUid, tripId, now = Date.now, assets, draftSecret }) {
   const roster = id => createGoogleRoster({ db, auth, access, ownerUid, now, tripId: validateId(id) });
   const library = createLibrary({ db, access, ownerUid, pilotTripId: tripId, now });
-  const options = createOptions({ db, access, ownerUid });
+  const options = createOptions({ db, access, ownerUid, pilotTripId: tripId });
   const entries = db.collection('plannerPrivate').doc(ownerUid).collection('entries');
 
   async function candidates(uid) {
