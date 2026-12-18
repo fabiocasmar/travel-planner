@@ -154,6 +154,8 @@ function utcProposal(trip, values, label, instant) {
 }
 
 function proposed(trip, block, utc) {
+  check(block.trim(), 'Remove empty entries and place --- only between reservations.');
+  check(block.length <= 16384, 'Keep each reservation in the file to 16,384 characters or fewer.');
   const values = readConfirmation(trip, block);
   const { date, time, timeZone, deadline } = values;
   check(date && time && timeZone && calendarClock(date, timeZone).at(time) !== null, checkDate);
@@ -179,6 +181,35 @@ function proposed(trip, block, utc) {
   return { ...values, visitId, label, dayId: day?.dayId ?? '' };
 }
 
+const bookingKey = (instant, name) => JSON.stringify([instant, normalized(name)]);
+
+// A retry can describe the same instant on a different calendar day.
+// Check both the supplied label and the activity the traveler selects.
+function reservationIndex(trip) {
+  const visits = trip.days.flatMap(day => day.visits).concat(trip.pendingVisits ?? []);
+  const names = new Map(visits.map(visit => [visit.visitId, visit.name]));
+  const reserved = new Set(), instants = new Set(), bookings = new Set();
+  function add(visitId, instant) {
+    reserved.add(visitId);
+    instants.add(instant);
+    bookings.add(bookingKey(instant, names.get(visitId)));
+  }
+  for (const record of trip.reservations ?? []) add(record.visitId, instantOf(record));
+  function has(visitId, instant, label) {
+    if (!visitId) return instants.has(instant);
+    return reserved.has(visitId) || bookings.has(bookingKey(instant, label))
+      || (names.has(visitId) && bookings.has(bookingKey(instant, names.get(visitId))));
+  }
+  return { add, has };
+}
+
+function textEntries(text) {
+  // Exclude the separators' line breaks from each entry's size limit.
+  return text.split(/^[ \t]*---[ \t]*$/m).map((block, i, parts) => ({
+    block: block.slice(i ? 1 : 0, i === parts.length - 1 ? undefined : -1),
+  }));
+}
+
 export function readBookingFile(trip, name, bytes) {
   check(typeof name === 'string' && /\.(?:txt|ics)$/i.test(name) && bytes instanceof Uint8Array);
   check(bytes.length && bytes.length <= bookingFileLimit, 'Choose a nonempty file of up to 64 KiB.');
@@ -186,19 +217,15 @@ export function readBookingFile(trip, name, bytes) {
   let text;
   try { text = new TextDecoder('utf-8', { fatal: true }).decode(calendar ? unfold(bytes) : bytes).replace(/\r\n?/g, '\n'); }
   catch { throw new TypeError(invalid); }
-  check(!/[\u0000-\u0008\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]|[<>]|\b(?:javascript|vbscript|data)\s*:/i.test(text));
-  const blocks = calendar ? events(text) : text.split(/^[ \t]*---[ \t]*$/m).map(block => ({ block }));
+  check(!/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]|[<>]|\b(?:javascript|vbscript|data)\s*:/i.test(text));
+  const blocks = calendar ? events(text) : textEntries(text);
   check(blocks.length <= 20);
-  const seen = new Set();
-  const reservations = trip.reservations ?? [];
-  const reserved = new Set(reservations.map(r => r.visitId));
-  let bookedInstants;
+  const seen = new Set(), reserved = reservationIndex(trip);
   return blocks.map(({ block, utc }) => {
     const row = proposed(trip, block, utc);
     const instant = utc ?? instantOf(row);
-    const key = JSON.stringify([instant, normalized(row.label)]);
-    if (!row.visitId) bookedInstants ??= new Set(reservations.map(instantOf));
-    const duplicate = seen.has(key) || (row.visitId ? reserved.has(row.visitId) : bookedInstants.has(instant));
+    const key = bookingKey(instant, row.label);
+    const duplicate = seen.has(key) || reserved.has(row.visitId, instant, row.label);
     seen.add(key);
     return { ...row, duplicate };
   });
@@ -209,12 +236,12 @@ export function readBookingFile(trip, name, bytes) {
 export function reviewBookings(trip, rows, selections) {
   check(Array.isArray(selections) && selections.length, 'Select at least one reservation to review.');
   let next = trip;
+  const reserved = reservationIndex(trip);
   const chosen = new Set(), payments = new Set(), summaries = [];
   for (const selection of selections) {
     const { index, visitId, attendeeIds, paymentIds, total, deposit, penalty } = selection;
     const row = rows[index];
     check(Number.isInteger(index) && row && !row.duplicate && !chosen.has(index), duplicate);
-    check(!(next.reservations ?? []).some(r => r.visitId === visitId), duplicate);
     chosen.add(index);
     for (const id of paymentIds) {
       check(!payments.has(id), 'Choose payments for one reservation only.');
@@ -222,12 +249,15 @@ export function reviewBookings(trip, rows, selections) {
     }
     const chosenTime = row.choices ? row.choices.find(c => c.visitId === visitId) : row;
     check(chosenTime, 'Choose the matching dated activity before saving this confirmation.');
+    const instant = instantOf(chosenTime);
+    check(!reserved.has(visitId, instant, row.label), duplicate);
     const { dayId, date, time, timeZone, deadline } = chosenTime;
     const reviewed = reviewConfirmation(next, dayId, {
       visitId, date, time, timeZone, deadline, attendeeIds, paymentIds, total, deposit, penalty,
     });
     check(reviewed.paidMinor <= reviewed.amountMinor, 'Linked payments exceed the reservation total.');
     next = reviewed.approve(true);
+    reserved.add(visitId, instant);
     summaries.push(reviewed);
   }
   return {

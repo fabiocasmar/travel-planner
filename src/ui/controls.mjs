@@ -55,7 +55,7 @@ function returnFocus(opener, section) {
   return (section && document.getElementById(section)) || document.querySelector('main h1');
 }
 
-export function editor(title, submitLabel, fields, save, watch) {
+export function editor(title, submitLabel, fields, save, watch, { returnTo, canSubmit } = {}) {
   const opener = document.activeElement;
   const section = opener?.closest('#workspace .panel')?.getAttribute('aria-labelledby');
   const dialog = el('dialog');
@@ -117,7 +117,7 @@ export function editor(title, submitLabel, fields, save, watch) {
     if (document.querySelector('dialog[open]') || document.activeElement !== document.body) return;
     // Saving rebuilds the workspace. Give keyboard users a meaningful position
     // even if the browser can no longer restore the original button.
-    const target = returnFocus(opener, section);
+    const target = returnTo?.() ?? returnFocus(opener, section);
     target?.focus({ preventScroll: true });
     target?.scrollIntoView({ block: 'nearest' });
   };
@@ -154,7 +154,7 @@ export function editor(title, submitLabel, fields, save, watch) {
         draft.settled();
         grid.inert = false;
       }
-      submit.disabled = false;
+      submit.disabled = canSubmit ? !canSubmit() : false;
       lockCancel(retainDraft);
     }
   };

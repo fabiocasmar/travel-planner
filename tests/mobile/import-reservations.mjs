@@ -4,10 +4,12 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chromium, webkit } from 'playwright-core';
 import { buildClient } from '../../scripts/build.mjs';
+import { focused } from '../accessibility.mjs';
+import { planner } from '../../src/i18n/planner.mjs';
 import { workspace } from '../client-fixture.mjs';
 import { createTrip, addVisit, toBackup } from '../../src/domain/trips.mjs';
 
-for (const engine of [chromium, webkit]) test(engine.name() + ' reviews booking files locally and saves only approved rows', async t => {
+async function fileFixture(t, engine) {
   const { root, dist } = workspace(t);
   await buildClient(root);
   const browser = await engine.launch();
@@ -38,6 +40,11 @@ for (const engine of [chromium, webkit]) test(engine.name() + ' reviews booking 
     await button('Read file').click();
   };
   const open = () => page.getByText('Reservations', { exact: true }).click();
+  return { page, button, dialog, read, batch, open, errors };
+}
+
+for (const engine of [chromium, webkit]) test(engine.name() + ' reviews booking files locally and saves only approved rows', async t => {
+  const { page, button, dialog, read, batch, open, errors } = await fileFixture(t, engine);
   await open();
   await read(batch + '\n<script>');
   await dialog.getByRole('alert').filter({ hasText: /active content/ }).waitFor();
@@ -67,6 +74,7 @@ for (const engine of [chromium, webkit]) test(engine.name() + ' reviews booking 
   assert.ok((await dialog.evaluate(node => node.scrollWidth <= node.clientWidth)));
   await submit.click();
   await dialog.waitFor({ state: 'hidden' });
+  await focused(page.locator('#trip-bookings summary'));
   await page.reload();
   if (await button('Summit').isVisible()) await button('Summit').click();
   await open();
@@ -84,7 +92,6 @@ for (const engine of [chromium, webkit]) test(engine.name() + ' reviews booking 
 
 for (const [engine, language, timezoneId] of [[chromium, 'es', 'Pacific/Auckland'], [webkit, 'en', 'Pacific/Honolulu']]) {
   test(engine.name() + ' requires a local visit choice across midnight, then rechecks the saved instant · ' + language, async t => {
-    const { planner } = await import('../../src/i18n/planner.mjs');
     const text = key => language === 'es' ? planner[key] : key;
     const day = n => language === 'es' ? n + '/04/2031' : '2031-04-' + n;
     const { root, dist } = workspace(t);
@@ -161,6 +168,12 @@ for (const [engine, language, timezoneId] of [[chromium, 'es', 'Pacific/Auckland
     assert.ok((await status.innerText()).includes(day(18) + ' 00:15 Europe/Madrid'));
     assert.ok((await status.innerText()).includes(language === 'es' ? '12,50' : '12.50'));
     assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth));
+    const savedInNewYork = engine === chromium;
+    if (savedInNewYork) {
+      await picker.selectOption(trip.days[0].visits[0].visitId);
+      await review.tap();
+      assert.ok((await status.innerText()).includes(day(18) + ' · 18:30 · America/New_York'));
+    }
     await verified.check();
     await submit.tap();
     await dialog.waitFor({ state: 'hidden' });
@@ -169,6 +182,89 @@ for (const [engine, language, timezoneId] of [[chromium, 'es', 'Pacific/Auckland
     await open();
     await read(folded);
     assert.ok(await include(1).isDisabled() && await include(2).isDisabled());
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden' });
+    await button('Import reservations').tap();
+    const alternate = bytes.toString().replaceAll('DTSTART:20310418T223000Z', savedInNewYork
+      ? 'DTSTART;TZID=Europe/Madrid:20310419T003000' : 'DTSTART;TZID=America/New_York:20310418T183000')
+      .replaceAll('2031-04-17 22:15Z', savedInNewYork ? '2031-04-18 00:15' : '2031-04-17 18:15');
+    await read(Buffer.from(alternate));
+    await dialog.waitFor();
+    assert.ok(await include(1).isDisabled() && await include(2).isDisabled());
+    assert.equal(await dialog.getByText(text('Already reserved or repeated in this file.'), { exact: true }).count(), 2);
     assert.deepEqual(errors, []);
   });
 }
+
+for (const engine of [chromium, webkit]) {
+  test(engine.name() + ' restores the original import button after Cancel and Escape', async t => {
+    const { page, button, dialog, read, batch, open, errors } = await fileFixture(t, engine);
+    await open();
+    const opener = button('Import reservations');
+    for (const cancel of [true, false]) {
+      await read(batch);
+      await dialog.getByLabel('Include entry 1').check();
+      if (cancel) await button('Cancel').click();
+      else await page.keyboard.press('Escape');
+      await focused(opener);
+      assert.ok(await opener.evaluate(button => {
+        const rect = button.getBoundingClientRect();
+        return rect.top >= 0 && rect.bottom <= innerHeight;
+      }));
+      assert.equal(await button('Edit reservation').count(), 0);
+    }
+    assert.deepEqual(errors, []);
+  });
+
+  test(engine.name() + ' keeps Save disabled until a changed selection is reviewed and verified again', async t => {
+    const { button, dialog, read, batch, open, errors } = await fileFixture(t, engine);
+    await open();
+    await read(batch);
+    await dialog.getByLabel('Include entry 1').check();
+    const review = button('Review selection');
+    const verified = dialog.locator('[name=verified]');
+    const submit = button('Save selected reservations');
+    await review.click();
+    await verified.check();
+    // Simulate a changed value that did not dispatch an input event.
+    await dialog.locator('[name=entry-0-total]').evaluate(node => { node.value = '48.50'; });
+    await submit.click();
+    const warning = dialog.getByRole('alert');
+    await focused(warning);
+    assert.equal(await warning.innerText(), 'Review your selection again.');
+    assert.ok(await verified.isDisabled() && !(await verified.isChecked()));
+    assert.ok(await submit.isDisabled());
+    assert.equal(await button('Edit reservation').count(), 0);
+    await review.click();
+    assert.ok(await warning.isHidden());
+    assert.match(await dialog.getByRole('status').innerText(), /48\.50/);
+    assert.ok(await submit.isDisabled());
+    await verified.check();
+    assert.ok(await submit.isEnabled());
+    await submit.click();
+    await dialog.waitFor({ state: 'hidden' });
+    assert.deepEqual(errors, []);
+  });
+}
+
+test('Spanish file errors identify empty entries, large entries and hidden cancellations', async t => {
+  const { page, button, dialog, batch, errors } = await fileFixture(t, chromium);
+  await page.locator('#language').selectOption('es');
+  await page.getByText(planner.Reservations, { exact: true }).click();
+  await button(planner['Import reservations']).click();
+  for (const [value, message] of [
+    [batch + '\n---\n', 'Remove empty entries and place --- only between reservations.'],
+    [batch + '\nNotes: ' + 'x'.repeat(16384), 'Keep each reservation in the file to 16,384 characters or fewer.'],
+    [batch.replace('Guests: River', 'Guests: River\u2028Status: Cancelled'),
+      'Use a plain UTF-8 text or iCalendar file with up to 20 confirmed visits and no active content.'],
+  ]) {
+    const file = dialog.getByLabel(planner['Booking file']);
+    await file.setInputFiles({ name: 'batch.txt', mimeType: 'text/plain', buffer: Buffer.from(value) });
+    await button(planner['Read file']).click();
+    await focused(dialog.getByRole('alert'));
+    assert.equal(await dialog.getByRole('alert').innerText(), planner[message]);
+    assert.equal(await file.inputValue(), '');
+    assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth));
+  }
+  assert.deepEqual(errors, []);
+});

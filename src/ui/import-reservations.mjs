@@ -10,6 +10,7 @@ function choice(label, name, checked = false) {
 }
 
 export function importBookings(trip, save) {
+  const opener = document.activeElement;
   const label = el('label', t('Booking file'), 'wide');
   const input = el('input');
   Object.assign(input, { type: 'file', accept: '.txt,.ics', required: true });
@@ -26,7 +27,7 @@ export function importBookings(trip, save) {
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
       const rows = readBookingFile(trip, file.name, bytes);
-      if (form.closest('dialog')?.open) selectionForm(trip, rows, save);
+      if (form.closest('dialog')?.open) selectionForm(trip, rows, save, opener);
     } finally {
       input.value = '';
       input.disabled = false;
@@ -98,7 +99,7 @@ function entry(trip, row, index) {
   return { group, read };
 }
 
-function selectionForm(trip, rows, save) {
+function selectionForm(trip, rows, save, opener) {
   const entries = rows.map((row, i) => entry(trip, row, i));
   const preview = el('div', null, 'wide comparison');
   preview.role = 'status';
@@ -133,6 +134,7 @@ function selectionForm(trip, rows, save) {
     preview.focus();
   });
   let reviewed;
+  const canSubmit = () => Boolean(reviewed && check.checked);
   const selected = data => entries.map(row => row.read(data)).filter(Boolean);
   const form = editor(t('Review reservations'), t('Save selected reservations'), [
     el('p', t('Choose entries and check the linked activities and charges. No payment or provider action will occur.'), 'wide'),
@@ -146,6 +148,11 @@ function selectionForm(trip, rows, save) {
     grid.inert = true;
     try { await save(reviewed.result.approve(true)); }
     finally { grid.inert = false; }
+  }, undefined, {
+    canSubmit,
+    // The file picker dialog is gone. A save also rebuilds the trip and
+    // collapses Reservations, leaving its summary as the visible control.
+    returnTo: () => opener.isConnected ? opener : document.querySelector('#trip-bookings summary'),
   });
   form.autocomplete = 'off';
   const submit = form.querySelector('button[type=submit]');
@@ -154,10 +161,11 @@ function selectionForm(trip, rows, save) {
     check.checked = false;
     submit.disabled = check.disabled = true;
     preview.replaceChildren();
+    form.querySelector(':scope > [role=alert]').hidden = true;
   }
   form.oninput = event => {
     if (event.target !== check) clear();
-    else submit.disabled = !reviewed || !check.checked;
+    else submit.disabled = !canSubmit();
   };
   clear();
 }

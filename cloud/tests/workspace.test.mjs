@@ -2229,6 +2229,13 @@ for (const crossing of [false, true]) test('Spanish booking import keeps raw cal
   await click('Guardar reservas seleccionadas');
   await dialog.getByRole('alert').waitFor();
   assert.equal(writes[0].status, 200);
+  const verified = dialog.locator('[name=verified]');
+  const submit = dialog.locator('button[type=submit]');
+  assert.ok(await verified.isChecked() && await submit.isEnabled());
+  await verified.uncheck();
+  assert.ok(await submit.isDisabled());
+  await verified.check();
+  assert.ok(await submit.isEnabled());
   await click('Guardar reservas seleccionadas');
   await page.waitForFunction(() => document.querySelector('dialog [role=alert]') && !document.querySelector('dialog button[type=submit]').disabled);
   assert.equal(writes.length, 2);

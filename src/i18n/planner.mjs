@@ -5,6 +5,8 @@ export const planner = Object.fromEntries([
   ["Booking file","Archivo de reservas"],
   ["Read file","Leer archivo"],
   ["Choose a nonempty file of up to 64 KiB.","Elige un archivo que no esté vacío y no supere los 64 KiB."],
+  ["Remove empty entries and place --- only between reservations.","Elimina las entradas vacías y coloca --- solo entre reservas."],
+  ["Keep each reservation in the file to 16,384 characters or fewer.","Usa un máximo de 16.384 caracteres por reserva en el archivo."],
   ["Review up to 20 confirmed bookings locally. The original file stays on this device.","Revisa hasta 20 reservas confirmadas en este dispositivo. El archivo original se queda aquí."],
   ["Choose a UTF-8 .txt or .ics file up to 64 KiB. Use dated activities and explicit time zones.","Elige un archivo .txt o .ics en UTF-8 de hasta 64 KiB. Usa actividades con fecha y zona horaria explícita."],
   ["For text, use Activity, Date (YYYY-MM-DD), Time (HH:MM), Time zone, Currency, Total, Deposit, Penalty and Cancel by. Separate entries with --- on its own line.","En texto usa las etiquetas Activity, Date (AAAA-MM-DD), Time (HH:MM), Time zone, Currency, Total, Deposit, Penalty y Cancel by. Separa las reservas con --- en una línea aparte."],

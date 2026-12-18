@@ -255,3 +255,54 @@ test('UTC cancellation suffixes stay bound to the event and unrelated zones cann
   }
   assert.throws(() => imported(plan, timedEvent('Tower', ';TZID=Europe/Madrid:20301103T063000', '2030-11-02T21:00Z')), /Ambiguous/);
 });
+
+test('a saved UTC booking blocks another named zone and text entry at the same instant and name', () => {
+  const plan = scheduled([[0, 'Café, North', '18:30', 'America/New_York'],
+    [1, 'CAFÉ, NORTH', '00:30', 'Europe/Madrid'], [1, 'Concert', '00:30', 'Europe/Madrid']]);
+  const utc = timedEvent('Café\\, North');
+  const madrid = timedEvent('Cafe\u0301\\, North', ';TZID=Europe/Madrid:20310419T003000', '');
+  const local = ['Activity: Café, North', 'Date: 2031-04-19', 'Time: 00:30', 'Time zone: Europe/Madrid'].join('\n');
+  const [newYork] = plan.days[0].visits;
+  const [other, concert] = plan.days[1].visits;
+  const saved = reviewBookings(plan, imported(plan, utc), [pick(plan, newYork.visitId)]).approve(true);
+  for (const [current, stale] of [[imported(saved, madrid), imported(plan, madrid)], [read(local, saved), read(local, plan)]]) {
+    assert.equal(current[0].visitId, other.visitId);
+    assert.equal(current[0].duplicate, true);
+    assert.throws(() => reviewBookings(saved, stale, [pick(saved, other.visitId)]), /already has a reservation/);
+    assert.throws(() => reviewBookings(saved, stale, [pick(saved, concert.visitId)]), /already has a reservation/);
+  }
+  const distinct = read(local.replace('Café, North', 'Concert'), saved);
+  assert.equal(distinct[0].duplicate, false);
+  assert.throws(() => reviewBookings(saved, distinct, [pick(saved, other.visitId)]), /already has a reservation/);
+  assert.equal(reviewBookings(saved, distinct, [pick(saved, concert.visitId)]).approve(true).reservations.length, 2);
+  assert.equal(read(local.replace('00:30', '01:30'), saved)[0].duplicate, false);
+  assert.equal(saved.reservations.length, 1);
+});
+
+test('different file labels cannot bypass the duplicate check when choosing two same-name visits', () => {
+  const plan = scheduled([[0, 'Show', '18:30', 'America/New_York'], [1, 'Show', '00:30', 'Europe/Madrid']]);
+  const [a, b] = plan.days.map(day => day.visits[0].visitId);
+  const rows = imported(plan, timedEvent('First'), timedEvent('Second'));
+  assert.ok(rows.every(row => !row.duplicate));
+  assert.throws(() => reviewBookings(plan, rows, [pick(plan, a), { ...pick(plan, b), index: 1 }]),
+    /already has a reservation/);
+  assert.equal(plan.reservations, undefined);
+});
+
+test('hidden line separators and control characters cannot hide a cancellation or shorten a title', () => {
+  for (const separator of ['\u2028', '\u2029', '\u0085', '\u0080', '\u009f']) {
+    assert.throws(() => read(text.replace('Guests: Alex', 'Guests: Alex' + separator + 'Status: Cancelled')), /plain UTF-8/);
+    assert.throws(() => ics(calendar(event.replace('Gar\r\n den', 'Garden' + separator + 'Closed'))), /plain UTF-8/);
+  }
+});
+
+test('empty and oversized entries use file instructions and reject the entire batch', () => {
+  for (const empty of ['   ', text + '\n---\n', '---\n' + text, text + '\n---\n  \n---\n' + other]) {
+    assert.throws(() => read(empty), /Remove empty entries/);
+  }
+  const limit = (text + '\nDetails: ').padEnd(16384, 'x');
+  assert.equal(read(limit + '\n---\n' + other).length, 2);
+  assert.equal(read(other + '\n---\n' + limit).length, 2);
+  assert.throws(() => read(limit + 'x'), /each reservation in the file/);
+  assert.throws(() => ics(calendar(event.replace('Guests: Alex', 'Details: ' + 'x'.repeat(16384)))), /each reservation in the file/);
+});
