@@ -87,9 +87,9 @@ export function todayPlan(trip, now = Date.now(), approach) {
   // A device on the other side of the date line is not a safe reference.
   const utcDay = Math.floor(now / 86400000);
   const couldBeToday = date => Math.abs(Date.parse(date + 'T00:00:00Z') / 86400000 - utcDay) <= 1;
-  const considered = new Set(), unresolved = new Set();
+  const considered = new Set(), unresolved = new Map();
   const itineraryOnly = trip.itineraryOnly || trip.offlineDay;
-  if (trip.planning?.stage === 'Completed') return { state: 'completed' };
+  if (trip.planning?.stage === 'Completed' || trip.completed === true) return { state: 'completed' };
   for (const day of trip.days) {
     if (!day.date) continue;
     const fallback = dayClockZone(day, trip.routeData?.days.find(rule => rule.dayId === day.dayId)?.timeZone);
@@ -109,20 +109,22 @@ export function todayPlan(trip, now = Date.now(), approach) {
       if (!clock) {
         if (!done.has(visit.visitId) && couldBeToday(date)) {
           unknown = true;
-          unresolved.add(date);
+          if (!unresolved.has(date)) unresolved.set(date, { state: 'unknown' });
         }
         continue;
       }
       const difference = Date.parse(date) - Date.parse(clock.date);
       // If a day has no starting zone, the device date alone cannot
       // rule out an earlier unfinished stop on a sibling's local date.
-      if (!zone && difference !== 0 && !done.has(visit.visitId)) unresolved.add(date);
+      if (!zone && difference !== 0 && !done.has(visit.visitId) && !unresolved.has(date)) {
+        unresolved.set(date, { state: 'unknown', problem: 'zone' });
+      }
       const yesterday = difference === -86400000;
       const tomorrow = difference === 86400000;
       if (difference !== 0 && !yesterday && !tomorrow) continue;
       // Do not skip an unresolved earlier visit on this local date.
       if (unresolved.has(date)) {
-        if (difference === 0) return { state: 'unknown' };
+        if (difference === 0) return previous?.plan ?? unresolved.get(date);
         continue;
       }
       if (tomorrow && (early || considered.has(date))) continue;
@@ -163,8 +165,9 @@ export function todayPlan(trip, now = Date.now(), approach) {
       if (active.departure?.date === clock.date) early = { ...active, upcomingDate: date };
     }
   }
-  if (inactive && unresolved.has(inactive.clock.date)) return { state: 'unknown' };
-  return previous?.plan ?? early ?? inactive ?? { state: unknown ? 'unknown' : trip.days.some(day => day.date) ? 'outside' : 'undated' };
+  if (previous) return previous.plan;
+  if (inactive && unresolved.has(inactive.clock.date)) return unresolved.get(inactive.clock.date);
+  return early ?? inactive ?? { state: unknown ? 'unknown' : trip.days.some(day => day.date) ? 'outside' : 'undated' };
 }
 
 // Construct the destination URL only on the traveler's explicit command.
