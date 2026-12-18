@@ -1,5 +1,5 @@
 import { compareFields, locateDraft, unsavedInput } from '../domain/owner-conflicts.mjs';
-import { request } from '../storage/cloud.mjs';
+import { request, signInAgain } from '../storage/cloud.mjs';
 import { button, el } from './controls.mjs';
 import { tripFields } from './trips.mjs';
 import { activityFields } from './visits.mjs';
@@ -109,7 +109,7 @@ function changes(section, draft, latest, { blocked, confirmInsert }, retry) {
   } else section.append(el('p', 'No remaining changes to reapply.'));
 }
 
-let view, editor, banner, restricted, explicitRead, sequence = 0;
+let view, editor, banner, restricted, activeRead, sequence = 0;
 
 function restrictView(subject) {
   // Dialogs occupy the browser's top layer outside the restricted workspace.
@@ -162,6 +162,7 @@ function reset(context) {
   if (context) releaseView();
   sequence++;
   banner?.remove();
+  activeRead = undefined;
   banner = editor = null;
   view = context?.trip ? { ...context, revision: context.trip.revision } : null;
 }
@@ -185,7 +186,7 @@ function render(subject, message, notice = false) {
   return section;
 }
 
-function checkFailed(subject, message, offline = false) {
+function checkFailed(subject, message, { offline = false, expired = false } = {}) {
   if (!offline) restrictView(subject);
   const section = render(subject, message);
   if (subject) {
@@ -203,11 +204,11 @@ function checkFailed(subject, message, offline = false) {
       }
     } else if (subject.form) subject.form.querySelector('.fields').hidden = false;
   }
-  section.append(button('Check again', () => check()));
+  section.append(expired ? button('Sign in again', signInAgain) : button('Check again', () => check()));
   if (subject?.form && subject.read().unconfirmed) {
     subject.checked();
-    section.append(el('p', 'The save may have completed. Check the trip before entering it again. Reopening may lose unsaved changes.'),
-      button('Reopen planner', () => location.reload()));
+    section.append(el('p', 'The save may have completed. Check the trip before entering it again. Reopening may lose unsaved changes.'));
+    if (!expired) section.append(button('Reopen planner', () => location.reload()));
   }
 }
 
@@ -229,7 +230,7 @@ async function check({ reload, discard, revision, plan, selected, consent, denie
   const available = () => dateReview
     ? dateReview.open && !dateReview.querySelector('form[aria-busy]')
     : !subject?.form?.hasAttribute('aria-busy');
-  if (!view || !available()) return;
+  if (!view || view.expired || !available()) return;
   const { trip, display } = view;
   const run = ++sequence;
   const valid = () => run === sequence && subject === editor
@@ -237,16 +238,25 @@ async function check({ reload, discard, revision, plan, selected, consent, denie
     && available();
   if (denied) return checkFailed(subject, 'Access denied. Check your account.');
   let latest;
-  if (!passive) explicitRead = run;
+  activeRead = run;
   try {
-    latest = (await request({ action: 'load', tripId: trip.tripId })).trip;
+    latest = (await request({ action: 'load', tripId: trip.tripId }, { deferSignIn: passive })).trip;
   } catch (error) {
+    if (error.status === 401 && activeRead === run) {
+      // A form may have opened during this read. Protect its edits even
+      // when tab storage is unavailable or another draft owns the slot.
+      const open = editor?.form ? editor.form.closest('dialog').open : editor?.section.isConnected;
+      if (!open) return signInAgain();
+      view.expired = true;
+      banner?.remove();
+      return checkFailed(editor, 'Session expired. Copy your edits before signing in again.', { expired: true });
+    }
     if (!valid()) return;
     dateReview?.close();
     return checkFailed(subject, error.status === 403 ? 'Access denied. Check your account.'
-      : 'Could not check the latest trip. Check your connection.', error.status !== 403);
+      : 'Could not check the latest trip. Check your connection.', { offline: error.status !== 403 });
   } finally {
-    if (explicitRead === run) explicitRead = undefined;
+    if (activeRead === run) activeRead = undefined;
   }
   // Never use a cross-trip response or let a late read replace a newer view.
   if (!valid()) return;
@@ -299,9 +309,9 @@ async function check({ reload, discard, revision, plan, selected, consent, denie
 }
 
 function foreground() {
-  // Never supersede an explicit resolution or a post-save verification.
-  // A nested date review is still waiting for the owner's decision.
-  if (document.visibilityState !== 'visible' || explicitRead === sequence) return;
+  // Focus and visibility can arrive together. Reuse the check for this
+  // editor and never supersede an explicit resolution or confirmation.
+  if (document.visibilityState !== 'visible' || activeRead === sequence) return;
   const dateReview = editor?.form?.hasAttribute('aria-busy')
     ? document.querySelector('dialog[open][data-date-review]') : null;
   if (!dateReview && editor?.form?.querySelector('button[type=submit]').disabled) return;

@@ -45,8 +45,13 @@ added after signing in, sign out and sign back in with the invited account.
 ## Recover an unfinished form
 
 While creating or editing a trip, activity or expense, wait for **Draft saved
-in this tab** before reloading. After a session expires, sign in again as the
-same owner in the same tab. Open the original trip if prompted. Choose
+in this tab** before reloading. If the session expires while you are away,
+returning to the editor hides saved details. Copy **Your unsaved input**
+before choosing **Sign in again**. Keep a manual copy when draft storage is
+blocked or another form holds the tab's draft. A save you start yourself
+can still take you directly to sign-in when the session has expired.
+
+Sign in as the same owner in the same tab. Open the original trip if prompted. Choose
 **Recover draft**, check your entries and save. Select profile fields and
 confirm any warnings again. If the saved trip changed, choose **Compare
 changes**. Older drafts without the original values still support **Review

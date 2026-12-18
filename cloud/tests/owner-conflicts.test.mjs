@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { webkit } from 'playwright-core';
 import { addExpense, addVisit, correctExpense, createTrip, updateTrip } from '../../src/domain/trips.mjs';
 import { editVisit, moveVisit, undoRoute } from '../../src/domain/visits.mjs';
-import { setup } from './helpers/owner-page.mjs';
+import { origin, setup } from './helpers/owner-page.mjs';
 
 const foreground = page => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
 const comparison = page => page.getByRole('table', { name: 'Review changes' });
@@ -1161,4 +1162,144 @@ test('a newer revision without the unconfirmed payment requires explicit discard
   assert.equal(writes().length, 2);
   assert.deepEqual(current.expenses.map(e => e.expenseId), [writes()[0].trip.expenses[0].expenseId]);
   await clear();
+});
+
+const tripLoad = request => request.postDataJSON()?.action === 'load';
+
+async function expiredReads(page, hold) {
+  await page.route('**/planner/api', async route => {
+    if (!tripLoad(route.request())) return route.fallback();
+    await hold;
+    return route.fulfill({ status: 401, body: 'Private response' });
+  });
+}
+
+async function returnToTab(page) {
+  await page.evaluate(() => {
+    document.dispatchEvent(new Event('visibilitychange'));
+    window.dispatchEvent(new Event('focus'));
+  });
+}
+
+for (const kind of ['trip', 'activity', 'expense']) {
+  test('a passive 401 preserves only the edited ' + kind + ' values until explicit sign-in', async t => {
+    const { page, control, field, url, trip, click, button, storage, writes, errors } =
+      await setup(t, kind === 'expense' ? webkit : undefined);
+    control.draftKey = null;
+    await page.goto(url);
+    await click(kind === 'trip' ? 'Edit trip' : 'Add ' + kind);
+    await page.getByText(/Draft recovery unavailable/).waitFor();
+    const mine = 'Keep my ' + kind + ' text';
+    await field(kind === 'trip' ? 'Notes' : kind === 'expense' ? 'Description' : 'Activity name').fill(mine);
+    if (kind === 'expense') {
+      await field('Amount').fill('16');
+      await field('Paid by').selectOption({ label: 'Two' });
+    }
+    await expiredReads(page);
+    await returnToTab(page);
+    await page.getByText('Session expired. Copy your edits before signing in again.').waitFor();
+    assert.equal(page.url(), url);
+    const copy = await copyOfInput(page).inputValue();
+    assert.ok(copy.includes(mine));
+    assert.doesNotMatch(copy, /Harbor|One|Two|Private response|2030-|EUR/);
+    assert.equal(copy.includes(trip.tripId), false);
+    assert.doesNotMatch(await page.locator('body').innerText(), /Harbor|One|Two|Private response|2030-|EUR/);
+    assert.equal(await page.locator('dialog[open] button[type=submit]:visible').count(), 0);
+    assert.equal(await button('Check again').count(), 0);
+    assert.ok(!(await storage()).includes(mine));
+    await returnToTab(page);
+    assert.equal(await copyOfInput(page).inputValue(), copy);
+    await click('Sign in again');
+    await page.waitForURL(origin + '/#trip=' + trip.tripId);
+    assert.ok(!page.url().includes(mine));
+    assert.equal(writes().length, 0);
+    assert.deepEqual(errors, []);
+  });
+}
+
+test('a passive 401 with a full draft slot keeps both the encrypted copy and the active manual copy', async t => {
+  const { page, url, click, field, saved, storage, writes } = await setup(t);
+  await page.goto(url);
+  await click('Edit trip');
+  await field('Notes').fill('First private draft');
+  await saved();
+  await page.reload();
+  await click('Add activity');
+  await field('Activity name').fill('Current unsaved activity');
+  await page.getByText(/Draft saving is off for this form/).waitFor();
+  await expiredReads(page);
+  await foreground(page);
+  const copy = copyOfInput(page);
+  await copy.waitFor();
+  assert.match(await copy.inputValue(), /Current unsaved activity/);
+  assert.doesNotMatch(await page.locator('body').innerText(), /First private draft|Harbor/);
+  assert.doesNotMatch(await storage(), /First private draft|Current unsaved activity/);
+  await click('Sign in again');
+  await page.getByText('Sign in', { exact: true }).waitFor();
+  await page.unroute('**/planner/api');
+  await page.goto(url);
+  await click('Recover draft');
+  assert.equal(await field('Notes').inputValue(), 'First private draft');
+  assert.equal(writes().length, 0);
+});
+
+test('a passive 401 with no open editor still returns to sign-in for this trip', async t => {
+  const { page, url, trip, button, writes } = await setup(t);
+  await page.goto(url);
+  await button('Edit trip').waitFor();
+  await expiredReads(page);
+  await foreground(page);
+  await page.waitForURL(origin + '/#trip=' + trip.tripId);
+  assert.equal(writes().length, 0);
+});
+
+test('a passive 401 cannot redirect a form opened while the background read was pending', async t => {
+  const { page, url, click, field, control, button } = await setup(t);
+  control.draftKey = null;
+  await page.goto(url);
+  await button('Edit trip').waitFor();
+  const hold = Promise.withResolvers();
+  await expiredReads(page, hold.promise);
+  const pending = page.waitForRequest(tripLoad);
+  try {
+    await foreground(page);
+    await pending;
+    await click('Edit trip');
+    await field('Notes').fill('Recently entered text');
+  } finally { hold.resolve(); }
+  await button('Sign in again').waitFor();
+  assert.match(await copyOfInput(page).inputValue(), /Recently entered text/);
+  assert.equal(page.url(), url);
+});
+
+test('paired foreground events share a single in-flight read and a later return checks again', async t => {
+  const { page, trip, url, button, db, writes } = await setup(t);
+  await page.goto(url);
+  await button('Edit trip').waitFor();
+  const hold = Promise.withResolvers();
+  await page.route('**/planner/api', async route => {
+    if (tripLoad(route.request())) await hold.promise;
+    return route.fallback();
+  });
+  await db.saveTrip(updateTrip(trip, { title: 'New harbor' }), trip.revision);
+  const count = () => page.evaluate(() => window.loadCount);
+  await page.evaluate(() => {
+    const fetch = window.fetch;
+    window.loadCount = 0;
+    window.fetch = (url, options) => {
+      if (JSON.parse(options.body).action === 'load') window.loadCount++;
+      return fetch(url, options);
+    };
+  });
+  try {
+    await returnToTab(page);
+    await returnToTab(page);
+    assert.equal(await count(), 1);
+  } finally { hold.resolve(); }
+  await button('Reload trip').waitFor();
+  const next = page.waitForResponse(response => tripLoad(response.request()));
+  await foreground(page);
+  await next;
+  assert.equal(await count(), 2);
+  assert.equal(writes().length, 0);
 });

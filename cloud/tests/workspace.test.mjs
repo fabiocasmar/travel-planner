@@ -1004,3 +1004,53 @@ test('daily private cleanup sweeps only expired copies without a signed-in owner
   assert.equal((await sweep(cleanupSecret)).status, 204);
   assert.equal((await items.get()).size, 0);
 });
+
+test('a foreground session expiry preserves a manual edit without tab storage and makes one trip read', async t => {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const { client, ownerUid, advance } = await setup(t, assets);
+  const owner = client();
+  await owner.login(ownerUid);
+  const { trip } = await owner.json({ action: 'save', expectedRevision: null,
+    trip: createTrip({ title: 'Private harbor', startDate: '2032-05-02', endDate: '2032-05-03' }) });
+  const url = origin + '/planner/#trip=' + trip.tripId;
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 720 } });
+  page.setDefaultTimeout(7500);
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'sessionStorage', {
+      get() { throw new DOMException('Storage blocked', 'SecurityError'); },
+    });
+  });
+  const button = name => page.getByRole('button', { name, exact: true });
+  const calls = [];
+  await routeSession(page, owner, (body, response) => {
+    if (body) calls.push([body.action, response.status]);
+  });
+  await page.goto(url);
+  await button('Edit trip').click();
+  await page.getByText(/Draft recovery unavailable/).waitFor();
+  await page.getByLabel('Notes', { exact: true }).fill('Bring the spare jacket');
+  await page.getByLabel('Start date', { exact: true }).fill('2032-05-01');
+  await button('Save changes').click();
+  await button('Apply dates').waitFor();
+  calls.length = 0;
+  advance(31 * 60000);
+  await page.evaluate(() => {
+    document.dispatchEvent(new Event('visibilitychange'));
+    window.dispatchEvent(new Event('focus'));
+  });
+  const copy = page.getByRole('textbox', { name: 'Your unsaved input' });
+  await copy.waitFor();
+  assert.match(await copy.inputValue(), /Bring the spare jacket/);
+  assert.equal(page.url(), url);
+  assert.equal(await button('Apply dates').count(), 0);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Private harbor|2032-05-02/);
+  assert.deepEqual(calls, [['load', 401]]);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await button('Sign in again').click();
+  await page.waitForURL(origin + '/#trip=' + trip.tripId);
+  await owner.login(ownerUid);
+  const { trip: latest } = await owner.json({ action: 'load', tripId: trip.tripId });
+  assert.deepEqual(latest, trip);
+});
