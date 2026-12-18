@@ -11,7 +11,7 @@ export const owner = Object.fromEntries([
   ["Check the location and time before sharing.","Verifica la ubicación y la hora antes de compartirlas."],
   ["Open-Meteo will receive rounded coordinates ({0}, {1}), the forecast hour ({2} UTC) and the requested fields for temperature, wind and rain.","Open-Meteo recibirá las coordenadas redondeadas ({0}, {1}), la hora del pronóstico ({2} UTC) y los campos solicitados de temperatura, viento y lluvia."],
   ["The service also sees your IP address and may see the site origin. No account, trip name or stop name is sent. Personal, noncommercial use only.","El servicio también ve tu dirección IP y puede ver el origen del sitio. No se envían datos de tu cuenta ni nombres del viaje o de la parada. Solo para uso personal y no comercial."],
-  ["Permission covers one request. The result stays in this panel for up to an hour. Close it to forget the forecast.","El permiso cubre una consulta. El resultado permanece en este panel durante un máximo de una hora. Ciérralo para descartar el pronóstico."],
+  ["Permission covers one request. For up to an hour, you can use the forecast to compare routes while this panel is open. Close the panel to forget it.","El permiso cubre una consulta. Durante una hora como máximo, puedes usar el pronóstico para comparar rutas mientras este panel esté abierto. Cierra el panel para descartarlo."],
   ["Travel Planner converts the time and adapts the forecast into clothing and pace suggestions.","Travel Planner convierte la hora y adapta el pronóstico para sugerir ropa y ritmo de viaje."],
   ["Forecast for {0} · {1}","Pronóstico para {0} · {1}"],
   ["Fetched {0} min ago","Consultado hace {0} min"],

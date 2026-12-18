@@ -87,16 +87,19 @@ export function createReview({ trip, storage, save, index, canEdit = () => true 
     return latest;
   };
 
-  async function review(proposal, { onDecision = () => {}, allowed = () => true } = {}) {
+  async function review(proposal, { onDecision = () => {}, allowed = () => true, disruption, explanation } = {}) {
     const permitted = async state => await allowed(state) && canEdit();
     const state = await current();
-    const preview = await previewProposal(state, proposal, { canEdit: await permitted(state), now: Date.now() });
+    const preview = await previewProposal(state, proposal, {
+      canEdit: await permitted(state), disruption: disruption?.(), now: Date.now(),
+    });
     if (!(await permitted(state))) throw new Error(t('Reopen the active trip to review changes.'));
     if (preview.replayed) {
       editor(t('Already applied'), t('Close'), [el('p', t('This change was already applied.'), 'wide')], () => {});
       return;
     }
     const fields = reviewFields(state, preview);
+    if (explanation) fields.unshift(explanation());
     const blocked = preview.blockers.length > 0;
     const title = preview.expense ? t('Review purchase') : t('Review changes');
     const approve = preview.expense ? t('Record expense') : t('Approve changes');
@@ -106,7 +109,7 @@ export function createReview({ trip, storage, save, index, canEdit = () => true 
       const latest = await current();
       const next = await approveProposal(latest, preview, {
         canEdit: await permitted(latest), now: Date.now(), confirmAdjustment: !!data.adjustment,
-        confirmExpense: !!data.expense,
+        confirmExpense: !!data.expense, disruption: disruption?.(),
       });
       if (!(await permitted(latest))) throw new Error(t('This permission has expired.'));
       if (next !== latest) await save(next, preview.days[0]?.offset ?? index);

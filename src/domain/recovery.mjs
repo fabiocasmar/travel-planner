@@ -26,10 +26,11 @@ function proximity(trip, pending, neighbor) {
 
 // Prioritize both sides of a nearby stop, then check every remaining gap.
 // Geographic distance never supplies a missing directed transfer time.
-function gaps(trip, pending, now) {
+function gaps(trip, pending, now, dayId) {
   const result = [];
   const clocks = new Map();
   for (const day of trip.days) {
+    if (dayId && day.dayId !== dayId) continue;
     const stops = upcomingVisits(trip, day);
     const zone = dayRules(trip, day).timeZone || stops[0]?.timeZone || pending.timeZone;
     if (zone && !clocks.has(zone)) clocks.set(zone, localClock(now, zone));
@@ -111,7 +112,7 @@ function adjustedSlot(trip, pending, gap, failed) {
   return result;
 }
 
-export function searchRecovery(trip, visitId, { now, breakMinutes = 0, preference = 'earliest' } = {}) {
+export function searchRecovery(trip, visitId, { now, breakMinutes = 0, preference = 'earliest', dayId } = {}) {
   validateTrip(trip);
   const pending = pendingVisits(trip).find(visit => visit.visitId === visitId);
   if (!pending) throw new TypeError('Choose one pending visit from this trip.');
@@ -141,7 +142,7 @@ export function searchRecovery(trip, visitId, { now, breakMinutes = 0, preferenc
   }
 
   const failures = [];
-  for (const gap of gaps(draft, visit, now)) {
+  for (const gap of gaps(draft, visit, now, dayId)) {
     const preview = previewInsertion(draft, gap.day, visitId, gap.index, { now: gap.now });
     if (visit.fixed) {
       preview.status = 'blocked';
@@ -154,7 +155,7 @@ export function searchRecovery(trip, visitId, { now, breakMinutes = 0, preferenc
       if (!visit.fixed && preview.status === 'blocked') failures.push([gap, preview]);
     }
   }
-  if (!verified.length) {
+  if (!dayId && !verified.length) {
     for (const [gap, failed] of failures) {
       const preview = adjustedSlot(draft, visit, gap, failed);
       if (preview) adjustments.push(candidate(gap, preview));
@@ -182,4 +183,15 @@ export function recoverySnapshot(trip, candidate, { now, confirmAdjustment = fal
   const rest = fresh.timeline[fresh.index].breakMinutes;
   if (rest) draft.routeData = mergeData(draft.routeData, { stops: [{ visitId, breakMinutes: rest }] });
   return proposed(draft, visit, fresh);
+}
+
+// Only a real pending activity may replace a disrupted stop. Require an
+// unadjusted slot on the selected day. No change to a second day or
+// shortening of an existing visit is implied by this choice.
+export function replacementForDay(trip, dayId, visitId, now) {
+  const result = searchRecovery(trip, visitId, { now, preference: 'walking', dayId });
+  const slot = result.verified.find(item => item.dayId === dayId);
+  if (!slot) return null;
+  const pending = trip.pendingVisits.find(visit => visit.visitId === visitId);
+  return { trip: proposed(trip, pending, slot), index: slot.index };
 }

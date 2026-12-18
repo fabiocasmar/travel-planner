@@ -1,5 +1,9 @@
 import { calendarDate, feedback, t, travelMode } from '../i18n/language.mjs';
-import { recoverySnapshot, searchRecovery } from '../domain/recovery.mjs';
+import { localClock, recoverySnapshot, searchRecovery } from '../domain/recovery.mjs';
+import { compareDisruption } from '../domain/delay.mjs';
+import { makeProposal } from '../domain/proposals.mjs';
+import { activeReservation } from '../domain/reserved-stops.mjs';
+import { pendingVisits, upcomingVisits } from '../domain/visits.mjs';
 import { dayRules, stopRules } from '../domain/routes.mjs';
 import { button, el, field, money, select } from './controls.mjs';
 import { mapView } from './routes.mjs';
@@ -151,4 +155,166 @@ function openRecovery(trip, visit, preferences, onReview) {
 
 export function recoveryButton(trip, visit, preferences, onReview) {
   return button(t('Where else does it fit?'), () => openRecovery(trip, visit, preferences, onReview));
+}
+
+function protectedList(report) {
+  const list = el('div');
+  for (const item of report.protected) {
+    const kind = item.kind === 'booked' ? t('Booking') : item.kind === 'fixed' ? t('Fixed') : t('Protected break');
+    list.append(el('p', [kind, item.name, item.time, item.zone, item.rest && item.rest + t(' min rest')]
+      .filter(Boolean).join(' · ')));
+  }
+  return list;
+}
+
+function reasonFor(report, query) {
+  const note = el('div');
+  note.append(el('strong', t('Start at ') + report.startTime + ' · ' + report.zone));
+  if (query.reason === 'cancel') note.append(el('p', t('No reservation is canceled. Skipped stops go to Pending.')));
+  if (query.reason === 'delay') note.append(el('p', t('Extra time before departure · {0} min', query.delayMinutes)));
+  if (query.reason === 'fatigue') note.append(el('p', t('Less walking first. All protected breaks stay in place.')));
+  if (report.weather?.source === 'observed') note.append(el('p', t('Observed rain')));
+  else if (report.weather) {
+    const name = report.weather.source === 'manual' ? t('Manual weather') : query.weather.name;
+    note.append(el('p', t('{0} · {1}% rain', name, report.weather.rain)));
+    if (query.weather.credit) note.append(query.weather.credit(),
+      el('small', t('The rain estimate also helps compare routes around the affected stop.')));
+  }
+  note.append(protectedList(report));
+  return note;
+}
+
+function optionSummary(trip, option) {
+  const panel = el('div');
+  const { route, skipped, replacement, forecast } = option;
+  const price = value => trip.currency ? money(value, trip.currency) : t('Currency unknown');
+  const day = forecast.days.find(row => row.dayId === option.operation.dayId);
+  const amount = day.incomplete ? t('Incomplete prices · known change ') + price(day.knownDeltaMinor)
+    : t('Change in forecast · ') + price(day.deltaMinor);
+  panel.append(el('p', (day.incomplete ? t('Known subtotal') : t('Day forecast')) + ' · '
+    + price(day.before.knownMinor) + ' → ' + price(day.after.knownMinor)));
+  panel.append(el('p', route.elapsedMinutes + t(' min elapsed') + ' · ' + route.walkingMinutes + t(' min walking')),
+    el('p', amount));
+  if (replacement) panel.append(el('p', t('From Pending · {0}', replacement.name)));
+  panel.append(el('p', skipped.length ? t('Pending · ') + skipped.map(stop => stop.name).join(', ')
+    : t('Keep all stops')));
+  const steps = el('ol');
+  for (const stop of route.timeline) steps.append(el('li', stop.start + ' · ' + stop.name));
+  if (steps.childElementCount) panel.append(steps);
+  return panel;
+}
+
+function replanDay(trip, day, review, readWeather) {
+  const dialog = el('dialog');
+  const title = t('Replan this day');
+  dialog.setAttribute('aria-label', title);
+  const header = el('div', null, 'row');
+  header.append(el('h2', title), button(t('Close'), () => dialog.close()));
+  const active = upcomingVisits(trip, day);
+  const flexible = stop => !stop.fixed && !activeReservation(trip, stop.visitId)
+    && !stopRules(trip, stop.visitId).breakMinutes;
+  const { startTime, timeZone } = dayRules(trip, day);
+  const zone = timeZone || active[0]?.timeZone;
+  let start = startTime;
+  try {
+    const current = zone && localClock(Date.now(), zone);
+    if (current?.date === day.date && current.time > start) start = current.time;
+  } catch { /* The comparison will ask for a supported time zone. */ }
+  const reason = select(t('Disruption'), 'reason', [
+    ['delay', t('Delay')], ['rain', t('Rain')], ['fatigue', t('Fatigue')], ['cancel', t('Canceled stop')],
+  ]);
+  const time = field(t('Local time'), 'baseTime', start, { type: 'time' });
+  const extra = field(t('Extra time (min)'), 'delay', 20, { type: 'number', min: 0, max: 1439, step: 1 });
+  const asOption = stop => [stop.visitId, stop.name];
+  const affected = select(t('Affected stop'), 'target', active.filter(flexible).map(asOption));
+  const observed = toggle(t('I see rain at this stop'));
+  const replacement = select(t('Replacement from Pending'), 'replacement', [
+    ['', t('Skip without a replacement')], ...pendingVisits(trip).filter(flexible).map(asOption),
+  ]);
+  const controls = el('div', null, 'fields');
+  const results = el('div');
+  results.setAttribute('aria-live', 'polite');
+  const message = el('p', null, 'error');
+  message.role = 'alert';
+  message.tabIndex = -1;
+  const hint = el('small', t('Use a forecast with at least 40% rain or confirm what you see. No forecast request is sent.'));
+  controls.append(reason, time, extra);
+  let generation = 0;
+  function reset(event) {
+    generation++;
+    results.replaceChildren();
+    message.textContent = '';
+    const cause = reason.lastChild.value;
+    const targeted = cause === 'rain' || cause === 'cancel';
+    if (!event || event.target === reason.lastChild) {
+      for (const input of [affected, replacement, observed, hint]) input.remove();
+      if (targeted) controls.append(affected);
+      if (targeted && replacement.lastChild.options.length > 1) controls.append(replacement);
+      if (cause === 'rain') controls.append(observed, hint);
+    }
+    if (event?.target === reason.lastChild || event?.target === affected.lastChild) {
+      observed.lastChild.checked = false;
+      replacement.lastChild.value = '';
+    }
+  }
+  function query() {
+    const cause = reason.lastChild.value;
+    const visitId = affected.lastChild.value;
+    const rain = cause === 'rain';
+    const seen = rain && observed.lastChild.checked;
+    return { reason: cause, now: Date.now(), baseTime: time.lastChild.value, delayMinutes: extra.lastChild.valueAsNumber,
+      ...((rain || cause === 'cancel') && { visitId, replacementId: replacement.lastChild.value }),
+      ...(rain && { observed: seen, weather: seen ? undefined : readWeather(visitId) }) };
+  }
+  function fail(error) {
+    message.textContent = feedback(error.message);
+    message.focus();
+  }
+  function compare() {
+    reset();
+    const selected = generation;
+    try {
+      const input = query();
+      const report = compareDisruption(trip, day.dayId, input);
+      results.append(reasonFor(report, input));
+      if (!report.options.length || (input.replacementId && !report.options.some(row => row.replacement))) {
+        results.append(el('p', t('No verified alternative for this request. Check the route times and protected stops.')));
+        for (const issue of report.blockers) results.append(el('small', feedback(issue)));
+      }
+      for (const [index, option] of report.options.entries()) {
+        const result = el('section', null, 'panel');
+        const open = button(t('Review option {0}', index + 1), async () => {
+          if (open.disabled || !dialog.open || selected !== generation) return;
+          open.disabled = true;
+          try {
+            const proposal = makeProposal(trip, [option.operation], crypto.randomUUID());
+            await review.review(proposal, {
+              disruption: () => ({ proof: report.proof, query: query() }),
+              allowed: () => dialog.open && selected === generation,
+              explanation() {
+                const body = el('section', null, 'wide');
+                body.append(reasonFor(report, input), optionSummary(trip, option));
+                return body;
+              },
+              onDecision(decision) { if (decision === 'approved') dialog.close(); },
+            });
+          } catch (error) { fail(error); }
+          finally { open.disabled = false; }
+        });
+        result.append(el('h3', t('Option {0}', index + 1)), optionSummary(trip, option), open);
+        results.append(result);
+      }
+    } catch (error) { fail(error); }
+  }
+  controls.oninput = controls.onchange = reset;
+  reset();
+  dialog.append(header, el('p', [calendarDate(day.date), zone].filter(Boolean).join(' · ')),
+    controls, button(t('Compare options'), compare), message, results);
+  dialog.onclose = () => dialog.remove();
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+export function disruptionButton(trip, day, review, weather) {
+  return button(t('Replan this day'), () => replanDay(trip, day, review, weather));
 }

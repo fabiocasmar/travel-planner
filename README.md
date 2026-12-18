@@ -126,6 +126,16 @@ walking, rests, remaining time and costs. Review an optional new slot for a
 skipped stop with the route. See [DayShift](docs/dayshift.md#compare-routes-after-a-delay)
 for an example and the limits of the comparison.
 
+Choose **Replan this day** for a delay, rain, fatigue or a canceled
+activity. Check the local departure and extra minutes. For rain, keep
+the requested forecast open, use a current manual entry or confirm that
+you see rain. Choose a flexible stop and optionally a replacement from
+**Pending**. Compare the walking, time, day cost, protected stops and
+visits to defer. **Review option** opens the proposed changes without
+saving them. Only **Approve changes** changes the itinerary. **Undo
+approved change** restores the previous route and keeps later payments.
+See [day replanning](docs/validation/r28.md) for limits and examples.
+
 On a day with upcoming visits, choose **Map** between **My trips** and
 **Edit trip** to jump to its numbered route. Each directions link shows
 its start and end points in the list below the map.
