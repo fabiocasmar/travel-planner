@@ -1805,3 +1805,52 @@ for (const mode of ['inline', 'editor', 'newer alert']) {
     assert.deepEqual(errors, []);
   });
 }
+
+for (const language of ['en', 'es']) {
+  test('choosing a plan clears a delayed secondary load and ignores its late result · ' + language, async t => {
+    const { page, trip, db, url, click, writes, errors } = await setup(t);
+    const other = await db.saveTrip(createTrip({ title: 'Second plan' }));
+    const slow = await db.saveTrip(createTrip({ title: 'Delayed plan' }));
+    const held = Promise.withResolvers(), sent = Promise.withResolvers();
+    t.after(() => held.resolve());
+    await page.route('**/planner/api', async route => {
+      const { operation, tripId } = route.request().postDataJSON();
+      if (operation !== 'loadAlternative') return route.fallback();
+      if (tripId === slow.tripId) {
+        sent.resolve();
+        await held.promise;
+        if (language === 'es') return route.fulfill({ status: 409, body: 'Private failure text' });
+      }
+      return route.fulfill({ json: { value: { trip: await db.loadTrip(tripId), list: null } } });
+    });
+    const label = key => language === 'es' ? planner[key] : key;
+    await page.goto(url);
+    await page.locator('#language').selectOption(language);
+    await click(label('Compare trips'));
+    const dialog = page.getByRole('dialog', { name: label('Compare trips') });
+    const saved = dialog.getByRole('combobox', { name: label('Saved trip'), exact: true });
+    await saved.selectOption(other.tripId);
+    await dialog.getByLabel(label('Add a saved plan')).selectOption({ label: label('Trip · ') + other.title });
+    await click(label('Add plan'));
+    await saved.selectOption(slow.tripId);
+    await sent.promise;
+    const status = dialog.locator('[role=status]');
+    assert.equal(await status.textContent(), label('Loading saved plans…'));
+    await click(label('Start from {0}').replace('{0}', trip.title));
+    const name = dialog.getByLabel(label('New trip name'));
+    await name.fill('My draft');
+    const onEntry = await status.textContent();
+    const reply = page.waitForResponse(response => response.url().endsWith('/planner/api')
+      && response.request().postDataJSON().tripId === slow.tripId);
+    held.resolve();
+    await (await reply).finished();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(onEntry, '');
+    assert.equal(await status.textContent(), '');
+    assert.equal(await dialog.locator('[role=alert]').textContent(), '');
+    assert.equal(await name.inputValue(), 'My draft');
+    assert.ok(await name.evaluate(node => node === document.activeElement));
+    assert.equal(writes().length, 0);
+    assert.deepEqual(errors, []);
+  });
+}

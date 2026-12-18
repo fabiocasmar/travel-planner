@@ -7,7 +7,7 @@ planner useful with no account, server, destination or example data.
 
 1. Start from a full checkout. Use the Node.js version in `.nvmrc`. With nvm
    installed, run `nvm use` after installing that version.
-2. Run `npm ci` and `npx --no-install playwright-core install chromium`. Installing
+2. Run `npm ci` and `npx --no-install playwright-core install chromium webkit`. Installing
    tools can require network access. Product tests use synthetic fixtures.
 3. Run `npm run build`. Open `dist/index.html` in a fresh browser profile.
    Build output is replaceable. Never store personal files there.
