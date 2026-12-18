@@ -76,11 +76,13 @@ field you both changed, the saved value stays selected until you choose
 **Use mine**. Read the full choice because related values such as a split
 and its shares can change together.
 
-Choose **Discard draft and reload** to take the saved version. To continue
-editing, choose **Reapply reviewed changes**. The planner checks the revision
-again and reopens your form. Review the result, confirm any new warnings
-and save. If another edit arrived during review, compare again. Reloading
-or reapplying trip details keeps your current day when it still exists.
+**Reload trip** refreshes the workspace and keeps a stored draft, even when
+a comparison is open. Choose **Discard draft and reload** to delete it and
+take the saved version. Choose **Reapply reviewed changes** to keep editing.
+The planner checks the revision again and reopens your form. Review the
+result, confirm any new warnings and save. If another edit arrived during
+review, compare again. Reloading or reapplying trip details keeps your
+current day when it still exists.
 
 When a traveler is renamed, a planned stop moves or a deposit is
 corrected, the reopened expense shows the current label for the selected
@@ -97,9 +99,17 @@ traveler and amount before selecting **Save expense**.
 A moved, removed or completed activity cannot be recreated from a stale
 edit. Changed dates, currency or payment options may require a new form.
 If a response goes missing, wait for the check. Save, Cancel and Escape
-stay locked during confirmation. If the check fails, choose **Check again**.
-An existing payment ID prevents a second insertion. Check the saved
-expense before entering a new payment.
+stay locked during confirmation. If the editor cannot confirm a new
+payment or activity, it keeps the original ID and stays open. Choose
+**Check again** after reconnecting. If a later revision is missing the
+record, explicitly discard or reapply your draft. **Reopen planner** loads
+the trip from the server. You may lose unsaved changes if tab recovery is
+unavailable. Check the saved expense before entering another payment.
+
+If an activity may have been saved and then undone in another session,
+review the latest itinerary. Only select **Add this activity again** if
+you want to restore it. Reloading the page or seeing a newer revision
+requires a fresh decision. Reapplying still requires a separate save.
 
 If the server denies access or returns the wrong trip or an older version,
 the planner hides the saved details and blocks saving. Other dialogs
