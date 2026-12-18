@@ -10,8 +10,6 @@ const assets = new Map([
   ['/shared/i18n/shared.mjs', ['../../src/i18n/shared.mjs', 'text/javascript']],
   ['/shared/i18n/domain.mjs', ['../../src/i18n/domain.mjs', 'text/javascript']],
   ['/shared/device-days.mjs', ['device-days.mjs', 'text/javascript']],
-  ['/shared/saved.html', ['saved.html', 'text/html']],
-  ['/shared/saved.mjs', ['saved.mjs', 'text/javascript']],
   ['/shared/offline.mjs', ['offline.mjs', 'text/javascript']],
   ['/shared/offline-ui.mjs', ['offline-ui.mjs', 'text/javascript']],
   ['/shared/offline-worker.mjs', ['offline-worker.mjs', 'text/javascript']],
@@ -120,6 +118,10 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
   const features = ['privateFiles', 'remoteMcp'].filter(name => typeof extensions[name] === 'function');
   const canInvite = typeof extensions.invitations === 'function';
   const available = new Map(assets);
+  // Only explicit multi-day consent installs these reader files. Keep
+  // them outside the baseline shared interface and its one-day cache.
+  available.set('/shared/saved.html', ['saved.html', 'text/html']);
+  available.set('/shared/saved.mjs', ['saved.mjs', 'text/javascript']);
   if (canInvite) available.set('/shared/invitations.mjs', ['invitations.mjs', 'text/javascript']);
   if (features.includes('remoteMcp')) {
     available.set('/shared/remote-chat.mjs', ['remote-chat.mjs', 'text/javascript']);
