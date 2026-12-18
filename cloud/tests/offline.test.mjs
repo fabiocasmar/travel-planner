@@ -1036,3 +1036,33 @@ test('reader keeps an unsent batch editable after a failed check and locks the e
     }
   }
 });
+
+test('selected days reject a large backward correction even after the original save time', () => {
+  const { snapshot, store, reopen, advance, values } = personalDays();
+  store.save(snapshot, ['day0']);
+  store.confirm('visit0', '2038-03-20');
+  advance(20 * 3600000);
+  const observed = store.read();
+  advance(-300000);
+  assert.deepEqual(reopen().read(), observed);
+  advance(-1);
+  const reader = reopen();
+  assert.equal(reader.read(), null);
+  assert.equal(reader.expiry(), 'clock');
+  assert.equal(values.size, 0);
+  reader.save(snapshot, ['day0']);
+  advance(10000);
+  assert.ok(reopen().read());
+  reader.clear();
+  assert.equal(values.size, 0);
+});
+
+test('replacing a saved selection preserves the new queue when an older removal is confirmed', () => {
+  const { snapshot, store, reopen } = personalDays();
+  store.save(snapshot, ['day0', 'day1']);
+  store.confirm('visit0', '2038-03-20');
+  const old = store.read();
+  reopen().confirm('visit1', '2038-03-21');
+  assert.equal(store.replace(old, null), false);
+  assert.equal(store.read().pending.operation.completions.length, 2);
+});
