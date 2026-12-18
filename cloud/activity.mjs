@@ -137,10 +137,11 @@ function differences(before, next, operation, reviewedVisitId) {
     add('trip', 'edited');
   }
   let privateEdit = privateChange(before, next, classifiedTrip);
-  const prior = new Map(visits(before).map(row => [row.visitId, row]));
+  const original = visits(before);
+  const prior = new Map(original.map(row => [row.visitId, row]));
   const facts = new Map((before.visitFacts ?? []).map(row => [row.visitId, row]));
   const updated = new Map((next.visitFacts ?? []).map(row => [row.visitId, row]));
-  const sameDay = [];
+  const retained = new Map(), described = new Set();
   for (const row of visits(next)) {
     const fact = facts.get(row.visitId);
     const confirmed = updated.get(row.visitId);
@@ -158,9 +159,13 @@ function differences(before, next, operation, reviewedVisitId) {
       continue;
     }
     if (old.day !== row.day) add('visit', routeAction ?? 'moved', row.number, row.day);
-    else if (changed(old, row, visitFields)) {
-      add('visit', routeAction ?? 'edited', row.number, row.day);
-    } else if (old.number !== row.number) sameDay.push(row);
+    else {
+      retained.set(row.visitId, row);
+      if (changed(old, row, visitFields)) {
+        add('visit', routeAction ?? 'edited', row.number, row.day);
+        if (routeAction) described.add(row.visitId);
+      }
+    }
     privateEdit ||= privateChange(old, row, classifiedVisit);
     if (old.estimateMinor !== row.estimateMinor) add('estimate', routeAction ?? 'edited', row.number, row.day);
   }
@@ -168,8 +173,12 @@ function differences(before, next, operation, reviewedVisitId) {
     add('visit', routeAction ?? 'removed', row.number, row.day);
     if (row.estimateMinor != null) add('estimate', routeAction ?? 'removed', row.number, row.day);
   }
-  // Adding or removing a stop also shifts the remaining ordinal positions.
-  if (sameDay.length && ![...groups.values()].some(change => change.item === 'visit')) {
+  // Compare the relative order of stops that stayed on their day.
+  // Removing insertions, removals and transfers from both lists prevents
+  // ordinal shifts from hiding or inventing a simultaneous reorder.
+  const previousOrder = original.filter(row => retained.has(row.visitId));
+  const sameDay = [...retained.values()].filter((row, i) => previousOrder[i].visitId !== row.visitId);
+  if (sameDay.length) {
     // An old inverse can outlive unrelated planner edits. Only the
     // operation that created or consumed it identifies a single stop.
     let target;
@@ -179,7 +188,9 @@ function differences(before, next, operation, reviewedVisitId) {
     const moved = sameDay.find(item => item.visitId === target);
     // Without an explicit target a bulk reorder can only identify the
     // set of changed positions. Count them together instead of guessing.
-    for (const row of moved ? [moved] : sameDay) add('visit', routeAction ?? 'moved', row.number, row.day);
+    for (const row of moved ? [moved] : sameDay) {
+      if (!described.has(row.visitId)) add('visit', routeAction ?? 'moved', row.number, row.day);
+    }
   }
 
   function compare(field, id, item, visible) {

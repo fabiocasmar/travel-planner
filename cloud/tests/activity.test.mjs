@@ -220,3 +220,38 @@ test('adding and removing a priced stop discloses the estimate change only to sp
     assert.doesNotMatch(JSON.stringify(spending), /A stop|300/);
   }
 });
+
+test('same-day order remains visible alongside other edits without counting shifts from insertions', () => {
+  let before = createTrip({ title: 'Trip', relativeDays: 2 });
+  for (const name of ['First', 'Second', 'Third']) before = addVisit(before, before.days[0].dayId, { name });
+  before = addVisit(before, before.days[1].dayId, { name: 'Bus' });
+  function changes(change) {
+    const after = structuredClone(before);
+    after.revision = 8;
+    change(after);
+    return page(revisionActivity(owner, after, before, 'planner')).entries[0].changes;
+  }
+  const reorder = trip => trip.days[0].visits.unshift(trip.days[0].visits.pop());
+  const moved = rows => rows.find(row => row.operation === 'moved');
+  for (const day of [0, 1]) {
+    const rows = changes(trip => {
+      reorder(trip);
+      trip.days[day].visits[0].name = 'Updated';
+    });
+    assert.equal(rows.find(row => row.operation === 'edited').day, day + 1);
+    assert.deepEqual(moved(rows), { item: 'visit', operation: 'moved', number: 1, day: 1, count: 3 });
+  }
+  const extra = { name: 'New', visitId: crypto.randomUUID() };
+  assert.equal(moved(changes(trip => trip.days[0].visits.unshift(extra))), undefined);
+  const inserted = changes(trip => {
+    reorder(trip);
+    trip.days[0].visits.unshift(extra);
+  });
+  assert.deepEqual(moved(inserted), { item: 'visit', operation: 'moved', number: 2, day: 1, count: 3 });
+  const completed = changes(trip => {
+    reorder(trip);
+    trip.visitFacts = [{ visitId: trip.days[1].visits[0].visitId, actualDate: '2030-01-01' }];
+  });
+  assert.equal(moved(completed).count, 3);
+  assert.ok(completed.some(row => row.operation === 'completed'));
+});
