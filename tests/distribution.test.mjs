@@ -349,3 +349,20 @@ test('a merged signed tag remains in the privacy audit after its ref is deleted'
   assert.match(result.stderr, /tag.*credential/);
   assert.doesNotMatch(result.stdout + result.stderr, /hidden-example/);
 });
+
+test('a declared Latin-1 commit passes distribution until a decoded message contains a credential', async t => {
+  const { cwd, git, audit } = await stagedPackage(t);
+  const append = message => execFileSync('git',
+    ['-c', 'i18n.commitEncoding=ISO-8859-1', 'commit', '-q', '--allow-empty', '-F', '-'],
+    { cwd, stdio: 'pipe', input: Buffer.from(message, 'latin1') });
+  append('Café\n');
+  const report = audit('--metadata');
+  assert.equal(report.status, 0);
+  assert.equal(JSON.parse(report.stdout.trim().split('\n').at(-1)).revision, git('rev-parse', 'HEAD'));
+  append(['Café\npass', 'word\u00a0=\u00a0"synthetic-legacy-value"'].join(''));
+  const result = audit('--metadata');
+  assert.equal(result.status, 1);
+  assert.ok(result.stderr.includes('history ' + git('rev-parse', 'HEAD').slice(0, 8) + ': credential'));
+  assert.ok(!(result.stdout + result.stderr).includes('synthetic-legacy-value'));
+  assert.ok(!result.stdout.includes('"revision"'));
+});
