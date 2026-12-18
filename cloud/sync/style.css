@@ -38,17 +38,72 @@ article .line { margin-top: 8px; }
 .invitations h2 { margin: 16px 0 8px; }
 .invitations [role=status]:not(:empty) { border-radius: 10px; background: #def1e6; padding: 10px; }
 .invitations form { margin-bottom: 10px; }
+.invitations .traveler-picker { margin-top: 8px; display: grid; gap: 6px; }
 .invitations article small { margin-top: 3px; }
+
+#draft .payment-toggle { display: flex; align-items: center; gap: 10px; min-height: 44px; margin: 4px 0; }
+#draft .payment-toggle input { flex: 0 0 22px; width: 22px; height: 22px; min-height: 0; margin: 0; }
+#draft fieldset { border: 1px solid #acc0b9; border-radius: 12px; margin: 16px 0; padding: 10px; }
+#draft legend { font-weight: 650; }
+.spending-summary, .payment-details { padding-block: 12px; border-top: 1px solid #dbe2dc; }
+.spending-summary summary { cursor: pointer; padding: 10px 0; }
+.spending-summary p, .payment-details p { margin-bottom: 4px; }
+.spending-summary h2 { font-size: 19px; }
+.payment-details p { justify-content: space-between; }
+
+#draft .schedule-confirm { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+#draft .schedule-confirm input { flex: 0 0 22px; width: 22px; height: 22px; min-height: 0; margin: 0; }
+#draft h3 { font-size: 17px; margin: 14px 0 4px; }
+
+.spending-summary h2:not(:first-child) { margin-top: 16px; }
+.spending-summary .line { margin-top: 8px; overflow-wrap: anywhere; }
+.trip-history ol { list-style: none; padding: 0; margin: 12px 0; }
+.trip-history li { padding: 12px 0; border-top: 1px solid #d1dcd5; }
+.trip-history time { display: block; color: #48675f; font-size: 14px; margin-bottom: 4px; }
+
 input::placeholder { color: #566a64; opacity: 1; }
 :focus-visible { outline: 3px solid #a34314; outline-offset: 3px; }
 :where(button, select, input, textarea, summary, [tabindex], a) { scroll-margin-block: 12px; }
 button, summary, #extensions label, .invitations a { min-width: 44px; min-height: 44px; }
 .invitations a { display: inline-flex; align-items: center; max-width: 100%; }
 .field-error, .invitations [role=alert] { color: #872f21; }
-input[aria-invalid=true] { border-color: #872f21; }
+input[aria-invalid=true], select[aria-invalid=true] { border-color: #872f21; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
 #draft label:has(.full-value) { display: grid; }
 #draft .full-value { order: 1; font-weight: 400; }
 .full-value::after { content: attr(data-value); }
+
+.device-days { margin-block: 12px; }
+.device-days a, .device-days summary { color: #12594e; display: block; padding-block: 12px; min-height: 44px; cursor: pointer; font-weight: 650; }
+.device-days summary { display: list-item; }
+.device-days summary:focus-visible, .device-days a:focus-visible { outline: 3px solid #a34314; outline-offset: 2px; }
+.device-days fieldset { border: 1px solid #668178; border-radius: 12px; padding: 8px 12px; margin: 12px 0; }
+.device-days label { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; min-height: 44px; gap: 8px; margin: 4px 0; }
+.device-days input[type=checkbox] { width: 24px; height: 24px; min-height: 24px; accent-color: #165548; }
+.device-days small { display: block; margin-top: 8px; }
+.device-days article { border-top: 1px solid #b4c9c1; padding-block: 10px; }
+.device-days h3 { margin: 2px 0; }
+.device-days button { margin-bottom: 8px; }
+.device-days #message { font-weight: 650; }
+
+.today-card { padding: 14px 18px; margin-block: 14px; color: #173b36; background: #e7efe9; border-radius: 18px; overflow-wrap: anywhere; }
+.today-card.today-active { border-left: 5px solid #136452; background: #edf4ee; }
+.today-card .today-time { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: 12px; }
+.today-card h2 { font: 700 1rem/1.4 system-ui, sans-serif; margin: 0; }
+.today-card h3 { margin: 2px 0; font: 600 clamp(1.4rem, 4vw, 1.8rem)/1.25 Georgia, serif; }
+.today-card p, .today-card .today-time span { margin: 5px 0; font-size: 1rem; }
+.today-card .today-leave { font-weight: 650; }
+.today-card .today-actions:not([hidden]) { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.today-card .today-actions button { max-width: 100%; min-height: 44px; margin: 0; font-size: 1rem; }
+.today-card [hidden] { display: none; }
+.today-card h2:focus-visible { outline: 3px solid #995117; outline-offset: 3px; }
+
+/* Native print on the live page must not expose other days or account data.
+   The selected itinerary has its own isolated print document. */
+@media print {
+  @page { margin: 0; }
+  body > * { display: none !important; }
+  body::before { content: attr(data-print-hint); display: block; padding: 20mm; }
+}

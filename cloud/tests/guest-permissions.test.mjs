@@ -16,7 +16,7 @@ test('guest permission choices require exactly two explicit booleans and default
     { ...none, spending: 1 }, { ...none, reservations: 'true' }, { ...none, privateNotes: true }]) {
     assert.throws(() => guestPermissions(value), TypeError);
   }
-  const granted = { spending: true, reservations: true };
+  const granted = { spending: true, reservations: true, spendingVersion: 2 };
   assert.deepEqual(guestPermissions(granted), granted);
   assert.notEqual(guestPermissions(granted), granted);
 });
@@ -26,9 +26,11 @@ for (const spending of [false, true]) for (const reservations of [false, true]) 
     const trip = {
       tripId: 'plan', title: 'Town', currency: 'EUR', planning: { notes: 'Private' }, budgetMinor: 500,
       days: [{ dayId: 'day', visits: [{ visitId: 'visit', name: 'Pier', note: 'Private note' }] }],
-      expenses: [{ dayId: 'day', expenseId: 'paid', description: 'Ticket', amountMinor: 300, payerId: 'Private payer' }],
+      participants: [{ id: 'paying', name: ['Private', 'example.invalid'].join('@'), budgetMinor: 9124 }],
+      expenses: [{ dayId: 'day', expenseId: 'paid', description: 'Ticket', amountMinor: 300,
+        payerId: 'paying', budgetOwnerId: 'paying' }],
       reservations: [{ dayId: 'day', visitId: 'visit', time: '10:30', status: 'confirmed',
-        amountMinor: 1275, providerReference: 'Private reference', attendeeIds: ['Private guest'], refunds: [] }],
+        amountMinor: 1275, providerReference: 'Private reference', attendeeIds: ['Private guest'], refunds: [], paymentIds: [] }],
       visitFacts: [{ visitId: 'visit', actualDate: '2032-02-29', note: 'Private reflection' }],
     };
     for (const role of ['viewer', 'editor']) {
@@ -38,7 +40,10 @@ for (const spending of [false, true]) for (const reservations of [false, true]) 
       assert.equal(Object.hasOwn(view, 'expenses'), spending);
       assert.equal(Object.hasOwn(view, 'reservations'), reservations);
       assert.equal(view.days[0].visits[0].fixed, reservations);
-      assert.doesNotMatch(JSON.stringify(view), /Private|providerReference|notes?|budgetMinor|payerId|refunds|attendeeIds|1275/);
+      assert.doesNotMatch(JSON.stringify(view), /Private|example.invalid|providerReference|notes?|budgetMinor|refunds|attendeeIds|1275/);
+      assert.equal(Object.hasOwn(view, 'travelers'), spending);
+      assert.equal(Object.hasOwn(view, 'spending'), spending);
+      if (!spending) assert.doesNotMatch(JSON.stringify(view), /paying|payerId|allocations|beneficiaryIds|spentMinor/);
       if (reservations) assert.equal(view.reservations[0].time, '10:30');
       if (spending) assert.equal(view.expenses[0].description, 'Ticket');
     }
@@ -79,7 +84,7 @@ test('a hidden booking and its reminder cannot change a spending-only delay esti
   trip.reservations = [];
   const query = { dayId, baseTime: clock.baseTime, delayMinutes: clock.delayMinutes };
   const scope = { uid: 'guest', role: 'editor', membershipVersion: 'version', now: () => clock.now,
-    permissions: { spending: true, reservations: false } };
+    permissions: { spending: true, reservations: false, spendingVersion: 2 } };
   const baseline = delayReport(trip, query, scope);
   assert.equal(baseline.options[0].knownDeltaMinor, -2700);
   const other = trip.days[1];
@@ -105,4 +110,27 @@ test('the planning copy removes a hidden reminder with its booking and remains v
   assert.deepEqual(visible.checklist, []);
   assert.equal(guestPlanningView(scheduled, { reservations: true }), scheduled);
   assert.equal(scheduled.checklist.length, 1);
+});
+
+test('Today projects one named clock for an empty dated day and normalizes legacy stop modes', () => {
+  const days = [
+    { dayId: 'full', date: '2030-03-01', visits: [
+      { visitId: 'tower', name: 'Tower', mode: ' ON foot ', timeZone: 'Europe/Paris' },
+      { visitId: 'museum', name: 'Museum', mode: 'rail', timeZone: 'Europe/Paris' },
+    ] },
+    { dayId: 'empty', date: '2030-03-02', visits: [] },
+    { dayId: 'relative', visits: [] },
+  ];
+  const routeData = { days: days.map(({ dayId }) => ({
+    dayId, timeZone: 'Europe/London', origin: 'Private origin', returnTo: 'Private destination',
+  })), stops: [], legs: [] };
+  const view = () => sharedView({ days, routeData }, 'viewer', { spending: false, reservations: false });
+  const projected = view();
+  assert.deepEqual(projected.days.map(day => day.timeZone), [undefined, 'Europe/London', undefined]);
+  assert.deepEqual(projected.days[0].visits.map(stop => stop.mode), ['walking', 'train']);
+  assert.doesNotMatch(JSON.stringify(projected), /Private|routeData|origin|returnTo|expenses|reservations/);
+  for (const invalid of ['+09:00', 'Invalid/Place', '', null, {}, 'x'.repeat(101)]) {
+    routeData.days[1].timeZone = invalid;
+    assert.equal(Object.hasOwn(view().days[1], 'timeZone'), false);
+  }
 });

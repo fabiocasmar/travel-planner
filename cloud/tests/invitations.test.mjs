@@ -23,6 +23,15 @@ async function fixture(t) {
     const url = route.request().url();
     if (url === origin + '/shared/') return route.fulfill({ contentType: 'text/html',
       body: '<style>' + css + '</style><main id="extensions"></main>' });
+    if (url === origin + '/shared/payments.mjs') return route.fulfill({
+      contentType: 'text/javascript', body: readFileSync(new URL('../sync/payments.mjs', import.meta.url), 'utf8'),
+    });
+    if (url === origin + '/shared/itinerary.mjs') return route.fulfill({
+      contentType: 'text/javascript', body: readFileSync(new URL('../sync/itinerary.mjs', import.meta.url), 'utf8'),
+    });
+    if (url === origin + '/shared/transport.mjs') return route.fulfill({
+      contentType: 'text/javascript', body: readFileSync(new URL('../../src/domain/transport.mjs', import.meta.url), 'utf8'),
+    });
     if (url === origin + '/shared/i18n/language.mjs') return route.fulfill({
       contentType: 'text/javascript', body: readFileSync(new URL('../../src/i18n/language.mjs', import.meta.url)),
     });
@@ -125,11 +134,21 @@ test('a failed update never claims success or displays upstream details, and ret
   assert.match(await page.getByRole('article').innerText(), /Can view/);
 });
 
+test('a legacy spending preview shows the known amount without inventing an unreported payer', async t => {
+  const { page } = await fixture(t);
+  const text = await page.evaluate(async () => {
+    const { paymentDetails } = await import('/shared/payments.mjs');
+    return paymentDetails({ currency: 'JPY' }, { description: 'Boat', amountMinor: 300 }).textContent;
+  });
+  assert.match(text, /Boat.*300/);
+  assert.doesNotMatch(text, /Paid by|Traveler|undefined/);
+});
+
 test('a blocked membership shows the intended rights for explicit repair', async t => {
   const { page, button, mount, reply, calls } = await fixture(t);
   await mount(owner);
   await button('Manage access').click();
-  const permissions = { spending: true, reservations: false };
+  const permissions = { spending: true, reservations: false, spendingVersion: 2 };
   const guest = { email, role: 'editor', status: 'active', permissions, version: 'blocked' };
   await reply([{ ...guest, blocked: true }]);
   const row = page.getByRole('article');
@@ -172,6 +191,34 @@ test('the guest preview keeps a legacy receipt with an unknown amount or currenc
   }
 });
 
+test('shared spending explains the scope of balances independently of private records', async t => {
+  const { page } = await fixture(t);
+  const caption = await page.evaluate(async () => {
+    const { spendingSummary } = await import('/shared/payments.mjs');
+    const summary = spendingSummary({ currency: 'EUR', travelers: [], spending: {
+      paidMinor: 2500, knownMinor: 2800, incomplete: false, accounts: [], debts: [],
+    } });
+    return summary.querySelector('small').textContent;
+  });
+  assert.match(caption, /before refunds/i);
+  assert.match(caption, /route estimates/i);
+  assert.match(caption, /owner.*before settling/i);
+});
+
+test('the shared owner caption distinguishes gross totals from settlement balances', async t => {
+  const { page } = await fixture(t);
+  const caption = await page.evaluate(async () => {
+    const { spendingSummary } = await import('/shared/payments.mjs');
+    const summary = spendingSummary({ currency: 'EUR', travelers: [], spending: {
+      paidMinor: 2500, knownMinor: 2800, incomplete: false, accounts: [], debts: [],
+    } }, { owner: true });
+    return summary.querySelector('small').textContent;
+  });
+  assert.match(caption, /paid and forecast totals.*before refunds/i);
+  assert.match(caption, /group balances include refunds and recorded settlements/i);
+  assert.doesNotMatch(caption, /check with the owner/i);
+});
+
 test('a duplicate invite keeps proposed rights for review in Change access without an extra write', async t => {
   const { page, button, mount, reply, calls } = await fixture(t);
   await mount(owner);
@@ -190,7 +237,7 @@ test('a duplicate invite keeps proposed rights for review in Change access witho
   assert.equal(await page.getByRole('combobox', { name: 'Permission', exact: true }).inputValue(), 'editor');
   await button('Save access').click();
   assert.deepEqual((await calls()).at(-1), ['invitations', { action: 'update', email, role: 'editor',
-    permissions: { spending: true, reservations: false }, expectedVersion: guest.version }]);
+    permissions: { spending: true, reservations: false, spendingVersion: 2 }, expectedVersion: guest.version }]);
 });
 
 test('switching languages keeps pending permissions and the open guest preview without translating user labels', async t => {
@@ -222,7 +269,7 @@ test('switching languages keeps pending permissions and the open guest preview w
   assert.ok(await preview.getByRole('heading', { name: 'Spending', exact: true }).isVisible());
   assert.ok(await page.getByLabel(shared['Share spending'], { exact: true }).isChecked());
   assert.ok(await page.getByLabel(shared['Share reservations'], { exact: true }).isChecked());
-  assert.match(await preview.innerText(), /Admission.*12,09/);
+  assert.match(await preview.innerText(), /Admission\s+12,09\s+EUR/);
   assert.match(await preview.innerText(), /Gardens · confirmada · 19\/03\/2030/);
   assert.ok(await button(shared['Move '] + 'Share spending').isDisabled());
   assert.ok(await button(shared['Save access']).isEnabled());
@@ -295,4 +342,23 @@ test('a read can be dismissed and losing access still removes a pending write', 
   await page.evaluate(() => window.dispose());
   await reply([{ email, role: 'viewer', status: 'pending' }]);
   assert.equal(await page.locator('main').innerHTML(), '');
+});
+
+test('an older spending grant starts unchecked and explains the expanded sharing choice to the owner', async t => {
+  const { page, button, mount, reply, calls } = await fixture(t);
+  await mount(owner);
+  await button('Manage access').click();
+  const member = { email, role: 'editor', status: 'active', version: 'old', reviewSpending: true,
+    permissions: { spending: false, reservations: true } };
+  await reply([member]);
+  await page.getByText(/Spending is hidden/).waitFor();
+  await button('Change access for ' + email).click();
+  const choice = page.getByLabel('Share spending');
+  assert.equal(await choice.isChecked(), false);
+  assert.equal(await page.getByLabel('Share reservations').isChecked(), true);
+  await choice.check();
+  await page.getByText(/previous payments, traveler labels, payers, splits, beneficiaries, reimbursements, balances and the forecast/).waitFor();
+  await button('Save access').click();
+  assert.deepEqual((await calls()).at(-1), ['invitations', { action: 'update', email, role: 'editor',
+    permissions: { spending: true, reservations: true, spendingVersion: 2 }, expectedVersion: 'old' }]);
 });

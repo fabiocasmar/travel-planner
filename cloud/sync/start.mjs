@@ -35,6 +35,36 @@ function mountAccess(container, context) {
   });
 }
 
+let historyPanel, historyKey;
+function closeHistory() {
+  historyPanel?.remove();
+  historyPanel = historyKey = undefined;
+}
+
+window.addEventListener('offline', closeHistory);
+
+// The offline shell never needs this module or a copy of the history.
+function mountHistory(container, { state, client }) {
+  const key = state.scope + ':' + state.role;
+  // Hold a reader's current page and focus while edits arrive, including
+  // this client's pending save. A different scope must fetch its own page.
+  if (historyKey === key && !state.refreshing && !state.showSavedDay
+      && ['confirmed', 'pending', 'conflict', 'rejected', 'offline'].includes(state.phase)) return;
+  closeHistory();
+  if (state.phase !== 'confirmed') return;
+  const panel = document.createElement('div');
+  historyPanel = panel;
+  historyKey = key;
+  // Every active role can read itinerary history, independently of the
+  // optional files, chat and invitation features.
+  container.after(panel);
+  import('./activity.mjs').then(({ mountActivity }) => {
+    if (panel.isConnected) mountActivity(panel, client.history);
+  }).catch(() => {
+    if (panel.isConnected) bindText(panel, () => t('History unavailable. Reload to try again.'));
+  });
+}
+
 const files = document.createElement('div');
 let dispose, key;
 
@@ -179,6 +209,8 @@ installLanguage(shared, () => {
   refreshNotice();
   refreshLanguage();
 });
+// Apply the stored language to direct-print guidance before any access read.
+refreshLanguage();
 const offline = await createOfflineDay({ t, locale, calendarDate, bindText });
 if (offline.planner) {
   let owner = false, signOut;
@@ -237,6 +269,7 @@ if (offline.planner) {
 mountSharedTrip({
   ...offline,
   onChange(next) {
+    if (!next.trip || next.refreshing || next.showSavedDay) closeHistory();
     offline.onChange?.(next);
     // Keep ordinary form inputs, but a proposal that was already granted
     // must be fetched and reviewed again after losing connectivity.
@@ -244,10 +277,12 @@ mountSharedTrip({
   },
   mount(container, context) {
     mountAccess(container, context);
+    mountHistory(container, context);
     mountFiles(container, context);
     mountChat(container, context);
   },
   onExit(reason, scope) {
+    closeHistory();
     closeInvitations();
     pendingReview = undefined;
     closeFiles();

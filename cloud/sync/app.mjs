@@ -1,18 +1,21 @@
 import { calendarDate, decimalInput, decimalText, feedback, money, t, watchValues } from './i18n/language.mjs';
+import { createSharedPrinter } from './ui/print.mjs';
+import { todayCard } from './ui/today.mjs';
 import { baseOf, createSyncClient } from './client.mjs';
+import { parseAmount, sharedPayment } from './money.mjs';
+import { renderSchedule, scheduleDraft, travelDetails } from './itinerary.mjs';
+import { expenseDraft, paymentDetails, refreshAmounts, renderExpense, spendingSummary } from './payments.mjs';
 
 const byId = name => document.getElementById(name);
 const panel = byId('draft');
 const refreshValues = watchValues(panel);
 const signOut = byId('sign-out');
+const sharedPrinter = createSharedPrinter();
 let state, draft, client;
 
 export function refreshLanguage() {
-  if (!state) return;
-  if (draft?.type === 'expense' && !draft.invalidSeparator) {
-    const value = draft.amount.trim();
-    if (/^\d+[.,]\d*$/.test(value)) draft.amount = decimalText(value.replace(',', '.'));
-  }
+  if (!state) return sharedPrinter();
+  if (draft?.type === 'expense' || draft?.type === 'settlement') refreshAmounts(draft);
   // Extension labels update in place. Only the sync client should decide
   // whether suspended owner panels can resume after an access check.
   render();
@@ -51,15 +54,7 @@ function input(label, key, type = 'text', options) {
   } else control.type = type;
   control.name = key;
   control.value = draft[key] ?? '';
-  control.oninput = () => {
-    draft[key] = control.value;
-    if (draft.invalidField === key) {
-      draft.invalidField = draft.error = '';
-      control.removeAttribute('aria-invalid');
-      control.removeAttribute('aria-describedby');
-      byId('draft-error')?.remove();
-    }
-  };
+  control.oninput = () => { draft[key] = control.value; };
   field.append(control);
   panel.append(field);
   return control;
@@ -69,18 +64,6 @@ function amount(minor) {
   const { currency } = state.trip;
   if (!currency || minor == null) return t('Unknown');
   return money(minor, currency);
-}
-
-function expenseAmount(input) {
-  const value = decimalInput(input);
-  const digits = new Intl.NumberFormat('en', { style: 'currency', currency: state.trip.currency })
-    .resolvedOptions().maximumFractionDigits;
-  // Match the entire amount before converting any digits to minor units.
-  const match = /^(\d+)(?:\.(\d+))?$/.exec(value.trim());
-  if (draft.invalidSeparator || !match || match[2]?.length > digits) throw new Error('Check the amount and currency.');
-  const minor = Number(match[1] + (match[2] ?? '').padEnd(digits, '0'));
-  if (!Number.isSafeInteger(minor) || minor <= 0) throw new Error('Check the amount and currency.');
-  return minor;
 }
 
 function hideDraft() {
@@ -97,7 +80,9 @@ function clearDraft() {
 // The plan is rebuilt when a draft opens or a watch delivers a new
 // revision. Match actions by record identity even after a rename or move.
 const openers = new Map();
-const keyFor = fields => fields.type + ':' + (fields.visitId ?? fields.dayId ?? '');
+const keyFor = fields => fields.type + ':' + (fields.type === 'settlement'
+  ? fields.entry.fromId + ':' + fields.entry.toId
+  : fields.visitId ?? fields.dayId ?? fields.settlementId ?? '');
 function trigger(label, fields, name) {
   const button = action(label, () => begin(fields), name);
   openers.set(keyFor(fields), button);
@@ -383,6 +368,22 @@ function moveFields(stale) {
   populate();
 }
 
+// Exact shares are created dynamically. Clear their accessible error
+// state just like any other field, including when the split is changed.
+panel.addEventListener('input', ({ target }) => {
+  if (!draft?.invalidField && !draft?.splitError) return;
+  const changedSplit = target.name === 'split' && draft.invalidField.startsWith('exact-');
+  const changedGroup = draft.splitError && /^(?:equal-|exact-|amount$|split$|benefits-|payerId$|reimburse$)/.test(target.name);
+  if (draft.invalidField !== target.name && !changedSplit && !changedGroup) return;
+  draft.invalidField = draft.error = '';
+  draft.splitError = false;
+  for (const control of panel.querySelectorAll('[aria-describedby="draft-error"]')) {
+    control.removeAttribute('aria-invalid');
+    control.removeAttribute('aria-describedby');
+  }
+  byId('draft-error')?.remove();
+});
+
 // Only a new error gets a live announcement. Background renders retain
 // the visible text and field relation. Rejected writes use focus instead.
 function reportDraftError(current, message, announce = true) {
@@ -397,7 +398,7 @@ function showDraftError() {
   draft.announceError = false;
   notice.tabIndex = -1;
   panel.append(notice);
-  const invalid = [...panel.querySelectorAll('input')].find(control => control.name === draft.invalidField);
+  const invalid = [...panel.querySelectorAll('input,select')].find(control => control.name === draft.invalidField);
   if (invalid) {
     invalid.setAttribute('aria-invalid', 'true');
     invalid.setAttribute('aria-describedby', notice.id);
@@ -431,6 +432,62 @@ function renderDraft() {
   panel.setAttribute('aria-labelledby', heading.id);
   panel.replaceChildren(heading);
   if (type === 'delay') return renderDelay(stale, waiting);
+  if (type === 'reschedule') {
+    const current = draft;
+    return renderSchedule(panel, {
+      state, draft, client, el, command, input, stale, waiting, reportDraftError, showDraftError,
+      refresh() {
+        if (draft === current) refreshReview();
+      },
+      cancel: cancelDraft,
+      rebase() {
+        draft.base = baseOf(state.trip);
+        draft.conflict = false;
+        draft.error = '';
+        render();
+        focusDraft();
+      },
+    });
+  }
+  if (type === 'expense') {
+    const current = draft;
+    if (!state.trip.travelers) return clearDraft();
+    return renderExpense(panel, {
+      state, draft, client, input, stale, waiting, sharedPayment, parseAmount, showDraftError,
+      refresh(reply = false) {
+        if (draft !== current) return;
+        if (draft.error) draft.announceError = true;
+        if (reply && !panel.contains(document.activeElement)) return refreshReview();
+        renderDraft();
+        const invalid = panel.querySelector('[aria-invalid=true]');
+        if (invalid) invalid.focus();
+        else focusDraft();
+      },
+      cancel: cancelDraft,
+      restart() {
+        const day = state.trip.days.find(item => item.dayId === dayId);
+        const { description, amount, invalidSeparator } = current;
+        const fresh = expenseDraft(state, dayId, day.offset + 1);
+        const sameCurrency = fresh.currency === current.currency;
+        // Participant IDs may be reused by position. Compare the entire
+        // ordered roster, including labels. A blank label could be a
+        // hidden contact changed by another session.
+        const unchanged = sameCurrency && current.travelerVersion === fresh.travelerVersion
+          && current.roster.length === fresh.roster.length
+          && current.roster.every(({ id, name }, i) => id === fresh.roster[i].id && name === fresh.roster[i].name
+            && (name || current.base.revision === state.trip.revision));
+        // Even a fresh linked default must not replace an explicit payer.
+        const keep = unchanged ? {
+          payerId: current.payerId, split: current.split, equal: current.equal, exact: current.exact,
+          invalidShares: current.invalidShares, benefits: current.benefits, reimburse: current.reimburse,
+        } : { payerId: '' };
+        draft = { ...fresh, ...keep, base: baseOf(state.trip), description,
+          ...(sameCurrency && { amount, invalidSeparator }) };
+        renderDraft();
+        focusDraft();
+      },
+    });
+  }
   const { destination, index } = type === 'move' ? moveSlot() : {};
   const lockedMove = type === 'move' && (destination?.scheduleEditable === false
     || state.trip.days.some(day => day.scheduleEditable === false && day.visits.some(visit => visit.visitId === visitId)));
@@ -479,20 +536,32 @@ function renderDraft() {
         return { type, visitId, actualDate };
       };
       break;
-    case 'expense': {
-      input(t('Description'), 'description');
-      const value = input(t('Amount'), 'amount');
-      value.inputMode = 'decimal';
-      // Switching languages must never turn invalid grouping into a valid payment.
-      value.addEventListener('input', () => {
-        draft.invalidSeparator = value.value.includes(decimalText('.') === ',' ? '.' : ',');
-      });
-      panel.append(el('small', state.trip.currency + t(' · Record a payment made by the first traveler.')));
-      label = t('Save expense');
+    case 'settlement':
+    case 'reverseSettlement': {
+      if (state.role !== 'owner') return clearDraft();
+      const reverse = type === 'reverseSettlement';
+      panel.append(el('p', draft.line()));
+      if (!reverse) {
+        const amount = input(t('Settlement amount'), 'amount');
+        amount.inputMode = 'decimal';
+        amount.addEventListener('input', () => {
+          draft.invalidSeparator = amount.value.includes(decimalText('.') === ',' ? '.' : ',');
+        });
+      }
+      panel.append(el('small', reverse
+        ? t('This restores the balance. No money will be sent. Trip spending stays unchanged.')
+        : t('Record only repayments already made. No money will be sent. Trip spending stays unchanged.')));
+      label = reverse ? t('Confirm reversal') : t('Confirm settlement');
       save = () => {
-        const description = draft.description.trim();
-        if (!description) throw new Error('Please complete this field.');
-        return { type, dayId, expense: { expenseId: crypto.randomUUID(), description, amountMinor: expenseAmount(draft.amount) } };
+        const { settlementId, entry } = draft;
+        if (reverse) return { type, settlementId };
+        const { currency } = state.trip;
+        if (draft.invalidSeparator) throw new TypeError('Check the settlement amount and currency.');
+        const amountMinor = parseAmount(decimalInput(draft.amount), currency);
+        if (!amountMinor || amountMinor > entry.amountMinor) {
+          throw new TypeError('Enter a positive amount within the outstanding balance.');
+        }
+        return { type, settlement: { ...entry, settlementId, currency, amountMinor } };
       };
       break;
     }
@@ -518,7 +587,9 @@ function renderDraft() {
     const message = latest ? t(' Latest name · ') + latest.name : '';
     panel.append(el('p', t('The shared plan changed. Your draft has been kept.') + message, 'notice'));
     const done = state.trip.visitFacts.some(fact => fact.visitId === visitId);
-    if (type === 'undo') {
+    if (type === 'settlement' || type === 'reverseSettlement') {
+      panel.append(el('small', t('Cancel this draft and review the latest balances.')));
+    } else if (type === 'undo') {
       const { trip } = state;
       // A later route can have its own undo, even one of the same kind.
       if (base.currentVersionId !== trip.currentVersionId || base.routeRevision !== trip.routeRevision
@@ -556,8 +627,7 @@ function renderDraft() {
       void client.apply(save(), base);
     } catch (error) {
       reportDraftError(draft, error.message);
-      draft.invalidField = type === 'expense' ? (draft.description.trim() ? 'amount' : 'description')
-        : type === 'complete' ? 'actualDate' : 'name';
+      draft.invalidField = type === 'complete' ? 'actualDate' : type === 'settlement' ? 'amount' : 'name';
       renderDraft();
       panel.querySelector('[aria-invalid]')?.focus();
     }
@@ -640,15 +710,21 @@ function itinerary(day, editable) {
   const heading = el('h2', [t('Day ') + number, calendarDate(date)].filter(Boolean).join(' · '));
   section.append(readingTarget('day:' + dayId, heading));
   if (day.scheduleEditable === false) section.append(el('small', t('Schedule changes are unavailable on this day.')));
-  for (const { visitId, name, time, location, fixed } of visits) {
+  for (const visit of visits) {
+    const { visitId, name, time, location, fixed } = visit;
     const row = el('article');
     const fact = trip.visitFacts.find(v => v.visitId === visitId);
     if (fact) row.append(el('p', name + t(' · visited ') + calendarDate(fact.actualDate)));
     else {
       row.append(el('strong', name), el('small', [time, location, fixed && t('Fixed')].filter(Boolean).join(' · ')));
+      const details = travelDetails(visit);
+      if (details) row.append(el('small', details));
       if (editable) {
         const tools = el('div', null, 'line');
-        if (!trip.offlineDay) tools.append(trigger(t('Rename'),
+        if (!trip.offlineDay && !fixed && day.scheduleEditable !== false) {
+          tools.append(trigger(t('Edit schedule'), scheduleDraft(dayId, visit), t('Edit schedule {0}', name)));
+        }
+        if (!trip.offlineDay && (!fixed || state.role === 'owner')) tools.append(trigger(t('Rename'),
           { type: 'edit', title: () => t('Rename ') + name, visitId, name }, t('Rename ') + name));
         const target = trip.days.find(d => d.dayId !== dayId && d.scheduleEditable !== false);
         if (day.scheduleEditable !== false && !trip.offlineDay && !fixed && (target || reorder)) tools.append(trigger(t('Move'), {
@@ -670,9 +746,7 @@ function itinerary(day, editable) {
   const payments = trip.expenses?.filter(e => e.dayId === dayId) ?? [];
   if (payments.length) section.append(readingTarget('paid:' + dayId, el('h2', t('Paid'))));
   for (const item of payments) {
-    const line = el('p', null, 'line');
-    line.append(el('span', item.description), el('strong', amount(item.amountMinor)));
-    section.append(readingTarget('expense:' + item.expenseId, line));
+    section.append(readingTarget('expense:' + item.expenseId, paymentDetails(trip, item)));
   }
   if (editable && !trip.offlineDay) {
     const tools = el('div', null, 'line');
@@ -685,15 +759,14 @@ function itinerary(day, editable) {
         zone: day.delay.zone, baseTime: day.delay.startTime, delayMinutes: '0',
       }, t('Compare after a delay on day ') + number));
     }
-    if (date && trip.currency) tools.append(trigger(t('Add expense'), {
-      type: 'expense', title: () => t('Add expense for day ') + number, dayId, amount: '', description: '',
-    }, t('Add expense for day ') + number));
+    if (date && trip.currency && trip.travelers) tools.append(trigger(t('Add expense'),
+      expenseDraft(state, dayId, number), t('Add expense for day ') + number));
     section.append(tools);
   }
   return section;
 }
 
-let suspendedFocus;
+let suspendedFocus, previousScope, spendingOpenFor;
 
 function availableControl(node) {
   return node?.isConnected && !node.disabled && !node.closest('[hidden],[inert]');
@@ -714,7 +787,19 @@ function render() {
   suspendedFocus = undefined;
   openers.clear();
   readingTargets.clear();
+  // The guest preview may contain another spending breakdown. Only
+  // restore the current trip's disclosure, never a previous role's data.
+  const scope = state.trip && state.scope + ':' + state.role + ':' + state.trip.tripId;
+  const disclosure = byId('spending-details');
+  if (disclosure) spendingOpenFor = disclosure.parentElement.open ? previousScope : undefined;
+  if (scope !== spendingOpenFor) spendingOpenFor = undefined;
+  previousScope = scope;
   renderPage();
+  const next = byId('summary').querySelector('.spending-summary summary');
+  if (next) {
+    next.id = 'spending-details';
+    next.parentElement.open = Boolean(scope && spendingOpenFor === scope);
+  }
   if (!resume && availableControl(focused)) return;
   const { key, id, field, start, end, direction } = target;
   const match = key ? openers.get(key) : id ? byId(id)
@@ -730,6 +815,7 @@ function render() {
 }
 
 function renderPage() {
+  const print = sharedPrinter(state);
   const { phase, trip, role, change } = state;
   const status = byId('status'), summary = byId('summary'), plan = byId('plan');
   const labels = { refreshFailed: state.pending
@@ -766,9 +852,33 @@ function renderPage() {
   meta.append(el('span', t('Revision ') + trip.revision), el('span', t('Route ') + trip.routeRevision),
     el('span', t('Visits ') + trip.factsRevision), el('span', t(role)));
   summary.append(Object.assign(el('h1', trip.title), { id: 'shared-title', tabIndex: -1 }), meta, el('small', t('Active version ') + trip.currentVersionId));
+  if (state.travelerVersion && !trip.offlineDay) {
+    const person = state.traveler;
+    summary.append(el('small', person ? t('Your traveler · ') + t('Traveler ') + person.number
+      + (person.name ? ' · ' + person.name : '') : t('Your traveler is unresolved.')));
+  }
+  if (print) summary.append(print);
+  if (trip.spending && trip.currency) summary.append(spendingSummary(trip, {
+    owner: role === 'owner', trigger: phase === 'confirmed' && !state.pending && !draft ? trigger : null,
+  }));
   const scenario = trip.selectedScenario;
   if (scenario) summary.append(el('small', t('Scenario ') + scenario.scenarioId + ' · ' + scenario.revisionId));
   const editable = role !== 'viewer' && !state.pending && !draft;
+  // The same caveat applies to every stop without reservation access.
+  // Never identify which stop might have a private booking.
+  const pending = state.pending?.operation;
+  const queued = pending?.type === 'complete' && !['conflict', 'rejected'].includes(phase)
+    ? [{ visitId: pending.visitId, actualDate: pending.actualDate }] : [];
+  // Only Today can advance a saved stop optimistically. Keep the trip,
+  // full itinerary and confirmed facts unchanged until the host replies.
+  const facts = trip.offlineDay ? [...trip.visitFacts, ...queued] : trip.visitFacts;
+  summary.append(todayCard({ ...trip, visitFacts: facts, itineraryOnly: !Array.isArray(trip.reservations) }, {
+    offline: Boolean(trip.offlineDay || phase === 'offline'), queued,
+    queueState: 'automatic',
+    complete: editable && (phase === 'confirmed' || trip.offlineDay)
+      ? ({ stop, clock }) => client.apply({ type: 'complete', visitId: stop.visitId, actualDate: clock.date })
+      : undefined,
+  }));
   if (editable && !trip.offlineDay) {
     summary.append(reviewFile());
     if (trip.undo) {
@@ -832,7 +942,11 @@ export function mountSharedTrip({
       if (draft && next.phase === 'rejected') {
         reportDraftError(draft, next.protectedDetails ? 'This change affects protected details. Ask the owner to review it.'
           : 'The change was rejected. Check your draft.', false);
-        if (draft.type === 'delay') draft.conflict = true;
+        if (draft.type === 'delay' || draft.type === 'reschedule') draft.conflict = true;
+        if (draft.type === 'expense') {
+          draft.review = null;
+          draft.rejected = true;
+        }
       }
       // A rejected edit triggers a scoped re-read. Keep the owner inputs
       // suspended until it succeeds, unless access itself has changed.

@@ -48,7 +48,7 @@ test('date labels never shift and decimal input preserves exact currency precisi
 test('all explicit planner message keys and placeholders have a translation', () => {
   const source = new URL('../src/', import.meta.url);
   const files = ['app.mjs', ...readdirSync(new URL('ui/', source)).filter(name =>
-    name.endsWith('.mjs') && !['hosted.mjs', 'cloud-usage.mjs', 'draft-fields.mjs', 'cloud-trash.mjs', 'drafts.mjs', 'owner-conflicts.mjs', 'owner-assistant.mjs'].includes(name)).map(name => 'ui/' + name)];
+    name.endsWith('.mjs') && !['hosted.mjs', 'hosted-weather.mjs', 'cloud-usage.mjs', 'draft-fields.mjs', 'cloud-trash.mjs', 'itineraries.mjs', 'drafts.mjs', 'owner-conflicts.mjs', 'owner-assistant.mjs'].includes(name)).map(name => 'ui/' + name)];
   for (const file of files) {
     const text = readFileSync(new URL(file, source), 'utf8');
     for (const key of explicitKeys(text)) {

@@ -3,16 +3,21 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { requireFields } from '../src/domain/validation.mjs';
-import { sharedView, createCloudTrips } from './plans.mjs';
+import { sharedView, createCloudTrips, travelerVersion } from './plans.mjs';
 import { digest } from './records.mjs';
 
 const workerPath = '/shared/offline-worker.mjs';
 // Public imports needed to open a saved day. Optional routes and private
 // capabilities belong in the per-host available map, outside this shell.
+// Keep the reader's existing module URL and its import-free offline dependency.
 const assets = new Map([
+  ['/shared/domain/today.mjs', ['../../src/domain/today-plan.mjs', 'text/javascript']],
+  ['/shared/ui/today.mjs', ['../../src/ui/today.mjs', 'text/javascript']],
   ['/shared/i18n/language.mjs', ['../../src/i18n/language.mjs', 'text/javascript']],
   ['/shared/i18n/shared.mjs', ['../../src/i18n/shared.mjs', 'text/javascript']],
   ['/shared/i18n/domain.mjs', ['../../src/i18n/domain.mjs', 'text/javascript']],
+  ['/shared/ui/print.mjs', ['../../src/ui/print.mjs', 'text/javascript']],
+  ['/shared/device-days.mjs', ['device-days.mjs', 'text/javascript']],
   ['/shared/offline.mjs', ['offline.mjs', 'text/javascript']],
   ['/shared/offline-ui.mjs', ['offline-ui.mjs', 'text/javascript']],
   ['/shared/', ['index.html', 'text/html']],
@@ -20,6 +25,10 @@ const assets = new Map([
   ['/shared/start.mjs', ['start.mjs', 'text/javascript']],
   ['/shared/app.mjs', ['app.mjs', 'text/javascript']],
   ['/shared/client.mjs', ['client.mjs', 'text/javascript']],
+  ['/shared/payments.mjs', ['payments.mjs', 'text/javascript']],
+  ['/shared/itinerary.mjs', ['itinerary.mjs', 'text/javascript']],
+  ['/shared/transport.mjs', ['../../src/domain/transport.mjs', 'text/javascript']],
+  ['/shared/money.mjs', ['../../src/domain/money.mjs', 'text/javascript']],
 ]);
 
 const readAsset = file => readFile(new URL('sync/' + file, import.meta.url));
@@ -56,8 +65,9 @@ async function readRequest(req) {
 }
 
 // The storage adapter already limits guest records inside its transaction.
-function project({ trip, role, replayed = false }, scope) {
-  return { scope, role, replayed, trip: role === 'owner' ? sharedView(trip, role) : trip };
+function project({ trip, role, replayed = false, traveler, travelerVersion }, scope) {
+  return { scope, role, replayed, trip: role === 'owner' ? sharedView(trip, role) : trip,
+    ...(travelerVersion && { traveler, travelerVersion }) };
 }
 
 function validateMove(proposal) {
@@ -70,8 +80,12 @@ function validateOperation(op) {
   switch (op?.type) {
     case 'add': requireFields(op.visit, ['name']); break;
     case 'edit': requireFields(op.changes, ['name']); break;
+    case 'settlement': requireFields(op, ['type', 'settlement']); break;
+    case 'reverseSettlement': requireFields(op, ['type', 'settlementId']); break;
     case 'approveDelay': requireFields(op, ['type', 'query', 'candidateId']); break;
+    case 'reschedule':
     case 'complete':
+    case 'completeOffline':
     case 'undo': break;
     case 'expense': requireFields(op.expense, ['expenseId', 'description', 'amountMinor']); break;
     case 'approve':
@@ -84,7 +98,7 @@ function validateOperation(op) {
 
 // A listener can only wake the client. It never forwards raw snapshots.
 // End the wait on membership changes, disconnect, or a short session renewal.
-function watch(res, { trip, member, membershipVersion }, { revision, role }) {
+function watch(res, { trip, member, membershipVersion, guest }, { revision, role, travelerVersion: stamp }) {
   return new Promise((resolve, reject) => {
     const subscriptions = [];
     function finish(changed, error) {
@@ -99,6 +113,11 @@ function watch(res, { trip, member, membershipVersion }, { revision, role }) {
     res.once('close', closed);
     if (res.destroyed) return closed();
     try {
+      if (stamp) {
+        subscriptions.push(guest.onSnapshot(snapshot => {
+          if (!snapshot.exists || travelerVersion(snapshot) !== stamp) finish(true);
+        }, error => finish(false, error)));
+      }
       for (const [ref, field, expected] of [[trip, 'revision', revision], [member, 'role', role]]) {
         subscriptions.push(ref.onSnapshot(snapshot => {
           if (!snapshot.exists || snapshot.get(field) !== expected
@@ -110,6 +129,7 @@ function watch(res, { trip, member, membershipVersion }, { revision, role }) {
 }
 
 function responseStatus(error) {
+  if (error?.code === 'IDENTITY_UNVERIFIED') return 401;
   if (Number.isInteger(error?.status) && error.status >= 400 && error.status < 500) return error.status;
   if (/access denied/i.test(error?.message)) return 403;
   if (/changed|already used|fresh preview|undo is unavailable/i.test(error?.message)) return 409;
@@ -118,7 +138,7 @@ function responseStatus(error) {
   return 503;
 }
 
-export function createSyncHandler({ origin, access, plans = createCloudTrips(access), session, signOut, extensions = {}, ownerChatOnly = false }) {
+export function createSyncHandler({ origin, access, plans = createCloudTrips(access), session, signOut, extensions = {}, ownerChatOnly = false, hostedReader = false }) {
   const host = new URL(origin);
   check(origin === host.origin && (host.protocol === 'https:' ||
     (host.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(host.hostname))));
@@ -126,6 +146,11 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
   const features = ['privateFiles', 'remoteMcp'].filter(name => typeof extensions[name] === 'function');
   const canInvite = typeof extensions.invitations === 'function';
   const available = new Map(assets);
+  // Only explicit multi-day consent installs these reader files. Keep
+  // them outside the baseline shared interface and its one-day cache.
+  available.set('/shared/saved.html', ['saved.html', 'text/html']);
+  available.set('/shared/saved.mjs', ['saved.mjs', 'text/javascript']);
+  available.set('/shared/activity.mjs', ['activity.mjs', 'text/javascript']);
   available.set(workerPath, ['offline-worker.mjs', 'text/javascript']);
   if (canInvite) available.set('/shared/invitations.mjs', ['invitations.mjs', 'text/javascript']);
   if (features.includes('remoteMcp')) {
@@ -140,11 +165,14 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
     const identity = await session(req);
     check(identity?.token && identity.tripId, 401);
     const { token, tripId } = identity;
-    return access.withTrip(token, tripId, 'read', ({ uid, db, trip, role, membershipVersion, tripRevision }) => {
+    return access.withTrip(token, tripId, 'read', ({ uid, db, trip, role, membershipVersion, tripRevision, offlineOrigin }) => {
       check(identity.membershipVersion === undefined || identity.membershipVersion === membershipVersion, 401);
       const scope = digest([uid, tripId, membershipVersion]);
       check(expected === undefined || expected === scope, 403);
-      return { token, tripId, role, scope, trip, tripRevision, membershipVersion, member: db.doc('tripAccess/' + tripId + '/members/' + uid) };
+      const registry = db.collection('tripAccess').doc(tripId);
+      const continuity = hostedReader && offlineOrigin ? digest([uid, tripId, offlineOrigin]) : null;
+      return { token, tripId, role, scope, trip, tripRevision, membershipVersion, continuity, member: registry.collection('members').doc(uid),
+        guest: canInvite && role !== 'owner' ? registry.collection('googleGuests').doc(uid) : null };
     });
   }
 
@@ -157,14 +185,20 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
       await signOut(req, res);
       return { ended: true };
     }
-    const { token, tripId, scope, role } = context;
+    const { token, tripId, scope, role, continuity } = context;
+    const reader = continuity ? { continuity } : {};
     const visible = canInvite && role === 'owner' ? [...features, 'invitations']
       : ownerChatOnly && role !== 'owner' ? features.filter(name => name !== 'remoteMcp') : features;
     switch (action) {
       case 'load':
-        return { ...project(await plans.load(token, tripId, scope), scope), features: visible };
+        return { ...project(await plans.load(token, tripId, scope, canInvite), scope), ...reader, features: visible };
+      case 'history':
+        return plans.history(token, tripId, input, scope);
       case 'watch': {
-        requireFields(input, ['revision', 'role']);
+        const linked = input && Object.hasOwn(input, 'travelerVersion');
+        requireFields(input, ['revision', 'role', ...(linked ? ['travelerVersion'] : [])]);
+        if (linked) check(context.guest && typeof input.travelerVersion === 'string'
+          && /^[a-f0-9]{64}$/.test(input.travelerVersion));
         // Both required authorization reads already include the trip marker.
         // A delayed or lost listener callback must not hide an intervening edit.
         const changed = current => current.role !== input.role
@@ -175,6 +209,12 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
         const fresh = await authorize(req, scope);
         return { changed: hint.changed || changed(fresh) };
       }
+      case 'reviewSchedule':
+        check(role !== 'viewer', 403);
+        return plans.reviewSchedule(token, tripId, input, scope);
+      case 'reviewExpense':
+        check(role !== 'viewer', 403);
+        return plans.reviewExpense(token, tripId, input, scope, canInvite);
       case 'delay':
         check(role !== 'viewer', 403);
         return plans.delay(token, tripId, input, scope);
@@ -185,7 +225,7 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
       case 'apply':
         check(role !== 'viewer', 403);
         validateOperation(input?.operation);
-        return { ...project(await plans.apply(token, tripId, input, scope), scope), features: visible };
+        return { ...project(await plans.apply(token, tripId, input, scope, canInvite), scope), ...reader, features: visible };
       case 'extension':
         requireFields(input, ['name', 'input']);
         if (input.name === 'remoteMcp' && ownerChatOnly) check(role === 'owner', 403);
@@ -212,7 +252,12 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
         const [file, type] = available.get(req.url);
         const data = await readAsset(file);
         res.setHeader('Content-Type', type + '; charset=utf-8');
-        res.end(req.url === workerPath ? await offlineWorker(data) : data);
+        if (req.url === workerPath) return res.end(await offlineWorker(data));
+        // The same protected HTML is stored at opt-in. A hard reload
+        // may bypass the worker and must still check the right host.
+        res.end(hostedReader && file === 'saved.html'
+          ? data.toString().replace('<html lang="en">', '<html lang="en" data-reader-host="planner">')
+          : data);
         return;
       }
       check(req.url === '/shared/api' && req.method === 'POST', 404);
@@ -224,6 +269,9 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
         res.statusCode = responseStatus(error);
         if (ownerChatOnly && res.statusCode === 409 && ['consent', 'revision'].includes(error.code)) {
           return res.end(JSON.stringify({ reason: error.code }));
+        }
+        if ([409, 422].includes(res.statusCode) && error.code === 'OFFLINE_NOT_COMMITTED') {
+          return res.end(JSON.stringify({ reason: 'uncommitted' }));
         }
         res.end(res.statusCode === 422 && error.code === 'protected' ? JSON.stringify({ reason: 'protected' }) : '{}');
       }

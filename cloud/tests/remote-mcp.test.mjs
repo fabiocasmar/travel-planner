@@ -202,6 +202,11 @@ test('a closed approval transaction can recover only an exact live receipt witho
   await native('revoke');
   await assert.rejects(native('approve', input, interrupted));
   assert.equal(edits, 5);
+  const log = await plans.history('guest', tripId, { topic: 'itinerary', before: null });
+  assert.deepEqual(log.entries.map(row => row.revision), [trip.revision + 1, trip.revision]);
+  assert.equal(log.entries[0].author, 'editor');
+  assert.equal(log.entries[0].changes[0].operation, 'approved');
+  assert.doesNotMatch(JSON.stringify(log), /pendingId|key|Harbor|Canary|Private/);
   assert.equal((await plans.load('owner', tripId)).trip.revision, trip.revision + 1);
 });
 
@@ -682,7 +687,7 @@ async function booked(status, { reservations = false, spending = false, day = 0,
   }
   const { trip } = await library({ uid: 'owner', token: 'owner' },
     { action: 'save', expectedRevision: null, trip: bookedTrip });
-  return invited(trip, 'editor', { spending, reservations });
+  return invited(trip, 'editor', { spending, reservations, ...(spending && { spendingVersion: 2 }) });
 }
 
 test('delegated reads disclose a confirmed stop only within the guest reservation permission', async () => {
@@ -847,6 +852,35 @@ test('a protected reminder permits delegated cost reads and blocks whole-trip pr
   assert.doesNotMatch(JSON.stringify(context), /17:45|12:01|4200|reservation|checklist|remind|attendee/i);
   await assert.rejects(tool(token, preview, { baseRevision: context.baseRevision, operations: [] }));
   await assert.rejects(booked('canceled', { spending: true, reminder: true }), /confirmed reservation/);
+});
+
+test('itinerary restore records an approved chat move without reviving the grant, edit or old approval', async () => {
+  const { grant, tripId, native, trip } = await fixture();
+  const { token } = await grant();
+  await pending(token);
+  const { pendingId, impactDigest } = await native('review');
+  const approval = { pendingId, impactDigest, key: 'approved-move' };
+  await native('approve', approval);
+  const changed = (await plans.load('owner', tripId)).trip;
+  const library = createLibrary({ db, access, ownerUid: 'owner', pilotTripId: tripId });
+  const call = input => library({ uid: 'owner', token: 'owner' }, { ...input, tripId });
+  const { versions: [{ id, revision }] } = await call({ action: 'itineraries' });
+  assert.equal(revision, trip.revision);
+  const input = { id, expectedRevision: changed.revision };
+  const { review } = await call({ ...input, action: 'previewItinerary' });
+  assert.ok(review);
+  await call({ ...input, action: 'restoreItinerary', review, key: 'restore-chat' });
+  const current = (await plans.load('owner', tripId)).trip;
+  assert.deepEqual(current.days, trip.days);
+  assert.deepEqual(current.proposalReceipts, changed.proposalReceipts);
+  assert.equal(current.proposalUndo, undefined);
+  assert.equal(current.routeUndo, undefined);
+  assert.equal(current.revision, changed.revision + 1);
+  assert.equal((await native('approve', approval)).replayed, true);
+  await assert.rejects(tool(token, read));
+  await assert.rejects(tool(token, 'restoreItinerary', input));
+  await assert.rejects(plans.apply('guest', tripId, { key: 'stale-undo', base: baseOf(changed), operation: { type: 'undo' } }));
+  assert.deepEqual((await plans.load('owner', tripId)).trip, current);
 });
 
 test('language changes preserve chat client, consent input and the current preview', async t => {

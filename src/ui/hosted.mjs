@@ -1,10 +1,14 @@
+import { mountStreets } from './street-map.mjs';
+import { mountActivity } from '../../cloud/sync/activity.mjs';
 import { owner } from '../i18n/owner.mjs';
 import { shared as messages } from '../i18n/shared.mjs';
 import { bindText, feedback, t } from '../i18n/language.mjs';
 import { mountInvitations } from '../../cloud/sync/invitations.mjs';
 import { confirmOversizedDeletion, trashButton } from './cloud-trash.mjs';
+import { versionsButton } from './itineraries.mjs';
 import { usageButton } from './cloud-usage.mjs';
 import { createTripStorage, plannerUsage, request, requestedTrip, signOut as endSession } from '../storage/cloud.mjs';
+import { hostedWeather } from './hosted-weather.mjs';
 import { usePrivateWeather } from '../storage/weather.mjs';
 import { loadPrivate, readPrivate, savePrivate } from '../storage/cloud-private.mjs';
 import { button, el } from './controls.mjs';
@@ -70,12 +74,17 @@ function sharing(container, tripId, readTrip, openTrip) {
     client: { extension: (_, input) => request({ action: 'invitations', tripId, input }) },
   });
   controls.append(shared, assistantButton(tripId, readTrip, openTrip));
-  container.append(controls);
+  const group = el('div', null, 'trip-sharing');
+  const activity = el('div', null, 'history-control');
+  mountActivity(activity, input => request({ action: 'history', tripId, input }));
+  activity.prepend(versionsButton(request, tripId, () => readTrip()?.revision, openTrip));
+  group.append(controls, activity);
+  container.append(group);
 }
 
 export const site = {
-  mode: 'cloud', messages: { ...messages, ...owner }, readPrivate, savePrivate,
-  createTripStorage, setup, sharing, requestedTrip, drafts, confirmOversizedDeletion,
+  mode: 'cloud', streets: mountStreets, messages: { ...messages, ...owner }, readPrivate, savePrivate,
+  createTripStorage, setup, sharing, hostedWeather, requestedTrip, drafts, confirmOversizedDeletion,
   loadPrivate: async () => drafts.connect(await loadPrivate()),
   get loading() { return t('Loading your planner…'); },
   setTrip: tripId => history.replaceState(null, '', location.pathname + (tripId ? '#trip=' + tripId : '')),

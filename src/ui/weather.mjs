@@ -52,12 +52,26 @@ function weatherForm(stop, entry, preferences, save) {
   });
 }
 
+export function todayWeather(trip, plan, now) {
+  try {
+    const day = trip.days.find(d => d.dayId === plan.dayId);
+    const stop = weatherStops(trip, day).find(item => item.visitId === plan.stop.visitId);
+    const entry = stop && loadWeather(stop);
+    if (!entry) return t('No saved weather for this stop.');
+    if (!weatherReport(stop, entry, {}, now).fresh) return t('Saved weather is out of date.');
+    return t('Feels like {0} °C · {1}% rain', entry.feelsLike, entry.rain);
+  } catch { return t('Weather unavailable in this view.'); }
+}
+
 export function renderWeather(trip, day, preferences) {
   const panel = el('details', null, 'panel');
   panel.id = 'trip-weather';
   const stops = weatherStops(trip, day);
   if (!stops.length) {
-    panel.hidden = true;
+    if (site.hostedWeather && day?.visits?.length) {
+      panel.append(el('summary', t('Weather & clothing')),
+        el('p', t('Add a date, coordinates and a time zone to an upcoming stop to check its weather.')));
+    } else panel.hidden = true;
     return panel;
   }
   const picker = select(t('Weather stop'), 'stop', stops.map(stop => [
@@ -69,6 +83,13 @@ export function renderWeather(trip, day, preferences) {
   panel.append(el('summary', t('Weather & clothing')),
     el('small', t('Manual forecast for this outing. Saved only ') + site.privateLocation + t('. Your itinerary stays unchanged.')),
     picker, output, actions);
+  const provider = site.hostedWeather?.(panel);
+  if (provider) {
+    if (stops.length < day.visits.length) {
+      panel.append(el('small', t('Only upcoming stops with coordinates and a time zone are listed.')));
+    }
+    panel.append(provider.node);
+  }
 
   function scopedPreferences() {
     try { return preferences.getTrip(trip.tripId); } catch { return {}; }
@@ -90,8 +111,10 @@ export function renderWeather(trip, day, preferences) {
     }
     async function save(value) {
       await saveWeather(stop, value);
+      if (panel.isConnected) document.getElementById('mobile-today')?.dispatchEvent(new Event('minute'));
       refresh();
     }
+    provider?.display(stop, entry);
     const report = entry && weatherReport(stop, entry, entry.usePreferences ? scopedPreferences() : {}, now);
     // Do not leave a stale recommendation on screen if this panel stays open.
     function tick() {
@@ -122,6 +145,7 @@ export function renderWeather(trip, day, preferences) {
     if (panel.open) refresh();
     else {
       clearTimeout(timer);
+      provider?.clear();
       output.replaceChildren();
       actions.replaceChildren();
     }
