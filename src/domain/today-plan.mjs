@@ -62,6 +62,13 @@ function spending(trip, day) {
   return Number.isSafeInteger(paidMinor) ? { paidMinor, currency: trip.currency } : {};
 }
 
+// Use the same starting clock as the route. A completed first visit
+// still anchors later visits that do not have their own time zone.
+export function dayClockZone(day, configured) {
+  const first = day.visits[0];
+  return configured || day.timeZone || first?.timeZone || first?.zone;
+}
+
 // Take the first unfinished stop in itinerary order, even if already late.
 // Whether a date is today depends on the stop's own local calendar.
 export function todayPlan(trip, now = Date.now(), approach) {
@@ -85,7 +92,7 @@ export function todayPlan(trip, now = Date.now(), approach) {
   if (trip.planning?.stage === 'Completed') return { state: 'completed' };
   for (const day of trip.days) {
     if (!day.date) continue;
-    const fallback = trip.routeData?.days.find(rule => rule.dayId === day.dayId)?.timeZone || day.timeZone;
+    const fallback = dayClockZone(day, trip.routeData?.days.find(rule => rule.dayId === day.dayId)?.timeZone);
     if (!day.visits.length) {
       const clock = nowHere(fallback);
       if (!clock) unknown ||= couldBeToday(day.date);
@@ -107,6 +114,9 @@ export function todayPlan(trip, now = Date.now(), approach) {
         continue;
       }
       const difference = Date.parse(date) - Date.parse(clock.date);
+      // If a day has no starting zone, the device date alone cannot
+      // rule out an earlier unfinished stop on a sibling's local date.
+      if (!zone && difference !== 0 && !done.has(visit.visitId)) unresolved.add(date);
       const yesterday = difference === -86400000;
       const tomorrow = difference === 86400000;
       if (difference !== 0 && !yesterday && !tomorrow) continue;

@@ -114,7 +114,9 @@ export function createTripStorage() {
         }
       };
       tx.oncomplete = () => resolve(result);
-      tx.onabort = () => reject(new Error('Could not save changes to local trip storage.'));
+      tx.onabort = () => reject(Object.assign(new Error('Could not save changes to local trip storage.'), {
+        code: 'TRIP_STORAGE_ABORT',
+      }));
     });
   }
 
