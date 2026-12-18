@@ -174,3 +174,24 @@ test('draft hints can be re-entered after review while known people and booking 
     assert.throws(() => placeTemplate(privateLabels));
   }
 });
+
+test('a blank or padded city imports consistently with its preview and destination across both place formats', async () => {
+  for (const version of [2, 3]) {
+    const raw = structuredClone(community);
+    if (version === 2) {
+      raw.schemaVersion = 2;
+      raw.title = 'Saved itinerary';
+      delete raw.attribution;
+    }
+    raw.days[0].stops[0].city = '  Port  ';
+    raw.days[1].stops[0].city = '  \u00a0 ';
+    const parsed = await read(raw);
+    for (const input of [raw, parsed]) {
+      const trip = templates.copyTemplate(input, { destination: '  Island  ', startDate });
+      assert.deepEqual(trip.days.map(day => day.visits[0].city), ['Port', 'Island']);
+      assert.equal(templates.copyTemplate(input, { startDate }).days[1].visits[0].city, '');
+    }
+    assert.deepEqual(parsed.days.map(day => day.stops[0].city), ['Port', '']);
+    assert.equal(raw.days[0].stops[0].city, '  Port  ');
+  }
+});

@@ -26,10 +26,16 @@ test('the optional catalog includes independently pinned fictional templates onl
   const click = name => page.getByRole('button', { name, exact: true }).click();
   await click('View New York example');
   const preview = page.locator('#preview');
+  const select = preview.getByRole('combobox', { name: 'Fictional templates', exact: true });
+  await select.focus();
   for (const item of choices) {
-    const select = preview.getByRole('combobox', { name: 'Fictional templates', exact: true });
-    await select.selectOption({ label: item.title });
+    // Native macOS selects open a popup on ArrowDown. Type-ahead changes
+    // the closed control immediately, as do the arrow keys on Linux.
+    if (process.platform !== 'darwin') await page.keyboard.press('ArrowDown');
+    else if (item === choices[0]) await page.keyboard.press('a');
+    else await select.selectOption({ label: item.title });
     await preview.getByRole('heading', { name: item.title, exact: true }).waitFor();
+    assert.ok(await select.evaluate(node => node === document.activeElement));
     assert.ok((await preview.innerText()).includes(item.attribution));
     assert.equal(await preview.locator('li').count(), item.days.flatMap(day => day.stops).length);
     assert.ok(await preview.evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth));

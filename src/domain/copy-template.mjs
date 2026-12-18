@@ -20,7 +20,7 @@ export function copyTemplate(input, { startDate, title, destination, participant
     const location = publicLabel(area ?? '');
     for (const stop of stops) {
       const visit = createVisit({
-        name: publicLabel(stop.name), location, city: stop.city || city, estimateMinor: stop.estimateMinor,
+        name: publicLabel(stop.name), location, city: stop.city?.trim() || city, estimateMinor: stop.estimateMinor,
       });
       trip.days[offset].visits.push(visit);
       if (stop.kind === 'meal') meals.push({ visitId: visit.visitId, meal: true });
