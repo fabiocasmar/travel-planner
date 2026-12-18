@@ -24,13 +24,16 @@ function action(label, run, style) {
   return bindText(button(read(), run, style), read, read);
 }
 
-export function versionsButton(request, tripId, expectedRevision, openTrip) {
+export function versionsButton(request, tripId, readRevision, openTrip) {
   const title = () => t('Itinerary versions');
   const opener = action(title, start, 'quiet');
   opener.setAttribute('aria-haspopup', 'dialog');
   return opener;
 
   function start() {
+    // A same-trip redraw keeps the sharing controls mounted. Bind the
+    // comparison to the displayed revision when this dialog opens.
+    const expectedRevision = readRevision();
     const dialog = el('dialog', null, 'itinerary-versions');
     const heading = bindText(el('h2'), title);
     heading.id = 'itinerary-version-heading';
@@ -98,7 +101,8 @@ export function versionsButton(request, tripId, expectedRevision, openTrip) {
       } else {
         rows.replaceChildren();
         actions.replaceChildren(close);
-        if (opener.isConnected) actions.append(action('Reload trip', refresh));
+        if (cause.code === 'ITINERARY_VERSION') actions.prepend(action('Back to versions', load, 'quiet'));
+        else if (opener.isConnected) actions.append(action('Reload trip', refresh));
         bindText(error, () => feedback(cause.message));
       }
       error.hidden = false;
