@@ -27,7 +27,7 @@ export function importBookings(trip, save) {
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
       const rows = readBookingFile(trip, file.name, bytes);
-      if (form.closest('dialog')?.open) selectionForm(trip, rows, save, opener);
+      if (form.closest('dialog')?.open) selectionForm(trip, rows, save, opener, /\.ics$/i.test(file.name));
     } finally {
       input.value = '';
       input.disabled = false;
@@ -99,7 +99,7 @@ function entry(trip, row, index) {
   return { group, read };
 }
 
-function selectionForm(trip, rows, save, opener) {
+function selectionForm(trip, rows, save, opener, calendar) {
   const entries = rows.map((row, i) => entry(trip, row, i));
   const preview = el('div', null, 'wide comparison');
   preview.role = 'status';
@@ -138,6 +138,7 @@ function selectionForm(trip, rows, save, opener) {
   const selected = data => entries.map(row => row.read(data)).filter(Boolean);
   const form = editor(t('Review reservations'), t('Save selected reservations'), [
     el('p', t('Choose entries and check the linked activities and charges. No payment or provider action will occur.'), 'wide'),
+    ...(calendar ? [el('p', t('Calendar times use this device’s time zone rules. Embedded offsets and rules are ignored. Verify each local time and deadline.'), 'wide notice')] : []),
     ...entries.map(item => item.group), review, preview, verified,
   ], async data => {
     if (!reviewed || JSON.stringify(selected(data)) !== reviewed.signature || !data.verified) {
