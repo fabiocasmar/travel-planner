@@ -9297,3 +9297,73 @@ test('hosted template export remembers an intervening editor after it closes', a
   assert.equal(await review.count(), 0);
   await page.getByRole('status').filter({ hasText: /Review paused/ }).waitFor();
 });
+
+for (const [operation, loss] of [['approve', 'denied'], ['revokeAssistant', 'missing'], ['grant', 'expired']]) {
+  test('guided assistant retires pending access on a foreground restriction · ' + loss, async t => {
+    const { page, tap, start, consentPreview, grant, assistant, owner, trip, calls, advance } = await guidedPhone(t, chromium);
+    await start();
+    await consentPreview(operation === 'approve');
+    if (operation !== 'grant') {
+      const token = await grant();
+      if (operation === 'approve') {
+        await assistant.submit(token);
+        await tap('Check for proposals');
+        await tap('Review chat proposal');
+      }
+    }
+    const active = page.locator('dialog.owner-assistant');
+    const opener = page.locator('#workspace button').filter({ hasText: 'Assistant setup' });
+    const received = Promise.withResolvers(), release = Promise.withResolvers();
+    const url = operation === 'revokeAssistant' ? '/planner/api' : '/shared/api';
+    const matches = request => request.url() === origin + url &&
+      (request.postDataJSON().input?.input?.action ?? request.postDataJSON().action) === operation;
+    await page.route(origin + url, async route => {
+      if (!matches(route.request())) return route.fallback();
+      const response = await owner.send(url, route.request().postDataJSON());
+      const body = await response.text();
+      received.resolve(response.status);
+      await release.promise;
+      await route.fulfill({ status: response.status, contentType: 'application/json', body });
+    });
+    const requests = [];
+    try {
+      const label = { approve: 'Approve chat proposal', revokeAssistant: 'Revoke chat access', grant: 'Grant chat access' };
+      await Promise.all([page.waitForRequest(matches), tap(label[operation])]);
+      assert.equal(await received.promise, 200);
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('Escape');
+      assert.ok(await active.isVisible());
+      if (loss === 'expired') advance(31 * 60000);
+      await page.route(origin + '/planner/api', route => {
+        const { action } = route.request().postDataJSON();
+        requests.push(action);
+        if (action !== 'load' || loss === 'expired') return route.fallback();
+        if (loss === 'missing') return route.fulfill({ json: { trip: null } });
+        return route.fulfill({ status: 403 });
+      });
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await page.locator('main.access-restricted').waitFor();
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert.equal(await active.count(), 0, 'Access loss must retire the private dialog even while it is busy');
+      assert.doesNotMatch(await page.locator('body').innerText(), /Hidden shore|Harbor museum|Private shuttle|Pairing code/);
+      const finished = page.waitForResponse(response => matches(response.request()));
+      release.resolve();
+      await (await finished).finished();
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      // A queued activation of a hidden opener must not recreate the panel.
+      await opener.evaluate(node => node.click());
+      assert.equal(await active.count(), 0);
+      assert.doesNotMatch(await page.locator('body').innerText(), /Hidden shore|Harbor museum|Private shuttle|Pairing code/);
+      assert.deepEqual(requests, ['load']);
+      assert.equal(calls.at(-1), operation);
+      assert.equal(calls.filter(action => action === operation).length, 1);
+      if (loss === 'expired') {
+        await tap('Sign in again');
+        await page.waitForURL(origin + '/#trip=' + trip.tripId);
+      } else {
+        await page.getByRole('button', { name: 'Check again' }).waitFor();
+        assert.equal(await page.getByRole('button', { name: 'Sign in again' }).count(), 0);
+      }
+    } finally { release.resolve(); }
+  });
+}
