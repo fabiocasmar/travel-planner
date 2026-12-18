@@ -134,6 +134,10 @@ async function firebase({ google, vercel }, get, checking) {
   const authDomain = projectId + '.firebaseapp.com';
   const hostingDomain = projectId + '.web.app';
   const domains = login.authorizedDomains;
+  if (Array.isArray(domains) && domains.includes('localhost')) {
+    checking('Firebase sign-in still allows localhost. Check local development needs and obtain owner approval before removing it.');
+    throw new Error();
+  }
   check(Array.isArray(domains) && new Set(domains).size === domains.length
     && domains.includes(host) && domains.includes(authDomain)
     && domains.every(domain => domain === host || domain === authDomain || domain === hostingDomain));

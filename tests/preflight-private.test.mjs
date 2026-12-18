@@ -559,6 +559,7 @@ for (const [label, change] of [
   const result = await state.run();
   assert.equal(result.ok, false);
   assert.match(result.report, /sign-in/);
+  if (label === 'localhost') assert.match(result.report, /localhost.*owner approval/);
   assert.ok(state.calls.every(call => !call.url || !call.url.includes('accounts:lookup')));
   expectRedacted(result);
 });
