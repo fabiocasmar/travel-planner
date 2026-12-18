@@ -13,7 +13,9 @@ import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getFirestore, Transaction, DocumentReference } from 'firebase-admin/firestore';
 import { addVisit, addExpense, createTrip, updateTrip } from '../../src/domain/trips.mjs';
 import { makeProposal } from '../../src/domain/proposals.mjs';
-import { saveReservation } from '../../src/domain/reservations.mjs';
+import { recordRefund, saveReservation } from '../../src/domain/reservations.mjs';
+import { setForecastSettings } from '../../src/domain/forecast.mjs';
+import { ledgerSummary } from '../../src/domain/ledger.mjs';
 import { baseOf } from '../plans.mjs';
 import { createEmulatorAccess } from '../access.mjs';
 import { createPilotHost } from '../pilot-host.mjs';
@@ -1592,4 +1594,37 @@ test('a repaired guest keeps the selected payer and needs a fresh payment review
   }
   const saved = (await owner.json({ action: 'load', tripId })).trip.expenses;
   assert.deepEqual(saved.map(item => [item.payerId, item.amountMinor]), [[payer.id, 1235]]);
+});
+
+test('the owner preview and spending guest agree before and after private booking and forecast changes', async t => {
+  const { client, ownerUid, guest, advance } = await setup(t);
+  const owner = client(), visitor = client();
+  await owner.login(ownerUid);
+  const original = await guestTrip(owner, 'Port');
+  const { tripId, days: [{ dayId, date, visits: [{ visitId }] }] } = original;
+  const save = async trip => (await owner.json({ action: 'save', trip, expectedRevision: trip.revision })).trip;
+  const paid = await save(addExpense(original, dayId, { description: 'Harbor', amountMinor: 10000,
+    plannedItemId: visitId, isDeposit: true }));
+  const manage = input => owner.json({ action: 'invitations', tripId, input });
+  const rights = { role: 'viewer', permissions: { spending: true, reservations: false } };
+  await manage({ action: 'invite', email: address(guest), ...rights });
+  advance();
+  assert.equal((await visitor.login(guest)).status, 204);
+  await visitor.json({ action: 'select', tripId });
+  const projection = async () => {
+    const guestView = await (await visitor.send('/shared/api', { action: 'load' })).json();
+    const preview = await manage({ action: 'preview', ...rights });
+    assert.deepEqual(guestView.trip, preview.trip);
+    assert.doesNotMatch(JSON.stringify(preview), /refund|reservation|Sensitive code|cashAvailable|closedDay|:4000/);
+    return preview.trip;
+  };
+  const before = await projection();
+  assert.equal(before.spending.paidMinor, 18237);
+  const adjusted = recordRefund(paid, paid.reservations[0].reservationId, {
+    expenseId: paid.expenses[1].expenseId, date, amountMinor: 4000 });
+  const saved = await save(setForecastSettings(adjusted, { cashAvailableMinor: 52000, closedDayIds: [dayId] }));
+  assert.equal(ledgerSummary(saved).spentMinor, 14237);
+  const after = await projection();
+  assert.deepEqual(after.spending, before.spending);
+  assert.deepEqual(after.expenses, before.expenses);
 });

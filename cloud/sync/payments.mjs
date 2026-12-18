@@ -61,7 +61,7 @@ export function spendingSummary(trip) {
   view.append(el('h2', 'Shared spending'),
     el('p', 'Paid · ' + amount(data.paidMinor)),
     el('p', (data.incomplete ? 'Forecast so far · ' : 'Forecast · ') + amount(data.knownMinor)),
-    el('small', 'Includes payments and estimates. Private booking amounts stay out of this forecast.'));
+    el('small', 'Payments are shown before refunds. The forecast adds route estimates. Check with the owner before settling.'));
   const people = el('details');
   people.append(el('summary', 'Paid and spent by traveler'));
   const row = ({ id, paidMinor, spentMinor }) => people.append(el('small',

@@ -181,3 +181,17 @@ test('the guest preview keeps a legacy receipt with an unknown amount or currenc
     assert.doesNotMatch(await panel.innerText(), /Could not preview/);
   }
 });
+
+test('shared spending explains the scope of balances independently of private records', async t => {
+  const { page } = await fixture(t);
+  const caption = await page.evaluate(async () => {
+    const { spendingSummary } = await import('/shared/payments.mjs');
+    const summary = spendingSummary({ currency: 'EUR', travelers: [], spending: {
+      paidMinor: 2500, knownMinor: 2800, incomplete: false, accounts: [], debts: [],
+    } });
+    return summary.querySelector('small').textContent;
+  });
+  assert.match(caption, /before refunds/i);
+  assert.match(caption, /route estimates/i);
+  assert.match(caption, /owner.*before settling/i);
+});

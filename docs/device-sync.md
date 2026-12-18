@@ -35,7 +35,9 @@ track reimbursements. Select **Review expense** and check the amounts before
 **Save expense**. Recording an expense does not send money. A pending offline
 payment is verified against the server before submission. The saved day
 available after closing the page contains neither payments nor queued
-expense drafts. See [shared expenses](validation/r15.md) for examples.
+expense drafts. Shared totals show payments before refunds. The forecast
+adds route estimates. Confirm the balance with the owner before settling.
+See [shared expenses](validation/r15.md) for examples.
 
 Undo keeps later visit confirmations and payments. If someone records
 a visit or expense while you have the undo dialog open, check the updated

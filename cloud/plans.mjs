@@ -7,7 +7,7 @@ import { legKey } from '../src/domain/route-data.mjs';
 import { confirmVisit, editVisit, moveVisit, undoRoute, visitWarnings } from '../src/domain/visits.mjs';
 import { approveProposal, previewProposal, undoProposal } from '../src/domain/proposals.mjs';
 import { approveDelay, delayReport, delaySettings } from './shared-delay.mjs';
-import { activeReservation, netExpenses } from '../src/domain/reserved-stops.mjs';
+import { activeReservation } from '../src/domain/reserved-stops.mjs';
 import { allocationsOf, ledgerSummary, reviewSharedExpense } from '../src/domain/ledger.mjs';
 import { forecast } from '../src/domain/forecast.mjs';
 import { tripLegs } from '../src/domain/routes.mjs';
@@ -161,22 +161,33 @@ function checkDelayAccess(trip, permissions, query) {
   check(canUseReservationTiming(trip, permissions.reservations, day), 'Trip access denied.');
 }
 
-// Spending includes actual payments and route estimates, never a booking
-// record, personal budget, account identity or private forecast settings.
+// Use the same gross amounts for shared receipts, shares, debts and totals.
+// The private ledger alone includes reservation refunds. Even reservation
+// access grants only timing and status, so this projection never varies by
+// the presence of a private adjustment.
 function spendingView(trip) {
-  const { currency, selectedScenario, expenses } = trip;
-  const ledger = ledgerSummary(trip);
-  const visible = { ...trip, reservations: [], expenses: netExpenses(trip) };
+  const { currency, selectedScenario } = trip;
+  const travelers = travelerChoices(trip.participants);
+  const expenses = trip.expenses.map(item => {
+    const { expenseId, dayId, description, amountMinor, date, payerId, beneficiaryIds, reimburse } = item;
+    return { expenseId, dayId, description, amountMinor, date, payerId, reimburse: Boolean(reimburse),
+      allocations: allocationsOf(item).map(({ budgetOwnerId, amountMinor }) => ({ budgetOwnerId, amountMinor })),
+      ...(beneficiaryIds && { beneficiaryIds: [...beneficiaryIds] }) };
+  });
+  const ledger = ledgerSummary({ participants: travelers, expenses });
+  // Preserve links to paid visits and deposits to avoid double counting.
+  // Personal budgets, manual commitments and closed days stay private.
+  const visible = {
+    currency, startDate: trip.startDate, routeData: trip.routeData,
+    days: trip.days.map(({ dayId, date, visits }) => ({ dayId, date, visits:
+      visits.map(({ visitId, mode, estimateMinor }) => ({ visitId, mode, estimateMinor })) })),
+    visitFacts: trip.visitFacts?.map(({ visitId }) => ({ visitId })),
+    expenses: trip.expenses.map(({ expenseId, dayId, amountMinor, plannedItemId, depositId }) =>
+      ({ expenseId, dayId, amountMinor, plannedItemId, depositId })),
+  };
   const report = forecast(visible, { legs: tripLegs(visible) });
   return {
-    currency, selectedScenario: selectedScenario ?? null,
-    travelers: travelerChoices(trip.participants),
-    expenses: expenses.map(item => {
-      const { expenseId, dayId, description, amountMinor, date, payerId, beneficiaryIds, reimburse } = item;
-      return { expenseId, dayId, description, amountMinor, date, payerId, reimburse: Boolean(reimburse),
-        allocations: allocationsOf(item).map(({ budgetOwnerId, amountMinor }) => ({ budgetOwnerId, amountMinor })),
-        ...(beneficiaryIds && { beneficiaryIds: [...beneficiaryIds] }) };
-    }),
+    currency, selectedScenario: selectedScenario ?? null, travelers, expenses,
     spending: {
       paidMinor: ledger.spentMinor, knownMinor: report.knownMinor, incomplete: report.incomplete,
       accounts: ledger.participants.map(({ id, paidMinor, spentMinor }) => ({ id, paidMinor, spentMinor })),
