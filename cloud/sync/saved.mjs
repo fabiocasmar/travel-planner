@@ -300,7 +300,14 @@ function updateAge(saved) {
     Math.max(0, Math.floor((Date.now() - savedAt) / 60000)), new Date(savedAt + lifetime).toLocaleString(locale()));
 }
 
-installLanguage(shared, render);
+function printHint() {
+  document.body.dataset.printHint = t('Open the shared trip online to choose days and print its itinerary.');
+}
+installLanguage(shared, () => {
+  printHint();
+  render();
+});
+printHint();
 window.addEventListener('online', () => {
   if (!read()) return location.reload();
   void check();

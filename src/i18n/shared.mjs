@@ -207,6 +207,7 @@ export const shared = Object.fromEntries([
   ["These choices affect protected details. Review the available chat permissions.","Estas opciones afectan a datos protegidos. Revisa los permisos disponibles para el chat."],
   ["You can grant read access. Proposals are unavailable with your current access.","Puedes conceder acceso de lectura. Tus permisos actuales no permiten propuestas."],
   ...Object.entries(domain),
+  ["Open the shared trip online to choose days and print its itinerary.", "Abre el viaje compartido en línea para elegir los días e imprimir el itinerario."],
   ["Open a shared trip to choose days and print its itinerary.", "Abre un viaje compartido para elegir los días e imprimir el itinerario."],
   ["Edit schedule", "Editar horario"],
   ["Edit schedule {0}", "Editar horario de {0}"],

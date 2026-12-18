@@ -281,8 +281,12 @@ export function printButton(trip, current = trip.days[0], session = {}) {
 }
 
 export function createSharedPrinter() {
-  let session;
+  let session, generation = 0;
   return ({ phase, trip, role, scope, refreshing } = {}) => {
+    // Multiple states can arrive before the page attaches its controls.
+    // Invalidate older restores even when a loading render reuses the DOM.
+    const currentRender = ++generation;
+    const previousButton = session?.button;
     const ready = phase === 'confirmed' && !refreshing && trip && !trip.offlineDay;
     const permissions = ready && [Array.isArray(trip.expenses), Array.isArray(trip.reservations)].join('/');
     if (session && (!trip || session.tripId !== trip.tripId || session.scope !== scope || session.role !== role
@@ -292,6 +296,7 @@ export function createSharedPrinter() {
       session = null;
     }
     if (!ready) {
+      if (previousButton) previousButton.disabled = true;
       document.body.dataset.printHint = t('Printing is unavailable until trip access is confirmed.');
       // Do not leave trip content or an active print action in the page.
       // Returning from a print tab triggers this check even on cancellation.
@@ -306,12 +311,15 @@ export function createSharedPrinter() {
       session.language = locale();
       session.button = printButton(trip, trip.days[0], session);
     }
+    if (previousButton && previousButton !== session.button) previousButton.disabled = true;
+    session.button.disabled = !trip.days.length;
     document.body.dataset.printHint = session.button.disabled ? t('Printing requires at least one trip day.')
       : t('Use Print itinerary to choose what to include.');
     if (session.selection && !session.detach) {
       const current = session;
       queueMicrotask(() => {
-        if (session === current && current.button.isConnected && !current.detach && current.selection) {
+        if (currentRender === generation && session === current && current.button.isConnected
+            && !current.detach && current.selection) {
           preview(trip, trip.days[0], current.button, current);
         }
       });
