@@ -1,5 +1,6 @@
 // This adapter runs behind the trusted application boundary. Never pass a
 // client-supplied role, transaction callback, snapshot replacement or clock.
+import { retainItineraries } from './itineraries.mjs';
 import { historyPage, revisionActivity } from './activity.mjs';
 import { openTaskCount } from '../src/domain/checklist.mjs';
 import { invalidate } from './manifest.mjs';
@@ -50,7 +51,7 @@ export function tripSummary(value) {
   const { stage, timeWindow, archived } = planningOf(value);
   const summary = { tripId, title, destinations, startDate, endDate, revision, openTasks: openTaskCount(value), planning: { stage, timeWindow, archived },
     days: days.map(({ dayId, date, offset }) => ({ dayId, date, offset })) };
-  // Leave room in the registry for the 32 KiB log, the owner and
+  // Leave room in the registry for the 32 KiB log, 48 KiB recovery history, owner and
   // Firestore's per-document overhead, including unusually long trips.
   check(Buffer.byteLength(JSON.stringify(summary)) <= 950000, 'Trip summary exceeds the shared storage limit.');
   return summary;
@@ -81,6 +82,10 @@ export function writeSharedPlan(scope, next, old, operation, sourceHash = null) 
     // A private planner save ends guest undo even when there is no new
     // history entry. Keep both fields in the same registry transaction.
     const registry = { summary: tripSummary(next), guestUndoRevision: scope.keepGuestUndo ? next.revision : null };
+    const itineraries = retainItineraries(scope, old.value, next);
+    if (itineraries !== scope.itineraries && (scope.itineraries !== undefined || itineraries !== '[]')) {
+      registry.itineraries = itineraries;
+    }
     if (activity !== scope.activity) registry.activity = activity;
     tx.update(scope.db.collection('tripAccess').doc(trip.id), registry);
   }
@@ -550,32 +555,36 @@ async function applyOperation(trip, op, scope) {
   }
 }
 
+// Share only the order of writes within the same server access adapter.
+// Every queued request must still check current membership and its own
+// receipt. Ordinary planner saves have no receipt to verify after a race.
+const revisionQueues = new WeakMap();
+
+export async function submitRevision(access, id, revision, submit, { verifyReceipt = false } = {}) {
+  if (!revisionQueues.has(access)) revisionQueues.set(access, new Map());
+  const pendingWrites = revisionQueues.get(access);
+  const slot = digest([id, revision]);
+  const prior = pendingWrites.get(slot);
+  const turn = Promise.withResolvers();
+  pendingWrites.set(slot, turn.promise);
+  try {
+    await prior;
+    try {
+      return await submit();
+    } catch (error) {
+      // Another host can still win. After an aborted transaction or
+      // a create collision, check the receipt without another write.
+      if (!verifyReceipt || ![10, 409, 6].includes(error?.code)) throw error;
+      return await submit(error);
+    }
+  } finally {
+    turn.resolve();
+    if (pendingWrites.get(slot) === turn.promise) pendingWrites.delete(slot);
+  }
+}
+
 export function createCloudTrips(access) {
   if (!access) return null;
-
-  // Approvals and payments can contend even with different receipt keys.
-  // Sequence writes to the same trip revision on this host. Each request
-  // opens its own transaction, checking membership and receipts afresh.
-  const pendingWrites = new Map();
-  async function submitChange(slot, submit) {
-    const prior = pendingWrites.get(slot);
-    const turn = Promise.withResolvers();
-    pendingWrites.set(slot, turn.promise);
-    try {
-      await prior;
-      try {
-        return await submit();
-      } catch (error) {
-        // Another host can still win. After an aborted transaction or
-        // a create collision, check the receipt without another write.
-        if (![10, 409, 6].includes(error?.code)) throw error;
-        return await submit(error);
-      }
-    } finally {
-      turn.resolve();
-      if (pendingWrites.get(slot) === turn.promise) pendingWrites.delete(slot);
-    }
-  }
   return {
     async migrate(token, input) {
       const copy = sharedCopy(input);
@@ -675,7 +684,7 @@ export function createCloudTrips(access) {
         return forCaller(await applySharedRequest({ ...scope, travelerVersion: link?.version }, request, contention), scope, link);
       });
       if (!Number.isSafeInteger(request?.base?.revision) || typeof request.key !== 'string') return submit();
-      return submitChange(digest([id, request.base.revision]), submit);
+      return submitRevision(access, id, request.base.revision, submit, { verifyReceipt: true });
     },
   };
 }

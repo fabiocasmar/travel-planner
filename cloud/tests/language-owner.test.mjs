@@ -1201,6 +1201,60 @@ test('opening and reloading change history binds labels and dates to the active 
   assert.equal(reads, 2);
 });
 
+test('a Spanish owner compares version dates and literal stop data before preserving a failed restore request', async t => {
+  const { page, url, click } = await setup(t);
+  const at = Date.UTC(2030, 2, 24, 8);
+  const first = Promise.withResolvers();
+  const saves = [];
+  await page.route('**/planner/api', async route => {
+    const input = route.request().postDataJSON();
+    if (input.action === 'itineraries') {
+      return route.fulfill({ json: { versions: [{ id: 'sample', revision: 1, at }] } });
+    }
+    if (input.action === 'previewItinerary') {
+      const stop = { name: 'Trip', day: 2, time: '10:00', durationMinutes: 20, mode: 'walking', city: 'Meals', position: 1 };
+      return route.fulfill({ json: { review: 'sample', changes: [{ before: stop, after: { ...stop, day: 1 } }] } });
+    }
+    if (input.action === 'restoreItinerary') {
+      saves.push(input);
+      if (saves.length === 1) await first.promise;
+      return route.fulfill({ status: saves.length === 1 ? 503 : 409 });
+    }
+    return route.fallback();
+  });
+  await page.goto(url);
+  await page.getByRole('button', { name: 'Itinerary versions' }).waitFor();
+  await page.locator('#language').selectOption('es');
+  const dialog = page.getByRole('dialog');
+  await click(planner['Itinerary versions']);
+  const stamp = await page.evaluate(value => new Date(value).toLocaleString('es-ES',
+    { dateStyle: 'medium', timeStyle: 'short' }), at);
+  assert.equal(await dialog.locator('time').textContent(), stamp);
+  await click(planner['Compare revision {0}'].replace('{0}', '1'));
+  await dialog.locator('article').waitFor();
+  assert.equal(await dialog.getByText('Trip', { exact: true }).count(), 2);
+  for (const text of ['Meals', planner.walking, planner.Current, planner['After restore']]) {
+    assert.ok((await dialog.innerText()).includes(text));
+  }
+  await click(planner['Restore as new revision']);
+  await dialog.getByText(planner['Restoring itinerary…']).waitFor();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  assert.ok(await dialog.isVisible());
+  first.resolve();
+  const error = dialog.getByRole('alert');
+  await error.waitFor();
+  assert.ok(await error.evaluate(node => document.activeElement === node));
+  await click(planner['Retry same restore']);
+  await dialog.getByText(planner['The trip or itinerary history changed. Reopen the trip and compare again.']).waitFor();
+  assert.equal(saves.length, 2);
+  assert.deepEqual(saves[0], saves[1]);
+  assert.equal(await dialog.getByRole('button', { name: planner['Retry same restore'] }).count(), 0);
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  assert.ok(await page.getByRole('button', { name: planner['Itinerary versions'] }).evaluate(node => document.activeElement === node));
+});
+
 test('the saved language applies to the first library heading while loading, after failure and on retry', async t => {
   const { page, url, click } = await setup(t);
   await page.addInitScript(() => localStorage.setItem('travel-planner:language', 'es'));

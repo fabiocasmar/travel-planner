@@ -209,7 +209,7 @@ function duplicateForm(trip, duplicate) {
   render();
 }
 
-export function showTrip(container, trip, index, { home, save, duplicate, remove, download, preferences, wishlist, storage, openTrip, sharing }) {
+export function showTrip(container, trip, index, { home, save, duplicate, remove, download, preferences, wishlist, storage, openTrip, sharing, readRevision }) {
   index = Math.max(0, Math.min(index, trip.days.length - 1));
   const day = trip.days[index];
   const settings = ideaPanel(trip, index, save, preferences);
@@ -251,7 +251,7 @@ export function showTrip(container, trip, index, { home, save, duplicate, remove
     index, save, editBudget: () => tripForm(trip, false, next => save(next, index)).elements.budget.focus(),
   }));
   if (sharing) container.append(sharing);
-  else site.sharing?.(container, trip.tripId);
+  else site.sharing?.(container, trip.tripId, readRevision, openTrip);
   if (!day) {
     container.append(settings);
     return;
@@ -259,7 +259,7 @@ export function showTrip(container, trip, index, { home, save, duplicate, remove
 
   const picker = select(t('Trip day'), 'day', trip.days.map(d => [d.offset, t('Day ') + (d.offset + 1) + (d.date ? ' · ' + calendarDate(d.date) : '')]), index);
   picker.querySelector('select').onchange = e => {
-    showTrip(container, trip, Number(e.target.value), { home, save, duplicate, remove, download, preferences, wishlist, storage, openTrip });
+    showTrip(container, trip, Number(e.target.value), { home, save, duplicate, remove, download, preferences, wishlist, storage, openTrip, readRevision });
     container.querySelector('select[name=day]').focus();
   };
   picker.className = 'picker';

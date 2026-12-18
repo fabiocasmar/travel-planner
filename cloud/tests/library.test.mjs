@@ -637,6 +637,81 @@ test('a hosted copy with location and price options keeps meal stops and unprice
   assert.notEqual(meal.visitId, visitId);
 });
 
+async function restoration() {
+  const { call, save, load, ownerUid, pilot } = await fixture();
+  const draft = createTrip({ title: 'Restorable', relativeDays: 1 });
+  const original = await save(addVisit(draft, draft.days[0].dayId, { name: 'Pier' }));
+  const trip = await save(editVisit(original, original.days[0].visits[0].visitId, { name: 'Bay' }));
+  const { tripId } = trip;
+  const { versions: [{ id }] } = await call({ action: 'itineraries', tripId });
+  const target = { id, tripId, expectedRevision: trip.revision };
+  const { review } = await call({ action: 'previewItinerary', ...target });
+  return { trip, call, load, ownerUid, pilotTripId: pilot.tripId,
+    request: { action: 'restoreItinerary', ...target, review, key: crypto.randomUUID() } };
+}
+
+test('owner restores, planner saves and shared changes at one revision each recheck access in order', async () => {
+  const { trip, ownerUid, pilotTripId, request, load } = await restoration();
+  const entered = Promise.withResolvers(), release = Promise.withResolvers();
+  let current = 0, maximum = 0, calls = 0;
+  const guarded = {
+    async withTrip(...args) {
+      maximum = Math.max(maximum, ++current);
+      try {
+        if (++calls === 1) {
+          entered.resolve();
+          await release.promise;
+        }
+        return await access.withTrip(...args);
+      } finally { current--; }
+    },
+  };
+  const library = createLibrary({ db, access: guarded, ownerUid, pilotTripId });
+  const submit = input => library({ uid: ownerUid, token: ownerUid }, input);
+  const pending = submit(request);
+  await entered.promise;
+  const duplicate = submit(request);
+  const stale = submit({ action: 'save', trip: updateTrip(trip, { title: 'Old' }), expectedRevision: trip.revision });
+  const edit = createCloudTrips(guarded).apply(ownerUid, trip.tripId, { key: 'earlier', base: baseOf(trip),
+    operation: { type: 'add', dayId: trip.days[0].dayId, visit: { name: 'New' } } });
+  const outcomes = Promise.allSettled([pending, duplicate, stale, edit]);
+  await new Promise(done => setImmediate(done));
+  const started = calls;
+  release.resolve();
+  const [first, second, olderTrip, olderStop] = await outcomes;
+  assert.equal(started, 1);
+  assert.equal(maximum, 1);
+  assert.equal(calls, 4);
+  assert.equal(first.value.replayed, false);
+  assert.equal(second.value.replayed, true);
+  assert.match(olderTrip.reason.message, /changed/);
+  assert.match(olderStop.reason.message, /changed/);
+  assert.equal((await load(trip.tripId)).revision, trip.revision + 1);
+});
+
+test('a restore collision permits only a fresh owner read of an exact committed receipt', async () => {
+  const { trip, ownerUid, pilotTripId, request, load, call } = await restoration();
+  const attempts = [];
+  const aborted = Object.assign(new Error('Contended'), { code: 10 });
+  const library = createLibrary({ db, ownerUid, pilotTripId, access: {
+    withTrip(token, id, permission, work) {
+      attempts.push(permission);
+      if (permission === 'owner') throw aborted;
+      return access.withTrip(token, id, permission, work);
+    },
+  } });
+  const submit = body => library({ uid: ownerUid, token: ownerUid }, body);
+  await assert.rejects(submit(request), error => error === aborted);
+  assert.deepEqual(attempts.splice(0), ['owner', 'read']);
+  assert.equal((await load(trip.tripId)).revision, trip.revision);
+  const first = await call(request);
+  assert.deepEqual(await submit(request), { ...first, replayed: true });
+  assert.deepEqual(attempts.splice(0), ['owner', 'read']);
+  await assert.rejects(submit({ ...request, review: 'other' }), /changed/);
+  assert.equal((await load(trip.tripId)).revision, trip.revision + 1);
+  await db.collection('tripAccess').doc(trip.tripId).collection('members').doc(ownerUid).delete();
+  await assert.rejects(submit(request), /access denied/);
+});
 
 test('activity history withholds older payments from a legacy membership until explicitly approved again', async () => {
   const { save, ownerUid } = await fixture();

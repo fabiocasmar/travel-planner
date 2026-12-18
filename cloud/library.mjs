@@ -1,5 +1,6 @@
 // The full planner is available only to the configured owner. Collaborators
 // continue to use the projected day view and its typed edit operations.
+import { compareItinerary, listItineraries } from './itineraries.mjs';
 import { historyPage } from './activity.mjs';
 import { clearChangedLinks } from './google-roster.mjs';
 import { duplicateTrip } from '../src/domain/ideas.mjs';
@@ -8,7 +9,7 @@ import { archive, listTrash, takeFromTrash } from './trash.mjs';
 import { invalidate, marker, refresh } from './manifest.mjs';
 import { recordSettlement, reverseSettlement } from '../src/domain/ledger.mjs';
 import { requireFields, validateId } from '../src/domain/validation.mjs';
-import { readSharedPlan, tripSummary, writeSharedPlan } from './plans.mjs';
+import { readSharedPlan, submitRevision, tripSummary, writeSharedPlan } from './plans.mjs';
 import { checkTrip, digest } from './records.mjs';
 
 function authorize(valid) {
@@ -177,11 +178,30 @@ async function prepareSummaryRepairs({ db, tx }, trips, cursor) {
     next: missing.length > page.length ? page.at(-1).tripId : null };
 }
 
+async function restoreItinerary(scope, input, contention) {
+  const { tx, trip, uid, membershipVersion } = scope;
+  const receipt = trip.collection('requests').doc(digest([uid, validateId(input.key)]));
+  const hash = digest([membershipVersion, input]);
+  const previous = await tx.get(receipt);
+  if (previous.exists) {
+    if (previous.get('hash') !== hash) throw new Error('Request changed. Compare again.');
+    return { revision: previous.get('revision'), replayed: true };
+  }
+  if (contention) throw contention;
+  const current = await readSharedPlan(scope);
+  sameRevision(current.value.revision, input.expectedRevision);
+  const { preview, restored } = compareItinerary(scope, current.value, validateId(input.id));
+  if (!restored || input.review !== preview.review) throw new Error('Itinerary changed. Compare again.');
+  writeSharedPlan(scope, restored, current, 'restoreItinerary');
+  tx.create(receipt, { hash, revision: restored.revision, versionId: restored.currentVersionId });
+  return { revision: restored.revision, replayed: false };
+}
+
 export function createLibrary({ db, access, ownerUid, pilotTripId, now = Date.now }) {
   validateId(pilotTripId);
   return async function library({ uid, token }, input) {
     authorize(uid === ownerUid);
-    const owner = (id, work) => access.withTrip(token, validateId(id), 'owner', scope => {
+    const owner = (id, work, permission = 'owner') => access.withTrip(token, validateId(id), permission, scope => {
       authorize(scope.uid === ownerUid && scope.role === 'owner');
       return work(scope);
     });
@@ -237,6 +257,23 @@ export function createLibrary({ db, access, ownerUid, pilotTripId, now = Date.no
           if (pending?.retry) result.stamp = null;
           return { pilotTripId, ...result };
         });
+      case 'itineraries':
+        requireFields(input, ['action', 'tripId']);
+        return owner(input.tripId, scope => ({ versions: listItineraries(scope) }));
+      case 'previewItinerary':
+        requireFields(input, ['action', 'tripId', 'id', 'expectedRevision']);
+        return owner(input.tripId, async scope => {
+          const { value } = await readSharedPlan(scope);
+          sameRevision(value.revision, input.expectedRevision);
+          return compareItinerary(scope, value, validateId(input.id)).preview;
+        });
+      case 'restoreItinerary': {
+        requireFields(input, ['action', 'tripId', 'id', 'expectedRevision', 'review', 'key']);
+        const request = structuredClone(input);
+        const submit = contention => owner(request.tripId, scope => restoreItinerary(scope, request, contention),
+          contention ? 'read' : 'owner');
+        return submitRevision(access, validateId(request.tripId), request.expectedRevision, submit, { verifyReceipt: true });
+      }
       case 'history':
         requireFields(input, ['action', 'tripId', 'input']);
         return owner(input.tripId, scope => historyPage(scope, input.input));
@@ -259,7 +296,7 @@ export function createLibrary({ db, access, ownerUid, pilotTripId, now = Date.no
         }
         const next = structuredClone(checkTrip(trip));
         sameRevision(next.revision, expectedRevision);
-        return owner(next.tripId, async scope => {
+        const submit = () => owner(next.tripId, async scope => {
           const current = await readSharedPlan(scope);
           sameRevision(current.value.revision, expectedRevision);
           checkSettlementEdit(current.value, next);
@@ -268,6 +305,7 @@ export function createLibrary({ db, access, ownerUid, pilotTripId, now = Date.no
           writeSharedPlan({ ...scope, clearedLinks }, next, current, 'planner');
           return { trip: next };
         });
+        return submitRevision(access, next.tripId, expectedRevision, submit);
       }
       case 'delete':
         requireFields(input, ['action', 'tripId', 'expectedRevision',

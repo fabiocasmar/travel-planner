@@ -13,7 +13,7 @@ const modules = (folder, names) => names.map(name => folder + '/' + name + '.mjs
 const files = [
   'cloud/package.json', 'cloud/package-lock.json', 'scripts/mcp-tools.mjs',
   ...modules('cloud', [
-    'access', 'activity', 'files', 'pilot-host', 'pilot-login', 'pilot-runtime', 'pilot-sessions', 'plans',
+    'access', 'activity', 'itineraries', 'files', 'pilot-host', 'pilot-login', 'pilot-runtime', 'pilot-sessions', 'plans',
     'private-host', 'manifest', 'records', 'remote-grants', 'remote-mcp', 'shared-delay', 'shared-itinerary', 'sync-handler',
   ]),
   ...modules('src/i18n', ['language', 'shared', 'domain', 'pilot']),

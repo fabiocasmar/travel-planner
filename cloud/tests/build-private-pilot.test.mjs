@@ -53,7 +53,7 @@ test('the private bundle routes only the login and authenticated surface to one 
     maxDuration: 45, regions: ['iad1'], shouldAddHelpers: false,
   });
   const func = join(output, 'functions/pilot.func');
-  for (const path of ['cloud/pilot-runtime.mjs', 'cloud/activity.mjs', 'cloud/sync/activity.mjs', 'cloud/shared-itinerary.mjs',
+  for (const path of ['cloud/pilot-runtime.mjs', 'cloud/activity.mjs', 'cloud/itineraries.mjs', 'cloud/sync/activity.mjs', 'cloud/shared-itinerary.mjs',
     'cloud/sync/itinerary.mjs', 'cloud/sync/index.html', 'scripts/mcp-tools.mjs', 'src/domain/trips.mjs']) {
     assert.ok(existsSync(join(func, path)));
   }

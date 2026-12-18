@@ -16,7 +16,7 @@ import { shared } from '../../src/i18n/shared.mjs';
 test('hosted controls, sign-in and shared modules have translated message keys', () => {
   for (const [catalog, files] of [
     [login, ['google-start']],
-    [{ ...planner, ...shared, ...owner }, ['../src/ui/hosted', '../src/ui/cloud-usage', '../src/ui/cloud-trash',
+    [{ ...planner, ...shared, ...owner }, ['../src/ui/hosted', '../src/ui/cloud-usage', '../src/ui/cloud-trash', '../src/ui/itineraries',
       '../src/ui/draft-fields', '../src/ui/drafts', '../src/ui/owner-conflicts']],
     [shared, ['guest', 'sync/app', 'sync/activity', 'sync/start', 'sync/offline-ui', 'sync/invitations', 'sync/itinerary', 'sync/payments', 'sync/remote-chat',
       '../src/integrations/private-files']],
@@ -38,7 +38,7 @@ test('invitation actions and confirmation questions use distinct punctuation', (
   assert.match(shared['Remove access for {0}?'], /^¿[^¿?]+\?$/);
 });
 
-test('private conflict translations stay in the hosted owner catalog', () => {
+test('private conflict and itinerary restore translations stay in the hosted owner catalog', () => {
   for (const key of [
     'Draft saved in this tab for 30 minutes.',
     'Add this activity again',
@@ -47,6 +47,15 @@ test('private conflict translations stay in the hosted owner catalog', () => {
     'Session expired. Copy your edits before signing in again.',
     'Sign in again',
     'Edited (saved text hidden)',
+    'Itinerary versions', 'Compare revision {0}', 'Restore as new revision', 'Retry same restore',
+    'This version already matches the current itinerary.',
+    'The trip dates or days changed. Choose a version with the current calendar.',
+    'An activity or place is missing. Restoring it could bring back deleted data.',
+    'This schedule conflicts with current constraints or a protected stop. Choose another version.',
+    'The trip or itinerary history changed. Reopen the trip and compare again.',
+    'This itinerary is unavailable. Check your access and reopen the trip.',
+    'This version is too large to restore. Choose another version.',
+    'This version cannot be restored. Choose another version.',
   ]) {
     assert.ok(owner[key]?.trim() && owner[key] !== key, key);
     assert.ok(!Object.hasOwn(planner, key) && !Object.hasOwn(shared, key), key);

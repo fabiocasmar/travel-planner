@@ -165,6 +165,22 @@ main.access-restricted > .restricted-draft > :not(.owner-conflict, .actions) {
 .trip-history label { display: block; margin-top: 12px; }
 .trip-history .line { display: flex; flex-wrap: wrap; gap: 10px; }
 
+.history-control > button { margin: 0 8px 8px 0; }
+.itinerary-versions article {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 198px), 1fr));
+  align-items: start;
+  gap: 12px;
+  border-top: 1px solid var(--line);
+  margin-top: 14px;
+  padding-top: 14px;
+}
+.itinerary-versions strong, .itinerary-versions small { display: block; }
+.itinerary-versions small, .itinerary-versions time { color: #48675f; font-size: 14px; }
+.itinerary-versions button { min-height: 44px; max-width: 100%; }
+.itinerary-versions .actions { gap: 8px; }
+.itinerary-versions .actions button { padding-inline: 12px; }
+
 .sharing .field-error { color: #872f21; }
 .sharing form .field-error { grid-column: 1 / -1; grid-row: 2; }
 .sharing [role=alert] { color: #872f21; font-weight: 600; }

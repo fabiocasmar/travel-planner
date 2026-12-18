@@ -169,7 +169,7 @@ function differences(before, next, operation, reviewedVisitId) {
     else groups.set(key, { item, operation: action, ...(number && { number }), ...(day && { day }) });
   }
   const routeAction = { approve: 'approved', approveDelay: 'approved', undo: 'undone',
-    reschedule: 'rescheduled' }[operation];
+    reschedule: 'rescheduled', restoreItinerary: 'restored' }[operation];
   if (changed(before, next, tripFields) || before.days.length !== next.days.length
       || before.days.some((day, index) => day.dayId !== next.days[index].dayId)) {
     add('trip', 'edited');
