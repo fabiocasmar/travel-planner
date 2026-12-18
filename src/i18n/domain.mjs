@@ -35,6 +35,8 @@ export const domain = Object.fromEntries([
   ["Location missing. Directions unavailable.","Falta la ubicación para consultar las indicaciones."],
   ["Reconnect for directions.","Vuelve a conectarte para ver las indicaciones."],
   ["Directions are available in the live trip.","Abre el viaje en línea para ver las indicaciones."],
+  ["Visit not saved. Check the stop and try again.","No se guardó la visita. Revisa la parada y vuelve a intentarlo."],
+  ["Visit not saved. Check your device storage and try again.","No se guardó la visita. Revisa el almacenamiento del dispositivo y vuelve a intentarlo."],
   ["Visit not confirmed. Reopen the trip to check before trying again.","Visita sin confirmar. Vuelve a abrir el viaje y compruébalo antes de intentarlo de nuevo."],
   ["No saved weather for this stop.","No hay datos del clima guardados para esta parada."],
   ["Saved weather is out of date.","Los datos del clima guardados están desactualizados."],

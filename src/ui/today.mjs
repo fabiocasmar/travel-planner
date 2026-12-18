@@ -47,7 +47,7 @@ function pendingStatus(state) {
   return t('Visits queued. Reconnect to confirm.');
 }
 
-export function todayCard(trip, { complete, weather, offline = false, queued = [], queueState } = {}) {
+export function todayCard(trip, { complete, completionFailure, weather, offline = false, queued = [], queueState } = {}) {
   // Older cached clients pass a flag for the whole copy. It cannot
   // identify which scheduled day or stop is waiting for confirmation.
   const pendingIds = new Set(Array.isArray(queued) ? queued.map(entry => entry.visitId) : []);
@@ -151,16 +151,24 @@ export function todayCard(trip, { complete, weather, offline = false, queued = [
     heading.focus({ preventScroll: true });
     done.disabled = true;
     error.hidden = true;
+    let started = false;
     try {
-      await complete(plan);
-      const next = document.getElementById('mobile-today');
-      if (next && owners.get(next) === trip.tripId && document.activeElement === document.body) {
-        next.querySelector('h2').focus();
-      }
-    } catch {
-      // An interrupted save can already have committed. Require a reload.
-      error.textContent = t('Visit not confirmed. Reopen the trip to check before trying again.');
+      const saving = complete(plan);
+      started = true;
+      await saving;
+    } catch (cause) {
+      // A synchronous validation failure precedes the save. After it starts,
+      // only the storage adapter can distinguish rejection from a lost reply.
+      const failure = started ? completionFailure?.(cause)
+        : { retry: true, message: t('Visit not saved. Check the stop and try again.') };
+      done.disabled = !failure?.retry;
+      error.textContent = failure?.message ?? t('Visit not confirmed. Reopen the trip to check before trying again.');
       error.hidden = false;
+      return;
+    }
+    const next = document.getElementById('mobile-today');
+    if (next && owners.get(next) === trip.tripId && document.activeElement === document.body) {
+      next.querySelector('h2').focus();
     }
   };
   panel.addEventListener('minute', update);

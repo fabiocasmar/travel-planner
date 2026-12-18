@@ -46,11 +46,14 @@ async function setup(t, assets = new Map([['index.html', 'Owner planner'], ['app
   const tripId = pilot.tripId;
   let clock = Date.now();
   const now = () => clock;
-  const verify = async uid => ({
-    uid, email: address(uid), email_verified: true, auth_time: Math.floor(clock / 1000),
-    exp: Math.floor(clock / 1000) + 3600,
-    firebase: { sign_in_provider: 'google.com', identities: { 'google.com': [uid] } },
-  });
+  const verify = async uid => {
+    if (browser?.accountError && uid === guest) throw Object.assign(new Error(), { code: browser.accountError });
+    return {
+      uid, email: address(uid), email_verified: true, auth_time: Math.floor(clock / 1000),
+      exp: Math.floor(clock / 1000) + 3600,
+      firebase: { sign_in_provider: 'google.com', identities: { 'google.com': [uid] } },
+    };
+  };
   const auth = { verifyIdToken: verify, getUserByEmail: async email => ({ uid: email === address(outsider) ? outsider : guest, email }) };
   const access = createEmulatorAccess({ app, now, verifyIdToken: async (uid, checkRevoked) => {
     if (browser?.identityUnavailable && uid === guest && checkRevoked) throw new Error('Identity service unavailable');
@@ -3593,6 +3596,90 @@ test('weather consent cannot retry after one minute when the browser cannot read
   assert.equal(requests.length, 1);
 });
 
+for (const [engine, state, leave, nested] of [
+  [chromium, 'pending', 'library', false], [webkit, 'fresh', 'library', false],
+  [chromium, 'pending', 'library', true], [webkit, 'pending', 'language', true],
+  [chromium, 'fresh', 'language', true], [webkit, 'fresh', 'library', true],
+  [chromium, 'limited', 'library', true],
+]) {
+  test(engine.name() + ' weather consent releases a ' + state + ' forecast on ' + leave
+    + ' navigation · nested ' + nested, async t => {
+    const held = Promise.withResolvers();
+    t.after(() => held.resolve());
+    const { page, owner, trip, panel, forecast, allow, requests, errors } = await forecastClient(t, engine, async route => {
+      if (state === 'pending') await held.promise;
+      if (state === 'limited') return route.fulfill({ status: 429, headers: forecastHeaders, body: '' });
+      await forecastResponse(route).catch(() => {});
+    });
+    const review = forecast.getByRole('button', { name: 'Review forecast request' });
+    await review.waitFor();
+    if (nested) {
+      // A layout wrapper can be removed with its panel still attached.
+      await panel.locator('summary').tap();
+      await page.waitForFunction(() => !document.querySelector('#trip-weather .forecast-request button'));
+      await panel.evaluate(node => {
+        const wrapper = document.createElement('section');
+        node.before(wrapper);
+        wrapper.append(node);
+      });
+      await panel.locator('summary').tap();
+      await review.waitFor();
+    }
+    const old = await forecast.elementHandle();
+    await page.evaluate(() => {
+      const request = window.fetch;
+      window.fetch = (url, options) => {
+        if (String(url).startsWith('https://api.open-meteo.com/')) window.forecastSignal = options.signal;
+        return request(url, options);
+      };
+    });
+    await allow();
+    if (state === 'pending') await forecast.getByRole('button', { name: 'Revoke consent' }).waitFor();
+    if (state === 'fresh') await forecast.getByText(/Fetched 0 min ago/).waitFor();
+    if (state === 'limited') await forecast.getByText(/request limit/).waitFor();
+    assert.equal(await page.evaluate(() => window.forecastSignal.aborted), false);
+    if (leave === 'library') {
+      await page.getByRole('button', { name: 'My trips', exact: true }).tap();
+      await page.getByRole('button', { name: trip.title, exact: true }).waitFor();
+    } else await page.locator('#language').selectOption('es');
+    assert.equal(await old.evaluate(node => node.isConnected), false);
+    if (state === 'pending') assert.equal(await page.evaluate(() => window.forecastSignal.reason), 'revoked');
+    const cleared = () => old.evaluate(node => node.querySelector('[role=status]').textContent === ''
+      && !node.querySelector('button, a, input'));
+    assert.ok(await cleared(), 'The old panel must release consent, forecast and cooldown UI immediately');
+    held.resolve();
+    if (leave === 'library') {
+      await page.getByRole('button', { name: trip.title, exact: true }).tap();
+      await page.getByText('Weather & clothing', { exact: true }).tap();
+    } else await page.locator('#language').selectOption('en');
+    await page.clock.fastForward(61000);
+    if (state === 'limited') await forecast.getByText(/request limit/).waitFor();
+    else await review.waitFor();
+    assert.ok(await cleared(), 'A detached timer or late response cannot refill the old panel');
+    assert.doesNotMatch(await forecast.innerText(), /Fetched|Warm coat|Rain shell|Revoke consent/);
+    assert.equal(requests.length, 1);
+    assert.deepEqual((await owner.json({ action: 'load', tripId: trip.tripId })).trip, trip);
+    assert.deepEqual(errors, []);
+  });
+}
+
+for (const engine of [chromium, webkit]) {
+  test(engine.name() + ' weather consent waits fifteen minutes for an exposed malformed Retry-After', async t => {
+    const { page, forecast, allow, requests, errors } = await forecastClient(t, engine, route =>
+      route.fulfill({ status: 429, headers: { ...forecastHeaders, 'Retry-After': '1.5',
+        'Access-Control-Expose-Headers': 'Retry-After' }, body: '' }));
+    await allow();
+    await forecast.getByText(/request limit/).waitFor();
+    const review = forecast.getByRole('button', { name: 'Review forecast request' });
+    await page.clock.fastForward(14 * 60000);
+    assert.equal(await review.count(), 0);
+    await page.clock.fastForward(2 * 60000);
+    await review.waitFor();
+    assert.equal(requests.length, 1);
+    assert.deepEqual(errors, []);
+  });
+}
+
 test('the geographic map requests only visible tiles after explicit consent and drops the street layer on error or disconnect', { timeout: 25000 }, async t => {
   const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
   const { client, ownerUid } = await setup(t, assets);
@@ -4041,12 +4128,13 @@ test('reader logout closes the other shared tab even if disconnected without a b
   assert.doesNotMatch(await live.locator('body').innerText(), /Coast|Seaside|Pier|Third day secret/);
 });
 
-async function queuedDevice(t) {
+async function queuedDevice(t, now) {
   const proxy = {};
   const fixture = await deviceCase(t, proxy);
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 320, height: 700 } });
+  if (now) await page.clock.setFixedTime(new Date(now));
   await keepTwo(page, proxy);
   proxy.disconnected = true;
   await page.goto(proxy.origin + '/shared/saved.html');
@@ -4364,7 +4452,7 @@ test('device grant explains the sign-in limit and disables completion during a l
 });
 
 for (const cause of ['selection', 'permissions']) test('offline return keeps the verified original days after ' + cause + ' and stops on revocation', async t => {
-  const device = await queuedDevice(t);
+  const device = await queuedDevice(t, '2039-01-11T08:00Z');
   const { page, proxy, editor, owner, guest, read, saved, load, revoke, advance } = device;
   if (cause === 'selection') {
     const other = await guestTrip(owner, 'Other destination');
@@ -4377,6 +4465,19 @@ for (const cause of ['selection', 'permissions']) test('offline return keeps the
   assert.doesNotMatch(await page.locator('body').innerText(), /Seaside|Pier|Other destination/);
   proxy.disconnected = true;
   await page.goto(proxy.origin + '/');
+  const card = page.locator('#mobile-today');
+  const prompt = cause === 'permissions' ? 'Visits queued. Sign in to sync.' : 'Visits queued. Open the saved trip to sync.';
+  await card.getByRole('status').waitFor();
+  await page.getByRole('button', { name: 'Complete Seaside' }).waitFor();
+  assert.equal(await card.getByRole('status').innerText(), prompt);
+  if (cause === 'permissions') {
+    assert.match(await page.locator('#message').innerText(), /Permissions changed. Sign in again/);
+    assert.doesNotMatch(await page.locator('body').innerText(), /select this trip|Open the saved trip to sync/);
+    await page.getByRole('link', { name: 'Sign in to sync' }).waitFor();
+  }
+  await page.locator('#language').selectOption('es');
+  assert.equal(await card.getByRole('status').innerText(), sharedMessages[prompt]);
+  await page.locator('#language').selectOption('en');
   await page.getByRole('button', { name: 'Complete Seaside' }).click();
   await page.getByText('Visit queued on this device', { exact: true }).waitFor();
   const stored = await read();
@@ -4460,6 +4561,45 @@ async function todayCase(t, proxy, firstMode = 'walking') {
   }
   if (proxy) proxy.identity = editor;
   return { owner, editor, viewer, tripId, load: async () => (await owner.json({ action: 'load', tripId })).trip };
+}
+
+for (const result of ['conflict', 'invalid', 'response lost']) {
+  test('Today handles a hosted planner visit save · ' + result, async t => {
+    const { owner, tripId, load } = await todayCase(t);
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 320, height: 720 }, hasTouch: true });
+    page.setDefaultTimeout(6000);
+    await page.clock.setFixedTime(new Date('2030-03-01T06:40Z'));
+    await routeSession(page, owner, data => data?.action === 'save' && result === 'response lost');
+    await page.goto(origin + '/planner/#trip=' + tripId);
+    const card = page.locator('#mobile-today');
+    await card.getByRole('heading', { name: 'Plaza' }).waitFor();
+    if (result === 'conflict') {
+      const trip = await load();
+      await owner.json({ action: 'save', trip: updateTrip(trip, { title: 'Another title' }), expectedRevision: trip.revision });
+    }
+    if (result === 'invalid') {
+      await page.route(origin + '/planner/api', route => route.request().postDataJSON().action === 'save'
+        ? route.fulfill({ status: 422, json: {} }) : route.fallback(), { times: 1 });
+    }
+    const mark = card.locator('#today-done');
+    await mark.tap();
+    const alert = card.getByRole('alert');
+    await alert.waitFor();
+    assert.equal(await mark.isEnabled(), result !== 'response lost');
+    const message = result === 'conflict' ? 'This trip changed elsewhere. Reopen the trip and try again.'
+      : result === 'invalid' ? 'The planner could not accept this change. Check the details and try again.'
+      : 'Visit not confirmed. Reopen the trip to check before trying again.';
+    assert.equal(await alert.innerText(), message);
+    assert.equal((await load()).visitFacts?.length ?? 0, result === 'response lost' ? 1 : 0);
+    if (result === 'invalid') await mark.tap();
+    else await page.reload();
+    await card.getByRole('heading', { name: result === 'conflict' ? 'Plaza' : 'Quay' }).waitFor();
+    if (result === 'conflict') await mark.tap();
+    await card.getByRole('heading', { name: 'Quay' }).waitFor();
+    assert.equal((await load()).visitFacts.length, 1);
+  });
 }
 
 test('Today respects booking and spending grants while the owner, viewer and editor follow three stops', async t => {
@@ -5614,4 +5754,54 @@ test('saved reader direct printing shows only a localized connection hint, even 
     assert.equal(await page.locator('body').getAttribute('data-print-hint'), expected);
     assert.match(await page.locator('#reader').innerText(), /Pier/);
   }
+});
+
+for (const [entry, code] of [
+  ['login', 'auth/user-disabled'], ['reader', 'auth/id-token-revoked'],
+  ['login', 'auth/id-token-revoked'], ['reader', 'auth/user-disabled'],
+  ['login', 'auth/user-not-found'], ['reader', 'auth/user-not-found'],
+]) test('reader isolation clears days on ' + entry + ' after ' + code, async t => {
+  const { page, proxy, read, load } = await queuedDevice(t);
+  proxy.accountError = code;
+  if (entry === 'reader') await page.getByRole('button', { name: 'Sync now' }).click();
+  else await page.goto(proxy.origin + '/');
+  await page.getByText(/Access ended|Sign in again/).first().waitFor();
+  assert.equal(Boolean(await read()), false);
+  await page.waitForFunction(async () => !await caches.has('travel-planner-reader-v2'));
+  assert.doesNotMatch(await page.locator('body').innerText(), /Seaside|Pier/);
+  assert.deepEqual((await load()).visitFacts ?? [], []);
+});
+
+test('reader isolation login offers sign-in when another trip was selected before expiry', async t => {
+  const { page, proxy, read, saved, advance } = await queuedDevice(t);
+  await page.evaluate(key => {
+    const current = JSON.parse(localStorage.getItem(key));
+    localStorage.setItem(key, JSON.stringify({ ...current, paused: 'elsewhere' }));
+  }, daysKey);
+  advance(31 * 60000);
+  await page.goto(proxy.origin + '/');
+  const status = page.getByText(/Sign in again|Another trip is selected/);
+  await status.waitFor();
+  assert.match(await status.innerText(), /Sign in again/);
+  assert.equal(await page.getByRole('link', { name: 'Open saved days' }).count(), 0);
+  assert.equal((await read()).paused, 'elsewhere');
+  assert.deepEqual((await read()).pending, saved.pending);
+});
+
+test('reader isolation never supplies cached reader scripts to a live page after a network failure', async t => {
+  const { page, proxy, advance } = await queuedDevice(t);
+  // The guest bundle imports the shared catalog during startup. Use a
+  // fresh login page so a previous module evaluation cannot mask failure.
+  advance(31 * 60000);
+  await page.goto(proxy.origin + '/');
+  await page.getByText(/Sign in again to sync saved days/).waitFor();
+  await page.waitForFunction(() => navigator.serviceWorker.controller);
+  proxy.disconnected = true;
+  const imported = await page.evaluate(async () => {
+    try { await import('/shared/i18n/shared.mjs'); return true; } catch { return false; }
+  });
+  assert.equal(imported, false);
+  await page.goto(proxy.origin + '/');
+  await page.getByRole('heading', { name: 'Seaside', exact: true }).waitFor();
+  await page.getByText('Waiting to sync', { exact: true }).waitFor();
 });
