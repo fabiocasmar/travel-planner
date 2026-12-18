@@ -34,10 +34,10 @@ function rememberSlot() {
 window.addEventListener('pagehide', rememberSlot);
 const unavailable = 'Draft recovery unavailable. Save your changes before leaving.';
 
-function clear(message) {
+function clear(message, { focusHeading = false } = {}) {
   generation++;
   clearTimeout(timer);
-  if (panel?.isConnected && panel.contains(document.activeElement)) {
+  if (panel?.isConnected && (focusHeading || panel.contains(document.activeElement))) {
     document.querySelector('#page-heading h1')?.focus({ preventScroll: true });
   }
   if (message && panel?.isConnected) document.getElementById('storage-status').textContent = message;
@@ -283,7 +283,7 @@ function offer(options) {
       open(trip, draft, { day, item });
     }, ''));
   }
-  actions.append(button('Discard draft', () => clear('Draft discarded.'), 'quiet danger'));
+  actions.append(button('Discard draft', () => clear('Draft discarded.', { focusHeading: true }), 'quiet danger'));
   panel.append(actions);
   document.getElementById('page-heading').after(panel);
 }
