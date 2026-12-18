@@ -1,5 +1,20 @@
+import { shared } from '../shared/i18n/shared.mjs';
+import { installLanguage, t } from '../shared/i18n/language.mjs';
 const message = document.getElementById('status');
 const list = document.getElementById('trips');
+
+let status = 'Checking invitations…';
+const actions = new Map();
+function redraw() {
+  message.textContent = t(status);
+  for (const [button, label] of actions) button.textContent = t(label);
+}
+function show(key) {
+  status = key;
+  redraw();
+}
+installLanguage(shared, redraw);
+redraw();
 
 async function request(input) {
   const response = await fetch('/planner/api', {
@@ -14,13 +29,13 @@ async function request(input) {
 async function open(tripId) {
   list.inert = true;
   message.hidden = false;
-  message.textContent = 'Opening trip…';
+  show('Opening trip…');
   try {
     await request({ action: 'select', tripId });
     location.replace('/shared/');
   } catch {
     list.inert = false;
-    message.textContent = 'Could not open this trip. Refresh to check access.';
+    show('Could not open this trip. Refresh to check access.');
   }
 }
 
@@ -33,14 +48,14 @@ async function start() {
     name.textContent = title;
     const button = document.createElement('button');
     button.className = 'primary';
-    button.textContent = role === 'editor' ? 'Open to edit' : 'View trip';
+    actions.set(button, role === 'editor' ? 'Open to edit' : 'View trip');
     button.onclick = () => open(tripId);
     row.append(name, button);
     list.append(row);
   }
   if (target && trips.some(item => item.tripId === target)) return open(target);
   message.hidden = !target && trips.length > 0;
-  message.textContent = 'No matching invitation. Sign in again with the Google account invited to this trip.';
+  show('No matching invitation. Sign in again with the Google account invited to this trip.');
 }
 
 document.getElementById('sign-out').onclick = async () => {
@@ -48,7 +63,7 @@ document.getElementById('sign-out').onclick = async () => {
     if ((await fetch('/logout', { method: 'POST', redirect: 'error' })).ok) return location.replace('/');
   } catch { /* Keep sign-out available for retry. */ }
   message.hidden = false;
-  message.textContent = 'Could not sign out. Check your connection and retry.';
+  show('Could not sign out. Check your connection and retry.');
 };
 window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
-start().catch(() => { message.textContent = 'Could not load invitations. Refresh to try again.'; });
+start().catch(() => { show('Could not load invitations. Refresh to try again.'); });

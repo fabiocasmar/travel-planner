@@ -1,40 +1,41 @@
+import { bindText, calendarDate, feedback, locale, money, t, travelMode } from './i18n/language.mjs';
 // Shared planner only. The host session authenticates the traveler. Never ask
 // the browser for a chat token or let a proposal supply an operation to save.
 import { rejected } from './client.mjs';
 
 function el(tag, text = '') {
   const node = document.createElement(tag);
+  if (typeof text === 'function') return bindText(node, text);
   node.textContent = text;
   return node;
 }
 
 function amount(value, currency) {
-  if (!currency || value == null) return 'Unknown';
-  const format = new Intl.NumberFormat('en', { style: 'currency', currency, currencyDisplay: 'code' });
-  return format.format(value / 10 ** format.resolvedOptions().maximumFractionDigits);
+  if (!currency || value == null) return t('Unknown');
+  return money(value, currency);
 }
 
 function review(panel, impact, currency) {
-  panel.append(el('h2', 'Review proposed changes'));
+  panel.append(el('h2', () => t('Review proposed changes')));
   for (const day of impact.days) {
     const section = el('article');
-    section.append(el('strong', ['Day ' + (day.offset + 1), day.date].filter(Boolean).join(' · ')));
-    for (const [label, route] of [['Before', day.before], ['After', day.after]]) {
+    section.append(el('strong', () => [t('Day ') + (day.offset + 1), calendarDate(day.date)].filter(Boolean).join(' · ')));
+    for (const [label, route] of [[() => t('Before'), day.before], [() => t('After'), day.after]]) {
       section.append(el('p', label));
-      if (!route.length) section.append(el('small', 'Open day'));
+      if (!route.length) section.append(el('small', () => t('Open day')));
       for (const [index, stop] of route.entries()) {
-        const detail = [stop.time, stop.name, stop.city, stop.location, stop.timeZone, stop.fixed && 'Fixed',
-          stop.meal && 'Meal', stop.durationMinutes && stop.durationMinutes + ' min',
-          stop.rest && stop.rest + ' min rest', amount(stop.estimateMinor, currency)];
-        if (index || stop.travel != null) section.append(el('small', [stop.mode || 'Travel',
-          stop.travel == null ? 'Unknown duration' : stop.travel + ' min', amount(stop.fare, currency)].join(' · ')));
-        section.append(el('p', detail.filter(Boolean).join(' · ')));
+        const detail = () => [stop.time, stop.name, stop.city, stop.location, stop.timeZone, stop.fixed && t('Fixed'),
+          stop.meal && t('Meal'), stop.durationMinutes && stop.durationMinutes + t(' min'),
+          stop.rest && stop.rest + t(' min rest'), amount(stop.estimateMinor, currency)];
+        if (index || stop.travel != null) section.append(el('small', () => [travelMode(stop.mode) || t('Travel'),
+          stop.travel == null ? t('Unknown duration') : stop.travel + t(' min'), amount(stop.fare, currency)].join(' · ')));
+        section.append(el('p', () => detail().filter(Boolean).join(' · ')));
       }
     }
     panel.append(section);
   }
-  panel.append(el('strong', impact.incomplete ? 'Incomplete prices' : 'Forecast change · ' + amount(impact.deltaMinor, currency)));
-  for (const warning of impact.warnings) panel.append(el('small', warning));
+  panel.append(el('strong', () => impact.incomplete ? t('Incomplete prices') : t('Forecast change · ') + amount(impact.deltaMinor, currency)));
+  for (const warning of impact.warnings) panel.append(el('small', () => feedback(warning)));
 }
 
 export function mountRemoteChat(container, { client, state, onStatus, beginApproval }) {
@@ -43,24 +44,27 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
   const message = el('p');
   message.role = 'status';
   const select = el('select');
-  const clientLabel = el('label', 'Chat client');
+  let sequence = 0, previewClient;
+  const clientLabel = el('label', () => {
+    if (previewClient != null) select.value = previewClient;
+    return t('Chat client');
+  });
   clientLabel.append(select);
-  let sequence = 0;
   const command = (action, input = {}) => client.extension('remoteMcp', { action, clientId: select.value, ...input });
-  const unavailable = 'Chat unavailable or access ended. Continue planning manually below. Refresh to check the latest trip.';
+  const unavailable = () => t('Chat unavailable or access ended. Continue planning manually below. Refresh to check the latest trip.');
 
   async function run(work) {
     const token = ++sequence;
     select.disabled = true;
     for (const button of panel.querySelectorAll('button')) button.disabled = true;
-    message.textContent = '';
+    bindText(message, () => '');
     try {
       await work();
     } catch {
-      message.textContent = unavailable;
+      bindText(message, unavailable);
     } finally {
       if (token === sequence) {
-        select.disabled = false;
+        select.disabled = previewClient != null;
         for (const button of panel.querySelectorAll('button')) button.disabled = false;
       }
     }
@@ -72,11 +76,12 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
   }
 
   function setup() {
-    body.replaceChildren(el('p', 'Read access includes day order, temporary visit IDs and fixed status. Names, addresses, notes and payments stay out of chat.'));
+    previewClient = undefined;
+    body.replaceChildren(el('p', () => t('Read access includes day order, temporary visit IDs and fixed status. Names, addresses, notes and payments stay out of chat.')));
     const fields = {};
     for (const [name, label] of [
-      ['dates', 'Calendar dates'], ['times', 'Visit and travel times'], ['costs', 'Estimates and forecast changes'],
-      ['proposals', 'Allow proposals'],
+      ['dates', () => t('Calendar dates')], ['times', () => t('Visit and travel times')], ['costs', () => t('Estimates and forecast changes')],
+      ['proposals', () => t('Allow proposals')],
     ]) {
       const row = el('label', label);
       const input = el('input');
@@ -86,23 +91,28 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
       row.prepend(input);
       body.append(row);
     }
-    body.append(button('Preview chat access', async () => {
+    body.append(button(() => t('Preview chat access'), async () => {
       const choices = Object.fromEntries(Object.entries(fields).map(([key, input]) => [key, input.checked]));
-      const draft = await command('preview', { fields: choices });
-      body.replaceChildren(el('strong', 'Outgoing context for ' + select.value), el('pre', JSON.stringify(draft.context, null, 2)),
-        el('p', 'Access lasts up to 15 minutes or until the trip changes. The client can retain shared data. Only you can approve a proposal here.'),
-        button('Grant chat access', async () => {
-          await command('grant', { consentId: draft.consentId });
+      const clientId = select.value;
+      const draft = await command('preview', { clientId, fields: choices });
+      // The consent belongs to the previewed client. A translated heading
+      // or a browser restoring the select must never retarget the grant.
+      previewClient = select.value = clientId;
+      body.replaceChildren(el('strong', () => t('Outgoing context for ') + clientId), el('pre', JSON.stringify(draft.context, null, 2)),
+        el('p', () => t('Access lasts up to 15 minutes or until the trip changes. The client can retain shared data. Only you can approve a proposal here.')),
+        button(() => t('Grant chat access'), async () => {
+          select.value = clientId;
+          await command('grant', { clientId, consentId: draft.consentId });
           await status();
-        }), button('Cancel', setup));
+        }), button(() => t('Cancel'), setup));
     }));
   }
 
-  const revoke = () => button('Revoke chat access', async () => {
+  const revoke = () => button(() => t('Revoke chat access'), async () => {
     await command('revoke');
     onStatus({ enabled: false, revoked: true });
     setup();
-    message.textContent = 'Chat access revoked.';
+    bindText(message, () => t('Chat access revoked.'));
   });
 
   async function showReview() {
@@ -111,7 +121,7 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
     const key = crypto.randomUUID();
     body.replaceChildren();
     review(body, impact, state.trip.currency);
-    body.append(button('Approve chat proposal', async () => {
+    body.append(button(() => t('Approve chat proposal'), async () => {
       const finish = beginApproval();
       try {
         await command('approve', { pendingId, impactDigest, key });
@@ -122,12 +132,12 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
         }
         // The write may have committed. Require a status check before a new review.
         finish('unconfirmed');
-        if (panel.isConnected) body.replaceChildren(button('Check for proposals', status), revoke());
+        if (panel.isConnected) body.replaceChildren(button(() => t('Check for proposals'), status), revoke());
         return;
       }
       finish('accepted');
       if (panel.isConnected) await client.retry();
-    }), button('Decline chat proposal', async () => {
+    }), button(() => t('Decline chat proposal'), async () => {
       await command('decline', { pendingId });
       onStatus({ enabled: true, pending: false });
       await status();
@@ -135,22 +145,29 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
   }
 
   async function status() {
-    const result = await command('status');
+    const clientId = previewClient ?? select.value;
+    const result = await command('status', { clientId });
     if (!panel.isConnected) return;
+    select.value = clientId;
+    previewClient = undefined;
     onStatus(result);
     if (!result.enabled) return setup();
-    body.replaceChildren(el('p', 'Chat access ends by ' + new Date(result.expires).toLocaleTimeString() + '.'),
-      el('small', 'Connect this client through the operator’s sign-in page. Closing this panel keeps access active.'));
-    if (result.pending) body.append(button('Review chat proposal', showReview));
-    else if (result.proposals) body.append(button('Check for proposals', status));
+    body.replaceChildren(el('p', () => t('Chat access ends by ') + new Date(result.expires).toLocaleTimeString(locale()) + '.'),
+      el('small', () => t('Connect this client through the operator’s sign-in page. Closing this panel keeps access active.')));
+    if (result.pending) body.append(button(() => t('Review chat proposal'), showReview));
+    else if (result.proposals) body.append(button(() => t('Check for proposals'), status));
     body.append(revoke());
   }
 
-  select.onchange = () => run(async () => {
-    body.replaceChildren();
-    await status();
-  });
-  panel.append(el('h2', 'Remote chat'), message, clientLabel, body);
+  select.onchange = () => {
+    if (previewClient != null) select.value = previewClient;
+    if (select.disabled) return;
+    return run(async () => {
+      body.replaceChildren();
+      await status();
+    });
+  };
+  panel.append(el('h2', () => t('Remote chat')), message, clientLabel, body);
   container.append(panel);
   void run(async () => {
     const { clients } = await client.extension('remoteMcp', { action: 'clients' });

@@ -25,7 +25,7 @@ async function open(t, trip) {
   await page.locator('#restore-file').setInputFiles({
     name: 'trip.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(toBackup(trip))),
   });
-  await page.getByRole('heading', { name: trip.title }).waitFor();
+  await page.getByRole('heading', { name: trip.title, level: 1 }).waitFor();
   const panel = page.getByRole('region', { name: 'Trip overview' });
   const click = name => page.getByRole('button', { name, exact: true }).tap();
   const fill = (name, value) => page.getByLabel(name, { exact: true }).fill(value);
@@ -160,6 +160,49 @@ test('desktop departures stay outside the mobile overview media query', async t 
   assert.equal(await panel.evaluate(node => getComputedStyle(node).display), 'grid');
 });
 
+test('Spanish calendar, departures and overview retain the day, user text and exact money across switches', async t => {
+  const { planner } = await import('../../src/i18n/planner.mjs');
+  let trip = createTrip({ title: 'Trip overview', startDate: '2030-03-01', endDate: '2030-03-02',
+    currency: 'EUR', budgetMinor: 10766 });
+  trip = addVisit(trip, trip.days[1].dayId, { name: 'Café · Next stop', time: '13:15', timeZone: 'Europe/Paris' });
+  trip = saveTask(trip, { title: 'Calendar', daysBefore: 1, time: '13:00', zone: 'UTC' });
+  const { page, click, fits } = await open(t, trip);
+  const menu = page.locator('#language');
+  await page.locator('.picker select').selectOption('1');
+  await menu.selectOption('es');
+  assert.equal(await page.locator('#overview-heading').innerText(), planner['Trip overview']);
+  assert.equal(await page.locator('h1').innerText(), trip.title);
+  assert.match(await page.locator('#overview-stop').innerText(), /Café · Next stop/);
+  assert.match(await page.locator('#overview-stop-note').innerText(), /02\/03\/2030/);
+  assert.match(await page.locator('#overview-budget').innerText(), /107,66/);
+  assert.equal(await page.locator('#overview-tasks').innerText(), planner['{0} overdue'].replace('{0}', '1'));
+  await click(planner['Export calendar']);
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('group', { name: '02/03/2030' }).waitFor();
+  await click(planner['Download .ics']);
+  assert.equal(await dialog.getByRole('alert').innerText(), planner['Choose at least one activity.']);
+  await click(planner['Select all']);
+  const pending = page.waitForEvent('download');
+  await click(planner['Download .ics']);
+  const { readFileSync } = await import('node:fs');
+  const calendar = readFileSync(await (await pending).path(), 'utf8');
+  assert.match(calendar, /SUMMARY:Café · Next stop/);
+  assert.match(calendar, /DTSTART:20300302T121500Z/);
+  await menu.selectOption('en');
+  assert.equal(await page.locator('.picker select').inputValue(), '1');
+  await click('My trips');
+  await page.locator('#departures button').waitFor();
+  await menu.selectOption('es');
+  assert.equal(await page.locator('#trip-filter option[value=past]').innerText(), planner.Past);
+  assert.equal(await page.locator('#departures').getAttribute('aria-label'), planner['Upcoming departures']);
+  assert.ok((await page.locator('#departures').innerText()).includes(planner.Tomorrow));
+  assert.equal(await page.locator('#departures button').innerText(), planner['1 open task']);
+  await fits();
+  await page.locator('#departures button').tap();
+  await page.locator('[data-preparation][open]').waitFor();
+  assert.equal(await page.locator(':focus').innerText(), planner['Edit task']);
+});
+
 test('the cancellation card does not count the displayed unknown deadline twice', async t => {
   let trip = createTrip({ title: 'Different deadlines', startDate: '2030-03-01', endDate: '2030-03-01', currency: 'JPY' });
   const { dayId, date } = trip.days[0];
@@ -194,4 +237,22 @@ test('three undated tasks show the selected unknown deadline and two further unk
   const { panel } = await open(t, trip);
   const note = await panel.locator('#overview-tasks-note').innerText();
   assert.match(note, /Deadline unknown\s+Unknown · 2/);
+});
+
+test('the all-clear note follows the language when every preparation task is done or waived', async t => {
+  const { planner } = await import('../../src/i18n/planner.mjs');
+  let trip = createTrip({ title: 'All clear', startDate: '2030-03-01', endDate: '2030-03-01' });
+  for (const status of ['done', 'waived']) {
+    trip = saveTask(trip, { title: status, status, daysBefore: 1, time: '12:00', zone: 'UTC' });
+  }
+  const { page, fits } = await open(t, trip);
+  const note = page.locator('#overview-tasks-note');
+  await page.locator('#language').selectOption('es');
+  assert.equal(await note.innerText(), planner['All clear']);
+  assert.equal(await page.locator('h1').innerText(), trip.title);
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  assert.equal(await note.innerText(), planner['All clear']);
+  await fits();
+  await page.locator('#language').selectOption('en');
+  assert.equal(await note.innerText(), 'All clear');
 });

@@ -844,6 +844,165 @@ test('owner sees only this page’s API traffic across a saved trip, conflicting
   assert.deepEqual(errors, []);
 });
 
+test('guest and owner reopen the same localized expense with unchanged dates, minor units and revision', async t => {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const { client, ownerUid, guest, advance } = await setup(t, assets);
+  const owner = client(), editor = client();
+  assert.equal((await owner.login(ownerUid)).status, 204);
+  const { trip } = await owner.json({ action: 'save', expectedRevision: null,
+    trip: createTrip({ title: 'My trips', startDate: '2030-10-01', endDate: '2030-10-02', currency: 'EUR',
+      participants: ['Zoë'] }) });
+  const { tripId } = trip;
+  await owner.json({ action: 'invitations', tripId,
+    input: { action: 'invite', email: address(guest), role: 'editor' } });
+  advance();
+  assert.equal((await editor.login(guest)).status, 204);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const errors = [];
+  async function open(session) {
+    const page = await browser.newPage({ viewport: { width: 320, height: 720 }, hasTouch: true });
+    page.setDefaultTimeout(6000);
+    page.on('pageerror', error => errors.push(error.message));
+    await page.route('**/*', async route => {
+      const req = route.request(), url = new URL(req.url());
+      if (url.origin !== origin) return route.abort();
+      try {
+        const response = await session.send(url.pathname, req.method() === 'POST' ? req.postDataJSON() : undefined);
+        const headers = {};
+        for (const key of ['content-type', 'content-security-policy']) {
+          if (response.headers.has(key)) headers[key] = response.headers.get(key);
+        }
+        await route.fulfill({ status: response.status, headers, body: Buffer.from(await response.arrayBuffer()) });
+      } catch { await route.abort().catch(() => {}); }
+    });
+    await page.goto(origin + '/planner/');
+    return page;
+  }
+  const fits = async page => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  const guestPage = await open(editor);
+  const choice = guestPage.locator('#language');
+  await guestPage.getByRole('button', { name: 'Open to edit' }).waitFor();
+  await choice.selectOption('es');
+  await fits(guestPage);
+  assert.notEqual(await guestPage.locator('h1').innerText(), 'Shared with me');
+  await guestPage.locator('#trips button').tap();
+  await guestPage.waitForURL(origin + '/shared/');
+  await guestPage.locator('#plan section').first().waitFor();
+  assert.equal(await choice.inputValue(), 'es');
+  assert.equal(await guestPage.locator('h1').innerText(), 'My trips');
+  assert.equal(await guestPage.locator('.invitations').count(), 0);
+  const button = guestPage.locator('#plan section').first().locator('button').last();
+  assert.notEqual(await button.getAttribute('aria-label'), 'Add expense for day 1');
+  await button.tap();
+  const description = 'Café · ' + 'É'.repeat(170);
+  await guestPage.locator('#draft input').first().fill(description);
+  await guestPage.locator('#draft input').last().fill('14,25');
+  await choice.selectOption('en');
+  assert.equal(await guestPage.locator('#draft input').last().inputValue(), '14.25');
+  assert.equal(await guestPage.locator('#draft input').first().inputValue(), description);
+  await choice.selectOption('es');
+  assert.equal(await guestPage.locator('#draft input').last().inputValue(), '14,25');
+  await guestPage.locator('#draft button.primary').tap();
+  await guestPage.getByText(description, { exact: true }).waitFor();
+  await fits(guestPage);
+  const saved = (await owner.json({ action: 'load', tripId })).trip;
+  assert.equal(saved.expenses[0].amountMinor, 1425);
+  assert.equal(saved.expenses[0].date, '2030-10-01');
+  assert.equal(saved.expenses[0].description, description);
+  await choice.selectOption('en');
+  await guestPage.reload();
+  await guestPage.getByText(description, { exact: true }).waitFor();
+  assert.match(await guestPage.locator('#plan').innerText(), /14\.25/);
+  await guestPage.close();
+  const page = await open(owner);
+  await page.locator('#trips').getByRole('button', { name: trip.title }).tap();
+  await page.getByRole('button', { name: 'Edit expense' }).waitFor();
+  await page.locator('#language').selectOption('es');
+  await fits(page);
+  assert.match(await page.locator('#section-costs').innerText(), /14,25/);
+  await page.locator('#section-costs li').filter({ hasText: description }).first().locator('button').first().tap();
+  assert.equal(await page.locator('[name=amount]').inputValue(), '14,25');
+  assert.equal(await page.locator('[name=date]').inputValue(), '2030-10-01');
+  await page.keyboard.press('Escape');
+  await page.reload();
+  await page.getByText(description, { exact: true }).waitFor();
+  assert.equal(await page.locator('#language').inputValue(), 'es');
+  await page.locator('#language').selectOption('en');
+  assert.deepEqual((await owner.json({ action: 'load', tripId })).trip, saved);
+  assert.deepEqual(errors, []);
+});
+
+for (const routeName of ['planner', 'shared']) {
+  test('language switches preserve invite inputs and pending results in the ' + routeName, { timeout: 20000 }, async t => {
+    const { shared } = await import('../../src/i18n/shared.mjs');
+    const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+    const { client, ownerUid, guest, tripId } = await setup(t, assets);
+    const owner = client();
+    await owner.login(ownerUid);
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 360, height: 760 } });
+    page.setDefaultTimeout(4500);
+    const email = address(guest);
+    const pending = Promise.withResolvers();
+    const invitation = Promise.withResolvers();
+    let inviteCount = 0;
+    await page.route('**/*', async route => {
+      const req = route.request(), url = new URL(req.url());
+      if (url.origin !== origin) return route.abort();
+      const body = req.method() === 'POST' ? req.postDataJSON() : undefined;
+      const input = body?.action === 'invitations' ? body.input : body?.input?.input;
+      try {
+        const response = await owner.send(url.pathname, body);
+        if (input?.action === 'invite') {
+          inviteCount++;
+          invitation.resolve();
+          await pending.promise;
+        }
+        await route.fulfill({ status: response.status, contentType: response.headers.get('content-type'),
+          body: Buffer.from(await response.arrayBuffer()) });
+      } catch { await route.abort().catch(() => {}); }
+    });
+    await page.goto(origin + '/' + routeName + '/' + (routeName === 'planner' ? '#trip=' + tripId : ''));
+    const menu = page.locator('#language');
+    const click = name => page.getByRole('button', { name, exact: true }).click();
+    await click('Manage access');
+    await page.getByLabel('Google account email').fill(email);
+    await page.getByLabel('Permission').selectOption('editor');
+    await menu.selectOption('es');
+    assert.equal(await page.getByLabel(shared['Google account email']).inputValue(), email);
+    assert.equal(await page.getByLabel(shared.Permission).inputValue(), 'editor');
+    try {
+      await click(shared.Invite);
+      await invitation.promise;
+      await menu.selectOption('en');
+      assert.equal(await page.getByLabel('Google account email').inputValue(), email);
+      assert.ok(await page.getByLabel('Permission').isDisabled());
+    } finally { pending.resolve(); }
+    const success = 'Invitation saved. Share the sign-in link below.';
+    await page.getByText(success, { exact: true }).waitFor();
+    await menu.selectOption('es');
+    await page.getByText(shared[success], { exact: true }).waitFor();
+    const row = page.locator('#trip-invitations article');
+    const remove = row.getByRole('button');
+    assert.equal(await remove.getAttribute('aria-label'), shared['Remove {0}'].replace('{0}', email));
+    await remove.click();
+    assert.equal(await row.locator('p').innerText(), shared['Remove access for {0}?'].replace('{0}', email));
+    await menu.selectOption('en');
+    await row.getByText('Remove access for ' + email + '?').waitFor();
+    await click('Cancel');
+    assert.equal(await remove.getAttribute('aria-label'), 'Remove ' + email);
+    await remove.click();
+    await click('Confirm removal');
+    await page.getByText('Access removed.').waitFor();
+    await menu.selectOption('es');
+    await page.getByText(shared['Access removed.']).waitFor();
+    assert.equal(inviteCount, 1);
+    assert.deepEqual((await owner.json({ action: 'invitations', tripId, input: { action: 'list' } })).members, []);
+  });
+}
+
 test('owner restores a private trip on a phone, old guest sessions stay revoked and permanent removal needs confirmation', async t => {
   const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
   const { client, ownerUid, guest, advance } = await setup(t, assets);

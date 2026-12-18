@@ -23,6 +23,9 @@ async function fixture(t) {
     const url = route.request().url();
     if (url === origin + '/shared/') return route.fulfill({ contentType: 'text/html',
       body: '<style>' + css + '</style><main id="extensions"></main>' });
+    if (url === origin + '/shared/i18n/language.mjs') return route.fulfill({
+      contentType: 'text/javascript', body: readFileSync(new URL('../../src/i18n/language.mjs', import.meta.url)),
+    });
     if (url === origin + '/shared/invitations.mjs') return route.fulfill({
       contentType: 'text/javascript', body: script,
     });

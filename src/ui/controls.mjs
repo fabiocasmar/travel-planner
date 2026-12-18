@@ -1,3 +1,50 @@
+import { bindText, decimalInput, feedback, t } from '../i18n/language.mjs';
+
+// A language change rebuilds the controls for the same in-memory trip.
+// Keep each alert and pending operation attached to the latest controls.
+// Reloads and saved revisions receive separate trip objects.
+const alerts = new WeakMap();
+export function tripAlert(trip, key, tag = 'p') {
+  if (!alerts.has(trip)) alerts.set(trip, new Map());
+  const nodes = alerts.get(trip);
+  if (!nodes.has(key)) {
+    const node = el(tag, null, 'error');
+    node.role = 'alert';
+    node.hidden = true;
+    nodes.set(key, { node });
+  }
+  const entry = nodes.get(key);
+  const { node } = entry;
+  let update;
+  return {
+    node,
+    bindPending(render) {
+      update = render;
+      if (entry.pending) {
+        entry.pending.update = render;
+        render(true, entry.pending.value);
+      }
+    },
+    async run(work, value) {
+      if (entry.pending) return;
+      entry.pending = { update, value };
+      node.hidden = true;
+      try {
+        update?.(true, value);
+        return await work();
+      } finally {
+        const latest = entry.pending.update;
+        delete entry.pending;
+        latest?.(false);
+      }
+    },
+    show(read) {
+      bindText(node, read);
+      node.hidden = false;
+    },
+  };
+}
+
 // DOM helpers keep labels, file contents and user data out of HTML strings.
 export function el(tag, text, className) {
   const node = document.createElement(tag);
@@ -54,7 +101,7 @@ export function editor(title, submitLabel, fields, save, watch) {
     draft?.clear();
     dialog.close();
   }
-  actions.append(button('Cancel', close), submit);
+  actions.append(button(t('Cancel'), close), submit);
   form.append(heading, grid, error, actions);
   dialog.append(form);
   const cancel = actions.querySelector('button[type=button]');
@@ -102,7 +149,7 @@ export function editor(title, submitLabel, fields, save, watch) {
     error.hidden = true;
     form.setAttribute('aria-busy', 'true');
     try {
-      const data = Object.fromEntries(new FormData(form));
+      const data = readFields(form);
       if (draft) {
         grid.inert = true;
         await draft.flush();
@@ -113,7 +160,7 @@ export function editor(title, submitLabel, fields, save, watch) {
       // A foreground conflict can close a nested confirmation and replace
       // this form with its review. Keep focus on that review.
       if (submit.hidden || !dialog.open) return;
-      error.textContent = cause.message || 'Could not save. Please try again.';
+      error.textContent = feedback(cause.message) || t('Could not save. Please try again.');
       form.removeAttribute('aria-busy');
       error.hidden = false;
       error.focus({ preventScroll: true });
@@ -136,15 +183,14 @@ export function editor(title, submitLabel, fields, save, watch) {
   return form;
 }
 
-export function decimal(minor, currency) {
-  if (minor == null) return '';
-  if (minor < 0) return '-' + decimal(-minor, currency);
-  const digits = new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions().maximumFractionDigits;
-  const amount = String(minor).padStart(digits + 1, '0');
-  return digits ? amount.slice(0, -digits) + '.' + amount.slice(-digits) : amount;
+export function readFields(form) {
+  const values = Object.fromEntries(new FormData(form));
+  for (const input of form.querySelectorAll('input[inputmode=decimal]')) {
+    if (!Object.hasOwn(values, input.name)) continue;
+    if (input.hasAttribute('data-invalid-decimal')) throw new TypeError(t('Check the decimal separator before saving this value.'));
+    values[input.name] = decimalInput(values[input.name]);
+  }
+  return values;
 }
 
-export function money(minor, currency) {
-  return new Intl.NumberFormat('en', { style: 'currency', currency, currencyDisplay: 'code' })
-    .format(decimal(minor, currency));
-}
+export { money, decimal } from '../i18n/language.mjs';

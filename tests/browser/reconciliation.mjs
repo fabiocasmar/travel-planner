@@ -62,6 +62,17 @@ test('mobile receipt review replaces an authorization once, protects its split a
   await click('Review charge');
   await click('Approve charge');
   await page.getByRole('button', { name: 'Reconcile charge' }).waitFor();
+  const { planner } = await import('../../src/i18n/planner.mjs');
+  await page.getByText('Receipt history', { exact: true }).click();
+  for (const language of ['es', 'en']) {
+    await page.locator('#language').selectOption(language);
+    const text = key => language === 'es' ? planner[key] : key;
+    assert.equal(await page.title(), text('Trip · Travel Planner'));
+    assert.equal(await page.locator('h1').innerText(), 'Lunch outing');
+    const summary = page.getByText(text('Receipt history'), { exact: true });
+    assert.ok(await summary.evaluate(node => node.closest('details').open));
+    await fits();
+  }
   const paid = await backup();
   assert.equal(paid.expenses.length, 1);
   assert.equal(paid.expenses[0].amountMinor, 1294);

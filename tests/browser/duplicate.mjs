@@ -104,3 +104,70 @@ test('the preview explains exclusions without revealing their contents or hiding
   assert.match(await preview.innerText(), /2 labels excluded/);
   await button('Cancel').click();
 });
+
+test('Spanish private copy previews a safe title, dates, prices and tasks at 320px without translating user text', async t => {
+  const { planner } = await import('../../src/i18n/planner.mjs');
+  const { root, dist } = workspace(t);
+  await buildClient(root);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ offline: true, hasTouch: true, viewport: { width: 320, height: 740 } });
+  page.setDefaultTimeout(5000);
+  await page.goto(pathToFileURL(join(dist, 'index.html')).href);
+  const trip = createTrip({ title: 'Next stop', relativeDays: 2, budgetMinor: 5025, currency: 'EUR' });
+  const privateStop = addVisit(trip, trip.days[0].dayId, { name: 'PNR ' + 'SAMPLE' + 7 });
+  const stops = addVisit(privateStop, trip.days[1].dayId, { name: 'Café', time: '10:30', timeZone: 'UTC',
+    city: 'Harbor', location: 'South dock', estimateMinor: 890 });
+  const { dayId, visits: [{ visitId }] } = stops.days[1];
+  const route = configureRoute(stops, {
+    days: [{ dayId, startTime: '08:15', origin: 'East pier', returnTo: 'West pier' }],
+    stops: [{ visitId, latitude: 1, longitude: 0 }],
+    legs: [{ dayId, fromId: null, toId: visitId, mode: 'walking', minutes: 15, estimateMinor: 475 }],
+  });
+  const plan = saveTask(route, { title: 'Budget left', time: '08:00', zone: 'UTC', daysBefore: 2, status: 'done' });
+  await page.locator('#restore-file').setInputFiles({
+    name: 'idea.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(toBackup(plan))),
+  });
+  await page.locator('.picker select').selectOption('1');
+  await page.locator('#language').selectOption('es');
+  const click = key => page.getByRole('button', { name: planner[key], exact: true }).tap();
+  await click('Duplicate trip');
+  const dialog = page.getByRole('dialog');
+  const copyName = planner['Copy of '] + trip.title;
+  assert.equal(await dialog.locator('[name=title]').inputValue(), copyName);
+  await dialog.locator('[name=startDate]').fill('2032-02-29');
+  await dialog.locator('[name=tasks]').check();
+  const initial = await dialog.innerText();
+  assert.match(initial, /Café · 10:30 UTC · Harbor/);
+  assert.doesNotMatch(initial, /South dock|East pier|West pier|8,90|4,75/);
+  await dialog.locator('[name=locations]').check();
+  const locations = await dialog.innerText();
+  for (const part of ['South dock', '08:15', planner['Map pin'], planner['From · '] + 'East pier',
+    planner['Return · '] + 'West pier']) assert.ok(locations.includes(part), part);
+  assert.doesNotMatch(locations, /8,90|4,75/);
+  await dialog.locator('[name=estimates]').check();
+  const text = await dialog.innerText();
+  assert.ok(text.includes(planner['Travel estimates · ']));
+  assert.match(text, /8,90/);
+  assert.match(text, /4,75/);
+  assert.doesNotMatch(text, /Map pin|From · |Return · |Travel estimates · |8\.90|4\.75/);
+  assert.match(text, /01\/03\/2032 · Café/);
+  assert.match(text, /Budget left · 27\/02\/2032 08:00/);
+  assert.match(text, /50,25/);
+  assert.match(text, /Unnamed activity/);
+  assert.doesNotMatch(text, /SAMPLE/);
+  assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth));
+  await dialog.locator('[name=locations]').uncheck();
+  const reduced = await dialog.innerText();
+  assert.doesNotMatch(reduced, /South dock|East pier|West pier|4,75/);
+  assert.ok(!reduced.includes(planner['Map pin']));
+  assert.match(reduced, /8,90/);
+  await click('Create private copy');
+  await page.getByRole('heading', { name: copyName, level: 1 }).waitFor();
+  await page.getByText('Unnamed activity', { exact: true }).first().waitFor();
+  await page.locator('#language').selectOption('en');
+  assert.equal(await page.locator('h1').innerText(), copyName);
+  await page.getByRole('button', { name: 'My trips' }).click();
+  await page.getByRole('button', { name: trip.title, exact: true }).waitFor();
+  assert.equal(await page.locator('#trips li').count(), 2);
+});

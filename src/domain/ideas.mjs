@@ -119,9 +119,9 @@ function safeText(value, fallback = '') {
   return value.trim();
 }
 
-export function copyName(trip) {
+export function copyName(trip, translate = key => key) {
   const label = safeText(trip.title);
-  return label ? ('Copy of ' + label).slice(0, 200).replace(/[\uD800-\uDBFF]$/, '') : 'New trip';
+  return label ? (translate('Copy of ') + label).slice(0, 200).replace(/[\uD800-\uDBFF]$/, '') : translate('New trip');
 }
 
 export function inspectDuplicate(source, options) {

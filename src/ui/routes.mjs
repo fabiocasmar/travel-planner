@@ -1,3 +1,4 @@
+import { feedback, t, travelMode } from '../i18n/language.mjs';
 import { labelLeg, operatorKey, servicesFor } from './transport.mjs';
 import {
   applyOrder, configureRoute, dayRules, saveMeal, stopRules, suggestOrder, validateRoute,
@@ -7,15 +8,15 @@ import { parseAmount } from '../domain/trips.mjs';
 import { pendingVisits, upcomingVisits } from '../domain/visits.mjs';
 import { button, decimal, editor, el, field, money, select } from './controls.mjs';
 
-const modeOptions = [['', 'Choose mode'], ...modes.map(({ id, label }) => [id, label])];
+const modeOptions = () => [['', t('Choose mode')], ...modes.map(({ id, label }) => [id, t(label)])];
 const optional = text => text ? Number(text) : null;
 const duration = (text, name, value) => field(text, name, value ?? '', { type: 'number', min: 0, max: 1440 });
 const timeInput = (text, name, value) => field(text, name, value, { type: 'time' });
-const accessInput = value => select('Accessible', 'access', [['', 'Unknown'], ['yes', 'Yes'], ['no', 'No']],
+const accessInput = value => select(t('Accessible'), 'access', [['', t('Unknown')], ['yes', t('Yes')], ['no', t('No')]],
   value == null ? '' : value ? 'yes' : 'no');
 const access = option => option ? option === 'yes' : null;
-const amount = (value, currency) => value == null || !currency ? 'Unknown' : money(value, currency);
-const mins = value => value == null ? 'Unknown' : value + ' min';
+const amount = (value, currency) => value == null || !currency ? t('Unknown') : money(value, currency);
+const mins = value => value == null ? t('Unknown') : value + t(' min');
 
 function toggle(title, name, checked) {
   const label = field(title, name, 'yes', { type: 'checkbox', checked });
@@ -25,18 +26,18 @@ function toggle(title, name, checked) {
 
 function settingsForm(trip, day, save) {
   const settings = dayRules(trip, day);
-  const zone = field('Day time zone', 'zone', settings.timeZone ?? '');
+  const zone = field(t('Day time zone'), 'zone', settings.timeZone ?? '');
   zone.lastChild.setAttribute('list', 'zones');
-  editor('Route settings', 'Save route settings', [
-    timeInput('Start time', 'startTime', settings.startTime), zone,
-    field('Start location', 'origin', settings.origin),
-    field('Return location', 'returnTo', settings.returnTo),
-    select('Return mode', 'returnMode', modeOptions, settings.returnMode),
-    timeInput('Latest return', 'returnBy', settings.returnBy),
-    duration('Daily walking limit (min)', 'limit', settings.walkingLimit),
-    field('Walking time (%)', 'pace', settings.pacePercent, { type: 'number', min: 1, max: 1000, required: true }),
-    el('small', '100% keeps the saved walking time. Use 125% for a slower pace.', 'wide'),
-    toggle('Require accessible stops and travel', 'accessible', settings.accessible),
+  editor(t('Route settings'), t('Save route settings'), [
+    timeInput(t('Start time'), 'startTime', settings.startTime), zone,
+    field(t('Start location'), 'origin', settings.origin),
+    field(t('Return location'), 'returnTo', settings.returnTo),
+    select(t('Return mode'), 'returnMode', modeOptions(), settings.returnMode),
+    timeInput(t('Latest return'), 'returnBy', settings.returnBy),
+    duration(t('Daily walking limit (min)'), 'limit', settings.walkingLimit),
+    field(t('Walking time (%)'), 'pace', settings.pacePercent, { type: 'number', min: 1, max: 1000, required: true }),
+    el('small', t('100% keeps the saved walking time. Use 125% for a slower pace.'), 'wide'),
+    toggle(t('Require accessible stops and travel'), 'accessible', settings.accessible),
   ], data => save(configureRoute(trip, { days: [{
     dayId: day.dayId, timeZone: data.zone.trim(), startTime: data.startTime, returnBy: data.returnBy,
     origin: data.origin.trim(), returnTo: data.returnTo.trim(), returnMode: data.returnMode,
@@ -47,15 +48,15 @@ function settingsForm(trip, day, save) {
 function stopForm(trip, visit, save) {
   const rule = stopRules(trip, visit.visitId);
   const coordinate = { type: 'number', step: 'any' };
-  editor('Stop details', 'Save stop details', [
+  editor(t('Stop details'), t('Save stop details'), [
     el('p', visit.name, 'wide'),
-    timeInput('Opens', 'opens', rule.opens), timeInput('Closes', 'closes', rule.closes),
-    toggle('Open all day', 'alwaysOpen', rule.alwaysOpen), accessInput(rule.accessible),
-    duration('Entry buffer (min)', 'buffer', rule.bufferMinutes), duration('Protected rest after (min)', 'rest', rule.breakMinutes),
-    field('Latitude', 'lat', rule.latitude ?? '', coordinate), field('Longitude', 'lon', rule.longitude ?? '', coordinate),
-    toggle('Meal stop', 'meal', rule.meal),
-    duration('Minimum visit (min)', 'minimum', rule.minimumMinutes),
-    el('small', 'Only set a minimum if a shorter visit is acceptable. Any reduction needs separate approval.', 'wide'),
+    timeInput(t('Opens'), 'opens', rule.opens), timeInput(t('Closes'), 'closes', rule.closes),
+    toggle(t('Open all day'), 'alwaysOpen', rule.alwaysOpen), accessInput(rule.accessible),
+    duration(t('Entry buffer (min)'), 'buffer', rule.bufferMinutes), duration(t('Protected rest after (min)'), 'rest', rule.breakMinutes),
+    field(t('Latitude'), 'lat', rule.latitude ?? '', coordinate), field(t('Longitude'), 'lon', rule.longitude ?? '', coordinate),
+    toggle(t('Meal stop'), 'meal', rule.meal),
+    duration(t('Minimum visit (min)'), 'minimum', rule.minimumMinutes),
+    el('small', t('Only set a minimum if a shorter visit is acceptable. Any reduction needs separate approval.'), 'wide'),
   ], data => save(configureRoute(trip, { stops: [{
     visitId: visit.visitId, opens: data.alwaysOpen ? '' : data.opens, closes: data.alwaysOpen ? '' : data.closes,
     alwaysOpen: Boolean(data.alwaysOpen), bufferMinutes: Number(data.buffer), breakMinutes: Number(data.rest),
@@ -66,18 +67,18 @@ function stopForm(trip, visit, save) {
 
 function mealForm(trip, visit, save) {
   const fields = [
-    field('Restaurant name', 'name', visit.name, { required: true }),
-    field('Restaurant location', 'location', visit.location),
-    el('small', 'Changing the venue replaces this activity and clears its old travel times and opening hours.', 'wide'),
+    field(t('Restaurant name'), 'name', visit.name, { required: true }),
+    field(t('Restaurant location'), 'location', visit.location),
+    el('small', t('Changing the venue replaces this activity and clears its old travel times and opening hours.'), 'wide'),
   ];
-  if (trip.currency) fields.push(field('Meal estimate', 'estimate',
+  if (trip.currency) fields.push(field(t('Meal estimate'), 'estimate',
     decimal(visit.estimateMinor, trip.currency), { inputMode: 'decimal' }));
   if (visit.fixed) {
-    const confirm = toggle('Confirm the fixed stop change', 'confirm', false);
+    const confirm = toggle(t('Confirm the fixed stop change'), 'confirm', false);
     confirm.lastChild.required = true;
     fields.push(confirm);
   }
-  editor('Choose restaurant', 'Save restaurant', fields, data => save(saveMeal(trip, visit.visitId, {
+  editor(t('Choose restaurant'), t('Save restaurant'), fields, data => save(saveMeal(trip, visit.visitId, {
     name: data.name.trim(), location: data.location.trim(),
     estimateMinor: data.estimate ? parseAmount(data.estimate, trip.currency) : null,
   }, Boolean(data.confirm))));
@@ -87,16 +88,16 @@ function travelForm(trip, day, save, leg) {
   const rules = dayRules(trip, day);
   const stops = [...upcomingVisits(trip, day), ...pendingVisits(trip)];
   const points = stops.map(visit => [visit.visitId, visit.name]);
-  const from = select('From', 'origin', rules.origin ? [['', 'Start · ' + rules.origin], ...points] : points,
+  const from = select(t('From'), 'origin', rules.origin ? [['', t('Start · ') + rules.origin], ...points] : points,
     leg?.fromId ?? (leg ? '' : undefined));
-  const to = select('To', 'target', rules.returnTo ? [...points, ['', 'Return · ' + rules.returnTo]] : points,
+  const to = select(t('To'), 'target', rules.returnTo ? [...points, ['', t('Return · ') + rules.returnTo]] : points,
     leg?.toId ?? (leg ? '' : undefined));
-  const mode = select('Travel mode', 'mode', modeOptions, leg?.mode);
-  const fields = [from, to, mode, duration('Minutes', 'minutes'), duration('Walking minutes', 'walking'), accessInput()];
-  if (trip.currency) fields.push(field('Fare estimate', 'fare', '', { inputMode: 'decimal' }));
-  fields.push(el('small', 'Use a saved estimate for this direction. Leave unknown times and fares blank. The destination’s selected mode takes priority.', 'wide'));
-  const form = editor('Add travel time', 'Save travel time', fields, data => {
-    if (!data.mode || data.origin === data.target) throw new Error('Choose two different stops and a travel mode.');
+  const mode = select(t('Travel mode'), 'mode', modeOptions(), leg?.mode);
+  const fields = [from, to, mode, duration(t('Minutes'), 'minutes'), duration(t('Walking minutes'), 'walking'), accessInput()];
+  if (trip.currency) fields.push(field(t('Fare estimate'), 'fare', '', { inputMode: 'decimal' }));
+  fields.push(el('small', t('Use a saved estimate for this direction. Leave unknown times and fares blank. The destination’s selected mode takes priority.'), 'wide'));
+  const form = editor(t('Add travel time'), t('Save travel time'), fields, data => {
+    if (!data.mode || data.origin === data.target) throw new Error(t('Choose two different stops and a travel mode.'));
     return save(configureRoute(trip, { legs: [{
       dayId: day.dayId, fromId: data.origin || null, toId: data.target || null, mode: data.mode,
       minutes: optional(data.minutes), walkingMinutes: data.mode === 'walking' ? optional(data.minutes) : optional(data.walking),
@@ -148,7 +149,7 @@ export function mapView(trip, timeline) {
     return [150 + (column - (count - 1) / 2) * 76, 30 + row * 60];
   });
   const height = fitted ? 220 : Math.ceil(points.length / 4) * 60;
-  const map = svg('svg', { viewBox: '0 0 300 ' + height, width: '100%', role: 'img', 'aria-label': 'Schematic route in visit order' });
+  const map = svg('svg', { viewBox: '0 0 300 ' + height, width: '100%', role: 'img', 'aria-label': t('Schematic route in visit order') });
   map.append(svg('polyline', { points: points.join(' '), stroke: '#71988c', 'stroke-width': 3, fill: 'none' }));
   for (const [i, [cx, cy]] of points.entries()) {
     const { visitId, number, name } = timeline[i];
@@ -161,7 +162,7 @@ export function mapView(trip, timeline) {
     map.append(pin);
   }
   const wrapper = el('div');
-  wrapper.append(map, el('small', fitted ? 'Schematic path fitted to saved coordinates.' : 'Schematic path in visit order, not to scale.'));
+  wrapper.append(map, el('small', fitted ? t('Schematic path fitted to saved coordinates.') : t('Schematic path in visit order, not to scale.')));
   return wrapper;
 }
 
@@ -183,7 +184,7 @@ function legView(trip, day, save, leg) {
       line.replaceWith(legView(trip, day, save, leg));
     }
   });
-  const text = label + ' · ' + mins(leg.minutes) + (trip.currency ? ' · ' + amount(leg.estimateMinor, trip.currency) : '');
+  const text = t(label) + ' · ' + mins(leg.minutes) + (trip.currency ? ' · ' + amount(leg.estimateMinor, trip.currency) : '');
   if (url) {
     const link = el('a', text);
     labelLeg(link, origin, destination);
@@ -193,9 +194,9 @@ function legView(trip, day, save, leg) {
     link.dataset.legId = leg.legId;
     line.append(el('small', origin.trim() + ' → ' + destination.trim()), link);
   } else {
-    line.append(el('small', text), el('small', warning));
+    line.append(el('small', text), el('small', t(warning)));
   }
-  line.append(button('Edit travel time', () => travelForm(trip, day, save, leg), 'quiet'));
+  line.append(button(t('Edit travel time'), () => travelForm(trip, day, save, leg), 'quiet'));
   return line;
 }
 
@@ -203,50 +204,51 @@ function previewForm(trip, day, save) {
   const preview = suggestOrder(trip, day);
   const fields = [
     el('p', preview.timeline.map(row => row.name).join(' → '), 'wide'),
-    el('p', 'Change in walking · ' + mins(preview.extraWalkingMinutes)),
-    el('p', 'Change in travel cost · ' + amount(preview.costDeltaMinor, trip.currency)),
-    el('p', 'Travel · ' + mins(preview.travelMinutes)),
-    el('p', 'Total elapsed · ' + mins(preview.elapsedMinutes)),
+    el('p', t('Change in walking · ') + mins(preview.extraWalkingMinutes)),
+    el('p', t('Change in travel cost · ') + amount(preview.costDeltaMinor, trip.currency)),
+    el('p', t('Travel · ') + mins(preview.travelMinutes)),
+    el('p', t('Total elapsed · ') + mins(preview.elapsedMinutes)),
   ];
   for (const row of preview.timeline) {
     const leg = preview.legs.find(item => item.legId === row.legId);
-    fields.push(el('small', [row.number + '. ' + row.name, leg && leg.mode + ' ' + mins(leg.minutes),
-      row.start + ' – ' + row.departure, row.breakMinutes + ' min rest'].filter(Boolean).join(' · '), 'wide'));
+    fields.push(el('small', [row.number + '. ' + row.name, leg && travelMode(leg.mode) + ' ' + mins(leg.minutes),
+      row.start + ' – ' + row.departure, row.breakMinutes + t(' min rest')].filter(Boolean).join(' · '), 'wide'));
   }
   const available = preview.changed && preview.status === 'verified';
-  if (!available) fields.push(el('p', [...preview.blockers, ...preview.missing].join(' ') ||
-    'No faster verified order found among the alternatives checked.', 'wide'));
-  editor('Suggested order', available ? 'Apply order' : 'Close', fields,
+  if (!available) fields.push(el('p', [...preview.blockers, ...preview.missing].map(feedback).join(' ') ||
+    t('No faster verified order found among the alternatives checked.'), 'wide'));
+  editor(t('Suggested order'), available ? t('Apply order') : t('Close'), fields,
     () => available && save(applyOrder(trip, day, preview)));
 }
 
 export function renderRoute(trip, day, save) {
   const persist = next => save(next, day.offset);
   const panel = el('section', null, 'panel');
-  panel.append(el('h2', 'Route & meals'));
+  panel.append(el('h2', t('Route & meals')));
   const visits = upcomingVisits(trip, day);
   const pending = pendingVisits(trip);
   if (!visits.length) {
-    panel.append(el('p', 'No route planned. Keep the day open or add an activity.'));
+    panel.append(el('p', t('No route planned. Keep the day open or add an activity.')));
     if (!pending.length) return panel;
   }
   const actions = el('div', null, 'actions tools');
-  actions.append(button('Route settings', () => settingsForm(trip, day, persist)),
-    button('Add travel time', () => travelForm(trip, day, persist)));
-  if (visits.length > 1) actions.append(button('Suggest order', () => previewForm(trip, day, persist)));
-  panel.append(actions, el('small', 'Times use your saved directional estimates and walking pace. No live traffic.'));
+  actions.append(button(t('Route settings'), () => settingsForm(trip, day, persist)),
+    button(t('Add travel time'), () => travelForm(trip, day, persist)));
+  if (visits.length > 1) actions.append(button(t('Suggest order'), () => previewForm(trip, day, persist)));
+  panel.append(actions, el('small', t('Times use your saved directional estimates and walking pace. No live traffic.')));
   if (pending.length) {
     const details = el('details');
-    details.append(el('summary', 'Pending stop details'));
+    details.id = 'trip-pending-stops';
+    details.append(el('summary', t('Pending stop details')));
     for (const visit of pending) details.append(button(visit.name, () => stopForm(trip, visit, persist), 'quiet'));
     panel.append(details);
   }
   if (!visits.length) return panel;
 
   const route = validateRoute(trip, day);
-  panel.append(el('h3', 'Route · ' + route.status + (route.tight ? ' · Tight fit' : '')),
-    el('p', 'Travel · ' + mins(route.travelMinutes) + ' · Walking · ' + mins(route.walkingMinutes)));
-  for (const message of [...route.blockers, ...route.missing]) panel.append(el('small', message));
+  panel.append(el('h3', t('Route · ') + t(route.status) + (route.tight ? t(' · Tight fit') : '')),
+    el('p', t('Travel · ') + mins(route.travelMinutes) + t(' · Walking · ') + mins(route.walkingMinutes)));
+  for (const message of [...route.blockers, ...route.missing]) panel.append(el('small', feedback(message)));
   const grid = el('div', null, 'agenda');
   const list = el('ol');
   for (const row of route.timeline) {
@@ -257,14 +259,14 @@ export function renderRoute(trip, day, save) {
     const leg = route.legs.find(leg => leg.legId === row.legId);
     if (leg) detail.append(legView(trip, day, persist, leg));
     detail.append(el('strong', row.number + '. ' + row.name), el('small', [
-      row.meal && 'Meal', row.meal && amount(visit.estimateMinor, trip.currency),
-      route.missing.length ? 'Check times' : row.start + ' – ' + row.departure,
-      row.breakMinutes && row.breakMinutes + ' min rest', row.waitMinutes && row.waitMinutes + ' min wait',
-      row.slackMinutes != null && row.slackMinutes + ' min margin',
+      row.meal && t('Meal'), row.meal && amount(visit.estimateMinor, trip.currency),
+      route.missing.length ? t('Check times') : row.start + ' – ' + row.departure,
+      row.breakMinutes && row.breakMinutes + t(' min rest'), row.waitMinutes && row.waitMinutes + t(' min wait'),
+      row.slackMinutes != null && row.slackMinutes + t(' min margin'),
     ].filter(Boolean).join(' · ')));
     const controls = el('div', null, 'actions tools');
-    controls.append(button('Stop details', () => stopForm(trip, visit, persist), 'quiet'),
-      button(row.meal ? 'Change restaurant' : 'Choose restaurant', () => mealForm(trip, visit, persist), 'quiet'));
+    controls.append(button(t('Stop details'), () => stopForm(trip, visit, persist), 'quiet'),
+      button(row.meal ? t('Change restaurant') : t('Choose restaurant'), () => mealForm(trip, visit, persist), 'quiet'));
     detail.append(controls);
     item.append(detail);
     list.append(item);
@@ -272,7 +274,7 @@ export function renderRoute(trip, day, save) {
   const home = route.legs.find(leg => leg.toId === null);
   if (home) {
     const item = el('li');
-    item.append(el('h3', 'Return'), legView(trip, day, persist, home));
+    item.append(el('h3', t('Return')), legView(trip, day, persist, home));
     list.append(item);
   }
   grid.append(mapView(trip, route.timeline), list);

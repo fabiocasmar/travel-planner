@@ -17,10 +17,19 @@ p { margin: 12px 0 0; color: #49665f; text-wrap: pretty; }
 button { display: flex; justify-content: center; align-items: center; gap: 12px; width: 100%;
   min-height: 50px; margin-top: 24px; padding: 10px 12px; font: 500 16px/1.3 system-ui, sans-serif;
   color: #1f1f1f; background: #fff; border: 1px solid #747775; border-radius: 10px; cursor: pointer; }
+#language {
+  appearance: none; cursor: pointer; width: auto; min-height: 44px; padding: 8px 30px 8px 10px;
+  color: #12594e; background-color: white;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: right 15px center, right 10px center;
+  background-size: 5px 5px; background-repeat: no-repeat;
+}
+select { border: 1px solid #acc0b9; border-radius: 10px; min-height: 44px; padding: 8px; color: inherit; font: inherit; background: white; }
 button svg { flex-shrink: 0; }
 button:hover { background: #f4f8f7; }
 button:disabled { color: #49665f; cursor: wait; }
-button:focus-visible { outline: 3px solid #b85b2e; outline-offset: 3px; }
+button:focus-visible, select:focus-visible { outline: 3px solid #b85b2e; outline-offset: 3px; }
 [role=alert], noscript { color: #872f21; font-size: 15px; }
 [role=alert]:empty { margin: 0; }
 .note { margin: 18px auto 0; text-align: center; text-wrap: balance; }
@@ -45,7 +54,7 @@ export function createGoogleLogin({ apiKey, authDomain, projectId, planner = fal
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Sign in · Travel Planner</title>
+  <title data-i18n>Sign in · Travel Planner</title>
   <style>${style}</style>
 </head>
 <body>
@@ -59,7 +68,7 @@ export function createGoogleLogin({ apiKey, authDomain, projectId, planner = fal
         </svg>
         Travel Planner
       </div>
-      <span class="privacy">
+      <span class="privacy" data-i18n>
         <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
           <rect x="3.5" y="8" width="13" height="10" rx="2"/><path d="M6 8V6a4 4 0 1 1 8 0v2m-4 4v2"/>
         </svg>
@@ -84,8 +93,8 @@ export function createGoogleLogin({ apiKey, authDomain, projectId, planner = fal
         <path fill="none" stroke="#215b52" stroke-width="2" stroke-linecap="round" d="M204 26q8 0 10 6 2-8 10-8m3 15q5 0 7 4 1-5 6-6"/>
       </svg>
       <div class="content">
-        <h1 id="title">${planner ? 'Open your trips' : 'Open your trip'}</h1>
-        <p id="hint">${planner ? 'Use your Google account to plan your own trips or open an invitation.' : 'Sign in with the Google account the trip owner invited.'}</p>
+        <h1 id="title" data-i18n>${planner ? 'Open your trips' : 'Open your trip'}</h1>
+        <p id="hint" data-i18n>${planner ? 'Use your Google account to plan your own trips or open an invitation.' : 'Sign in with the Google account the trip owner invited.'}</p>
         <button type="button" disabled aria-describedby="hint">
           <svg width="20" height="20" viewBox="0 0 18 18" aria-hidden="true">
             <path fill="#4285f4" d="M17.64 9.205c0-.638-.057-1.252-.164-1.841H9v3.481h4.844a4.14 4.14 0 0 1-1.796 2.717v2.258h2.908c1.702-1.567 2.684-3.874 2.684-6.615Z"/>
@@ -93,13 +102,13 @@ export function createGoogleLogin({ apiKey, authDomain, projectId, planner = fal
             <path fill="#fbbc05" d="M3.964 10.71a5.4 5.4 0 0 1 0-3.42V4.958H.957a9 9 0 0 0 0 8.084Z"/>
             <path fill="#ea4335" d="M9 3.579c1.32 0 2.508.454 3.44 1.346l2.582-2.581C13.463.892 11.426 0 9 0A9 9 0 0 0 .957 4.958L3.964 7.29C4.672 5.163 6.656 3.579 9 3.579Z"/>
           </svg>
-          <span>Continue with Google</span>
+          <span data-i18n>Continue with Google</span>
         </button>
         <noscript>Enable JavaScript to sign in with Google.</noscript>
         <p role="alert"></p>
       </div>
     </section>
-    <p class="note">${planner ? 'Private workspace · Only the owner and invited guests can sign in.' : 'Private pilot · Use fictional trip details only.'}</p>
+    <p class="note" data-i18n>${planner ? 'Private workspace · Only the owner and invited guests can sign in.' : 'Private pilot · Use fictional trip details only.'}</p>
   </main>
   <script type="module" src="/google-start.mjs" data-planner="${planner === true}" data-web-key="${apiKey}" data-auth-domain="${authDomain}" data-project-id="${projectId}"></script>
 </body>

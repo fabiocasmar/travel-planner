@@ -4,6 +4,7 @@ import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright-core';
+import { planner } from '../../src/i18n/planner.mjs';
 import { buildClient } from '../../scripts/build.mjs';
 import { createTrip, toBackup } from '../../src/domain/trips.mjs';
 import { sample, workspace } from '../client-fixture.mjs';
@@ -329,5 +330,23 @@ test('local midnight returns focus to My trips only when Clear filters disappear
   assert.equal(await cards.getByRole('button', { name: 'Today only' }).count(), 1);
   assert.ok(await clear.isHidden());
   const heading = page.getByRole('heading', { level: 1, name: 'My trips' });
+  assert.ok(await heading.evaluate(node => node === document.activeElement));
+});
+
+test('Spanish midnight focus follows a disappearing Clear filters action at 320 px', async t => {
+  const { page, cards, setDate } = await overlappingDepartures(t);
+  await setDate('2032-02-27');
+  await page.locator('#language').selectOption('es');
+  const filter = page.getByRole('combobox', { name: planner['Filter trips'] });
+  await filter.selectOption('past');
+  const clear = page.getByRole('button', { name: planner['Clear filters'] });
+  await clear.focus();
+  await setDate('2032-02-28');
+  assert.ok(await clear.evaluate(node => node === document.activeElement));
+  await setDate('2032-02-29');
+  assert.equal(await filter.inputValue(), 'past');
+  assert.equal(await cards.count(), 1);
+  assert.ok(await clear.isHidden());
+  const heading = page.getByRole('heading', { level: 1, name: planner['My trips'] });
   assert.ok(await heading.evaluate(node => node === document.activeElement));
 });

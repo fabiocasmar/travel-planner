@@ -1,7 +1,7 @@
 import { canonical } from './validation.mjs';
 import { compareForecast } from './forecast.mjs';
 import { mergeData } from './route-data.mjs';
-import { dayRules, previewInsertion, stopRules, tripLegs } from './routes.mjs';
+import { dayRules, previewInsertion, routeStatuses, stopRules, tripLegs } from './routes.mjs';
 import { validateTrip } from './trips.mjs';
 import { pendingVisits, upcomingVisits } from './visits.mjs';
 
@@ -144,7 +144,7 @@ export function searchRecovery(trip, visitId, { now, breakMinutes = 0, preferenc
   for (const gap of gaps(draft, visit, now)) {
     const preview = previewInsertion(draft, gap.day, visitId, gap.index, { now: gap.now });
     if (visit.fixed) {
-      preview.status = 'blocked';
+      preview.status = routeStatuses.blocked;
       preview.blockers.push('Change this fixed commitment manually before rescheduling.');
     }
     const option = candidate(gap, preview);

@@ -9,6 +9,14 @@ button:hover { background: #e2f4ec; }
 button:disabled { opacity: .55; cursor: default; }
 button.primary { background: #165548; color: white; border-color: transparent; }
 input, select { display: block; width: 100%; }
+#language {
+  appearance: none; cursor: pointer; width: auto; min-height: 44px; padding: 8px 30px 8px 10px;
+  color: #12594e; background-color: white;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: right 15px center, right 10px center;
+  background-size: 5px 5px; background-repeat: no-repeat;
+}
 input:focus-visible, select:focus-visible, button:focus-visible { outline: 3px solid #cc6628; outline-offset: 2px; }
 label { display: block; font-size: 16px; font-weight: 600; margin-block: 12px; }
 h1, h2, p { margin: 0 0 10px; }

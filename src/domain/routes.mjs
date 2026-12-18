@@ -4,6 +4,8 @@ import { normalizeMode } from './transport.mjs';
 import { advanceRoute, validateTrip } from './trips.mjs';
 import { editVisit, pendingVisits, upcomingVisits } from './visits.mjs';
 
+export const routeStatuses = Object.freeze({ blocked: 'blocked', unverified: 'unverified', verified: 'verified' });
+
 export function configureRoute(trip, patch) {
   const next = structuredClone(trip);
   next.routeData = mergeData(next.routeData, patch);
@@ -218,7 +220,8 @@ function checkRoute(ctx, options) {
   if (stops.length && rules.returnTo && dayClock.outside(cursor)) blockers.push('Return crosses the day boundary.');
   if (!Number.isSafeInteger(cost)) throw new TypeError('Travel estimate is too large.');
   return {
-    order, timeline, legs, blockers, missing, status: blockers.length ? 'blocked' : missing.length ? 'unverified' : 'verified',
+    order, timeline, legs, blockers, missing,
+    status: blockers.length ? routeStatuses.blocked : missing.length ? routeStatuses.unverified : routeStatuses.verified,
     travelMinutes: unknownTravel ? null : travel, walkingMinutes: unknownTravel ? null : walking,
     elapsedMinutes: unknownTime ? null : cursor - start, estimateMinor: unknownCost ? null : cost,
     slackMinutes: unknownTime ? null : margins[0] ?? null, tight: !unknownTime && margins.includes(0),
@@ -241,7 +244,7 @@ function compare(ctx, before, after, fromIndex = 0) {
   return {
     ...after, missing, currentVersionId: ctx.trip.currentVersionId, factsRevision: ctx.trip.factsRevision,
     routeRevision: ctx.trip.routeRevision, dayId: ctx.day.dayId,
-    status: missing.length && after.status === 'verified' ? 'unverified' : after.status,
+    status: missing.length && after.status === 'verified' ? routeStatuses.unverified : after.status,
     slackMinutes: after.elapsedMinutes == null ? null : next?.slackMinutes ?? after.returnSlackMinutes,
     extraTravelMinutes: delta(after.travelMinutes, before.travelMinutes),
     extraWalkingMinutes: delta(after.walkingMinutes, before.walkingMinutes),

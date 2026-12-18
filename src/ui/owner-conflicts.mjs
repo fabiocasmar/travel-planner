@@ -1,21 +1,22 @@
+import { bindText, feedback, t } from '../i18n/language.mjs';
+import { action, displayInput, fieldLabel, fieldValue, live, readField, restoreField } from './draft-fields.mjs';
 import { compareFields, locateDraft, unsavedInput } from '../domain/owner-conflicts.mjs';
 import { request, signInAgain } from '../storage/cloud.mjs';
-import { button, el } from './controls.mjs';
+import { el } from './controls.mjs';
 import { tripFields } from './trips.mjs';
 import { activityFields } from './visits.mjs';
 import { expenseFields } from './ledger.mjs';
 
 // Scope this to the three owner forms. Never retain confirmations, unnamed
 // profile choices, read-only values, hidden inputs, files or credentials.
-export function snapshot(form) {
+export function snapshot(form, trip) {
   const fields = [];
   for (const input of form.elements) {
     if (!input.name || input.name === 'confirmed' || input.readOnly || input.disabled
         || !['text', 'date', 'time', 'number', 'checkbox', 'textarea', 'select-one'].includes(input.type)) continue;
     const label = input.closest('label');
     const title = label.querySelector('span')?.textContent ?? label.firstChild.textContent;
-    const value = input.type === 'checkbox' ? input.checked : input.value;
-    fields.push({ name: input.name, label: title, value, choice: input.selectedOptions?.[0]?.text });
+    fields.push(readField(input, title, trip));
   }
   return fields;
 }
@@ -24,11 +25,11 @@ export function restore(form, fields) {
   // Rebuild dependent controls (e.g. Split) first. Reapply the saved values
   // after defaults such as the deposit's planned item have been calculated.
   for (const notify of [true, false]) {
-    for (const { name, value } of fields) {
+    for (const field of fields) {
+      const { name } = field;
       const input = form.elements.namedItem(name);
       if (!input || input.readOnly || input.disabled || name === 'confirmed') continue;
-      if (input.type === 'checkbox') input.checked = value;
-      else input.value = value;
+      restoreField(input, field);
       if (notify && input.type === 'select-one') input.dispatchEvent(new Event('change', { bubbles: true }));
     }
   }
@@ -43,42 +44,36 @@ function currentForm(trip, draft, { day, item }) {
   return form;
 }
 
-function value(field) {
-  if (!field) return 'Unavailable';
-  if (typeof field.value === 'boolean') return field.value ? 'Yes' : 'No';
-  return field.choice ?? (field.value || 'Empty');
-}
-
 function changes(section, draft, latest, { blocked, confirmInsert }, retry) {
   // A missing record has no server snapshot. Compare against the
   // original form to isolate local edits, without presenting it as live.
   const review = compareFields(draft.base, draft.fields, latest ?? draft.base);
   const selected = new Set(), choices = new Map();
   const table = el('table');
-  table.setAttribute('aria-label', 'Review changes');
+  bindText(table, () => '', () => t('Review changes'));
   const heading = table.createTHead().insertRow();
-  heading.append(el('th', 'Your draft'), el('th', 'Saved trip'));
+  heading.append(live('th', () => t('Your draft')), live('th', () => t('Saved trip')));
   for (const { mine, saved, before, conflict, decision } of review.rows) {
     const group = table.createTBody();
-    const label = (mine ?? saved ?? before).label;
-    const title = el('th', label);
+    const field = mine ?? saved ?? before;
+    const title = live('th', () => fieldLabel(field));
     title.colSpan = 2;
     title.scope = 'rowgroup';
-    if (before) title.append(el('small', 'Originally · ' + value(before)));
+    if (before) title.append(live('small', () => t('Originally · ') + fieldValue(before)));
     group.insertRow().append(title);
-    group.insertRow().append(el('td', value(mine)), el('td', value(latest ? saved : undefined)));
+    group.insertRow().append(live('td', () => fieldValue(mine)), live('td', () => fieldValue(latest ? saved : undefined)));
     if (!blocked && conflict) {
       if (!choices.has(decision.key)) choices.set(decision.key, []);
-      choices.get(decision.key).push(label);
+      choices.get(decision.key).push(field);
     }
   }
   if (review.rows.some(row => row.mine?.addedShare)) {
-    section.append(el('p', 'New travelers have no share in your draft. Review their shares before saving.', 'notice'));
+    section.append(live('p', () => t('New travelers have no share in your draft. Review their shares before saving.'), 'notice'));
   }
   if (review.rows.length) section.append(table);
-  if (blocked) return section.append(el('p', blocked));
+  if (blocked) return section.append(live('p', () => feedback(blocked)));
   let consent;
-  const apply = button('Reapply reviewed changes', () => retry(review, new Set(selected), consent), '');
+  const apply = action(() => t('Reapply reviewed changes'), () => retry(review, new Set(selected), consent), '');
   function update() {
     apply.disabled = (confirmInsert && !consent.checked) || !review.patch(selected).length;
   }
@@ -87,11 +82,11 @@ function changes(section, draft, latest, { blocked, confirmInsert }, retry) {
     consent = el('input');
     consent.type = 'checkbox';
     consent.onchange = update;
-    control.append(consent, el('span', 'Add this activity again'));
-    section.append(el('p', 'This activity may have been saved and then removed. Check before adding it again.', 'notice'), control);
+    control.append(consent, live('span', () => t('Add this activity again')));
+    section.append(live('p', () => t('This activity may have been saved and then removed. Check before adding it again.'), 'notice'), control);
   }
   if (choices.size) {
-    section.append(el('p', 'Both versions changed. Keep saved values unless you select your own. Linked fields change together.'));
+    section.append(live('p', () => t('Both versions changed. Keep saved values unless you select your own. Linked fields change together.')));
     for (const [key, labels] of choices) {
       const control = el('label', null, 'choice');
       const input = el('input');
@@ -101,14 +96,14 @@ function changes(section, draft, latest, { blocked, confirmInsert }, retry) {
         else selected.delete(key);
         update();
       };
-      control.append(input, el('span', 'Use mine for ' + labels.join(' · ')));
+      control.append(input, live('span', () => t('Use mine for ') + labels.map(fieldLabel).join(' · ')));
       section.append(control);
     }
   }
   update();
   if (confirmInsert || choices.size || !apply.disabled) {
-    section.append(el('p', 'Reopen the form with your changes. Check it before saving.'), apply);
-  } else section.append(el('p', 'No remaining changes to reapply.'));
+    section.append(live('p', () => t('Reopen the form with your changes. Check it before saving.')), apply);
+  } else section.append(live('p', () => t('No remaining changes to reapply.')));
 }
 
 let view, editor, banner, restricted, activeRead, sequence = 0;
@@ -122,33 +117,36 @@ document.addEventListener('beforeinput', ({ target }) => {
       && !target.readOnly && !target.disabled && !originalText.has(target)) originalText.set(target, target.value);
 }, true);
 
+function showCopy(section, read) {
+  if (!read()) return;
+  const area = Object.assign(el('textarea'), { readOnly: true, rows: 5 });
+  const label = live('label', () => {
+    area.value = read();
+    return t('Your unsaved input');
+  });
+  label.append(area);
+  section.append(live('p', () => t('Select and copy your edits before leaving. Saved details are hidden.')), label);
+}
+
 function expiredDialog(dialog, message) {
   const edits = [];
   for (const input of dialog.querySelectorAll('input,textarea')) {
     if (!originalText.has(input) || input.readOnly || input.disabled) continue;
-    const value = unsavedInput({ base: [{ name: 'note', value: originalText.get(input) }],
+    const before = originalText.get(input);
+    if (before === input.value) continue;
+    edits.push({ base: [{ name: 'note', value: before }],
       fields: [{ name: 'note', label: String(edits.length + 1), value: input.value }] });
-    if (value) edits.push(value);
   }
   restrictView(null, dialog);
-  dialog.setAttribute('aria-label', 'Unsaved changes');
-  const title = el('h2', message);
+  dialog.removeAttribute('aria-labelledby');
+  dialog.removeAttribute('aria-describedby');
+  const title = live('h2', () => feedback(message));
   title.role = 'alert';
   title.tabIndex = -1;
   dialog.replaceChildren(title);
-  if (edits.length) {
-    const label = el('label', 'Your unsaved input');
-    label.append(Object.assign(el('textarea'), { readOnly: true, value: edits.join('\n'), rows: 5 }));
-    dialog.append(el('p', 'Select and copy your edits before leaving. Saved details are hidden.'), label);
-  }
-  const signIn = button('Sign in again', signInAgain);
-  const access = restricted;
-  access.replaceChildren();
-  dialog.append(signIn);
-  dialog.addEventListener('close', () => {
-    access.append(signIn);
-    signIn.focus();
-  }, { once: true });
+  bindText(dialog, () => '', () => t('Unsaved changes'));
+  showCopy(dialog, () => edits.map(edit => unsavedInput(edit, t)).join('\n'));
+  offerSignIn(dialog, dialog);
   title.focus();
 }
 
@@ -164,11 +162,11 @@ function restrictView(subject, current = subject?.form?.closest('dialog')) {
     restricted = el('div', null, 'access-notice');
     // An unverified insert needs this action inside its locked dialog.
     if (!view.expired && (!subject?.form || !subject.read().unconfirmed)) {
-      restricted.append(button('Reopen planner', () => location.reload()));
+      restricted.append(action(() => t('Reopen planner'), () => location.reload()));
     }
     main.append(restricted);
   }
-  if (subject?.form) subject.setTitle('Unsaved changes');
+  if (subject?.form) subject.setTitle(t('Unsaved changes'));
   else if (subject) subject.section.parentElement.classList.add('restricted-draft');
 }
 
@@ -217,20 +215,18 @@ function tripBanner() {
 // it. Keep the same button and live region through failures and recovery.
 function notice(message, reload) {
   const section = tripBanner();
-  const label = reload ? 'Reload trip' : 'Check again';
+  const label = () => reload ? t('Reload trip') : t('Check again');
   let title = section.querySelector('[role=status]');
   if (!title) {
     title = el('h3');
     title.role = 'status';
-    section.replaceChildren(title, button(label, () => check({ reload: section.hasAttribute('data-reload') })));
+    section.replaceChildren(title, action(label, () => check({ reload: section.hasAttribute('data-reload') })));
   } else {
     if (section.hasAttribute('data-reload') === reload) return;
-    const action = section.querySelector('button');
-    action.textContent = label;
-    action.setAttribute('aria-label', label);
+    bindText(section.querySelector('button'), label, label);
   }
   section.toggleAttribute('data-reload', reload);
-  title.textContent = message;
+  bindText(title, () => feedback(message));
 }
 
 function render(subject, message) {
@@ -241,22 +237,22 @@ function render(subject, message) {
     grid.hidden = subject.form.querySelector('button[type=submit]').hidden = true;
   }
   section.classList.add('owner-conflict');
-  const title = el('h3', message);
+  const title = live('h3', typeof message === 'function' ? message : () => feedback(message));
   title.tabIndex = -1;
   section.replaceChildren(title);
   title.focus();
   return section;
 }
 
-function offerSignIn(subject, section) {
+function offerSignIn(dialog, section) {
   // Keep one sign-in action available after a stored copy expires or
   // the owner cancels the editor, including after a previous denial.
   const access = restricted;
-  const signIn = button('Sign in again', signInAgain);
+  const signIn = action(() => t('Sign in again'), signInAgain);
   access.replaceChildren();
-  if (!subject.form) return access.append(signIn);
+  if (!dialog) return access.append(signIn);
   section.append(signIn);
-  subject.form.closest('dialog').addEventListener('close', () => {
+  dialog.addEventListener('close', () => {
     access.append(signIn);
     signIn.focus();
   }, { once: true });
@@ -269,10 +265,10 @@ function checkFailed(subject, message, { offline = false, expired = false, passi
     // selection or the revision-guarded Save action. Preserve existing
     // explicit retry and payment confirmation controls.
     if (!subject.section.isConnected) {
-      const status = el('p', message);
+      const status = live('p', () => feedback(message));
       status.role = 'status';
       subject.section.classList.add('owner-conflict');
-      subject.section.replaceChildren(status, button('Check again', () => check()));
+      subject.section.replaceChildren(status, action(() => t('Check again'), () => check()));
       subject.form.querySelector('.fields').before(subject.section);
     }
     return;
@@ -281,7 +277,7 @@ function checkFailed(subject, message, { offline = false, expired = false, passi
     // A connection failure says nothing about the revision under review.
     // Preserve the choices and still recheck the revision before reapply.
     if (!subject.section.querySelector('[role=status]')) {
-      const status = el('p', message);
+      const status = live('p', () => feedback(message));
       status.role = 'status';
       subject.section.append(status);
     }
@@ -296,12 +292,12 @@ function checkFailed(subject, message, { offline = false, expired = false, passi
       const previousError = subject.form?.querySelector(':scope > .error');
       if (previousError) previousError.hidden = true;
       section.querySelector('h3').role = 'alert';
-      const value = unsavedInput(subject.read());
-      if (value) {
-        const label = el('label', 'Your unsaved input');
-        label.append(Object.assign(el('textarea'), { readOnly: true, value, rows: 5 }));
-        section.append(el('p', 'Select and copy your edits before leaving. Saved details are hidden.'), label);
-      }
+      const draft = subject.read();
+      const format = fields => fields.map(field => ({
+        ...field, label: fieldLabel(field),
+        value: field.invalidSeparator ? field.value : displayInput(field.name, field.value),
+      }));
+      showCopy(section, () => unsavedInput({ base: format(draft.base), fields: format(draft.fields) }, t));
     } else if (subject.form) subject.form.querySelector('.fields').hidden = false;
   }
   // Losing connectivity cannot revoke a positive receipt. Denial or
@@ -309,11 +305,11 @@ function checkFailed(subject, message, { offline = false, expired = false, passi
   const unconfirmed = subject?.read().unconfirmed && !(offline && !restricted && subject.confirmed?.());
   if (unconfirmed) {
     subject.checked?.();
-    section.append(el('p', 'The save may have completed. Check the trip before entering it again. Reopening may lose unsaved changes.'));
+    section.append(live('p', () => t('The save may have completed. Check the trip before entering it again. Reopening may lose unsaved changes.')));
   }
-  if (expired) return offerSignIn(subject, section);
-  section.append(button('Check again', () => check()));
-  if (subject?.form && unconfirmed) section.append(button('Reopen planner', () => location.reload()));
+  if (expired) return offerSignIn(subject.form?.closest('dialog'), section);
+  section.append(action(() => t('Check again'), () => check()));
+  if (subject?.form && unconfirmed) section.append(action(() => t('Reopen planner'), () => location.reload()));
 }
 
 function review(subject, trip) {
@@ -324,11 +320,11 @@ function review(subject, trip) {
   subject.reviewed = trip.revision;
   const draft = subject.read();
   const target = locateDraft(draft, trip);
-  const fields = target.blocked && !target.item ? null : snapshot(currentForm(trip, draft, target));
-  const section = render(subject, 'Trip changed · revision ' + draft.revision + ' → ' + trip.revision);
+  const fields = target.blocked && !target.item ? null : snapshot(currentForm(trip, draft, target), trip);
+  const section = render(subject, () => t('Trip changed · revision {0} → {1}', draft.revision, trip.revision));
   changes(section, draft, fields, target, (plan, selected, consent) =>
     check({ revision: trip.revision, plan, selected, consent }));
-  section.append(button('Discard draft and reload', () => check({ discard: true }), 'quiet danger'));
+  section.append(action(() => t('Discard draft and reload'), () => check({ discard: true }), 'quiet danger'));
 }
 
 async function check({ reload, discard, revision, plan, selected, consent, denied, passive = false, dateReview } = {}) {
@@ -366,7 +362,7 @@ async function check({ reload, discard, revision, plan, selected, consent, denie
       // A failed background read does not invalidate the pending review.
       // Applying the change still requires an unchanged server revision.
       if (!dateReview.querySelector('[data-date-status]')) {
-        const status = el('p', 'Could not check the latest trip. Check your connection.');
+        const status = live('p', () => feedback('Could not check the latest trip. Check your connection.'));
         status.dataset.dateStatus = '';
         status.role = 'status';
         dateReview.append(status);
@@ -405,7 +401,7 @@ async function check({ reload, discard, revision, plan, selected, consent, denie
       subject.section.remove();
       const save = subject.form.querySelector('button[type=submit]');
       subject.form.querySelector('.fields').hidden = save.hidden = false;
-      if (restoreFocus) save.focus({ preventScroll: true });
+      if (restoreFocus) save.focus();
     }
     return;
   }
@@ -417,12 +413,12 @@ async function check({ reload, discard, revision, plan, selected, consent, denie
   if (target.blocked || (target.confirmInsert && !consent?.checked)) return review(subject, latest);
   const form = currentForm(latest, draft, target);
   restore(form, plan.patch(selected));
-  const fields = snapshot(form);
+  const fields = snapshot(form, latest);
   // A removed choice, read-only value or cascading select must not be
   // silently lost when the same field can no longer accept its old value.
   if (!plan.matches(fields, selected)) {
     subject.section.querySelector('.error')?.remove();
-    subject.section.append(el('p', 'A selection is no longer available with these changes. Review linked values or reload the trip.', 'error'));
+    subject.section.append(live('p', () => t('A selection is no longer available with these changes. Review linked values or reload the trip.'), 'error'));
     return;
   }
   subject.reopen(latest, { ...draft, revision: latest.revision, fields, reviewed: true }, target);

@@ -1,3 +1,5 @@
+import { planner } from './i18n/planner.mjs';
+import { bindText, installLanguage, t } from './i18n/language.mjs';
 import { site } from './ui/site.mjs';
 import { forecastExport } from './domain/forecast.mjs';
 import { tripLegs } from './domain/routes.mjs';
@@ -18,10 +20,51 @@ const wishlist = createWishlist({ storage, save });
 const workspace = byId('workspace');
 const library = byId('library');
 
+let activeTrip;
+
+// Keep private trip names in the workspace, outside tab titles and history.
+function tabTitle() {
+  document.title = activeTrip ? t('Trip · Travel Planner') : t('My trips · Travel Planner');
+}
+
+// Retain only inline controls during a synchronous translation of the
+// same trip and day. The sharing panel stays mounted with its own state.
+function redrawTrip() {
+  const day = Number(workspace.querySelector('select[name=day]')?.value ?? 0);
+  const panels = new Map();
+  for (const panel of workspace.querySelectorAll('details[id]')) {
+    if (!panel.closest('.sharing')) panels.set(panel.id, panel.open);
+  }
+  const operators = new Map([...workspace.querySelectorAll('.leg input[type=url]')]
+    .map(input => [input.closest('details').id, input.value]));
+  const stop = workspace.querySelector('select[name=stop]')?.value;
+  display(activeTrip, day, true);
+  for (const input of workspace.querySelectorAll('.leg input[type=url]')) {
+    const id = input.closest('details').id;
+    if (operators.has(id)) input.value = operators.get(id);
+  }
+  const picker = workspace.querySelector('select[name=stop]');
+  if (picker && stop) picker.value = stop;
+  // Opening Weather now refreshes the restored stop instead of the first.
+  for (const panel of workspace.querySelectorAll('details[id]')) {
+    if (panels.has(panel.id)) panel.open = panels.get(panel.id);
+  }
+}
+
 function start(config) {
+  installLanguage({ ...planner, ...site.messages }, () => {
+    tabTitle();
+    if (activeTrip) redrawTrip();
+    else {
+      document.querySelector('h1').textContent = t('My trips');
+      if (!library.hidden) byId('trip-search').oninput?.();
+    }
+    byId('language').focus({ preventScroll: true });
+  });
+  tabTitle();
   requireFields(config, ['version', 'storage', 'example']);
   if (config.version !== '1' || config.storage !== site.mode || !['true', 'false'].includes(config.example)) {
-    throw new TypeError('Unsupported configuration.');
+    throw new TypeError(t('Unsupported configuration.'));
   }
   for (const [id, type] of [['currencies', 'currency'], ['zones', 'timeZone']]) {
     byId(id).append(...Intl.supportedValuesOf(type).map(value => new Option(value, value)));
@@ -41,19 +84,18 @@ function start(config) {
       const trip = fromBackup(JSON.parse(await file.text()));
       await save(trip);
     } catch {
-      reportError('Restore failed. Check the backup version and contents. An existing trip cannot be overwritten.');
+      reportError(() => t('Restore failed. Check the backup version and contents. An existing trip cannot be overwritten.'));
     }
   };
-  site.setup?.({ home });
+  site.setup?.({ home, isEditing });
   home(site.requestedTrip?.());
 }
 
 let statusTimer;
-function storageStatus(message = '') {
+function storageStatus(read, pending = false) {
   clearTimeout(statusTimer);
-  const status = byId('storage-status');
-  status.textContent = message;
-  if (message && message !== 'Saving…') statusTimer = setTimeout(() => storageStatus(), 4000);
+  bindText(byId('storage-status'), read ?? (() => ''));
+  if (read && !pending) statusTimer = setTimeout(() => storageStatus(), 4000);
 }
 
 function navigate(title, inTrip) {
@@ -67,11 +109,19 @@ function navigate(title, inTrip) {
   heading.focus({ preventScroll: true });
 }
 
-let navigation = 0;
-let arriving = 0;
-const copyNotices = [];
+let navigation = 0, arriving = 0;
+function beginNavigation() {
+  // Keep late failures separate from the destination's status and errors.
+  // A pending load can finish without erasing the warning it just received.
+  byId('earlier-save').hidden = true;
+  byId('newer-save').hidden = true;
+  arriving = ++navigation;
+  return arriving;
+}
+
+const deferredNotices = [];
 function afterNavigation(notify) {
-  if (arriving) copyNotices.push(notify);
+  if (arriving) deferredNotices.push(notify);
   else notify();
 }
 function arrived(current) {
@@ -79,8 +129,9 @@ function arrived(current) {
   arriving = 0;
   // Publishing an outcome earlier would let navigate clear it or render a
   // list captured before the write while private settings were loading.
-  for (const notify of copyNotices.splice(0)) notify();
+  for (const notify of deferredNotices.splice(0)) notify();
 }
+
 function renderLibrary(trips) {
   showTrips(trips, {
     onFile: file => preview(() => readTemplate(file)),
@@ -89,49 +140,70 @@ function renderLibrary(trips) {
   });
 }
 
-// A copy can finish after its dialog has gone away. Refresh only the visible
-// collection, keeping its filters and never superseding a later navigation.
-async function refreshAfterCopy() {
+// An edit or copy can finish after its source is gone. Refresh only the
+// visible collection, keeping filters and any later navigation intact.
+async function refreshVisibleLibrary(failure) {
   if (library.hidden) return;
   const current = navigation;
   try {
     const trips = await storage.listTrips();
     if (current === navigation && !library.hidden) renderLibrary(trips);
   } catch {
-    if (current === navigation && !library.hidden) reportError('Copy saved. Reload My trips to see it.');
+    if (current === navigation && !library.hidden) reportError(failure);
   }
 }
 
-async function home(requested) {
-  const current = arriving = ++navigation;
-  site.disconnectChat?.();
-  const returning = !workspace.hidden;
+function clearWorkspace() {
+  activeTrip = null;
+  tabTitle();
   workspace.hidden = true;
-  storageStatus(site.loading);
+  workspace.replaceChildren();
+  delete workspace.dataset.active;
+}
+
+async function home(requested) {
+  byId('retry-library')?.remove();
+  const current = beginNavigation();
+  site.disconnectChat?.();
+  // A slow list refresh can outlive a language change. Once we leave a
+  // trip, no redraw should offer its editor again, especially after delete.
+  if (activeTrip) {
+    clearWorkspace();
+    // Keep a pasted destination through a reload while the authorized
+    // library and private settings are still loading.
+    site.setTrip?.(typeof requested === 'string' ? requested : null);
+  }
+  document.querySelector('h1').textContent = t('My trips');
+  storageStatus(() => site.loading ?? '');
   try {
     const [trips] = await Promise.all([storage.listTrips(), site.loadPrivate?.()]);
     if (current !== navigation) return;
+    clearWorkspace();
     renderLibrary(trips);
-    workspace.replaceChildren();
-    navigate('My trips', false);
-    delete workspace.dataset.active;
+    navigate(t('My trips'), false);
     window.scrollTo(0, 0);
     if (typeof requested === 'string' && trips.some(t => t.tripId === requested)) return openTrip(requested);
     site.setTrip?.(null);
-    site.drafts?.offer({ trips, save, preferences, openTrip });
+    site.drafts?.offer({ trips, save, preferences, openTrip, storageStatus });
   } catch {
     if (current !== navigation) return;
-    if (returning) workspace.hidden = false;
     storageStatus();
-    reportError(site.readError);
+    reportError(() => site.readError);
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.id = 'retry-library';
+    bindText(retry, () => t('Retry'));
+    retry.onclick = () => home(requested);
+    byId('error').after(retry);
+    retry.focus({ preventScroll: true });
   } finally {
     arrived(current);
   }
 }
 
 async function openTrip(id, prepare = false) {
-  const current = arriving = ++navigation;
-  storageStatus(site.loading);
+  const current = beginNavigation();
+  storageStatus(() => site.loading ?? '');
   try {
     const trip = await storage.loadTrip(id);
     if (current !== navigation) return;
@@ -148,32 +220,77 @@ async function openTrip(id, prepare = false) {
   } catch {
     if (current !== navigation) return;
     storageStatus();
-    reportError('Could not open this trip. Reload to try again.');
+    reportError(() => t('Could not open this trip. Reload to try again.'));
   } finally {
     arrived(current);
   }
 }
 
+function isEditing() {
+  return Boolean(document.querySelector('dialog[open], .owner-conflict, #draft-recovery')
+    || workspace.querySelector('.sharing input[type=email]')?.value
+    || [...workspace.querySelectorAll('.leg input[type=url]')].some(input => input.value !== input.defaultValue));
+}
+
+function savedAfterNavigation(saved) {
+  afterNavigation(() => {
+    if (activeTrip?.tripId !== saved.tripId) {
+      void refreshVisibleLibrary(() => site.readError);
+      return;
+    }
+    if (activeTrip.revision >= saved.revision) return;
+    // A slow response can race a return to the same trip. Never replace
+    // an active editor, draft recovery panel or focused workspace control.
+    const choosingDay = document.activeElement.matches('select[name=day]');
+    if (isEditing() || (!choosingDay && workspace.contains(document.activeElement))) {
+      byId('newer-save').hidden = false;
+      return;
+    }
+    activeTrip = saved;
+    redrawTrip();
+    document.querySelector('h1').textContent = saved.title;
+    offerDraft(saved);
+    if (choosingDay) workspace.querySelector('select[name=day]')?.focus({ preventScroll: true });
+    storageStatus(() => site.saved);
+  });
+}
+
 async function save(next, index = 0, selected = {}, reuseExisting = false) {
+  const current = navigation;
   let trip;
-  storageStatus('Saving…');
+  storageStatus(() => t('Saving…'), true);
   try {
     trip = await storage.saveTrip(next, next.revision || null);
   } catch (error) {
-    storageStatus('Save failed');
-    if (!reuseExisting || next.revision !== 0) throw error;
-    const saved = await storage.loadTrip(next.tripId);
-    if (!saved) throw error;
-    return display(saved);
+    if (reuseExisting && next.revision === 0) {
+      let saved;
+      try { saved = await storage.loadTrip(next.tripId); }
+      catch (cause) { error = cause; }
+      if (saved) {
+        site.drafts?.committed(saved.tripId);
+        if (current === navigation) {
+          display(saved);
+          storageStatus(() => site.saved);
+        } else savedAfterNavigation(saved);
+        return;
+      }
+    }
+    if (current === navigation) storageStatus(() => t('Save failed'));
+    else byId('earlier-save').hidden = false;
+    throw error;
   }
+  // An inline edit can complete during My trips or after another trip opens.
+  // The write belongs to its source, but the new view owns focus and status.
   site.drafts?.committed(trip.tripId);
-  display(trip, index);
-  storageStatus(site.saved);
+  if (current === navigation) {
+    display(trip, index);
+    storageStatus(() => site.saved);
+  } else savedAfterNavigation(trip);
   if (Object.keys(selected).length) {
     try {
       await preferences.setTrip(trip.tripId, selected);
     } catch {
-      reportError('Trip saved. Could not copy the selected preferences. Review your trip settings.');
+      if (current === navigation) reportError(() => t('Trip saved. Could not copy the selected preferences. Review your trip settings.'));
     }
   }
 }
@@ -181,7 +298,7 @@ async function save(next, index = 0, selected = {}, reuseExisting = false) {
 async function downloadTrip(id, kind) {
   try {
     const latest = await storage.loadTrip(id);
-    if (!latest) return reportError('This trip was deleted. Return to My trips.');
+    if (!latest) return reportError(() => t('This trip was deleted. Return to My trips.'));
     const report = kind === 'forecast';
     const data = report ? forecastExport(latest, { legs: tripLegs(latest) }) : toBackup(latest);
     const file = new Blob([JSON.stringify(data)], { type: 'application/json' });
@@ -191,12 +308,14 @@ async function downloadTrip(id, kind) {
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   } catch {
-    reportError('Could not export the latest saved trip. Reopen it and try again.');
+    reportError(() => t('Could not export the latest saved trip. Reopen it and try again.'));
   }
 }
 
-function display(trip, index = 0) {
+function display(trip, index = 0, redraw = false) {
+  activeTrip = trip;
   showTrip(workspace, trip, index, {
+    sharing: redraw && workspace.querySelector('.sharing'),
     home: () => home(), save, preferences, wishlist, storage, openTrip,
     duplicate: async (options, isOpen) => {
       const current = navigation;
@@ -206,17 +325,17 @@ function display(trip, index = 0) {
         copy = await storage.duplicateTrip(trip, options);
       } catch (error) {
         if (isOpen()) throw error;
-        afterNavigation(() => reportError('Could not confirm the copy. Check My trips before trying again.'));
+        afterNavigation(() => reportError(() => t('Could not confirm the copy. Check My trips before trying again.')));
         return;
       }
       if (!onSource() || !isOpen()) {
         return afterNavigation(() => {
-          storageStatus('Copy saved. Open My trips to find it.');
-          void refreshAfterCopy();
+          storageStatus(() => t('Copy saved. Open My trips to find it.'));
+          void refreshVisibleLibrary(() => t('Copy saved. Reload My trips to see it.'));
         });
       }
       display(copy);
-      storageStatus(site.saved);
+      storageStatus(() => site.saved);
     },
     remove: async () => {
       try {
@@ -237,19 +356,26 @@ function display(trip, index = 0) {
         clearOperators(trip.tripId);
         clearWeather(trip.tripId);
       } catch {
-        reportError('Trip deleted. Some local settings could not be removed.');
+        reportError(() => t('Trip deleted. Some local settings could not be removed.'));
       }
     },
     download: kind => downloadTrip(trip.tripId, kind),
   });
+  if (redraw) return;
+  byId('newer-save').hidden = true;
+  tabTitle();
   navigate(trip.title, true);
   site.setTrip?.(trip.tripId);
+  offerDraft(trip);
+  if (workspace.dataset.active !== trip.tripId) window.scrollTo(0, 0);
+  workspace.dataset.active = trip.tripId;
+}
+
+function offerDraft(trip) {
   // The picker also changes days without calling display. Read it when
   // resolving a conflict, including after a delayed foreground request.
   const currentDay = () => Number(workspace.querySelector('.picker select')?.value ?? 0);
-  site.drafts?.offer({ trip, save, display, preferences, currentDay });
-  if (workspace.dataset.active !== trip.tripId) window.scrollTo(0, 0);
-  workspace.dataset.active = trip.tripId;
+  site.drafts?.offer({ trip, save, display, preferences, currentDay, storageStatus });
 }
 
 async function preview(load) {
@@ -257,12 +383,12 @@ async function preview(load) {
   try {
     showPreview(await load(), save);
   } catch {
-    reportError('Could not open this template. Choose a priced example or a saved places template.');
+    reportError(() => t('Could not open this template. Choose a priced example or a saved places template.'));
   }
 }
 
 try {
   start(document.documentElement.dataset);
 } catch {
-  reportError('Unsupported configuration. Open a supported build of Travel Planner.');
+  reportError(() => t('Unsupported configuration. Open a supported build of Travel Planner.'));
 }

@@ -10,7 +10,7 @@ function group(name) {
 const index = fields => new Map(fields.map(field => [field.name, field]));
 // A select's label may change with a name, day or amount. Its submitted
 // value identifies the record. Keep the label on each row for display.
-const same = (a, b) => a && b ? a.value === b.value : a === b;
+const same = (a, b) => a && b ? a.value === b.value && a.invalidSeparator === b.invalidSeparator : a === b;
 
 export function compareFields(original, edited, latest) {
   const [base, local, cloud] = [original, edited, latest].map(index);
@@ -112,8 +112,8 @@ const hiddenEdit = 'Edited (saved text hidden)';
 // The draft contains snapshots, not a keystroke history. A replacement or
 // deletion can leave saved fragments anywhere, even between two new words.
 // Show additions only when the complete original is accounted for.
-function insertedText(before, value) {
-  if (value.length <= before.length) return hiddenEdit;
+function insertedText(before, value, translate) {
+  if (value.length <= before.length) return translate(hiddenEdit);
   let additions;
   if (value.includes(before)) additions = value.replaceAll(before, '…');
   else {
@@ -125,7 +125,7 @@ function insertedText(before, value) {
     while (end && before[end - 1] === value[end - 1 + added]) end--;
     // Overlapping matches can splice part of one saved name into another.
     // Only spaces and list separators are safe to assign to either side.
-    if (end > start || /[^\s,]/u.test(before.slice(end, start))) return hiddenEdit;
+    if (end > start || /[^\s,]/u.test(before.slice(end, start))) return translate(hiddenEdit);
     additions = '…' + value.slice(start, start + added) + '…';
   }
   // An insertion may itself repeat a saved name or number. Normalize for
@@ -136,18 +136,18 @@ function insertedText(before, value) {
   return additions.replace(words, word => saved.has(key(word)) ? '…' : word);
 }
 
-function inputText(name, value, before) {
-  if (name.endsWith('Id')) return 'Selection changed';
-  if (typeof value === 'boolean') return value ? 'Yes' : 'No';
-  if (!value) return 'Empty';
+function inputText(name, value, before, translate) {
+  if (name.endsWith('Id')) return translate('Selection changed');
+  if (typeof value === 'boolean') return translate(value ? 'Yes' : 'No');
+  if (!value) return translate('Empty');
   if (before && ['title', 'notes', 'timeWindow', 'note', 'name', 'description', 'location', 'city',
-    'timeZone', 'travelers', 'destinations'].includes(name)) return insertedText(before, value);
+    'timeZone', 'travelers', 'destinations'].includes(name)) return insertedText(before, value, translate);
   return value;
 }
 
 // Denied reads must never expose original values, linked record IDs, or
 // saved names embedded in dynamic controls. Keep only changed user inputs.
-export function unsavedInput({ base, fields }) {
+export function unsavedInput({ base, fields }, translate = text => text) {
   const original = index(base);
   const changes = [];
   const positions = { exact: 0, equal: 0, benefit: 0 };
@@ -159,9 +159,9 @@ export function unsavedInput({ base, fields }) {
     // Equal shares start selected, while beneficiary boxes start clear.
     const defaultValue = typeof value === 'boolean' ? kind === 'equal' : '';
     if (before === undefined && value === defaultValue) continue;
-    const title = kind ? (kind === 'benefit' ? 'Beneficiary ' : 'Share ') + positions[kind]
-      : name === 'estimate' ? 'Estimate' : label;
-    changes.push(title + ' · ' + inputText(name, value, before));
+    const title = kind ? translate(kind === 'benefit' ? 'Beneficiary ' : 'Share ') + positions[kind]
+      : name === 'estimate' ? translate('Estimate') : label;
+    changes.push(title + ' · ' + inputText(name, value, before, translate));
   }
   return changes.join('\n');
 }
