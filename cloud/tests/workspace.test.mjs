@@ -76,6 +76,7 @@ async function setup(t, assets = new Map([['index.html', 'Owner planner'], ['app
     // Forward only that fixture's credentials from the dedicated local origin.
     if (browser && /(?:Chrome|AppleWebKit)\//.test(req.headers['user-agent'])) {
       if (browser.disconnected) return req.socket.destroy();
+      if (browser.unavailable && req.url === '/shared/api') return res.writeHead(503).end();
       if (browser.dropFirstApply && req.url === '/shared/api') {
         let body = '';
         req.on('data', chunk => { body += chunk; });
@@ -3501,6 +3502,56 @@ for (const engine of [chromium, webkit]) test(engine.name() + ' weather consent 
   assert.deepEqual(errors, []);
 });
 
+for (const engine of [chromium, webkit]) test(engine.name() + ' weather consent keeps keyboard focus on tab return and advice expiry', async t => {
+  const { page, panel, forecast, requests, errors, allow, manual } = await forecastClient(t, engine, forecastResponse);
+  const focused = control => control.evaluate(node => node === document.activeElement);
+  const resume = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  const forget = forecast.getByRole('button', { name: 'Forget forecast' });
+  const review = forecast.getByRole('button', { name: 'Review forecast request' });
+  const title = forecast.getByRole('heading', { name: 'Optional forecast' });
+  await manual(5.99);
+  await allow();
+  await forget.focus();
+  const advice = await forecast.getByText(/Manual entry takes priority/).elementHandle();
+  await resume();
+  assert.ok(await focused(forget));
+  assert.ok(await advice.evaluate(node => node.isConnected));
+  await page.clock.fastForward(40000);
+  await panel.getByText('Last saved weather', { exact: true }).waitFor();
+  assert.match(await forecast.innerText(), /Warm coat/);
+  assert.ok(await focused(forget));
+  await page.clock.fastForward(60 * 60000);
+  await forecast.getByText(/Forecast expired/).waitFor();
+  assert.ok(await focused(title));
+  await review.focus();
+  await resume();
+  assert.ok(await focused(review));
+  const picker = panel.getByRole('combobox', { name: 'Weather stop' });
+  await picker.focus();
+  await page.clock.setSystemTime(new Date('2040-08-10T02:01:00Z'));
+  await resume();
+  await forecast.getByText(/No forecast for this hour/).waitFor();
+  assert.ok(await focused(picker));
+  assert.doesNotMatch(await forecast.innerText(), /Request another forecast/);
+  assert.equal(requests.length, 1);
+  assert.deepEqual(errors, []);
+});
+
+for (const engine of [chromium, webkit]) test(engine.name() + ' weather consent rejects an expired review without suggesting a provider retry', async t => {
+  const { page, forecast, requests, errors, tap, manual } = await forecastClient(t, engine, forecastResponse);
+  await tap('Review forecast request');
+  await page.clock.fastForward(151 * 60000);
+  await forecast.getByRole('checkbox', { name: 'Allow one request to Open-Meteo' }).check();
+  await tap('Get forecast');
+  await forecast.getByText(/No forecast for this hour/).waitFor();
+  assert.doesNotMatch(await forecast.innerText(), /Forecast unavailable|Try again/);
+  assert.match(await forecast.innerText(), /No request was sent/);
+  assert.ok(await forecast.getByRole('heading').evaluate(node => node === document.activeElement));
+  await manual();
+  assert.equal(requests.length, 0);
+  assert.deepEqual(errors, []);
+});
+
 test('weather consent expiry hides advice without polling and manual input recovers after a rate limit', async t => {
   let limited = false;
   const { page, forecast, allow, requests, errors, manual } = await forecastClient(t, chromium, route =>
@@ -4350,6 +4401,7 @@ for (const reason of ['switch', 'missing']) test('offline edge signs out the act
     assert.equal(await read(), null);
   }
   assert.equal((await editor.send('/shared/api', { action: 'load' })).status, 200);
+  if (reason === 'switch') page.once('dialog', prompt => prompt.accept());
   await page.getByRole('button', { name: 'Sign out' }).click();
   await page.getByText('Signed out', { exact: true }).waitFor();
   assert.equal(await read(), null);
@@ -5097,6 +5149,40 @@ test('Today omits a cleared origin from the shared and saved departure estimates
   await card.getByRole('heading', { name: 'Seaside' }).waitFor();
   assert.doesNotMatch(await card.innerText(), /09:40|Private point|departure estimate/);
   assert.equal((await owner.json({ action: 'load', tripId })).trip.routeData.legs.length, 1);
+});
+
+test('Today identifies an omitted date in the saved reader in both languages', async t => {
+  const proxy = {};
+  await deviceCase(t, proxy);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 720 }, hasTouch: true });
+  page.setDefaultTimeout(6500);
+  await page.clock.setFixedTime(new Date('2039-01-09T12:00Z'));
+  await page.goto(proxy.origin + '/shared/');
+  const card = page.locator('#mobile-today');
+  const status = card.getByRole('status');
+  await card.getByText('No stops scheduled for today.', { exact: true }).waitFor();
+  await page.clock.setFixedTime(new Date('2039-01-10T12:00Z'));
+  await card.dispatchEvent('minute');
+  await card.getByRole('heading', { name: 'Seaside' }).waitFor();
+  await page.getByText('Keep days on this device', { exact: true }).tap();
+  await page.getByRole('checkbox', { name: /^Day 2 ·/ }).check();
+  await page.getByRole('button', { name: 'Save selected days' }).tap();
+  await page.getByRole('link', { name: 'Open saved days' }).waitFor();
+  proxy.disconnected = true;
+  await page.goto(proxy.origin + '/shared/saved.html');
+  const message = 'This copy doesn’t include today. Open the live trip to check for stops.';
+  assert.equal(await status.innerText(), message);
+  await page.locator('#language').selectOption('es');
+  assert.equal(await status.innerText(), sharedMessages[message]);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Seaside|Third day secret/);
+  assert.equal(await card.getByRole('button').count(), 0);
+  assert.ok(await card.evaluate(node => node.scrollWidth <= node.clientWidth));
+  await page.clock.setFixedTime(new Date('2039-01-11T08:00Z'));
+  await card.dispatchEvent('minute');
+  await card.getByRole('heading', { name: 'Pier' }).waitFor();
+  assert.equal(await status.innerText(), sharedMessages['Next stop']);
 });
 
 test('Today checks pending visits against the displayed saved day when dates differ or the clock advances', async t => {
@@ -6414,7 +6500,7 @@ test('saved reader direct printing shows only a localized connection hint, even 
   await page.goto(proxy.origin + '/shared/saved.html');
   await page.locator('#saved-age').waitFor();
   assert.match(await page.locator('#reader').innerText(), /Pier/);
-  assert.equal(await page.locator('link[rel=stylesheet]').getAttribute('href'), '/shared/style.css');
+  assert.equal(await page.locator('link[rel=stylesheet]').getAttribute('href'), '/shared/offline-reader/style.css');
   const hint = 'Open the shared trip online to choose days and print its itinerary.';
   for (const language of ['es', 'en']) {
     if (language === 'en') await page.locator('#language').selectOption(language);
@@ -6516,4 +6602,65 @@ for (const role of ['viewer', 'editor']) test('reader isolation login avoids inv
   assert.equal(await status.innerText(), 'Sign in again to check saved days.');
   assert.doesNotMatch(await page.locator('body').innerText(), /queued|Seaside|Pier/);
   assert.equal(await page.evaluate(key => JSON.parse(localStorage.getItem(key)).pending, daysKey), null);
+});
+
+for (const entry of ['owner', 'guest', 'shared', 'reader']) test('sign-out review protects the saved batch on the ' + entry + ' page', async t => {
+  const { page, proxy, owner, editor, saved, read, load, trip } = await queuedDevice(t);
+  if (entry !== 'reader') {
+    // Another tab can finish queuing while the online user is already
+    // looking at their library. Recreate the same validated record.
+    await page.evaluate(key => localStorage.removeItem(key), daysKey);
+    if (entry === 'owner') {
+      await owner.json({ action: 'select', tripId: trip.tripId });
+      proxy.identity = owner;
+    }
+    await page.goto(proxy.origin + (entry === 'shared' ? '/shared/' : '/planner/'));
+    await page.getByRole('button', { name: 'Sign out' }).waitFor();
+    if (entry === 'shared') await page.getByText('Keep days on this device', { exact: true }).waitFor();
+    if (entry === 'owner') await page.getByRole('heading', { name: 'My trips' }).waitFor();
+    await page.evaluate(([key, value]) => localStorage.setItem(key, JSON.stringify(value)), [daysKey, saved]);
+  }
+  const signOut = page.getByRole('button', { name: 'Sign out' });
+  const prompts = [];
+  page.on('dialog', async dialog => {
+    prompts.push(dialog.message());
+    if (prompts.length === 1) await dialog.dismiss();
+    else await dialog.accept();
+  });
+  await signOut.click();
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0], /unsent visits/);
+  assert.deepEqual(await read(), saved);
+  assert.equal((await proxy.identity.send('/shared/api', { action: 'load' })).status, 200);
+  await page.evaluate(key => {
+    const current = JSON.parse(localStorage.getItem(key));
+    localStorage.setItem(key, JSON.stringify({ ...current, sealed: true }));
+  }, daysKey);
+  await signOut.click();
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[1], /already be saved/);
+  if (['owner', 'guest'].includes(entry)) await page.waitForURL(proxy.origin + '/');
+  else await page.getByText('Signed out', { exact: true }).waitFor();
+  assert.equal(await read(), null);
+  assert.equal((await proxy.identity.send('/shared/api', { action: 'load' })).status, 401);
+  if (entry !== 'owner') assert.deepEqual((await load()).visitFacts ?? [], []);
+});
+
+test('an interrupted access check with no queue explains how to retry on the planner and reader', async t => {
+  const proxy = {};
+  await deviceCase(t, proxy);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 740 } });
+  await keepTwo(page, proxy);
+  proxy.unavailable = true;
+  for (const path of ['/planner/', '/shared/saved.html']) {
+    await page.goto(proxy.origin + path);
+    const status = page.getByText(/Sync could not|Offline · showing|Could not check saved days/);
+    await status.waitFor();
+    assert.equal(await status.innerText(), 'Could not check saved days. Try again when connected.');
+  }
+  proxy.unavailable = false;
+  await page.getByRole('button', { name: 'Sync now' }).click();
+  await page.getByText('Saved days checked', { exact: true }).waitFor();
 });

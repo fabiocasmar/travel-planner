@@ -1,4 +1,5 @@
 import { mountStreets } from './street-map.mjs';
+import { confirmSavedSignOut } from '../../cloud/sync/offline.mjs';
 import { mountActivity } from '../../cloud/sync/activity.mjs';
 import { owner } from '../i18n/owner.mjs';
 import { shared as messages } from '../i18n/shared.mjs';
@@ -17,6 +18,7 @@ import { drafts } from './drafts.mjs';
 import { assistantButton } from './owner-assistant.mjs';
 
 async function signOut(event) {
+  if (!confirmSavedSignOut(t)) return;
   const control = event.currentTarget;
   control.disabled = true;
   try {
