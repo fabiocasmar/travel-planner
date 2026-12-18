@@ -68,6 +68,19 @@ function navigate(title, inTrip) {
 }
 
 let navigation = 0;
+let arriving = 0;
+const copyNotices = [];
+function afterNavigation(notify) {
+  if (arriving) copyNotices.push(notify);
+  else notify();
+}
+function arrived(current) {
+  if (current !== arriving) return;
+  arriving = 0;
+  // Publishing an outcome earlier would let navigate clear it or render a
+  // list captured before the write while private settings were loading.
+  for (const notify of copyNotices.splice(0)) notify();
+}
 function renderLibrary(trips) {
   showTrips(trips, {
     onFile: file => preview(() => readTemplate(file)),
@@ -90,7 +103,7 @@ async function refreshAfterCopy() {
 }
 
 async function home(requested) {
-  const current = ++navigation;
+  const current = arriving = ++navigation;
   site.disconnectChat?.();
   const returning = !workspace.hidden;
   workspace.hidden = true;
@@ -111,11 +124,13 @@ async function home(requested) {
     if (returning) workspace.hidden = false;
     storageStatus();
     reportError(site.readError);
+  } finally {
+    arrived(current);
   }
 }
 
 async function openTrip(id, prepare = false) {
-  const current = ++navigation;
+  const current = arriving = ++navigation;
   storageStatus(site.loading);
   try {
     const trip = await storage.loadTrip(id);
@@ -134,6 +149,8 @@ async function openTrip(id, prepare = false) {
     if (current !== navigation) return;
     storageStatus();
     reportError('Could not open this trip. Reload to try again.');
+  } finally {
+    arrived(current);
   }
 }
 
@@ -189,12 +206,14 @@ function display(trip, index = 0) {
         copy = await storage.duplicateTrip(trip, options);
       } catch (error) {
         if (isOpen()) throw error;
-        reportError('Could not confirm the copy. Check My trips before trying again.');
+        afterNavigation(() => reportError('Could not confirm the copy. Check My trips before trying again.'));
         return;
       }
       if (!onSource() || !isOpen()) {
-        storageStatus('Copy saved. Open My trips to find it.');
-        return refreshAfterCopy();
+        return afterNavigation(() => {
+          storageStatus('Copy saved. Open My trips to find it.');
+          void refreshAfterCopy();
+        });
       }
       display(copy);
       storageStatus(site.saved);

@@ -253,7 +253,9 @@ test('usage follows an interrupted startup live and clears only after a confirme
   assert.deepEqual(requests, ['/planner/api', '/planner/api', '/logout', '/planner/api', '/planner/api', '/logout']);
 });
 
-async function holdCopy(t, reject = false) {
+async function holdCopy(t, reject = false, pausePrivate = false) {
+  const resume = Promise.withResolvers();
+  t.after(() => resume.resolve());
   const files = await buildClient(root, { hosted: true });
   const browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 320, height: 740 }, hasTouch: true });
@@ -281,7 +283,10 @@ async function holdCopy(t, reject = false) {
       return route.fulfill({ contentType: types[name.split('.').at(-1)], body: files.get(name) });
     }
     const { action, tripId, options } = req.postDataJSON();
-    if (action === 'private') return route.fulfill({ json: { entries: [] } });
+    if (action === 'private') {
+      if (pausePrivate && attempts) await resume.promise;
+      return route.fulfill({ json: { entries: [] } });
+    }
     if (action === 'list') return route.fulfill({ json: { pilotTripId: source.tripId,
       trips: (await trips.listTrips()).map(tripSummary) } });
     if (action === 'load') return route.fulfill({ json: { trip: await trips.loadTrip(tripId) } });
@@ -309,7 +314,7 @@ async function holdCopy(t, reject = false) {
     assert.equal(attempts, 1);
     assert.equal((await trips.listTrips()).length, reject ? 2 : 3);
   }
-  return { page, dialog, button, finish, neighbor };
+  return { page, dialog, button, finish, neighbor, resume };
 }
 
 test('a delayed copy blocks Cancel, Escape, repeat Enter and duplicate submit events', async t => {
@@ -382,4 +387,20 @@ for (const reject of [false, true]) test('a pending copy survives source re-entr
   await button('Original route').click();
   await button('Duplicate trip').waitFor();
   assert.ok(await button('Duplicate trip').isEnabled());
+});
+
+for (const reject of [false, true]) test('copy outcome survives a library still awaiting preferences · ' + reject, async t => {
+  const { page, dialog, button, finish, resume } = await holdCopy(t, reject, true);
+  await dialog.evaluate(node => node.close());
+  const library = page.waitForResponse(response => response.request().method() === 'POST'
+    && response.request().postDataJSON().action === 'list');
+  await button('My trips').click();
+  await (await library).finished();
+  await finish();
+  resume.resolve();
+  await button('Original route').waitFor();
+  const message = page.locator(reject ? '#error' : '#storage-status');
+  await message.filter({ hasText: reject ? /could not confirm.*my trips/i : /copy saved.*my trips/i }).waitFor({ timeout: 1500 });
+  if (!reject) await button('New route').waitFor();
+  assert.equal(await button('New route').count(), reject ? 0 : 1);
 });
