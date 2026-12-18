@@ -2,6 +2,7 @@ import { domain } from './domain.mjs';
 
 export const shared = Object.fromEntries([
   ["Assistant provider", "Proveedor del asistente"],
+  ["The selected trip changed. Reload before sharing.", "El viaje seleccionado cambió. Vuelve a cargarlo antes de compartirlo."],
   ["Choose a provider", "Elige un proveedor"],
   ["Selected trip · {0}", "Viaje seleccionado · {0}"],
   ["Use this trip", "Usar este viaje"],
