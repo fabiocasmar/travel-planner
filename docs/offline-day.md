@@ -78,8 +78,14 @@ Clearing site data also removes any unsent changes.
    sent visits may already be saved. Ask someone with access to check
    the live trip before trying to record them again.
 7. After **Visits confirmed**, check the live trip and choose **Remove
-   saved days**. Signing out also removes the copy. If disconnected, sign
-   out again when connected to end the host session. The reader still
+   saved days**. Signing out also removes the copy. When visits are
+   pending, cancel the sign-out to keep them or confirm to discard them.
+   If the browser says a request was sent, check the live trip before
+   recording those visits again. If a second tab changed the queue while
+   you were deciding, review its latest state and choose again.
+   If the check fails with no pending visits, try **Sync now** when
+   connected. No visit needs to be resubmitted for that warning.
+   If disconnected, sign out again when connected to end the host session. The reader still
    offers **Sign out** if the saved trip changed or the copy expired.
 
 ## What stays on the device
