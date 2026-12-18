@@ -360,3 +360,58 @@ test('activity history keeps a simultaneous title and transfer fare edit visible
   assert.deepEqual((await shared.history('reader', tripId, { topic: 'private', before: null })).entries, []);
   assert.doesNotMatch(JSON.stringify([ownerPage, reader]), /Private start|New outing|estimateMinor|routeData/);
 });
+
+test('activity history ignores unchanged saves and metadata-only edits while the planner advances revisions', async () => {
+  const { call, save, ownerUid, load } = await fixture();
+  const draft = createTrip({ title: 'Afternoon', relativeDays: 1 });
+  let trip = await save(addVisit(draft, draft.days[0].dayId, { name: 'Hill' }));
+  const { tripId } = trip;
+  const registry = db.doc('tripAccess/' + tripId);
+  const stored = async () => (await registry.get()).get('activity');
+  const history = topic => call({ action: 'history', tripId, input: { topic, before: null } });
+  const original = await stored();
+  trip = await save(trip);
+  assert.equal(trip.revision, 2);
+  assert.equal(await stored(), original);
+  assert.deepEqual((await history('private')).entries, []);
+  delete trip.routeUndo;
+  trip.proposalReceipts = [{ key: 'earlier', digest: '0'.repeat(64),
+    versionId: trip.currentVersionId, routeRevision: trip.routeRevision }];
+  trip = await save(trip);
+  assert.equal(trip.revision, 3);
+  assert.equal(await stored(), original);
+  const [visit] = trip.days[0].visits;
+  const input = { key: 'same', base: baseOf(trip),
+    operation: { type: 'edit', visitId: visit.visitId, changes: { name: visit.name } } };
+  const saved = await shared.apply(ownerUid, tripId, input);
+  assert.equal(saved.trip.revision, 4);
+  assert.equal((await shared.apply(ownerUid, tripId, input)).replayed, true);
+  assert.equal(await stored(), original);
+  assert.deepEqual((await history('all')).entries.map(row => row.revision), [1]);
+  const edited = await load(tripId);
+  edited.days[0].visits[0].note = 'Owner note';
+  await save(edited);
+  assert.deepEqual((await history('all')).entries.map(row => row.revision), [5, 1]);
+  assert.deepEqual((await history('private')).entries[0].changes, [{ item: 'details', operation: 'edited' }]);
+  assert.doesNotMatch(await stored(), /Owner note|earlier/);
+});
+
+test('a no-op planner save leaves missing or malformed history untouched until a real edit', async () => {
+  const { save, call, ownerUid } = await fixture();
+  let trip = await save(createTrip({ title: 'Legacy' }));
+  const { tripId } = trip;
+  const registry = db.doc('tripAccess/' + tripId);
+  const history = () => call({ action: 'history', tripId, input: { topic: 'all', before: null } });
+  await registry.set({ ownerUid, summary: (await registry.get()).get('summary') });
+  trip = await save(trip);
+  assert.equal((await registry.get()).get('activity'), undefined);
+  assert.deepEqual((await history()).entries, []);
+  await registry.update({ activity: '{malformed' });
+  trip = await save(trip);
+  assert.equal((await registry.get()).get('activity'), '{malformed');
+  await assert.rejects(history(), /Invalid|JSON/);
+  trip = await save({ ...trip, title: 'Reviewed' });
+  const latest = (await history()).entries;
+  assert.deepEqual(latest.map(row => row.revision), [trip.revision]);
+  assert.deepEqual(latest[0].changes, [{ item: 'trip', operation: 'edited' }, { item: 'history', operation: 'omitted' }]);
+});

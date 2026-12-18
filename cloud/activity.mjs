@@ -210,14 +210,16 @@ function differences(before, next, operation, reviewedVisitId) {
     'allocations', 'budgetOwnerId', 'beneficiaryIds', 'reimburse']);
   compare('reservations', 'reservationId', 'reservationRecord', ['dayId', 'visitId', 'status', 'date', 'time', 'timeZone']);
   compare('settlements', 'settlementId', 'settlement', ['reversed']);
-  if (!groups.size || privateEdit) add('details', 'edited');
+  if (privateEdit) add('details', 'edited');
   return [...groups.values()];
 }
 
 export function revisionActivity(scope, next, previous, operation) {
   const initial = operation === 'migration' ? 'shared' : operation === 'restore' ? 'restored' : 'created';
   const changes = previous ? differences(previous, next, operation, scope.reviewedVisitId) : [{ item: 'trip', operation: initial }];
-  return append(scope, next.revision, changes);
+  // An unchanged save can still advance the revision or replace undo
+  // metadata. Preserve the exact log, including cursors and old entries.
+  return changes.length ? append(scope, next.revision, changes) : scope.activity;
 }
 
 export function historyPage(scope, input) {

@@ -255,3 +255,38 @@ test('same-day order remains visible alongside other edits without counting shif
   assert.equal(moved(completed).count, 3);
   assert.ok(completed.some(row => row.operation === 'completed'));
 });
+
+test('activity history keeps every retained entry and cursor for no-op revisions and undo metadata alone', () => {
+  const draft = createTrip({ title: 'Day out', relativeDays: 1 });
+  let trip = addVisit(draft, draft.days[0].dayId, { name: 'Station' });
+  trip.revision = 1;
+  let activity = revisionActivity(owner, trip, undefined, 'create');
+  for (let revision = 2; revision <= 50; revision++) {
+    const next = { ...trip, revision, title: 'Walk ' + revision };
+    activity = revisionActivity({ ...owner, activity }, next, trip, 'planner');
+    trip = next;
+  }
+  const first = page(activity);
+  const older = page(activity, owner, 'all', first.next);
+  const metadata = [
+    {}, { routeUndo: undefined }, { proposalUndo: {} }, { proposalReceipts: [{ key: 'receipt' }] },
+    { factsRevision: 1, routeRevision: 2, currentVersionId: crypto.randomUUID() },
+  ];
+  for (const patch of metadata) {
+    const next = { ...trip, ...patch, revision: trip.revision + 1 };
+    const log = revisionActivity({ ...owner, activity }, next, trip, 'planner');
+    assert.ok(log === activity, 'Keep the original bytes and all 50 retained entries.');
+    assert.deepEqual(page(log), first);
+    assert.deepEqual(page(log, owner, 'all', first.next), older);
+    assert.deepEqual(page(log, owner, 'private').entries, []);
+  }
+  const next = { ...trip, revision: trip.revision + 1 };
+  for (const prior of [undefined, '{malformed', '[]']) {
+    assert.equal(revisionActivity({ ...owner, activity: prior }, next, trip, 'planner'), prior);
+  }
+  next.days = structuredClone(trip.days);
+  next.days[0].visits[0].note = 'Private direction';
+  const edited = revisionActivity({ ...owner, activity }, next, trip, 'planner');
+  assert.deepEqual(page(edited, owner, 'private').entries.map(entry => entry.revision), [51]);
+  assert.equal(JSON.parse(edited).length, 50);
+});

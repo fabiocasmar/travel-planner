@@ -76,7 +76,9 @@ export function writeSharedPlan(scope, next, old, operation, sourceHash = null) 
     tx.create(trip, marker(next));
   } else {
     tx.set(trip, marker(next));
-    tx.update(scope.db.collection('tripAccess').doc(trip.id), { summary: tripSummary(next), activity });
+    const registry = { summary: tripSummary(next) };
+    if (activity !== scope.activity) registry.activity = activity;
+    tx.update(scope.db.collection('tripAccess').doc(trip.id), registry);
   }
   if (!old || old.value.currentVersionId !== next.currentVersionId) {
     tx.create(trip.collection('versions').doc(next.currentVersionId), {
