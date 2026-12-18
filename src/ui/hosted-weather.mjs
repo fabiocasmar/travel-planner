@@ -21,13 +21,16 @@ function source() {
 
 // This capability is loaded only by the authenticated owner bundle.
 // Closing the panel, changing stops or leaving the trip cancels consent.
-export function hostedWeather(panel) {
+export function hostedWeather(panel, { appendAdvice, scopedPreferences }) {
   const node = el('section', null, 'forecast-request');
   node.setAttribute('aria-label', t('Optional forecast'));
   const title = el('h3', t('Optional forecast'));
   title.tabIndex = -1;
   const status = el('p');
   status.role = 'status';
+  function announce(message) {
+    if (status.textContent !== message) status.textContent = message;
+  }
   const body = el('div');
   node.append(title, status, body);
   const session = forecastSession((url, options) => fetch(url, options));
@@ -50,7 +53,7 @@ export function hostedWeather(panel) {
     pending = reviewing = false;
     stop = manual = resume = undefined;
     body.replaceChildren();
-    status.textContent = '';
+    announce('');
   }
   function visible() {
     if (active() && !pending && !reviewing) resume?.();
@@ -82,7 +85,7 @@ export function hostedWeather(panel) {
       pending = true;
       confirm.disabled = true;
       const result = session.send(stop, target);
-      status.textContent = t('Requesting the forecast…');
+      announce(t('Requesting the forecast…'));
       const revoke = button(t('Revoke consent'), () => reset(t('Consent revoked. The request may already have reached Open-Meteo.')));
       body.replaceChildren(revoke);
       revoke.focus();
@@ -97,7 +100,7 @@ export function hostedWeather(panel) {
     }, 'primary');
     confirm.disabled = true;
     check.onchange = () => { confirm.disabled = !check.checked; };
-    status.textContent = t('Check the location and time before sharing.');
+    announce(t('Check the location and time before sharing.'));
     const actions = el('div', null, 'actions');
     actions.append(confirm, button(t('Cancel request'), () => reset(''), 'quiet'));
     body.replaceChildren(
@@ -117,8 +120,7 @@ export function hostedWeather(panel) {
     const restore = body.contains(focused);
     clearTimeout(timer);
     body.replaceChildren();
-    status.textContent = message;
-    draw();
+    draw(message);
     // Preserve an existing action or link across background advice changes.
     if (restore) (body.contains(focused) ? focused : title).focus({ preventScroll: true });
   }
@@ -128,34 +130,40 @@ export function hostedWeather(panel) {
     return forecastTarget(stop, Date.now()) ? 'available' : 'unavailable';
   }
 
-  function draw() {
+  function draw(message) {
     const result = session.read(stop);
     if (result?.state === 'fresh') {
       const { entry, target } = result;
       const now = Date.now();
-      const report = weatherReport(stop, entry, {}, now);
+      // Recheck priority when a response arrives. Preferences never enter
+      // the request, the provider cache or the manual weather record.
+      const manualFresh = time => Boolean(manual && weatherReport(stop, manual, {}, time).fresh);
+      const manualFirst = manualFresh(now);
+      const preferences = !manualFirst && manual?.usePreferences ? scopedPreferences() : {};
+      const report = weatherReport(stop, entry, preferences, now, manual);
       const age = el('small');
-      status.textContent = t('Forecast for {0} · {1}', calendarDate(target.local), stop.timeZone);
+      announce(t('Forecast for {0} · {1}', calendarDate(target.local), stop.timeZone));
       body.append(age, el('p', t('Feels like ') + entry.feelsLike + t(' °C · Wind ') + entry.wind
         + t(' km/h · Rain ') + entry.rain + '%'), attribution);
-      // The manual reading can expire while the request is in flight.
-      const manualFirst = manual && weatherReport(stop, manual, {}, now).fresh;
       if (manualFirst) {
         body.append(el('p', t('Manual entry takes priority for clothing and pace while it is current.')));
-      } else if (report.fresh) body.append(el('p', t('Consider packing · ') + report.consider.map(key => t(key)).join(', ')),
-        el('small', t(report.pace)));
+      } else if (report.fresh) appendAdvice(body, report);
       body.append(forgetButton);
       function updateAge() {
         if (!mounted()) return clear();
         const latest = session.read(stop);
         const time = Date.now();
-        if (latest?.state !== 'fresh' || (manualFirst && !weatherReport(stop, manual, {}, time).fresh)) return render();
+        if (latest?.state !== 'fresh' || weatherReport(stop, latest.entry, {}, time).fresh !== report.fresh
+            || manualFresh(time) !== manualFirst) return render();
         const fetched = t('Fetched {0} min ago', latest.age);
         if (age.textContent !== fetched) age.textContent = fetched;
         const end = Math.min(latest.checkedAt, latest.target.epoch * 1000) + 3600000;
         const nextMinute = latest.checkedAt + (latest.age + 1) * 60000;
         clearTimeout(timer);
-        timer = setTimeout(updateAge, Math.max(1, Math.min(nextMinute, end) - time));
+        // A local period can end within the UTC sample hour. Recheck at
+        // the wall clock minute as well as at the next age change.
+        const boundary = time - time % 60000 + 60000;
+        timer = setTimeout(updateAge, Math.max(1, Math.min(nextMinute, end, boundary) - time));
       }
       resume = updateAge;
       return updateAge();
@@ -165,8 +173,8 @@ export function hostedWeather(panel) {
     if (result?.state === 'stale' && mode === 'available') {
       body.append(el('p', t('Forecast expired. Request another forecast or enter weather manually.')));
     }
+    announce(mode === 'limited' ? t('Open-Meteo reached its request limit. Wait or enter weather manually.') : message);
     if (mode === 'limited') {
-      status.textContent = t('Open-Meteo reached its request limit. Wait or enter weather manually.');
       timer = setTimeout(() => render(), 60000);
     } else if (mode === 'available') {
       if (!stop.time) body.append(el('small', t('No visit time set. The forecast uses local noon.')));
