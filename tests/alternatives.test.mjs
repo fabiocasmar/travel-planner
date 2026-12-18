@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildAlternative, comparePlans, planChoices } from '../src/domain/alternatives.mjs';
 import { alternativesFixture, estimate } from './alternatives-fixture.mjs';
-import { archiveScenario, upsertScenario } from '../src/domain/scenarios.mjs';
+import { domainTranslator, domain } from '../src/i18n/domain.mjs';
+import { archiveScenario, categoryLabels, upsertScenario } from '../src/domain/scenarios.mjs';
 import { addVisit } from '../src/domain/trips.mjs';
 import { forecast } from '../src/domain/forecast.mjs';
 
@@ -103,4 +104,25 @@ test('a flexible winner keeps the chosen window without inheriting private itine
   assert.doesNotMatch(JSON.stringify(make(2)), /Private/);
   second.planning.timeWindow = 'https://example.invalid/';
   assert.equal(make(2).planning.timeWindow, '');
+});
+
+test('an alternative translates only generated scenario labels and keeps literal stop names and amounts', () => {
+  const { first, list } = alternativesFixture();
+  const costs = { flights: 405, accommodation: 200, meals: 100, localTransport: 0, activities: 52 };
+  const saved = upsertScenario(list, { ...estimate, name: 'Meals', destination: 'Flights',
+    stops: [{ day: 1, name: 'Complete package', mode: '' }], packageMinor: null, costs }, list.scenarios[0].scenarioId);
+  const before = structuredClone([first, saved]);
+  const sources = new Map([[first.tripId, { trip: first, list: saved }]]);
+  const choices = planChoices(first, saved).map(row => row.ref);
+  const selection = { choices, winner: 1, title: 'Accommodation', copyId: crypto.randomUUID() };
+  const copy = buildAlternative(selection, sources, domainTranslator('es'));
+  assert.equal(copy.title, 'Accommodation');
+  assert.deepEqual(copy.destinations, ['Flights']);
+  assert.equal(copy.days[0].visits[0].name, 'Complete package');
+  assert.deepEqual(copy.forecastSettings.items.map(item => item.label),
+    Object.values(categoryLabels).map(label => domain[label]));
+  assert.deepEqual(copy.forecastSettings.items.map(item => item.estimateMinor), Object.values(costs));
+  assert.deepEqual(buildAlternative(selection, sources).forecastSettings.items.map(item => item.label),
+    Object.values(categoryLabels));
+  assert.deepEqual([first, saved], before);
 });
