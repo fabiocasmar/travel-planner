@@ -205,7 +205,7 @@ for (const engine of [chromium, webkit]) test(engine.name() + ' Today explains a
   const message = 'Total spending is too large.';
   assert.equal(await alert.innerText(), spanish ? domain[message] : message);
   assert.equal(await mark.isEnabled(), false);
-  await card.getByRole('button', { name: spanish ? planner['Reload trip'] : 'Reload trip' }).tap();
+  await card.getByRole('button', { name: spanish ? domain['Reload trip'] : 'Reload trip', exact: true }).tap();
   await alert.waitFor({ state: 'hidden' });
   assert.equal(await card.locator('#today-stop').innerText(), 'Market');
   assert.ok(await mark.isEnabled());
@@ -247,7 +247,7 @@ for (const engine of [chromium, webkit]) test(engine.name() + ' Today permits re
   await error.waitFor();
   assert.ok(await mark.isEnabled(), 'A failed local write must not lock the button');
   const message = 'Visit not saved. Check your device storage and try again.';
-  assert.equal(await error.innerText(), spanish ? planner[message] : message);
+  assert.equal(await error.innerText(), spanish ? domain[message] : message);
   assert.equal(await card.locator('#today-stop').innerText(), 'Market');
   assert.equal(await day.inputValue(), '2');
   await mark.tap();
