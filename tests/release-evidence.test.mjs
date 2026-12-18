@@ -19,7 +19,9 @@ test('the release checklist requires independent evidence for both backup reader
   const checklist = readFileSync(new URL('../docs/release-checklist.md', import.meta.url), 'utf8');
   const rollback = checklist.split('**Rollback**')[1].split('### Input contract')[0].replace(/\s+/g, ' ');
   for (const item of ['distinct runtime SHA-256 fingerprints', 'changed runtime modules',
-    'both backup readers', 'unsupported and corrupt', 'private deployment']) {
+    'loaded module counts', 'both backup readers', 'unsupported and corrupt', 'private deployment',
+    'restore the operator’s private database backup in isolation', 'before switching traffic',
+    'Stop if the restore fails']) {
     assert.ok(rollback.includes(item), item);
   }
 });

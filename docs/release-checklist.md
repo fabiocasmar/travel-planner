@@ -82,13 +82,21 @@ For #150 repeat these four workflows on the exact reviewed candidate.
   English and Spanish walkthroughs with no network. Restore one synthetic
   backup into a separate empty browser profile and compare the ledger.
 - **Rollback** — run the [two-checkout rehearsal](private-installation.md#rehearse-a-rollback-between-two-commits)
-  with an earlier compatible server. Keep the two commit and tree IDs,
-  the distinct runtime SHA-256 fingerprints and the list of changed
-  runtime modules in the private rehearsal report. Verify that both
-  backup readers reject unsupported and corrupt records, then check
-  recovery of the valid backup, one payment per original entry and the
-  expected access denials. Keep this report separate from the JSON
-  contract below. After restoring the earlier build, repeat the recovery
+  with an earlier compatible server. Keep both commit and tree IDs, the
+  loaded module counts for each build, the distinct runtime SHA-256
+  fingerprints and the list of changed runtime modules in the private
+  rehearsal report. Verify that both backup readers reject unsupported
+  and corrupt records. Confirm the valid backup recovers one payment per
+  original entry and preserves the expected access denials. Keep this
+  report separate from the JSON contract below.
+
+  Follow the [rollback guide](private-installation.md#5-roll-back-and-clean-up)
+  before switching traffic. Pause writes and restore the operator’s private
+  database backup in isolation. Compare the hosted records, including
+  membership, revoked access, revisions, request receipts and Trash.
+  Stop if the restore fails, the backup is unavailable or any records
+  disagree. Keep the current revision in place. Owner exports omit
+  hosted-only state. After restoring the earlier build, repeat the recovery
   and permission checks on the isolated private deployment before marking
   the live rollback as passed.
 
