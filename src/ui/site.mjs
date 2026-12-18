@@ -9,6 +9,7 @@ export const site = {
   get saved() { return t('Saved locally'); },
   get readError() { return t('Could not read local storage. Allow browser storage and reload to try again.'); },
   get deletion() { return t('This removes the trip and its shortlist, scenarios, activities and expenses from this browser.'); },
+  get journalDeletion() { return t('Deleting this trip also removes its journal. Trip backups exclude journal entries.'); },
   get privateLocation() { return t('in this browser'); },
   get cancellation() { return t('Cancellation planned locally.'); },
 };

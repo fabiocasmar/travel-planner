@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { exportHeader, newYorkZone } from './import-calendar-fixture.mjs';
 import assert from 'node:assert/strict';
 import { addExpense, addVisit, createTrip } from '../src/domain/trips.mjs';
 import { configureRoute } from '../src/domain/routes.mjs';
@@ -394,4 +395,95 @@ test('a zoneless activity follows the first stop unless the day or activity has 
       ['2031-04-18', time, timeZone, '2031-04-18T' + cancel]);
     assert.equal(read(localEntry(morning.name, '2031-04-18 13:00', 'UTC'), source)[0].timeZone, morning.timeZone);
   }
+});
+
+test('named calendar exports with complete time zone components keep the correct local start and deadline', () => {
+  const plan = scheduled([[1, 'Late show', '00:30', 'Europe/Madrid']]);
+  const header = exportHeader.join('\r\n');
+  const local = timedEvent('Late show', ';VALUE=DATE-TIME;TZID="America/New_York":20310418T183000', '2031-04-17 18:15')
+    .replace('BEGIN:VEVENT', 'BEGIN:VEVENT\r\nUID:local-ticket\r\nDTSTAMP:20300101T010203Z')
+    .replace('SUMMARY:', 'SUMMARY;LANGUAGE=es:')
+    .replace('DESCRIPTION:', 'DESCRIPTION;LANGUAGE="en-US":')
+    .replace('END:VEVENT', 'DURATION:PT1H30M\r\nEND:VEVENT');
+  const expected = imported(plan, timedEvent('Late show'));
+  const rows = imported(plan, header, local);
+  assert.deepEqual(rows, expected);
+  assert.deepEqual([rows[0].date, rows[0].time, rows[0].timeZone, rows[0].deadline],
+    ['2031-04-19', '00:30', 'Europe/Madrid', '2031-04-18T00:15']);
+  const lower = calendar(header, local).replace(/^[^:\r\n]+:/gm, key => key.toLowerCase())
+    .replace(/^(begin|end):.*$/gm, value => value.toLowerCase());
+  assert.deepEqual(read(lower, plan, 'test.ICS'), expected);
+  const approved = reviewBookings(plan, rows, [pick(plan, rows[0].visitId)]).approve(true);
+  assert.equal(imported(approved, header, local)[0].duplicate, true);
+  assert.doesNotMatch(JSON.stringify([rows, approved]), /local-ticket|Private calendar label|VTIMEZONE|RRULE|TZOFFSET/);
+});
+
+test('embedded observance dates and offsets are inert and never determine a booking instant', () => {
+  const zone = newYorkZone.join('\r\n')
+    .replace('TZOFFSETTO:-0500', 'TZOFFSETTO:+1300')
+    .replace('TZNAME:EST', 'TZNAME;LANGUAGE=en:EST\r\nRDATE:20201101T020000,20211107T020000');
+  const input = event.replace('END:VEVENT', 'DTEND;TZID="America/New_York";VALUE=DATE-TIME:20300309T120000\r\nEND:VEVENT');
+  const utc = event.replace('DTSTART;TZID=America/New_York:20300309T110000', 'DTSTART:20300309T160000Z')
+    .replace('2030-03-08 19:00', '2030-03-09 00:00Z');
+  assert.deepEqual(ics(calendar(zone, input)), ics(calendar(utc)));
+  assert.deepEqual(ics(calendar(input, zone)), read(text));
+  assert.throws(() => ics(calendar(zone, event.replace('20300309T110000', '20300310T023000'))), /Ambiguous/);
+  assert.throws(() => ics(calendar(zone, event.replace('20300309T110000', '20301103T013000'))), /Ambiguous/);
+});
+
+test('calendar durations are positive alternatives to end times and never change the start', () => {
+  const timed = value => calendar(event.replace('END:VEVENT', 'DURATION:' + value + '\r\nEND:VEVENT'));
+  for (const value of ['P1D', '+PT3H', 'PT15M', 'PT45S', 'P1DT1H2M3S', 'P1W']) assert.deepEqual(ics(timed(value)), read(text));
+  for (const value of ['PT0M', '-PT1H', 'P', 'P1DT', 'P1Y', 'P1W1D', 'PT4H2S', 'PT99999999999999999M',
+    'PT2H\r\nDTEND:20300309T190000Z']) assert.throws(() => ics(timed(value)), /positive duration/);
+});
+
+test('a malformed, unrecognized or ambiguous time zone block rejects the whole batch', () => {
+  const zone = newYorkZone.join('\r\n');
+  for (const malformed of [
+    zone + '\r\n' + zone, zone.replace('TZID:America/New_York', 'TZID:Local/Unknown'),
+    zone.replace('BEGIN:DAYLIGHT', 'BEGIN:STANDARD'), zone.replace('END:STANDARD', ''),
+    zone.replace('TZOFFSETTO:-0500', 'TZOFFSETTO:+2500'), zone.replace('TZOFFSETFROM:-0400\r\n', ''),
+    zone.replace('DTSTART:20070311', 'DTSTART:20070229'), zone.replace('FREQ=YEARLY', 'FREQ='),
+    zone.replace('END:VTIMEZONE', ''), 'BEGIN:VTIMEZONE\r\nTZID:America/New_York\r\nEND:VTIMEZONE',
+  ]) assert.throws(() => ics(calendar(malformed, event)));
+  assert.throws(() => ics(calendar(zone, event.replace('America/New_York', 'Local/Unknown'))), /recognized zone/);
+  assert.throws(() => ics(calendar(zone, event.replace(';TZID=America/New_York', ''))), /Ambiguous/);
+});
+
+test('unsupported calendar actions, references and ambiguous parameters stay blocked in every component', () => {
+  const zone = newYorkZone.join('\r\n');
+  for (const extra of ['TZURL:https://example.invalid/', 'ATTACH:https://example.invalid/',
+    'BEGIN:VALARM\r\nACTION:DISPLAY\r\nEND:VALARM', 'BEGIN:VEVENT\r\nEND:VEVENT',
+    'X-ALT-DESC:untrusted', 'X-EXECUTE:unsupported', 'URL:https://example.invalid/']) {
+    for (const anchor of ['TZID:America/New_York', 'TZNAME:EST']) {
+      assert.throws(() => ics(calendar(zone.replace(anchor, anchor + '\r\n' + extra), event)));
+    }
+  }
+  for (const start of [';VALUE=DATE', ';TZID=UTC;TZID=Europe/Madrid', ';TZID="America/New_York', ';TZID=UTC;ENCODING=BASE64']) {
+    assert.throws(() => ics(calendar(zone, event.replace(';TZID=America/New_York', start))));
+  }
+  for (const bad of ['ATTACH:remote', 'RRULE:FREQ=YEARLY', 'BEGIN:VALARM', 'X-ACTION:unknown',
+    'COMMENT;ALTREP="https://example.invalid/":test']) {
+    assert.throws(() => ics(calendar(zone, event.replace('END:VEVENT', bad + '\r\nEND:VEVENT'))), /single timed events/);
+  }
+  assert.throws(() => ics(calendar(zone, event.replace('SUMMARY:', 'SUMMARY;ALTREP="https://example.invalid/":'))));
+  assert.throws(() => ics(calendar(zone, event.replace('CONFIRMED', 'CANCELLED'))), /confirmed visits only/);
+  assert.throws(() => ics(calendar('METHOD:CANCEL', zone, event)), /single timed events/);
+  assert.throws(() => ics(calendar(zone.replace('TZNAME:EDT', 'TZNAME:java\r\n script:action'), event)), /plain UTF-8/);
+});
+
+test('zone metadata cannot introduce links, actions or malformed observance rules', () => {
+  const header = exportHeader.join('\r\n');
+  for (const [original, changed] of [
+    ['Private calendar label', 'https://example.invalid/calendar'],
+    ['X-LIC-LOCATION:America/New_York', 'X-LIC-LOCATION:webcal://example.invalid/feed'],
+    ['TZNAME:EDT', 'TZNAME:mailto:contact'],
+    ['FREQ=YEARLY', 'FREQ=UNKNOWN'], ['FREQ=YEARLY', 'FREQ=YEARLY;ACTION=EMAIL'],
+    ['FREQ=YEARLY', 'FREQ=YEARLY;UNTIL=20300401T000000Z;COUNT=3'],
+    ['BYMONTH=11', 'BYMONTH=13'], ['BYDAY=2SU', 'BYDAY=2XX'],
+  ]) assert.throws(() => ics(calendar(header.replace(original, changed), event)), undefined, changed);
+  const safe = header.replace('FREQ=YEARLY', 'FREQ=YEARLY;UNTIL=20350301T120000Z')
+    .replace('BYDAY=1SU', 'BYDAY=SU;BYMONTHDAY=1,2,3,4,5,6,7');
+  assert.deepEqual(ics(calendar(safe, event)), read(text));
 });
