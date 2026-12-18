@@ -36,9 +36,11 @@ without resetting progress.
    schedules, expense examples and choices. The language remains selected.
    Reloading the page also restarts the walkthrough and returns to English.
 
-A click or tap advances one step. After a pointer action, the new guide
-button briefly ignores repeated taps in the same place. Reset also ignores
-a second tap in that interval. Keyboard navigation remains available.
+A click or tap advances one step. The next button ignores repeat taps
+for half a second. On a phone, the lunch total and payer can appear
+under your finger after **Mark as visited**. Their labels and menus
+ignore taps for the same interval. You can use the keyboard immediately.
+**Reset demo** also ignores a second tap for half a second.
 
 Each tab is independent. Reset never clears browser data. The demo has
 no free-text input, file import, export, sign-in, sharing grant, assistant

@@ -30,7 +30,10 @@ export function publicLabel(value) {
 // contents are interpreted. Screen the normalized form without rewriting it.
 export function templateLabel(value, limit, optional = false) {
   check(typeof value === 'string' && value.length <= limit && (optional || value.trim()));
-  const plain = value.normalize('NFKC');
+  // Preserve joiners and soft hyphens in the returned label. Remove them
+  // from the comparison so they cannot split a URL or private reference.
+  const plain = value.normalize('NFKC').replace(/[\u00ad\u200c\u200d]/gu, '');
+  check(plain.trim() || (optional && !value.trim()));
   if (/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(plain)
       || /@|[a-z]+:\/\/|\b(?:mailto|javascript|tel|data|file|https?):|\b[\w-]+[.][a-z]{2,}\b/i.test(plain)
       || /\b(?:booking|reservation|confirmation|pnr|record locator|reserva|confirmación|passport|pasaporte)\b[ #:=_-]+.*\d/iu.test(plain)

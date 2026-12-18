@@ -4823,6 +4823,9 @@ for (const [engine, timezoneId, instant] of [
   await page.getByRole('link', { name: 'Open saved days' }).waitFor();
   proxy.disconnected = true;
   await page.goto(proxy.origin + '/');
+  // A dropped socket can leave the browser online. Let the reader finish
+  // its eight-second access check before timing the stop assertions.
+  await page.locator('#reader #mobile-today').waitFor({ timeout: 12000 });
   await check();
   assert.equal((await load()).visitFacts.length, 1);
 });
@@ -7083,21 +7086,130 @@ for (const engine of [chromium, webkit]) test('guided assistant reads the visibl
   assert.equal((await load()).revision, trip.revision + 1);
 });
 
+async function holdOwnerTravelEdit(t, page) {
+  const resume = Promise.withResolvers();
+  t.after(() => resume.resolve());
+  const editing = request => request.url() === origin + '/planner/api' && request.postDataJSON().action === 'save';
+  await page.route('**/planner/api', async route => {
+    if (editing(route.request())) await resume.promise;
+    await route.fallback();
+  });
+  await Promise.all([
+    page.waitForRequest(editing),
+    page.getByLabel('Travel mode to Harbor lookout').selectOption('walking'),
+  ]);
+  return resume;
+}
+
+for (const [engine, outcome] of [[chromium, 'revoke'], [webkit, 'revoke'], [chromium, 'expired'], [webkit, 'revoke pending']]) {
+  test('guided assistant keeps the same trip dialog usable during an inline save · ' + engine.name() + ' · ' + outcome, async t => {
+    const { page, tap, start, dialog, consentPreview, grant, assistant, trip, load, advance } =
+      await guidedPhone(t, engine, { secondStop: true });
+    await start();
+    await consentPreview(false);
+    const token = await grant();
+    await tap('Close');
+    const resume = await holdOwnerTravelEdit(t, page);
+    const opener = await page.getByRole('button', { name: 'Assistant setup', exact: true }).elementHandle();
+    await tap('Assistant setup');
+    await dialog.getByRole('button', { name: 'Revoke chat access' }).waitFor();
+    assert.ok((await assistant.call(token)).days);
+    const actions = watchGrantActions(page);
+    const release = Promise.withResolvers();
+    t.after(() => release.resolve());
+    if (outcome === 'revoke pending') {
+      await page.route(origin + '/planner/api', async route => {
+        if (route.request().postDataJSON().action === 'revokeAssistant') await release.promise;
+        await route.fallback();
+      });
+      await tap('Revoke chat access');
+      assert.ok(await dialog.getByRole('button', { name: 'Close' }).isDisabled());
+    }
+    resume.resolve();
+    await page.getByText('Saved to cloud', { exact: true }).waitFor();
+    const latest = await load();
+    assert.equal(latest.revision, trip.revision + 1);
+    assert.equal(latest.days[0].visits[1].mode, 'walking');
+    assert.equal(await assistant.call(token), 401, 'The saved edit already ended access to the old revision');
+    if (outcome === 'expired') advance(15 * 60000);
+    if (outcome === 'revoke pending') release.resolve();
+    else await tap('Revoke chat access');
+    const message = outcome === 'expired' ? 'Revocation unconfirmed. Check access to this trip again.' : 'Chat access revoked.';
+    await dialog.getByText(message, { exact: true }).waitFor();
+    assert.deepEqual(actions, [['revokeAssistant', trip.tripId]]);
+    assert.ok(await opener.evaluate(node => node.isConnected), 'An inline save detached the open assistant dialog from its trip');
+    if (outcome === 'expired') {
+      await tap('Check access');
+      await dialog.getByText('No active chat access for this trip.', { exact: true }).waitFor();
+      assert.deepEqual(actions.at(-1), ['assistantStatus', trip.tripId]);
+      assert.equal(await dialog.getByRole('button', { name: 'Revoke chat access' }).count(), 0);
+    }
+    await tap('Close');
+    await page.waitForFunction(() => document.activeElement?.textContent === 'Assistant setup');
+    assert.deepEqual(await load(), latest);
+  });
+}
+
+test('guided assistant keeps the same trip dialog usable for reloading an obsolete setup', async t => {
+  const { page, tap, dialog, trip, calls, load } = await guidedPhone(t, chromium, { secondStop: true });
+  const resume = await holdOwnerTravelEdit(t, page);
+  await tap('Assistant setup');
+  await dialog.getByRole('button', { name: 'Use this trip' }).waitFor();
+  resume.resolve();
+  await page.getByText('Saved to cloud', { exact: true }).waitFor();
+  await tap('Use this trip');
+  await dialog.getByText('The selected trip changed. Reload before sharing.', { exact: true }).waitFor();
+  assert.equal(await dialog.getByRole('combobox').count(), 0);
+  assert.deepEqual(calls, []);
+  await tap('Reload trip');
+  await dialog.waitFor({ state: 'detached' });
+  await page.getByLabel('Travel mode to Harbor lookout').waitFor();
+  assert.equal((await load()).revision, trip.revision + 1);
+});
+
+test('guided assistant keeps the same trip dialog usable through a competing approval and inline save', async t => {
+  const { page, tap, start, dialog, consentPreview, grant, assistant, trip, load, calls } =
+    await guidedPhone(t, chromium, { secondStop: true });
+  await start();
+  await consentPreview();
+  const token = await grant();
+  await assistant.submit(token);
+  await tap('Close');
+  const resume = await holdOwnerTravelEdit(t, page);
+  await start();
+  await tap('Review chat proposal');
+  await dialog.getByRole('button', { name: 'Approve chat proposal' }).waitFor();
+  const release = Promise.withResolvers();
+  t.after(() => release.resolve());
+  const approval = request => request.url() === origin + '/shared/api' && request.postDataJSON().input?.input?.action === 'approve';
+  await page.route(origin + '/shared/api', async route => {
+    if (approval(route.request())) await release.promise;
+    await route.fallback();
+  });
+  await Promise.all([page.waitForRequest(approval), tap('Approve chat proposal')]);
+  resume.resolve();
+  await page.getByText('Saved to cloud', { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  assert.ok(await dialog.isVisible());
+  assert.ok(await dialog.getByRole('button', { name: 'Close' }).isDisabled());
+  release.resolve();
+  await dialog.getByText(/The proposal is unavailable or the trip changed/).waitFor();
+  assert.equal(await dialog.getByRole('button', { name: 'Approve chat proposal' }).count(), 0);
+  await tap('Reload trip');
+  await dialog.waitFor({ state: 'detached' });
+  await page.getByLabel('Travel mode to Harbor lookout').waitFor();
+  const latest = await load();
+  assert.equal(latest.revision, trip.revision + 1);
+  assert.equal(latest.days[0].visits[1].mode, 'walking');
+  assert.equal(latest.days[1].visits.length, 0);
+  assert.equal(calls.filter(action => action === 'approve').length, 1);
+});
+
 for (const engine of [chromium, webkit]) for (const dialogOpen of [false, true]) {
   test('guided assistant checks the displayed revision after a delayed inline save · ' + engine.name()
     + ' · dialog already open ' + dialogOpen, async t => {
     const { page, tap, dialog, start, consentPreview, load, trip, calls } = await guidedPhone(t, engine, { secondStop: true });
-    const resume = Promise.withResolvers();
-    t.after(() => resume.resolve());
-    const editing = request => request.url() === origin + '/planner/api' && request.postDataJSON().action === 'save';
-    await page.route('**/planner/api', async route => {
-      if (editing(route.request())) await resume.promise;
-      await route.fallback();
-    });
-    await Promise.all([
-      page.waitForRequest(editing),
-      page.getByLabel('Travel mode to Harbor lookout').selectOption('walking'),
-    ]);
+    const resume = await holdOwnerTravelEdit(t, page);
     await tap('My trips');
     await tap(trip.title);
     const day = page.locator('select[name=day]');
@@ -8053,6 +8165,55 @@ test('an interrupted access check with no queue explains how to retry on the pla
   await page.getByRole('button', { name: 'Sync now' }).click();
   await page.getByText('Saved days checked', { exact: true }).waitFor();
 });
+
+for (const shared of [false, true]) {
+  test('guided consent waits for the grant reply across preview expiry · ' + (shared ? 'shared' : 'owner'), { timeout: 30000 }, async t => {
+    const { page, tap, start, consentPreview, dialog, owner, calls, trip, load, advance } = await guidedPhone(t, chromium);
+    const panel = shared ? page.locator('#extensions') : dialog;
+    if (shared) {
+      await tap('Open shared view');
+      await tap('Remote chat');
+    }
+    await page.clock.install({ time: Date.now() });
+    if (shared) {
+      await tap('Use this trip');
+      await panel.getByRole('combobox', { name: 'Assistant provider' }).selectOption('claude-pilot');
+      await panel.getByLabel('I will use my own Claude account').check();
+      await panel.getByLabel(/My client supports remote MCP/).check();
+      await panel.getByLabel('Share anonymous itinerary order and fixed status').check();
+      await tap('Preview chat access');
+      await panel.locator('pre').waitFor();
+    } else {
+      await start();
+      await consentPreview(false);
+    }
+
+    const committed = Promise.withResolvers(), deliver = Promise.withResolvers();
+    await page.route(origin + '/shared/api', async route => {
+      const body = route.request().postDataJSON();
+      if (body.input?.input?.action !== 'grant') return route.fallback();
+      const result = await owner.send('/shared/api', body);
+      const reply = await result.text();
+      committed.resolve(result.status);
+      await deliver.promise;
+      await route.fulfill({ status: result.status, contentType: 'application/json', body: reply }).catch(() => {});
+    });
+    advance(116000);
+    await page.clock.fastForward(116000);
+    try {
+      await tap('Grant chat access');
+      assert.equal(await committed.promise, 200);
+      advance(5000);
+      await page.clock.fastForward(5000);
+      assert.doesNotMatch(await panel.innerText(), /consent preview expired|Check access|Pairing code/);
+      assert.ok(await panel.getByRole('button', { name: 'Grant chat access' }).isDisabled());
+    } finally { deliver.resolve(); }
+    await panel.getByRole('button', { name: 'Revoke chat access' }).waitFor();
+    assert.match(await panel.innerText(), /Pairing code/);
+    assert.equal(calls.filter(action => action === 'grant').length, 1);
+    assert.deepEqual(await load(), trip);
+  });
+}
 
 for (const source of ['same day', 'UTC', 'named zone']) test('Spanish booking import keeps raw calendar data off the host and recovers one save after a lost reply · '
   + source, async t => {

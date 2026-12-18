@@ -47,16 +47,25 @@ function showShares() {
   }));
 }
 
-// A second tap can hit a different button after rendering and still have
-// a click count of one. Keep the new action reachable by keyboard.
-function guardRepeatTap(button, event) {
+// On narrow screens the lunch controls can replace the previous button
+// under the pointer. Guard their labels too, without disabling keyboard use.
+function guardRepeatTap(button, event, lunch) {
   if (!event.detail) return;
   button.setAttribute('aria-disabled', 'true');
-  button.onpointerdown = press => press.preventDefault();
+  const holdFocus = press => press.preventDefault();
+  button.onpointerdown = holdFocus;
+  if (lunch) {
+    lunch.classList.add('guarded');
+    lunch.onpointerdown = holdFocus;
+  }
   const resume = () => {
     clearTimeout(timer);
     button.removeAttribute('aria-disabled');
     button.onpointerdown = button.onkeydown = null;
+    if (lunch) {
+      lunch.classList.remove('guarded');
+      lunch.onpointerdown = null;
+    }
   };
   const timer = setTimeout(resume, 500);
   button.onkeydown = resume;
@@ -86,7 +95,7 @@ function showGuide() {
     if (!action.isConnected || action.hasAttribute('aria-disabled')) return;
     session = updateDemo(session, { type: ['move', 'visit', 'split', 'trip'][stage], value: 1 - session.selected });
     render();
-    guardRepeatTap(guide.querySelector('button'), event);
+    guardRepeatTap(guide.querySelector('button'), event, guide.querySelector('.lunch'));
     byId('step-title').focus();
   };
   guide.replaceChildren(description);
