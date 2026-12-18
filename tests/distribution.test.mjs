@@ -209,3 +209,40 @@ test('a previously scanned commit must still be the staged source even when the 
   git('commit', '--allow-empty', '-qm', 'Same source, different history');
   await assert.rejects(auditDistribution(cwd, false, previous));
 });
+
+test('a merged signed tag remains in the privacy audit after its ref is deleted', async t => {
+  const { cwd, git, audit, privateEmail } = await stagedPackage(t);
+  const side = git('rev-parse', 'HEAD');
+  const tree = git('rev-parse', 'HEAD^{tree}');
+  const merge = text => {
+    // Preserve the exact multiline mergetag layout without a signing key.
+    const input = ['object ' + side, 'type commit', 'tag archived',
+      'tagger Fixture <' + privateEmail + '> 1700000000 +0000', '', text,
+      '-----BEGIN SSH SIGNATURE-----', 'ZmFrZQ==', '-----END SSH SIGNATURE-----'].join('\n') + '\n';
+    const object = (kind, value) => execFileSync('git', ['hash-object', '-t', kind, '-w', '--stdin'],
+      { cwd, input: value, stdio: 'pipe' }).toString().trim();
+    git('update-ref', 'refs/tags/archived', object('tag', input));
+    const stamp = 'Fixture <' + ['fixture', 'users.noreply.github.com'].join('@') + '> 1700000001 +0000';
+    const commit = ['tree ' + tree, 'parent ' + git('rev-parse', 'HEAD'), 'parent ' + side,
+      'author ' + stamp, 'committer ' + stamp, 'mergetag ' + input.trimEnd().replaceAll('\n', '\n '),
+      '', 'Merge archived', ''].join('\n');
+    git('update-ref', 'HEAD', object('commit', commit));
+  };
+  git('commit', '--allow-empty', '-qm', 'Another parent');
+  merge('Audit after tag deletion');
+  const count = () => {
+    const result = audit();
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout.trim().split('\n').at(-1)).identityAdvisories.tags;
+  };
+  assert.equal(count(), 1);
+  git('tag', '-d', 'archived');
+  assert.equal(count(), 1);
+  assert.equal(audit('--metadata').status, 1);
+  merge(['pass', 'word'].join('') + ' = "hidden-example"');
+  git('tag', '-d', 'archived');
+  const result = audit();
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /tag.*credential/);
+  assert.doesNotMatch(result.stdout + result.stderr, /hidden-example/);
+});
