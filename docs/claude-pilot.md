@@ -64,6 +64,12 @@ and the [planner consent boundaries](remote-mcp.md) before testing.
    you intend to revoke the replacement. To resume a connection, choose
    **Use this trip** and **Claude**.
    The owner can also use **Remote chat** in this trip's shared view.
+   That panel offers revocation only after confirming an active grant.
+   After a failed preview, a missing reply or a stale grant, choose
+   **Check access** first. The panel checks the current grant without
+   repeating the change. Refresh older shared tabs after a site update.
+   If the shared trip changed in another tab, return to **Assistant
+   setup** on the intended trip.
 
 Access lasts up to 15 minutes. A proposal lasts at most two minutes and
 cannot outlive the relevant credentials. A manual edit or approval ends
