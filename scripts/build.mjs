@@ -26,6 +26,7 @@ const modules = [
   'domain/history.mjs', 'ui/history.mjs',
   'domain/exchange.mjs', 'domain/receipts.mjs', 'domain/reconciliation.mjs', 'ui/reconciliation.mjs',
   'domain/ledger.mjs', 'ui/ledger.mjs',
+  'domain/overview.mjs', 'ui/overview.mjs',
   'domain/forecast.mjs', 'ui/forecast.mjs',
   'domain/wrap-up.mjs', 'ui/wrap-up.mjs',
   'domain/checklist.mjs', 'ui/checklist.mjs',

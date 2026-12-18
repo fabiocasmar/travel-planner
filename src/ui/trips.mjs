@@ -10,7 +10,8 @@ import { briefButton } from './brief.mjs';
 import { createReview } from './proposals.mjs';
 import { renderWeather } from './weather.mjs';
 import { renderRoute } from './routes.mjs';
-import { tripLegs } from '../domain/routes.mjs';
+import { tripOverview } from '../domain/overview.mjs';
+import { renderOverview } from './overview.mjs';
 import { renderForecast } from './forecast.mjs';
 import { ideaFields, ideaPanel, savePlan } from './ideas.mjs';
 import { expenseForm, renderLedger } from './ledger.mjs';
@@ -53,7 +54,7 @@ export function tripForm(trip, idea, save, preferences, recovered) {
   // Keep insert-only retries on the original ID even after a lost response.
   const tripId = trip?.tripId ?? recovered?.tripId ?? (site.drafts && crypto.randomUUID());
   const persist = !trip && tripId ? (next, ...args) => save({ ...next, tripId }, ...args) : save;
-  editor(title, submit, inputs, data => {
+  return editor(title, submit, inputs, data => {
     const currency = data.currency.trim().toUpperCase();
     const input = {
       title: data.title, destinations: parts(data.destinations), startDate: data.startDate, endDate: data.endDate,
@@ -107,6 +108,10 @@ export function showTrip(container, trip, index, { home, save, remove, download,
     settings.append(el('small', 'Backups preserve reservation status and payments. Provider confirmation codes stay ' + site.privateLocation + '.'));
   }
   container.replaceChildren(toolbar, el('p', summary.filter(Boolean).join('  ·  '), 'summary'));
+  const overview = tripOverview(trip);
+  container.append(renderOverview(trip, overview, {
+    index, save, editBudget: () => tripForm(trip, false, next => save(next, index)).elements.budget.focus(),
+  }));
   site.sharing?.(container, trip.tripId);
   if (!day) {
     container.append(settings);
@@ -148,7 +153,7 @@ export function showTrip(container, trip, index, { home, save, remove, download,
   visits.append(stops.children.length ? stops : el('p', 'This day is open.'));
   if (day.date && stops.children.length) visits.append(delayButton(trip, day, preferences, review));
   visits.append(renderPending(trip, day, save, preferences, review.recover));
-  const forecast = trip.currency ? renderForecast(trip, day, persist, { legs: tripLegs(trip), onExport: () => download('forecast') }) : null;
+  const forecast = trip.currency ? renderForecast(trip, day, persist, { legs: overview.legs, plan: overview.plan, onExport: () => download('forecast') }) : null;
   const route = renderRoute(trip, day, save);
   const map = route.querySelector('svg[role="img"]');
   if (map) {
