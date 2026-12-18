@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import test, { after } from 'node:test';
 import { chromium, webkit } from 'playwright-core';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
-import { getFirestore } from 'firebase-admin/firestore';
+import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 import { createEmulatorAccess } from '../access.mjs';
 import { createCloudTrips, baseOf, previewGuest } from '../plans.mjs';
 import { createLibrary } from '../library.mjs';
@@ -2111,4 +2111,221 @@ test('rename controls match the editor projection for both stops on a hidden boo
   assert.deepEqual(saved.reservations, trip.reservations);
   assert.deepEqual(saved.expenses, trip.expenses);
   assert.equal(await page.locator('#plan').getByText(/Fixed/).count(), 1);
+});
+
+function reserveSlot(trip, day, visit, time = '09:00') {
+  return saveReservation(trip, {
+    visitId: visit.visitId, dayId: day.dayId, date: day.date, time, timeZone: 'UTC',
+    attendeeIds: [trip.participants[0].id], status: 'confirmed', deadline: '',
+    amountMinor: 0, depositMinor: 0, penaltyMinor: 0, feeMinor: 0, providerReference: 'Private slot', paymentIds: [],
+  });
+}
+
+async function undoFixture(t, { local = scheduleTrip(), reservations = false, kind = 'reschedule' } = {}) {
+  const { post, phone, trip } = await fixture(t, { local });
+  const { tripId, days: [first, second] } = trip;
+  const permissions = { reservations, spending: false };
+  const grant = await access.issueInvitation('host', tripId, { recipientUid: 'partner', role: 'editor', permissions });
+  await access.redeemInvitation('partner', tripId, grant.code);
+  const { scope } = await (await post('partner', { action: 'load' })).json();
+  const library = createLibrary({ db, access, ownerUid: 'host', pilotTripId: tripId });
+  const save = async next => (await library({ uid: 'host', token: 'host' },
+    { action: 'save', expectedRevision: next.revision, trip: next })).trip;
+  const base = baseOf(trip), visitId = first.visits[0].visitId;
+  const apply = input => post('partner', { action: 'apply', scope, input });
+  const undo = current => apply({ key: crypto.randomUUID(), base: baseOf(current), operation: { type: 'undo' } });
+  const owner = async () => (await plans.load('host', tripId)).trip;
+  const load = async () => (await plans.load('partner', tripId)).trip;
+  const preview = async () => (await access.withTrip('host', tripId, 'owner',
+    context => previewGuest(context, 'editor', permissions))).trip;
+  let operation;
+  if (kind === 'approve') {
+    const proposal = makeProposal(trip, [{ type: 'moveVisit', visitId, dayId: second.dayId }], 'guest-move');
+    operation = { type: 'approve', preview: await plans.preview('partner', tripId, proposal) };
+  } else if (kind === 'add') {
+    operation = { type: 'add', dayId: first.dayId, visit: { name: 'Fresh stop' } };
+  } else {
+    const review = await plans.reviewSchedule('partner', tripId,
+      { base, dayId: second.dayId, visitId, changes: { time: '15:00' } });
+    assert.deepEqual(review.blockers, []);
+    operation = { ...review.operation, confirmed: true };
+  }
+  const request = { key: 'first-edit', base, operation };
+  const response = await apply(request);
+  assert.equal(response.status, 200);
+  const changed = (await response.json()).trip;
+  const replay = async () => {
+    const result = await (await apply(request)).json();
+    assert.equal(result.replayed, true);
+    return result.trip;
+  };
+  return { trip, save, phone, load, preview, changed, undo, replay, owner };
+}
+
+for (const kind of ['reschedule', 'add', 'approve']) {
+  test('private saves expire guest undo identically for booking the target or editing a private note · ' + kind, async t => {
+    const projected = [];
+    for (const book of [false, true]) {
+      const { save, load, preview, changed, undo, owner, replay } = await undoFixture(t, { kind });
+      assert.equal(changed.undo, kind === 'approve' ? 'approval' : 'edit');
+      const current = await owner();
+      const day = current.days[kind === 'add' ? 0 : 1];
+      const target = day.visits.at(-1);
+      const next = book ? reserveSlot(current, day, target, '15:00') : structuredClone(current);
+      if (!book) next.days[0].visits[0].note = 'Private note';
+      const stored = await save(next);
+      assert.equal(stored.currentVersionId, current.currentVersionId);
+      assert.deepEqual(stored.routeUndo, current.routeUndo);
+      assert.deepEqual(stored.proposalUndo, current.proposalUndo);
+      const latest = await load();
+      assert.deepEqual(latest, await replay());
+      assert.deepEqual(latest, await preview());
+      assert.doesNotMatch(JSON.stringify(latest), /reservation|Private slot|Private note|guestUndo/i);
+      assert.deepEqual(latest, { ...changed, revision: stored.revision, undo: null });
+      projected.push(latest.undo);
+      for (const base of [current, stored]) {
+        const denied = await undo(base);
+        assert.equal(denied.status, 409);
+        assert.deepEqual(await denied.json(), {});
+      }
+      assert.deepEqual(await owner(), stored);
+    }
+    assert.deepEqual(projected, [null, null]);
+  });
+}
+
+for (const reservations of [false, true]) {
+  test('later bookings on the vacated slot forbid guest undo without changing either record · ' + reservations, async t => {
+    const { save, load, undo, owner, replay } = await undoFixture(t, { reservations });
+    const current = await owner();
+    const [first] = current.days;
+    const stored = await save(reserveSlot(current, first, first.visits[0]));
+    const result = await undo(stored);
+    assert.equal(result.status, 409);
+    assert.deepEqual(await result.json(), {});
+    assert.deepEqual(await owner(), stored);
+    const latest = await load();
+    assert.equal(latest.undo, null);
+    assert.deepEqual(await replay(), latest);
+    assert.equal(Boolean(latest.reservations), reservations);
+    assert.doesNotMatch(JSON.stringify(latest), /Private slot|providerReference|amountMinor/);
+    // A safe later shared write cannot reopen an expired inverse.
+    const complete = { type: 'complete', visitId: current.days[1].visits[0].visitId, actualDate: current.days[1].date };
+    await plans.apply('host', stored.tripId, { key: 'after-booking', base: baseOf(stored), operation: complete });
+    assert.equal((await load()).undo, null);
+    assert.equal((await undo(await owner())).status, 409);
+    assert.deepEqual((await owner()).reservations, stored.reservations);
+  });
+}
+
+test('guest undo cannot restore an existing overlap that a forward schedule review would reject', async t => {
+  const local = scheduleTrip();
+  const [first] = local.days;
+  const { changed, load, undo, owner } = await undoFixture(t, {
+    local: reserveSlot(local, first, first.visits[1]), reservations: true,
+  });
+  const before = await owner();
+  assert.equal((await undo(changed)).status, 409);
+  assert.equal(changed.undo, null);
+  assert.equal((await load()).undo, null);
+  assert.deepEqual(await owner(), before);
+});
+
+test('guest undo checks both days after reservation access changes', async t => {
+  for (const bookedDay of [0, 1]) {
+    const local = scheduleTrip();
+    const day = local.days[bookedDay];
+    const { changed, trip, load, owner, undo } = await undoFixture(t, {
+      local: reserveSlot(local, day, day.visits.at(-1), '11:00'), reservations: true,
+    });
+    assert.equal(changed.undo, 'edit');
+    const before = await owner();
+    const grant = await access.issueInvitation('host', trip.tripId, { recipientUid: 'partner', role: 'editor' });
+    await access.redeemInvitation('partner', trip.tripId, grant.code);
+    assert.equal((await undo(changed)).status, 403);
+    const limited = await load();
+    assert.equal(limited.undo, null);
+    assert.doesNotMatch(JSON.stringify(limited), /Private slot|reservation|providerReference/i);
+    await assert.rejects(plans.apply('partner', trip.tripId,
+      { key: 'restricted-inverse', base: baseOf(limited), operation: { type: 'undo' } }), /Undo is unavailable/);
+    assert.deepEqual(await owner(), before);
+  }
+});
+
+test('private saves remove an open guest undo and prevent the old confirmation after reload', async t => {
+  const { phone, save, owner } = await undoFixture(t);
+  const editor = await phone('partner');
+  await editor.tap('Undo last edit');
+  const current = await owner();
+  const saved = await save(reserveSlot(current, current.days[0], current.days[0].visits[0]));
+  await editor.text('Revision ' + saved.revision);
+  const confirm = editor.page.getByRole('button', { name: 'Confirm undo' });
+  assert.ok(!await confirm.count() || await confirm.isDisabled());
+  assert.equal(await editor.page.getByRole('button', { name: 'Review latest records' }).count(), 0);
+  await editor.page.reload();
+  await editor.text('Revision ' + saved.revision);
+  assert.equal(await editor.page.getByRole('button', { name: 'Undo last edit' }).count(), 0);
+  assert.doesNotMatch(await editor.page.locator('body').innerText(), /Private slot|Access ended/);
+  assert.deepEqual(await owner(), saved);
+});
+
+test('guest undo checks route blockers on the restored day even without a reservation', async t => {
+  const local = scheduleTrip();
+  local.days[0].visits[0].time = '16:00';
+  const timed = configureRoute(local, {
+    stops: [{ visitId: local.days[0].visits[0].visitId, opens: '07:00', closes: '15:45' }],
+  });
+  const { changed, undo, owner } = await undoFixture(t, { local: timed });
+  const before = await owner();
+  assert.equal(changed.undo, null);
+  assert.equal((await undo(changed)).status, 409);
+  assert.deepEqual(await owner(), before);
+});
+
+test('guest undo retains independent shared settlements and an unrelated day’s private booking', async t => {
+  let local = threePayments();
+  local = updateTrip(local, { endDate: endDateFor(local.startDate, 3) });
+  local = addVisit(local, local.days[2].dayId, { name: 'Lighthouse', time: '09:00', timeZone: 'UTC' });
+  local = reserveSlot(local, local.days[2], local.days[2].visits[0]);
+  const { trip, changed, load, replay, undo, owner } = await undoFixture(t, { local });
+  assert.equal(changed.undo, 'edit');
+  const settlement = { fromId: trip.participants[2].id, toId: trip.participants[0].id,
+    amountMinor: 100, currency: trip.currency, settlementId: 'after-edit' };
+  const { trip: paid } = await plans.apply('host', trip.tripId, { key: 'settle-later', base: baseOf(changed),
+    operation: { type: 'settlement', settlement } });
+  const current = await load();
+  assert.deepEqual(await replay(), current);
+  assert.equal(current.undo, 'edit');
+  assert.doesNotMatch(JSON.stringify(current), /settlement|Private slot|reservation|amountMinor/i);
+  assert.equal((await undo(current)).status, 200);
+  const restored = await owner();
+  assert.deepEqual(restored.days, trip.days);
+  assert.deepEqual(restored.reservations, paid.reservations);
+  assert.deepEqual(restored.settlements, paid.settlements);
+  assert.deepEqual(restored.expenses, paid.expenses);
+});
+
+test('legacy undo requires an unbroken revision and an older host cannot reopen it across a private save', async t => {
+  const { trip, load, save, owner, changed, undo, replay } = await undoFixture(t);
+  const registry = db.collection('tripAccess').doc(trip.tripId);
+  const ref = db.collection('trips').doc(trip.tripId);
+  const removeProof = () => registry.update({ guestUndoRevision: FieldValue.delete() });
+  const checkPublic = async () => assert.equal((await ref.get()).get('guestUndoRevision'), undefined);
+  await checkPublic();
+  await removeProof();
+  assert.equal((await load()).undo, 'edit');
+  const current = await owner();
+  const privateSave = await save({ ...current, title: current.title + ' continued' });
+  await removeProof();
+  assert.equal((await load()).undo, null);
+  assert.equal((await undo(privateSave)).status, 409);
+  await registry.update({ guestUndoRevision: changed.revision });
+  assert.equal((await replay()).undo, null);
+  assert.equal((await undo(privateSave)).status, 409);
+  assert.deepEqual(await owner(), privateSave);
+  const added = await plans.apply('partner', trip.tripId, { key: 'fresh', base: baseOf(privateSave),
+    operation: { type: 'add', dayId: trip.days[0].dayId, visit: { name: 'Walk' } } });
+  assert.equal(added.trip.undo, 'edit');
+  await checkPublic();
+  assert.equal((await undo(added.trip)).status, 200);
 });

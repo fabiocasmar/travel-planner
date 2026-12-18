@@ -115,7 +115,8 @@ function adapter(app, verifyIdToken, now) {
       const membershipVersion = version.seconds + ':' + version.nanoseconds;
       const permissions = role === 'owner' ? { spending: true, reservations: true }
         : storedPermissions(membership.get('permissions'));
-      return work({ db, tx, trip, uid, role, ownerUid: owner, now, membershipVersion, permissions });
+      return work({ db, tx, trip, uid, role, ownerUid: owner, now, membershipVersion, permissions,
+        guestUndoRevision: access.get('guestUndoRevision') });
     }, { readOnly: permission === 'read' });
   }
 

@@ -70,7 +70,7 @@ export function reviewSchedule(trip, { dayId, visitId, changes }, permissions = 
   if (source.dayId === dayId && Object.keys(changes).every(key => changes[key] === visit[key])) {
     throw new TypeError('Choose a different time, day or destination.');
   }
-  const warnings = new Set(), blockers = new Set();
+  const warnings = new Set();
   // Match the local editor's confirmation checks before building its
   // proposed edit. A transport-only change does not move an activity.
   const moved = source.dayId !== dayId || Object.entries(changes)
@@ -93,10 +93,18 @@ export function reviewSchedule(trip, { dayId, visitId, changes }, permissions = 
   if (visit.location !== updated.location || visit.city !== updated.city) {
     warnings.add('Changing the destination resets its saved venue and travel details.');
   }
+  const blockers = scheduleBlockers(next, source, day, updated, permissions, warnings);
+  return { next, warnings: [...warnings], blockers: [...blockers] };
+}
+
+// The inverse can restore a different day, position and set of route
+// details. Validate the actual restored itinerary just like a forward edit.
+export function scheduleBlockers(next, source, day, updated, permissions, warnings = new Set()) {
+  const blockers = new Set();
   // An overnight check can reach an adjacent day that the owner has
   // restricted. Its visible itinerary supplies the only allowed clocks.
   conflicts(guestPlanningView(next, permissions), day, updated, warnings, blockers);
-  for (const id of new Set([source.dayId, dayId])) {
+  for (const id of new Set([source.dayId, day.dayId])) {
     // Route validation treats a reservation as fixed where its visit
     // appears. Only apply bookings for this day to the route itself.
     const route = next.reservations?.length
@@ -105,5 +113,5 @@ export function reviewSchedule(trip, { dayId, visitId, changes }, permissions = 
     if (result.blockers.length) blockers.add('Resolve the route conflicts before saving this schedule.');
     if (result.missing.length) warnings.add('Some route details are missing. Check travel times and opening hours.');
   }
-  return { next, warnings: [...warnings], blockers: [...blockers] };
+  return blockers;
 }

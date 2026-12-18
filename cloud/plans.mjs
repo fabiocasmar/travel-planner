@@ -7,7 +7,7 @@ import { legKey } from '../src/domain/route-data.mjs';
 import { confirmVisit, editVisit, moveVisit, undoRoute, visitWarnings } from '../src/domain/visits.mjs';
 import { approveProposal, previewProposal, undoProposal } from '../src/domain/proposals.mjs';
 import { approveDelay, delayReport, delaySettings } from './shared-delay.mjs';
-import { editableVisit, reviewSchedule } from './shared-itinerary.mjs';
+import { editableVisit, reviewSchedule, scheduleBlockers } from './shared-itinerary.mjs';
 import { activeReservation } from '../src/domain/reserved-stops.mjs';
 import { allocationsOf, groupBalances, ledgerSummary, recordSettlement, reverseSettlement, reviewSharedExpense } from '../src/domain/ledger.mjs';
 import { forecast, paymentTargets } from '../src/domain/forecast.mjs';
@@ -69,7 +69,11 @@ export function writeSharedPlan(scope, next, old, operation, sourceHash = null) 
   if (!old) tx.create(trip, marker(next));
   else {
     tx.set(trip, marker(next));
-    tx.update(scope.db.collection('tripAccess').doc(trip.id), { summary: tripSummary(next) });
+    // A private planner save ends every guest inverse, regardless of
+    // what changed. Shared facts and payments can carry a live one forward.
+    tx.update(scope.db.collection('tripAccess').doc(trip.id), {
+      summary: tripSummary(next), guestUndoRevision: scope.keepGuestUndo ? next.revision : null,
+    });
   }
   if (!old || old.value.currentVersionId !== next.currentVersionId) {
     tx.create(trip.collection('versions').doc(next.currentVersionId), {
@@ -118,23 +122,6 @@ function sameRoutePrices(before, after) {
   return true;
 }
 
-function undoPreservesPrices(value) {
-  // Compare with the saved route before later facts or payments can force
-  // a newly added priced visit to be retained off the route during undo.
-  if (value.proposalUndo) return sameRoutePrices(value, value.proposalUndo.previous);
-  if (!value.routeUndo.previous) return !routePrices(value).has(value.routeUndo.visitId);
-  try {
-    // Apply the domain inverse to a copy. Legacy snapshots can lack the
-    // previous route data, in which case a venue change invalidates fares.
-    return sameRoutePrices(value, undoRoute(value));
-  } catch {
-    return false;
-  }
-}
-
-// A guest may undo operations made through the shared editor. Never let
-// them roll back a private planner edit, which could restore an earlier
-// itinerary or discard the owner's private notes.
 function onlyRestoresName(value) {
   const undo = value.routeUndo;
   if (!undo?.previous || value.proposalUndo) return false;
@@ -145,15 +132,49 @@ function onlyRestoresName(value) {
     && digest(value.routeData ?? null) === digest(undo.previousRouteData ?? null);
 }
 
-async function canUndo({ tx, trip, role, permissions }, value, newOperation) {
+// A guest may undo the latest shared edit, never an owner planner
+// snapshot that could also restore notes or unrelated itinerary fields.
+async function guestUndoSource({ tx, trip, guestUndoRevision }, value) {
+  if (!value.routeUndo && !value.proposalUndo) return null;
+  if (guestUndoRevision !== undefined && guestUndoRevision !== value.revision) return null;
+  const version = await tx.get(trip.collection('versions').doc(value.currentVersionId));
+  // A legacy record proves its originating edit only at the exact saved
+  // revision. A gap could include a private planner write or an older host.
+  if (guestUndoRevision === undefined && version.get('revision') !== value.revision) return null;
+  const operation = version.get('operation');
+  return ['move', 'edit', 'reschedule', 'add', 'approveDelay', 'approve'].includes(operation) ? operation : null;
+}
+
+function canUndo({ role, permissions }, value, operation) {
   if (role === 'owner' || (!value.routeUndo && !value.proposalUndo)) return true;
-  const operation = newOperation ?? (await tx.get(trip.collection('versions').doc(value.currentVersionId))).get('operation');
-  // A rename in the visible itinerary has the same inverse whether or
-  // not the owner has a private booking. Never restore its timing or cost.
-  const rename = operation === 'edit' && !permissions.reservations && onlyRestoresName(value);
-  if (!rename && value.routeUndo && activeReservation(value, value.routeUndo.visitId)) return false;
-  return ['move', 'edit', 'reschedule', 'add', 'approveDelay', 'approve'].includes(operation)
-    && (permissions.spending || undoPreservesPrices(value));
+  if (role !== 'editor' || !operation) return false;
+  // Compare against the original snapshot even if a later payment or
+  // fact would retain a newly added priced visit off the route.
+  if (value.proposalUndo) return permissions.spending || sameRoutePrices(value, value.proposalUndo.previous);
+  const { visitId, dayId, previous } = value.routeUndo;
+  if (!previous) return !activeReservation(value, visitId) && (permissions.spending || !routePrices(value).has(visitId));
+  try {
+    // Legacy snapshots might invalidate directed fares on restoration.
+    const next = undoRoute(value);
+    if (!permissions.spending && !sameRoutePrices(value, next)) return false;
+    // A name-only inverse cannot change a hidden booking's timing.
+    if (operation === 'edit' && !permissions.reservations && onlyRestoresName(value)) return true;
+    const { day: source } = editableVisit(value, visitId);
+    const destination = value.days.find(day => day.dayId === dayId);
+    if (!destination || previous.fixed || ![source, destination].every(day =>
+      canUseReservationTiming(value, permissions.reservations, day))) return false;
+    const day = next.days.find(row => row.dayId === dayId);
+    const visit = day.visits.find(row => row.visitId === visitId);
+    return !scheduleBlockers(next, source, day, visit, permissions).size;
+  } catch {
+    // A stale or invalid inverse must never disclose the underlying reason.
+    return false;
+  }
+}
+
+async function visibleUndo(scope, value) {
+  if (scope.role === 'owner') return value;
+  return canUndo(scope, value, await guestUndoSource(scope, value)) ? value : hideUndo(value);
 }
 
 function hideUndo(value) {
@@ -294,7 +315,7 @@ function forCaller(result, scope, link) {
 export async function previewGuest(scope, role, permissions, participantId) {
   check(scope.role === 'owner' && ['viewer', 'editor'].includes(role), 'Trip access denied.');
   const { value } = await readSharedPlan(scope);
-  const visible = await canUndo({ ...scope, role, permissions }, value) ? value : hideUndo(value);
+  const visible = await visibleUndo({ ...scope, role, permissions }, value);
   return { role, trip: sharedView(visible, role, permissions), traveler: linkedTraveler(visible, participantId) };
 }
 
@@ -437,7 +458,7 @@ export function createCloudTrips(access) {
         verifyScope(scope, expectedScope);
         const { value } = await readSharedPlan(scope);
         const link = await guestLink(scope, googleGuests);
-        return forCaller({ trip: await canUndo(scope, value) ? value : hideUndo(value), role: scope.role }, scope, link);
+        return forCaller({ trip: await visibleUndo(scope, value), role: scope.role }, scope, link);
       });
     },
 
@@ -535,7 +556,8 @@ export async function applySharedRequest(scope, input) {
   const receipt = trip.collection('requests').doc(digest([uid, request.key]));
   const previous = await tx.get(receipt);
   const current = await readSharedPlan(scope);
-  const undoable = await canUndo(scope, current.value);
+  const source = await guestUndoSource(scope, current.value);
+  const undoable = canUndo(scope, current.value, source);
   const visible = undoable ? current.value : hideUndo(current.value);
   if (previous.exists) {
     check(previous.get('hash') === hash, 'Request key already used.');
@@ -558,9 +580,10 @@ export async function applySharedRequest(scope, input) {
   checkTrip(next);
   // Project the new version with the same checks used by load and replay.
   // Its operation is already known, so this requires no read after a write.
-  const showUndo = current.value.currentVersionId === next.currentVersionId
-    ? undoable : await canUndo(scope, next, request.operation.type);
-  const result = writeSharedPlan(scope, next, current, request.operation.type);
+  const origin = current.value.currentVersionId === next.currentVersionId ? source : type;
+  const showUndo = canUndo(scope, next, origin);
+  const keepGuestUndo = Boolean(origin && (next.routeUndo || next.proposalUndo));
+  const result = writeSharedPlan({ ...scope, keepGuestUndo }, next, current, type);
   if (!showUndo) result.trip = hideUndo(next);
   tx.create(receipt, { hash, revision: next.revision, versionId: next.currentVersionId });
   return result;
