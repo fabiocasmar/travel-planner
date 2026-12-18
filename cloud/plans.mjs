@@ -152,10 +152,17 @@ export function canUseReservationTiming(trip, bookings, day) {
     && (!day || row.dayId === day.dayId || day.visits.some(visit => visit.visitId === row.visitId)));
 }
 
+// The editor still has itinerary access. Reject the affected operation
+// without revealing a hidden amount or treating the membership as revoked.
+function checkProtectedDetails(allowed) {
+  if (!allowed) throw Object.assign(new TypeError('This change affects protected details.'),
+    { status: 422, code: 'protected' });
+}
+
 function checkDelayAccess(trip, permissions, query) {
   const day = trip.days.find(day => day.dayId === query?.dayId);
   check(day, 'Choose a day on this trip.');
-  check(canUseReservationTiming(trip, permissions.reservations, day), 'Trip access denied.');
+  checkProtectedDetails(canUseReservationTiming(trip, permissions.reservations, day));
 }
 
 // One allowlist for invitation previews, loads, edits and receipt replays.
@@ -411,7 +418,7 @@ export async function applySharedRequest(scope, input) {
   }
   // A venue edit can remove a priced transfer even without a price field
   // in the request. Check the actual effect before queuing any writes.
-  if (!scope.permissions.spending) check(sameRoutePrices(current.value, next), 'Trip access denied.');
+  if (!scope.permissions.spending) checkProtectedDetails(sameRoutePrices(current.value, next));
   next.revision = current.value.revision + 1;
   checkTrip(next);
   const result = writeSharedPlan(scope, next, current, request.operation.type);
