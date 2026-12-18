@@ -50,7 +50,10 @@ export function dayControls({ t, locale, calendarDate, bindText }, planner = fal
   const label = (tag, read) => bindText(document.createElement(tag), read);
   const panel = document.createElement('div');
   let state, client, notice, loading = false, closed = false, timer;
-  let store;
+  let store, picker, selection, failure;
+  const alert = document.createElement('p');
+  alert.role = 'alert';
+  alert.tabIndex = -1;
   try { store = deviceDays(localStorage); }
   catch { /* The online planner remains usable when storage is blocked. */ }
 
@@ -60,9 +63,24 @@ export function dayControls({ t, locale, calendarDate, bindText }, planner = fal
   }
 
   function render() {
+    const focused = document.activeElement;
+    if (picker) {
+      const { scope, details, boxes } = picker;
+      selection = details.open ? { scope,
+        dates: new Map(boxes.filter(input => input.checked).map(input => [input.value, input.dataset.date])),
+        focus: boxes.find(input => input === focused)?.value,
+      } : undefined;
+      picker = undefined;
+    }
+    if (state?.scope && selection?.scope !== state.scope) selection = undefined;
+    if (state?.scope && failure?.scope !== state.scope) failure = undefined;
     panel.replaceChildren();
     clearInterval(timer);
     if (closed || !state?.scope || state.refreshing) return;
+    if (failure) {
+      bindText(alert, () => t('Could not save these days. Check storage and reconnect to the latest trip.'));
+      panel.append(alert);
+    }
     let saved;
     try {
       if (!store || !navigator.serviceWorker || !window.caches || !navigator.locks) throw new Error();
@@ -135,7 +153,9 @@ export function dayControls({ t, locale, calendarDate, bindText }, planner = fal
     for (const day of days) {
       const box = document.createElement('input');
       box.type = 'checkbox';
-      box.checked = Boolean(saved?.snapshot.trip.days.some(row => row.dayId === day.dayId));
+      box.dataset.date = day.date;
+      box.checked = selection ? selection.dates.get(day.dayId) === day.date
+        : Boolean(saved?.snapshot.trip.days.some(row => row.dayId === day.dayId));
       box.value = day.dayId;
       boxes.push(box);
       const row = label('label', () => t('Day ') + (day.offset + 1) + ' · ' + calendarDate(day.date));
@@ -147,6 +167,7 @@ export function dayControls({ t, locale, calendarDate, bindText }, planner = fal
     const status = document.createElement('p');
     status.role = 'alert';
     status.tabIndex = -1;
+    group.disabled = save.disabled = loading;
     save.onclick = async () => {
       if (loading || state.phase !== 'confirmed') return;
       const current = state;
@@ -155,6 +176,8 @@ export function dayControls({ t, locale, calendarDate, bindText }, planner = fal
         bindText(status, () => t('Select between 1 and 14 days.'));
         return status.focus();
       }
+      failure = undefined;
+      alert.remove();
       loading = group.disabled = save.disabled = true;
       try {
         await prepare(planner);
@@ -166,6 +189,8 @@ export function dayControls({ t, locale, calendarDate, bindText }, planner = fal
           if (closed || current !== state || store.read()?.selection !== saved?.selection) throw new Error();
           store.save(fresh, ids);
         });
+        picker = selection = undefined;
+        loading = false;
         render();
         changed();
         panel.querySelector('a')?.focus();
@@ -174,14 +199,22 @@ export function dayControls({ t, locale, calendarDate, bindText }, planner = fal
         try {
           if (!store.read()) await caches.delete(daysCache);
         } catch { /* Show the same visible failure if cleanup is blocked. */ }
-        bindText(status, () => t('Could not save these days. Check storage and reconnect to the latest trip.'));
-        status.focus();
+        if (closed || current.scope !== state?.scope) return;
+        loading = false;
+        failure = { scope: current.scope };
+        const keepFocus = panel.contains(document.activeElement) || document.activeElement === document.body;
+        render();
+        if (keepFocus && alert.isConnected) alert.focus();
       } finally {
         loading = group.disabled = save.disabled = false;
       }
     };
     details.append(label('summary', () => t('Keep days on this device')), note, group, save, status);
+    details.open = Boolean(selection);
+    picker = { scope: state.scope, details, boxes };
     panel.append(details);
+    if (focused === alert && alert.isConnected) alert.focus({ preventScroll: true });
+    else boxes.find(input => input.value === selection?.focus)?.focus({ preventScroll: true });
   }
 
   function checked(outcome) {
@@ -228,6 +261,7 @@ export function dayControls({ t, locale, calendarDate, bindText }, planner = fal
     },
     onExit(reason) {
       closed = true;
+      picker = selection = failure = undefined;
       clearInterval(timer);
       if (reason === 'signedOut') forget();
       else if (reason === 'denied' && store) void reconcileDays(store, syncRequest, planner, true).catch(() => {});

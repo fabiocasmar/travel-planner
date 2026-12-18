@@ -134,6 +134,8 @@ export function deviceDays(storage, clock = Date.now) {
   function read() {
     const raw = storage.getItem(daysKey);
     if (raw == null) return null;
+    // A selection written by another tab supersedes any earlier expiry.
+    expiry = undefined;
     try {
       const data = JSON.parse(raw);
       const { selection, savedAt, sealed, conflict } = data;
@@ -157,7 +159,7 @@ export function deviceDays(storage, clock = Date.now) {
     }
   }
   return {
-    read, clear, expiry: () => expiry,
+    read, clear: () => { expiry = undefined; clear(); }, expiry: () => expiry,
     refresh(input) {
       const current = read();
       if (!current || current.pending || current.paused || !sameMember(current, input)

@@ -42,20 +42,20 @@ function digest(tripId, recipientUid, code) {
 function adapter(app, verifyIdToken, now) {
   const db = getFirestore(app);
   async function identify(token) {
-    requireAccess(typeof token === 'string' && token.trim());
-    let claims;
     try {
-      claims = await verifyIdToken(token, true);
+      requireAccess(typeof token === 'string' && token.trim());
+      const claims = await verifyIdToken(token, true);
+      const provider = claims?.firebase?.sign_in_provider;
+      requireAccess(validUid(claims?.uid) && claims.email_verified === true
+        && typeof provider === 'string' && provider && provider !== 'anonymous'
+        && !Object.hasOwn(claims.firebase, 'tenant')
+        && (claims.aud === undefined || claims.aud === app.options.projectId));
+      return claims.uid;
     } catch {
-      // Do not disclose an Admin exception, ID token or invitation to clients.
-      throw new Error('Trip access denied.');
+      // An authentication challenge cannot establish that trip access was
+      // withdrawn. Keep the cause private and distinguish it at the edge.
+      throw Object.assign(new Error('Trip access denied.'), { code: 'IDENTITY_UNVERIFIED' });
     }
-    const provider = claims?.firebase?.sign_in_provider;
-    requireAccess(validUid(claims?.uid) && claims.email_verified === true
-      && typeof provider === 'string' && provider && provider !== 'anonymous'
-      && !Object.hasOwn(claims.firebase, 'tenant')
-      && (claims.aud === undefined || claims.aud === app.options.projectId));
-    return claims.uid;
   }
 
   function refs(tripId, uid) {

@@ -687,3 +687,22 @@ test('a fresh editor grant cannot replay a sealed request or bypass role, accoun
     }
   }
 });
+
+test('a new selection in a different tab clears previous expiry notices before removal or revocation', async () => {
+  for (const revoked of [false, true]) {
+    const { snapshot, store, reopen, advance } = personalDays();
+    store.save(snapshot, ['day0']);
+    store.confirm('visit0', '2038-03-20');
+    advance(86400000);
+    assert.equal(store.read(), null);
+    assert.equal(store.expiry(), 'expired-pending');
+    reopen().save(snapshot, ['day1']);
+    assert.ok(store.read());
+    if (revoked) {
+      const denied = await reconcileDays(store, async () => { throw { status: 403 }; });
+      assert.equal(denied, 'denied');
+    } else store.clear();
+    assert.equal(store.read(), null);
+    assert.equal(store.expiry(), undefined);
+  }
+});
