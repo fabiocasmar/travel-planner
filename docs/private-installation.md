@@ -36,11 +36,35 @@ directory together. A standalone `npm run build` replaces `dist/`, so retain
 the checked package elsewhere before building another standalone variant.
 The private packaging command below leaves `dist/` in place.
 
-For the hosted planner, install Java 21 and the locked cloud dependencies.
-Run the tests in a disposable checkout with the same revision.
+### Prepare the primary checkout for hosted use
+
+Stay in the checkout that contains the verified `dist/`. Use this primary
+checkout for the hosted preflight and packaging in step 3. Install the
+locked cloud dependencies here and record the commit ID. Require empty
+output from `git status --short`.
 
 ```sh
+git rev-parse HEAD
+npm ci --prefix cloud --ignore-scripts --no-audit --no-fund
+git status --short
+```
+
+The hosted preflight reads `cloud/node_modules/` in this checkout. The
+private builder installs a separate copy inside its staging directory.
+That copy cannot supply the preflight dependencies.
+
+### Run the tests in a disposable checkout
+
+Use a separate clean checkout at the recorded commit. Install Java 21
+and select the Node version in `.nvmrc`. From the disposable checkout's
+root, check that the first command prints the same commit ID before
+continuing. Install both dependency sets in this copy.
+
+```sh
+git rev-parse HEAD
+node --version
 java --version
+npm ci --no-audit --no-fund
 npm ci --prefix cloud --ignore-scripts --no-audit --no-fund
 npx --no-install playwright-core install chromium webkit
 npm run verify
@@ -56,7 +80,9 @@ A prepared cache can be reused with `npm ci --offline` for both installs.
 The emulator tests require no project login and reject skipped cases. They use
 a dedicated demo project in a temporary process. Stopping it discards the data.
 
-Expect the default build in `dist/`, an unchanged checkout and zero test failures.
+Expect the default build in the disposable checkout's `dist/`, an empty
+status and zero test failures. Return to the primary checkout after the
+tests. Keep its verified `dist/` and both dependency sets in place.
 The [installation test](../cloud/tests/installation.test.mjs) exercises the real
 request handler with simulated verified identities. It checks two granted
 sessions and a denied third session, switches the optional file service on
@@ -294,6 +320,10 @@ binding and exchange keys are independent of all other secrets.
 
 ## 3. Check a new or existing installation before changing traffic
 
+Run the hosted commands from the primary checkout prepared in step 1.
+Confirm the commit still matches the tested revision and the checkout
+contains the verified `dist/` and both dependency sets.
+
 Use personal, previously authenticated gcloud and Vercel CLI profiles on
 a trusted workstation. Select the intended gcloud account and project
 before running. Use a Vercel CLI with `api`, `--raw` and `--global-config`
@@ -384,8 +414,15 @@ owner identity through an account lookup. Two masked Firestore reads check
 the pilot registry and owner role. This uses provider quotas and can refresh
 local CLI sessions. It does not enumerate people or download itinerary data.
 
-**On STOP, do not deploy.** Check the indicated stage privately. Correct
-missing packages or settings, renew the intended personal login, or obtain
+**On STOP, do not deploy.** For a checkout or dependency failure, return
+to the [primary checkout setup](#prepare-the-primary-checkout-for-hosted-use).
+Check the revision, Node version and default build. Repeat
+`npm ci --prefix cloud --ignore-scripts --no-audit --no-fund` in that
+checkout if its cloud packages are missing or stale. Confirm a clean
+status before repeating the hosted check.
+
+For other failures, check the indicated stage privately. Correct missing
+settings, renew the intended personal login, or obtain
 read access to the named metadata. A disabled API needs a separate check
 of the quota project's API settings and permissions in step 2. Never enable
 billing or print tokens to diagnose a failure. If the CLI or a provider
@@ -442,7 +479,8 @@ history, bypass an alias check or invent a rollback ID to force a pass.
 
 ### Package and verify the authorized candidate
 
-Build from the tested checkout. Run **one** of the following blocks.
+Build from the same primary checkout that passed the hosted preflight.
+Run **one** of the following blocks.
 In both modes the post-packaging `preflight-private.mjs` command runs
 offline and accepts no flags. Use `--with-remote` on a preflight only
 when also using `--hosted` as described above.

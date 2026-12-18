@@ -65,7 +65,10 @@ If a file is rejected, check the exact fields and version below, remove
 any sensitive text, and retry with a smaller file if needed. Do not
 rename a backup or receipt to make it a template. If a save is interrupted,
 check **My trips** before starting over. Retrying the same unchanged form
-reuses its pending trip identity.
+reuses its pending trip identity. If the hosted planner rejects a file
+for size or invalid details, the form keeps that error and your entries.
+When the outcome is uncertain, the planner checks for a saved copy.
+An unsuccessful check leaves the original save error visible.
 
 ## Version 3 file format
 

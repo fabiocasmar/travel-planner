@@ -166,6 +166,14 @@ The audit also verifies the path and bytes of each actual input against
 the same commit. This covers the Node pin, license, both lockfiles,
 dependency inventory, assets, bundled modules and any selected example.
 Ignoring a previously tracked input cannot substitute a local copy.
+
+The audit checks the first-party build and review tools too. It compares
+the builder, distribution checker, Git audit, privacy CLI and rules,
+template parser and validation helper with the same commit. A separate
+operator checkout must supply byte-identical tools. Start with trusted
+source and locked dependencies. Keep both checkouts unchanged throughout.
+An audit cannot establish the trustworthiness of its own implementation
+or a modified runtime. Review the scripts and installation independently.
 Unrelated ignored files stay outside the package.
 
 The audit reads the staged client directory without replacing any files.

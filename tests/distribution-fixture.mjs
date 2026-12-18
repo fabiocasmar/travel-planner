@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 export function copyDistributionInputs(source, destination, extra = []) {
   // The no-example suite runs in a nested copy without its own index.
   // Use the top-level tracked names, but read the copy being tested.
-  const inputs = ['LICENSE', 'src', 'cloud/package-lock.json', 'package-lock.json', 'docs/dependencies.md', ...extra];
+  const inputs = ['LICENSE', 'src', 'scripts', 'cloud/package-lock.json', 'package-lock.json', 'docs/dependencies.md', ...extra];
   const names = execFileSync('git', ['ls-files', '--full-name', '-z', '--', ...inputs.map(path => ':(top)' + path)],
     { cwd: source, encoding: 'utf8' }).split('\0').filter(Boolean);
   assert.ok(names.includes('LICENSE') && names.some(path => path.startsWith('src/')));

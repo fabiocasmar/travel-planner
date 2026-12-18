@@ -254,6 +254,17 @@ function instantOf({ date, time, timeZone }) {
   return minutes === null ? null : Date.parse(date + 'T00:00:00Z') + minutes * 60000;
 }
 
+function deadlineInstant({ deadline, timeZone }) {
+  return instantOf({ date: deadline.slice(0, 10), time: deadline.slice(11), timeZone });
+}
+
+// A repeated wall clock cannot be stored losslessly as date + time.
+function preservesInstants(point, instant, cancel) {
+  if (instant === null || instantOf(point) !== instant) return false;
+  if (!point.deadline) return cancel === null;
+  return cancel !== null && cancel <= instant && deadlineInstant(point) === cancel;
+}
+
 // An itinerary can cross time zones and even the date line. Resolve the
 // event against each visit's own local date before considering its name.
 function zonedProposal(trip, values, label, instant, deadline) {
@@ -277,17 +288,15 @@ function zonedProposal(trip, values, label, instant, deadline) {
       if (normalized(visit.name) === key) matches.push(candidate);
     }
   }
-  const choices = matches.length ? matches : candidates;
-  const zones = new Set(choices.map(choice => choice.timeZone));
+  // Resolve names first. An unsafe match must never redirect a booking
+  // to an unrelated activity or make a namesake the automatic choice.
+  const pool = matches.length ? matches : candidates;
+  const zones = new Set(pool.map(choice => choice.timeZone));
   for (const timeZone of zones) {
-    // A repeated wall clock cannot be stored losslessly as date + time.
-    const point = byZone.get(timeZone);
-    check(instantOf(point) === instant, checkDate);
-    if (point.deadline) {
-      const [date, time] = point.deadline.split('T');
-      check(instantOf({ date, time, timeZone }) === deadline, checkDate);
-    }
+    if (!preservesInstants(byZone.get(timeZone), instant, deadline)) zones.delete(timeZone);
   }
+  const choices = pool.filter(choice => zones.has(choice.timeZone));
+  check(!pool.length || choices.length, checkDate);
   // With several possible zones, keep the source clock on screen
   // until the traveler chooses which dated activity to review.
   const timing = zones.size === 1 ? choices[0] : { dayId: '' };
@@ -307,7 +316,7 @@ function proposed(trip, block) {
   let cancel = null;
   if (/^\s*(?:cancel by|cancellation deadline)\s*:/im.test(block)) {
     check(deadline && deadline <= date + 'T' + time, checkDate);
-    cancel = instantOf({ date: deadline.slice(0, 10), time: deadline.slice(11), timeZone });
+    cancel = deadlineInstant(values);
     check(cancel !== null && cancel <= instant, checkDate);
   }
   // Missing prices must be entered explicitly in review. Never silently
@@ -392,6 +401,9 @@ export function reviewBookings(trip, rows, selections) {
     check(!reserved.has(visitId, instant, row.label), duplicate);
     const chosenTime = row.choices.find(c => c.visitId === visitId);
     check(chosenTime, 'Choose the matching dated activity before saving this confirmation.');
+    const cancel = row.deadline ? deadlineInstant(row) : null;
+    check(!row.deadline || cancel !== null, checkDate);
+    check(preservesInstants(chosenTime, instant, cancel), checkDate);
     const { dayId, date, time, timeZone, deadline } = chosenTime;
     const reviewed = reviewConfirmation(next, dayId, {
       visitId, date, time, timeZone, deadline, attendeeIds, paymentIds, total, deposit, penalty,
