@@ -5742,7 +5742,7 @@ test('saved reader direct printing shows only a localized connection hint, even 
   await page.goto(proxy.origin + '/shared/saved.html');
   await page.locator('#saved-age').waitFor();
   assert.match(await page.locator('#reader').innerText(), /Pier/);
-  assert.equal(await page.locator('link[rel=stylesheet]').getAttribute('href'), '/shared/style.css');
+  assert.equal(await page.locator('link[rel=stylesheet]').getAttribute('href'), '/shared/offline-reader/style.css');
   const hint = 'Open the shared trip online to choose days and print its itinerary.';
   for (const language of ['es', 'en']) {
     if (language === 'en') await page.locator('#language').selectOption(language);
