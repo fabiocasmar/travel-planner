@@ -417,9 +417,15 @@ export async function reconcileDays(store, request, hosted = false, inspectOnly 
       if (!await replace(resumed)) return 'changed';
       current = resumed;
     }
-    if (inspectOnly && !updated) return 'ready';
+    // Normal retries use their original receipt. A grant change or prior
+    // ambiguous rejection can prevent replay. In that case a fresh scoped
+    // read proves the outcome only if every visit and date already match.
+    const recorded = live => current.pending.operation.completions.every(entry =>
+      live.trip.visitFacts.some(f => f.visitId === entry.visitId && f.actualDate === entry.actualDate));
+    const settled = current.sealed && (updated || current.conflict) && recorded(result);
+    if (inspectOnly && !updated && !settled) return 'ready';
     if (review.approved && !current.conflict) return 'changed';
-    if (current.pending) {
+    if (current.pending && !settled) {
       let sealed = { ...current, sealed: true };
       if (updated || current.conflict || (!current.sealed && JSON.stringify(version(trip)) !== JSON.stringify(version(result.trip)))) {
         const snapshot = refreshed(trip, result);
@@ -441,8 +447,7 @@ export async function reconcileDays(store, request, hosted = false, inspectOnly 
       result = await request('apply', { scope: current.snapshot.scope, input: current.pending }, AbortSignal.timeout(20000));
       applying = false;
       if (!sameMember(current, result)) return revoke();
-      if (!current.pending.operation.completions.every(entry => result.trip.visitFacts.some(f =>
-        f.visitId === entry.visitId && f.actualDate === entry.actualDate))) return conflict();
+      if (!recorded(result)) return conflict();
     }
     if (result.trip.revision < trip.revision) return 'waiting';
     const snapshot = refreshed(trip, result);
@@ -451,7 +456,7 @@ export async function reconcileDays(store, request, hosted = false, inspectOnly 
       if (snapshot === undefined) return current.pending ? 'confirmed-unavailable' : 'unavailable';
       return current.pending ? 'confirmed-removed' : 'removed';
     }
-    if (!await replace({ ...current, snapshot, pending: null, sealed: false })) return 'changed';
+    if (!await replace({ ...current, snapshot, pending: null, sealed: false, conflict: false })) return 'changed';
     return current.pending ? 'confirmed' : 'ready';
   } catch (error) {
     // Only a verified same-account pause permits a disconnected read.

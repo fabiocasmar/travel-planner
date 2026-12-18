@@ -3874,6 +3874,37 @@ async function editDeviceGrant({ member, guest }, role, spending) {
     permissions: { spending, reservations: false, ...(spending && { spendingVersion: 2 }) } });
 }
 
+test('sealed receipt fallback after a permission edit releases both days without another submission', async t => {
+  const device = await queuedDevice(t);
+  const { page, proxy, read, editor, saved, guest, advance, load } = device;
+  proxy.dropFirstApply = true;
+  await page.getByRole('button', { name: 'Sync now' }).click();
+  await page.getByText(/could not confirm/).waitFor();
+  const committed = await load();
+  assert.equal(committed.visitFacts.length, 1);
+  assert.equal((await read()).sealed, true);
+  proxy.disconnected = false;
+  await editDeviceGrant(device, 'editor', true);
+  await page.getByRole('button', { name: 'Sync now' }).click();
+  await page.getByText(/Permissions changed. Sign in/).waitFor();
+  advance();
+  await editor.login(guest);
+  const writes = [];
+  page.on('request', req => {
+    if (req.url().endsWith('/shared/api') && req.postDataJSON()?.action === 'apply') writes.push('apply');
+  });
+  await page.goto(proxy.origin + '/shared/saved.html');
+  await page.getByText(/Visits confirmed|Nothing was resubmitted/).first().waitFor();
+  const fresh = await read();
+  assert.equal(fresh.pending, null);
+  assert.equal(fresh.sealed, false);
+  assert.equal(fresh.conflict, false);
+  assert.notEqual(fresh.snapshot.scope, saved.snapshot.scope);
+  assert.ok(await page.getByRole('button', { name: 'Complete Seaside' }).isEnabled());
+  assert.deepEqual(writes, []);
+  assert.deepEqual(await load(), committed);
+});
+
 test('device grant keeps an unsent batch through editor permission changes and rechecks on explicit review', async t => {
   const device = await queuedDevice(t);
   const { page, proxy, read, editor, saved, guest, advance, load } = device;
