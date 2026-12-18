@@ -3756,6 +3756,30 @@ test('shared print keeps the same preview, focused choice, warning and scroll po
   for (const name of ['Latest stop', 'Second day stop', 'Third day stop']) assert.ok(fresh.includes(name));
 });
 
+for (const engine of [chromium, webkit]) test('shared print keeps keyboard focus on its opener through a live update in ' +
+  engine.name(), async t => {
+  const { phone, trip } = await fixture(t);
+  const browser = await engine.launch();
+  t.after(() => browser.close());
+  const { page, text } = await phone(engine === chromium ? 'partner' : 'reader', browser);
+  const opener = page.locator('#print-itinerary');
+  await opener.press('Enter');
+  const preview = page.getByRole('dialog', { name: 'Print preview' });
+  await preview.waitFor();
+  if (engine === chromium) await preview.getByRole('button', { name: 'Close preview' }).press('Enter');
+  else await page.keyboard.press('Escape');
+  await preview.waitFor({ state: 'detached' });
+  await focused(opener);
+  await plans.apply('host', trip.tripId, {
+    key: 'live-print-update', base: baseOf(trip),
+    operation: { type: 'add', dayId: trip.days[0].dayId, visit: { name: 'New stop' } },
+  });
+  await text('Revision 2');
+  await focused(opener);
+  await page.keyboard.press('Enter');
+  await preview.locator('.itinerary-paper').getByText('New stop', { exact: true }).waitFor();
+});
+
 test('shared print stays closed while an editor continues an offline rename after reconnecting', async t => {
   const { phone } = await fixture(t);
   const { page, tap, fill, text, context } = await phone('partner', undefined, 320);
