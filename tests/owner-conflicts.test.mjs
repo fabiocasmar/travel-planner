@@ -147,3 +147,19 @@ test('existing split edits respect a saved new allocation unless explicitly repl
   assert.equal(review.matches([...mine, ...fields({ 'benefit-c': false, 'exact-c': '4' })], own), false);
   assert.deepEqual(compareFields(base, base, latest).patch(own), []);
 });
+
+test('only uncertain new activities require consent when a saved ID disappears at a later revision', () => {
+  const trip = createTrip({ title: 'Lake', relativeDays: 1 });
+  const dayId = trip.days[0].dayId;
+  const saved = addVisit(trip, dayId, { name: 'Ferry' });
+  const visitId = saved.days[0].visits[0].visitId;
+  const draft = { kind: 'activity', dayId, tripId: trip.tripId, visitId, revision: 1, unconfirmed: true };
+  const removed = { ...trip, revision: 3 };
+  assert.ok(locateDraft(draft, removed).confirmInsert);
+  assert.ok(!locateDraft({ ...draft, unconfirmed: false }, removed).confirmInsert);
+  assert.ok(!locateDraft(draft, { ...trip, revision: 1 }).confirmInsert);
+  assert.ok(locateDraft(draft, { ...saved, revision: 2 }).blocked);
+  assert.ok(locateDraft(draft, { ...removed, pendingVisits: saved.days[0].visits }).blocked);
+  assert.ok(locateDraft({ ...draft, itemId: visitId }, removed).blocked);
+  assert.ok(!locateDraft({ ...draft, itemId: visitId }, removed).confirmInsert);
+});

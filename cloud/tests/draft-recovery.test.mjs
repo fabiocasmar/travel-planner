@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
+import { webkit } from 'playwright-core';
 import { addExpense, addVisit, createTrip, updateTrip } from '../../src/domain/trips.mjs';
 import { home, origin, setup } from './helpers/owner-page.mjs';
 
@@ -624,3 +625,17 @@ for (const reason of ['discard', 'expiry']) {
     assert.equal(writes().length, 0);
   });
 }
+
+test('WebKit pointer discard returns focus to the heading even if the button never took focus', async t => {
+  const { page, url, click, field, button, saved, clear, writes } = await setup(t, { engine: webkit });
+  await page.goto(url);
+  await click('Add activity');
+  await field('Activity name').fill('Pier');
+  await saved();
+  await page.reload();
+  await button('Discard draft').click();
+  await button('Discard draft').waitFor({ state: 'hidden' });
+  assert.equal(await page.evaluate(() => document.activeElement.tagName), 'H1');
+  await clear();
+  assert.equal(writes().length, 0);
+});
