@@ -307,7 +307,7 @@ function checkFailed(subject, message, { offline = false, expired = false, passi
     subject.checked?.();
     section.append(live('p', () => t('The save may have completed. Check the trip before entering it again. Reopening may lose unsaved changes.')));
   }
-  if (expired) return offerSignIn(subject.form?.closest('dialog'), section);
+  if (expired) return offerSignIn(subject?.form?.closest('dialog'), section);
   section.append(action(() => t('Check again'), () => check()));
   if (subject?.form && unconfirmed) section.append(action(() => t('Reopen planner'), () => location.reload()));
 }
@@ -354,8 +354,10 @@ async function check({ reload, discard, revision, plan, selected, consent, denie
       view.expired = true;
       banner?.remove();
       const message = 'Session expired. Copy your edits before signing in again.';
-      if (dialog && !editor?.form) return expiredDialog(dialog, message);
-      return checkFailed(editor, message, { expired: true });
+      // A print preview has no edits to recover. Close it and keep the
+      // sign-in action on the restricted page, outside the retired dialog.
+      if (dialog && !editor?.form && !dialog.matches('.itinerary-preview')) return expiredDialog(dialog, message);
+      return checkFailed(editor, editor ? message : 'Your session expired. Sign in again.', { expired: true });
     }
     if (!valid()) return;
     if (passive && dateReview && (error.status === 0 || error.status === 408 || error.status >= 500)) {
