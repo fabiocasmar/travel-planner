@@ -65,20 +65,68 @@ function routeCheck(trip, day) {
   // A booking locks the provider's day, even if its visit has moved.
   const route = trip.reservations?.length
     ? { ...trip, reservations: trip.reservations.filter(row => row.dayId === day.dayId) } : trip;
-  return validateRoute(route, day);
+  const issues = new Map();
+  const { missing } = validateRoute(route, day, {
+    onBlocker({ kind, targets, amount }) {
+      issues.set(JSON.stringify([kind, ...targets]), { targets, amount });
+    },
+  });
+  return { issues, missing };
+}
+
+// Keep an unrelated pre-existing issue only if it does not get worse.
+// Comparing formatted messages would confuse same-name visits and miss
+// a longer overrun of a closing time or daily walking limit.
+function routeChanges(before, next, day, edited) {
+  const { issues, missing } = routeCheck(next, day);
+  if (!issues.size) return { blocked: false, missing };
+  const prior = before.days.find(item => item.dayId === day.dayId);
+  const earlier = prior && routeCheck(before, prior).issues;
+  for (const [key, { targets, amount }] of issues) {
+    if (targets.some(id => edited.has(id)) || amount > (earlier?.get(key)?.amount ?? 0)) {
+      return { blocked: true, missing };
+    }
+  }
+  return { blocked: false, missing };
+}
+
+// A removal or insertion shifts later indices without editing the stops.
+// Compare relative order only among visits retained on the same day.
+function editedStops(before, next, day) {
+  const old = before.days.find(item => item.dayId === day.dayId);
+  const ids = new Set(day.visits.map(item => item.visitId));
+  if (!old || old.date !== day.date || old.offset !== day.offset ||
+      dayRules(before, old).timeZone !== dayRules(next, day).timeZone) return ids;
+  const retained = old.visits.filter(item => ids.has(item.visitId));
+  const previous = new Map(retained.map(item => [item.visitId, item]));
+  const edited = new Set();
+  let index = 0;
+  for (const visit of day.visits) {
+    const prior = previous.get(visit.visitId);
+    if (!prior) {
+      edited.add(visit.visitId);
+      continue;
+    }
+    if (retained[index++] !== prior || allowed.some(key => prior[key] !== visit[key])) edited.add(visit.visitId);
+  }
+  return edited;
 }
 
 // A proposal can restore many visits at once. Check each affected route
 // once and sweep the same local intervals used by an individual review.
 // Only visible protected stops can block a neighboring day's overnight visit.
-export function approvalScheduleAllowed(next, affected, permissions) {
+export function approvalScheduleAllowed(previous, next, affected, permissions) {
+  const before = guestPlanningView(previous, permissions);
   const visible = guestPlanningView(next, permissions);
+  const edited = new Set();
   for (const day of visible.days) {
-    if (affected.has(day.dayId) && routeCheck(visible, day).blockers.length) return false;
+    if (!affected.has(day.dayId)) continue;
+    for (const id of editedStops(before, visible, day)) edited.add(id);
+    if (routeChanges(before, visible, day, edited).blocked) return false;
   }
   const clocks = new Map(), slots = [];
   for (const { day, visit, record } of appointments(visible)) {
-    const restored = affected.has(day.dayId);
+    const restored = edited.has(visit.visitId);
     if (!restored && !record && !visit.fixed) continue;
     const slot = interval(visible, day, visit, clocks, record);
     if (slot === null && restored) return false;
@@ -133,20 +181,22 @@ export function reviewSchedule(trip, { dayId, visitId, changes }, permissions = 
   if (visit.location !== updated.location || visit.city !== updated.city) {
     warnings.add('Changing the destination resets its saved venue and travel details.');
   }
-  const blockers = scheduleBlockers(next, source, day, updated, permissions, warnings);
+  const blockers = scheduleBlockers(trip, next, source, day, updated, permissions, warnings);
   return { next, warnings: [...warnings], blockers: [...blockers] };
 }
 
 // The inverse can restore a different day, position and set of route
 // details. Validate the actual restored itinerary just like a forward edit.
-export function scheduleBlockers(next, source, day, updated, permissions, warnings = new Set()) {
+export function scheduleBlockers(previous, next, source, day, updated, permissions, warnings = new Set()) {
   const blockers = new Set();
   // An overnight check can reach an adjacent day that the owner has
   // restricted. Its visible itinerary supplies the only allowed clocks.
-  conflicts(guestPlanningView(next, permissions), day, updated, warnings, blockers);
+  const before = guestPlanningView(previous, permissions), visible = guestPlanningView(next, permissions);
+  conflicts(visible, day, updated, warnings, blockers);
+  const edited = new Set([updated.visitId]);
   for (const id of new Set([source.dayId, day.dayId])) {
-    const result = routeCheck(next, next.days.find(item => item.dayId === id));
-    if (result.blockers.length) blockers.add('Resolve the route conflicts before saving this schedule.');
+    const result = routeChanges(before, visible, visible.days.find(item => item.dayId === id), edited);
+    if (result.blocked) blockers.add('Resolve the route conflicts before saving this schedule.');
     if (result.missing.length) warnings.add('Some route details are missing. Check travel times and opening hours.');
   }
   return blockers;

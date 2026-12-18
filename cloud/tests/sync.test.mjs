@@ -2566,3 +2566,41 @@ test('approval inverse cannot move a completed stop but an unrelated completion 
     assert.deepEqual(retained.visitFacts, completed.visitFacts);
   }
 });
+
+test('an unrelated route error permits reviewed transport edits and moving away with safe guest undo', async t => {
+  const local = scheduleTrip();
+  const [day] = local.days;
+  const [problem, target] = day.visits;
+  problem.time = '16:00';
+  target.durationMinutes = 20;
+  const timed = configureRoute(local,
+    { stops: [{ visitId: problem.visitId, opens: '07:00', closes: '15:45' }] });
+  const { trip, phone } = await fixture(t, { local: timed });
+  const grant = await access.issueInvitation('host', trip.tripId, { recipientUid: 'partner', role: 'editor' });
+  await access.redeemInvitation('partner', trip.tripId, grant.code);
+  const editor = await phone('partner');
+  const owner = async () => (await plans.load('host', trip.tripId)).trip;
+  let revision = 1;
+  for (const move of [false, true]) {
+    await editor.tap('Edit schedule Gallery');
+    if (move) await editor.page.getByLabel('Trip day').selectOption(trip.days[1].dayId);
+    else await editor.page.getByLabel('Transport').selectOption('bus');
+    const review = editor.page.waitForResponse(reply => sharedAction(reply.request()) === 'reviewSchedule');
+    await editor.tap('Review schedule');
+    const result = await (await review).json();
+    assert.deepEqual(result.blockers, []);
+    assert.doesNotMatch(JSON.stringify(result), /Lookout|15:45|closes too early|Private route/i);
+    if (result.warnings.length) await editor.page.getByLabel('I reviewed the scheduling warnings.').check();
+    await editor.tap('Save schedule');
+    await editor.text('Revision ' + ++revision);
+    const saved = await owner();
+    assert.deepEqual(saved.days[0].visits[0], trip.days[0].visits[0]);
+    assert.deepEqual(saved.routeData, trip.routeData);
+    if (move) assert.equal(saved.days[1].visits.at(-1).visitId, target.visitId);
+    else assert.equal(saved.days[0].visits[1].mode, 'bus');
+    await editor.tap('Undo last edit');
+    await editor.tap('Confirm undo');
+    await editor.text('Revision ' + ++revision);
+    assert.deepEqual((await owner()).days, trip.days);
+  }
+});

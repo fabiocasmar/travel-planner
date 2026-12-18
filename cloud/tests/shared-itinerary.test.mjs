@@ -4,7 +4,7 @@ import { addVisit, createTrip } from '../../src/domain/trips.mjs';
 import { saveReservation } from '../../src/domain/reservations.mjs';
 import { configureRoute } from '../../src/domain/routes.mjs';
 import { confirmVisit, editVisit, moveVisit, postponeVisit, undoRoute } from '../../src/domain/visits.mjs';
-import { reviewSchedule } from '../shared-itinerary.mjs';
+import { approvalScheduleAllowed, reviewSchedule } from '../shared-itinerary.mjs';
 
 function weekend() {
   let trip = createTrip({ title: 'Old port', startDate: '2030-03-09', endDate: '2030-03-10', currency: 'EUR' });
@@ -135,4 +135,60 @@ test('domain scheduling warnings include an adjacent zone even on a verified rou
   const overlap = reviewSchedule(sameZone, { dayId: second.dayId, visitId, changes: { time: '11:05' } });
   assert.equal(overlap.warnings.filter(text => text === 'This activity overlaps another visit.').length, 1);
   assert.doesNotMatch(JSON.stringify(overlap.warnings), /Sensitive|11:00/);
+});
+
+function afterHours() {
+  const { first, second, trip, visit } = weekend();
+  visit.time = '16:00';
+  const next = addVisit(trip, first.dayId, { name: 'Gallery', location: 'Port', timeZone: 'UTC', durationMinutes: 15 });
+  const target = next.days[0].visits[1];
+  const local = configureRoute(next, { stops: [{ visitId: visit.visitId, opens: '07:00', closes: '15:45' }] });
+  return { local, target, first, second, visit };
+}
+
+test('an existing route conflict permits unrelated transport, duration and day edits, but still protects its own visit', () => {
+  const { local, target, first, second, visit } = afterHours();
+  const review = (changes, dayId = first.dayId, visitId = target.visitId) => reviewSchedule(local, { dayId, visitId, changes });
+  for (const result of [review({ mode: 'bus' }), review({ durationMinutes: 20 }), review({}, second.dayId)]) {
+    assert.deepEqual(result.blockers, []);
+    assert.doesNotMatch(JSON.stringify(result.warnings), /15:45|16:00|Library|Private directions/);
+  }
+  assert.ok(review({ mode: 'train' }, first.dayId, visit.visitId).blockers.length);
+  assert.ok(review({ time: '16:30' }, first.dayId, visit.visitId).blockers.length);
+  assert.deepEqual(review({ time: '11:00' }, first.dayId, visit.visitId).blockers, []);
+});
+
+test('stable stop identities distinguish new and worsened closing violations even with duplicate names', () => {
+  const { local, first, target, visit } = afterHours();
+  const [early, late] = local.days[0].visits;
+  early.name = late.name = 'Duplicate';
+  late.time = '16:45';
+  const both = configureRoute(local, {
+    stops: [{ visitId: target.visitId, opens: '07:00', closes: '17:05' }],
+  });
+  const review = (trip, visitId, changes) => reviewSchedule(trip, { dayId: first.dayId, visitId, changes });
+  assert.deepEqual(review(both, target.visitId, { mode: 'bus' }).blockers, []);
+  const newConflict = review(both, target.visitId, { durationMinutes: 40 });
+  assert.ok(newConflict.blockers.length);
+  assert.doesNotMatch(JSON.stringify(newConflict.blockers), /Duplicate|17:05/);
+  const shifted = structuredClone(local);
+  shifted.days[0].visits.reverse();
+  shifted.days[0].visits[0].time = '15:30';
+  // The earlier stop delays the already late one despite identical blocker text.
+  assert.ok(review(shifted, target.visitId, { durationMinutes: 65 }).blockers.length);
+  assert.deepEqual(review(shifted, target.visitId, { durationMinutes: 20 }).blockers, []);
+  assert.ok(review(local, visit.visitId, { mode: 'bus' }).blockers.length);
+});
+
+test('approval inverses compare unchanged conflicts without reopening an edited or newly blocked stop', () => {
+  const { local, first, target, visit } = afterHours();
+  const affected = new Set([first.dayId]);
+  const current = editVisit(local, target.visitId, { mode: 'bus' }, { confirmed: true });
+  const repaired = editVisit(local, visit.visitId, { time: '11:00' }, { confirmed: true });
+  assert.equal(approvalScheduleAllowed(current, local, affected, {}), true);
+  assert.equal(approvalScheduleAllowed(repaired, local, affected, {}), false);
+  const locked = addVisit(local, first.dayId, { name: 'Timed entry', time: '16:05', timeZone: 'UTC',
+    durationMinutes: 15, fixed: true });
+  const other = editVisit(locked, target.visitId, { mode: 'bus' }, { confirmed: true });
+  assert.equal(approvalScheduleAllowed(other, locked, affected, {}), true);
 });

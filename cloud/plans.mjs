@@ -185,7 +185,7 @@ function canUndoApproval(value, permissions) {
     if (after && !canUseReservationTiming(next, permissions.reservations, after.day)) return false;
     affected.add(id);
   }
-  return approvalScheduleAllowed(next, affected, permissions);
+  return approvalScheduleAllowed(value, next, affected, permissions);
 }
 
 function canUndo({ role, permissions }, value, operation) {
@@ -208,7 +208,7 @@ function canUndo({ role, permissions }, value, operation) {
       canUseReservationTiming(value, permissions.reservations, day))) return false;
     const day = next.days.find(row => row.dayId === dayId);
     const visit = day.visits.find(row => row.visitId === visitId);
-    return !scheduleBlockers(next, source, day, visit, permissions).size;
+    return !scheduleBlockers(value, next, source, day, visit, permissions).size;
   } catch {
     // A stale or invalid inverse must never disclose the underlying reason.
     return false;
