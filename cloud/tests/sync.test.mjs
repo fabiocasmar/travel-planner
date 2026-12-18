@@ -2624,3 +2624,27 @@ for (const reviewed of [false, true]) {
     assert.deepEqual(saved.days[0].visits.map(visit => visit.name), ['Gallery', 'Lookout']);
   });
 }
+
+test('invalid proposal files expose one translated error through background revisions and retries', async t => {
+  const { phone, trip } = await fixture(t);
+  const { page } = await phone('partner');
+  const file = page.locator('#shared-proposal');
+  const warning = page.locator('#shared-proposal-error');
+  const message = 'Choose a single move proposal for this trip.';
+  for (const contents of ['{', '{"tripId":"other"}']) {
+    await file.setInputFiles({ name: 'invalid.json', mimeType: 'application/json', buffer: Buffer.from(contents) });
+    await page.getByRole('alert').filter({ hasText: message }).waitFor({ timeout: 1600 });
+    assert.equal(await file.getAttribute('aria-invalid'), 'true');
+    assert.equal(await file.getAttribute('aria-describedby'), 'shared-proposal-error');
+    assert.equal(await warning.count(), 1);
+    assert.equal(await page.getByLabel('Review proposal file', { exact: true }).count(), 1);
+  }
+  await renameInBackground(trip, page);
+  assert.equal(await warning.innerText(), message);
+  assert.equal(await warning.getAttribute('role'), null);
+  await page.locator('#language').selectOption('es');
+  assert.equal(await warning.innerText(), shared[message]);
+  assert.equal(await warning.getAttribute('role'), null);
+  assert.equal(await file.getAttribute('aria-describedby'), 'shared-proposal-error');
+  assert.equal((await plans.load('host', trip.tripId)).trip.revision, trip.revision + 1);
+});

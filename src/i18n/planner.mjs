@@ -2,6 +2,7 @@ import { domain } from './domain.mjs';
 
 export const planner = Object.fromEntries([
   ...Object.entries(domain),
+  ["An earlier edit was saved. Reopen this trip from My trips before making another change.", "Se guardó un cambio anterior. Vuelve a abrir este viaje desde Mis viajes antes de realizar otro cambio."],
   ["Retry", "Reintentar"],
   ["Redacted activity names are saved as “Unnamed activity”.", "Los nombres ocultos se guardan como “Unnamed activity” (actividad sin nombre)."],
   [" ({0} selected)", " ({0} seleccionados)"],

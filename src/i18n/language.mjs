@@ -136,8 +136,7 @@ export function installLanguage(messages, redraw) {
     if (translated.delete(input)) input.setCustomValidity('');
   }
   document.addEventListener('input', event => clearPrompt(event.target), true);
-  document.addEventListener('invalid', event => {
-    const input = event.target;
+  function describeInvalid(input) {
     if (!input.validity) return;
     const nativeEnglish = current === 'en' && /^en(?:-|$)/i.test(navigator.language);
     if (!nativeEnglish && !input.validity.customError) {
@@ -163,7 +162,8 @@ export function installLanguage(messages, redraw) {
     }
     input.setAttribute('aria-invalid', 'true');
     notice.textContent = input.validationMessage;
-  }, true);
+  }
+  document.addEventListener('invalid', event => describeInvalid(event.target), true);
   const menu = document.createElement('select');
   menu.id = 'language';
   for (const [id, name] of [['en', 'English'], ['es', 'Español']]) {
@@ -186,7 +186,14 @@ export function installLanguage(messages, redraw) {
   }
   function apply(value) {
     chooseLanguage(value, messages);
-    document.querySelectorAll('input, select, textarea').forEach(clearPrompt);
+    for (const input of document.querySelectorAll('input, select, textarea')) {
+      if (translated.delete(input)) input.setCustomValidity('');
+      if (!errors.has(input)) continue;
+      // Preserve the existing description and its ID without firing
+      // another invalid event or opening a second validation bubble.
+      if (input.validity.valid) clearPrompt(input);
+      else describeInvalid(input);
+    }
     menu.value = document.documentElement.lang = current;
     menu.setAttribute('aria-label', t('Language'));
     for (const translate of bindings) translate();
