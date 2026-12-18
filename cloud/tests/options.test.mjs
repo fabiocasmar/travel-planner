@@ -395,6 +395,7 @@ test('hosted alternatives start a private trip once after review and never repla
   const source = dialog.getByLabel('Saved trip');
   try {
     assert.ok(await source.isDisabled());
+    assert.ok(await dialog.getByLabel('Comparison currency').isHidden());
     assert.ok(await dialog.getByRole('button', { name: 'Cancel', exact: true }).isEnabled());
   } finally {
     initial.resume.resolve();

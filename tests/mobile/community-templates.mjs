@@ -8,6 +8,7 @@ import { buildClient } from '../../scripts/build.mjs';
 import { addVisit, createTrip, toBackup } from '../../src/domain/trips.mjs';
 import { planner } from '../../src/i18n/planner.mjs';
 import { workspace } from '../client-fixture.mjs';
+import { focused, treeNode } from '../accessibility.mjs';
 
 const upload = input => ({ name: 'local.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(input)) });
 const approval = 'I checked the title, credit and every included stop for personal details.';
@@ -111,6 +112,96 @@ for (const engine of [chromium, webkit]) {
     const unchanged = await backup(page, 'Download backup');
     assert.equal(unchanged.title, source.title);
     assert.deepEqual(unchanged.days, source.days);
+    assert.deepEqual(errors, []);
+  });
+}
+
+for (const [engine, locale] of [[chromium, 'en'], [webkit, 'es']]) {
+  test('keyboard export repairs private and blank fields in a long itinerary · ' + engine.name() + ' · ' + locale, async t => {
+    const { root, dist } = workspace(t);
+    await buildClient(root);
+    const browser = await engine.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 320, height: 680 } });
+    await page.route('**/*', route => route.request().url().startsWith('file:') ? route.continue() : route.abort());
+    page.setDefaultTimeout(4800);
+    const errors = [], downloads = [];
+    page.on('pageerror', error => errors.push(error.name));
+    page.on('request', request => { if (!request.url().startsWith('file:')) errors.push(request.method()); });
+    page.on('download', download => downloads.push(download));
+    await page.goto(pathToFileURL(join(dist, 'index.html')).href);
+    let trip = createTrip({ title: 'Private schedule', participants: ['Traveler One'], relativeDays: 12 });
+    for (const day of trip.days) trip = addVisit(trip, day.dayId, { name: 'Lookout', city: 'Bay' });
+    trip = addVisit(trip, trip.days[11].dayId, { name: 'Harbor', city: 'Hill' });
+    await page.locator('#library').waitFor();
+    await page.locator('#restore-file').setInputFiles(upload(toBackup(trip)));
+    const text = key => locale === 'en' ? key : planner[key];
+    await page.locator('#language').selectOption(locale);
+    const opener = page.getByRole('button', { name: text('Export template'), exact: true });
+    await opener.press('Enter');
+    const dialog = page.getByRole('dialog', { name: text('Export template') });
+    const title = text('Public title'), credit = text('Public credit');
+    const stop = key => text(key).replace('{0}', '12').replace('{1}', '2');
+    const name = stop('Day {0} · Stop {1} · Name'), city = stop('Day {0} · Stop {1} · City');
+    const consent = dialog.getByLabel(text(approval), { exact: true });
+    const download = dialog.getByRole('button', { name: text('Download template') });
+    const submit = async () => {
+      if (!await consent.isChecked()) await consent.press('Space');
+      await download.press('Enter');
+    };
+    const blank = 'Enter a public label with visible text.';
+    const privacy = 'Remove contact, link or booking details before exporting.';
+    const personal = 'Remove personal names or private text before exporting.';
+    for (const [label, value, reason, correction] of [
+      [title, '   ', blank, ' Coastal walk '], [credit, '   ', blank, ' Walking club '],
+      [name, '', blank, 'Light'],
+      [name, '   ', blank, 'Pier'], [name, 'Room #4', privacy, ' Pier '],
+      [city, 'Traveler One', personal, '   '], [credit, 'example.invalid', privacy, 'Local club'],
+      [title, 'Meet Traveler One', personal, 'Coastal walk'],
+    ]) {
+      const input = dialog.getByLabel(label, { exact: true });
+      await input.fill(value);
+      await submit();
+      const alert = dialog.getByRole('alert');
+      await alert.waitFor();
+      const message = await alert.innerText();
+      assert.ok(message.includes(label) && message.includes(text(reason)), 'Export feedback must identify the field and correction');
+      assert.doesNotMatch(message, /copying|copiarla|Room|Traveler One|example[.]invalid/);
+      await focused(input);
+      assert.equal(await input.getAttribute('aria-invalid'), 'true');
+      if (label !== city) assert.equal(await input.getAttribute('aria-required'), 'true');
+      assert.equal(await input.getAttribute('aria-describedby'), await alert.getAttribute('id'));
+      if (engine === chromium) assert.equal((await treeNode(page, 'textbox', label)).description, message);
+      for (const node of [input, alert]) {
+        assert.ok(await node.evaluate(el => {
+          const bounds = el.getBoundingClientRect(), viewport = el.closest('dialog').getBoundingClientRect();
+          return bounds.top >= viewport.top && bounds.bottom <= viewport.bottom;
+        }), 'The field and correction must be visible together');
+      }
+      assert.equal(downloads.length, 0);
+      await input.fill(correction);
+      assert.ok(!await consent.isChecked());
+      assert.equal(await input.getAttribute('aria-invalid'), null);
+      assert.equal(await input.getAttribute('aria-describedby'), null);
+      assert.equal(await dialog.getByRole('alert').count(), 0);
+      assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+    }
+    await dialog.getByLabel(name).fill('Room #4');
+    await submit();
+    await focused(dialog.getByLabel(name));
+    await dialog.getByLabel(stop('Include day {0} · Stop {1}')).press('Space');
+    assert.equal(await dialog.getByRole('alert').count(), 0);
+    assert.ok(!await consent.isChecked());
+    const result = page.waitForEvent('download');
+    await submit();
+    const bytes = readFileSync(await (await result).path(), 'utf8');
+    const data = JSON.parse(bytes);
+    assert.equal(downloads.length, 1);
+    assert.equal(data.title, 'Coastal walk');
+    assert.equal(data.attribution, 'Local club');
+    assert.deepEqual(data.days[11].stops, [{ kind: 'visit', name: 'Lookout', city: 'Bay' }]);
+    assert.doesNotMatch(bytes, /Private|Room|Traveler One|example[.]invalid|tripId|visitId/);
+    await focused(opener);
     assert.deepEqual(errors, []);
   });
 }

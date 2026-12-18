@@ -256,7 +256,12 @@ export function travelerActions(access, clients) {
       if (action === 'approve' && approved) return replayApproval(ctx, input, reviewCheck);
       ctx.value = (await readSharedPlan(scope)).value;
       if (action === 'revoke') {
-        fields();
+        if (guided) {
+          // The owner may have replaced the displayed grant in another tab.
+          // An absent record is not confirmation of a successful deletion.
+          enforce(typeof input.grant === 'string' && input.grant === ownerReference(ctx), 409);
+          fields('grant');
+        } else fields();
         tx.delete(ref);
         return { revoked: true };
       }
