@@ -156,7 +156,11 @@ function preview(trip, current, opener, session) {
     t('Review activity names before sharing. Times are shown as entered. Notes, traveler details and booking codes are excluded.')));
   const selection = group(t('Days to print'));
   const items = element('div', null, 'print-days');
-  const days = trip.days.map(day => checkbox(items, dayLabel({ ...day, number: day.offset + 1 }), previous ? previous.ids.has(day.dayId) : day === current));
+  function dayFields(selected) {
+    return trip.days.map(day => checkbox(items, dayLabel({ ...day, number: day.offset + 1 }),
+      selected ? selected.ids.has(day.dayId) : day === current));
+  }
+  let days = dayFields(previous);
   const controls = element('div', null, 'print-actions');
   function selectAll(value) {
     for (const input of days) input.checked = value;
@@ -167,8 +171,22 @@ function preview(trip, current, opener, session) {
   const extras = group(t('Optional details'));
   const title = checkbox(extras, t('Trip title'), previous?.options.title);
   const locations = checkbox(extras, t('Addresses and time zones'), previous?.options.locations);
-  const reservations = trip.reservations?.length && checkbox(extras, t('Reservation status and times'), previous?.options.reservations);
-  const payments = trip.currency && trip.expenses?.length && checkbox(extras, t('Payments in trip currency'), previous?.options.payments);
+  let reservations, payments;
+  function detailFields(selected) {
+    if (trip.reservations?.length) {
+      reservations ??= checkbox(extras, t('Reservation status and times'), selected?.options.reservations);
+    } else {
+      reservations?.parentElement.remove();
+      reservations = null;
+    }
+    if (trip.currency && trip.expenses?.length) {
+      payments ??= checkbox(extras, t('Payments in trip currency'), selected?.options.payments);
+    } else {
+      payments?.parentElement.remove();
+      payments = null;
+    }
+  }
+  detailFields(previous);
   const settings = element('div', null, 'print-settings');
   settings.append(selection, extras);
   const status = element('p');
@@ -181,30 +199,62 @@ function preview(trip, current, opener, session) {
   const close = button(t('Close preview'), () => dialog.close());
   footer.append(error, close, submit);
   dialog.append(intro, settings, status, view, footer);
-  const fields = [...settings.querySelectorAll('input')];
-  let checked, reviewed;
+  let checked = new Map(), reviewed;
   function refresh(restoring = false) {
-    checked = fields.map(field => field.checked);
-    const ids = new Set(trip.days.filter((day, i) => days[i].checked).map(day => day.dayId));
+    // Background updates must not silently accept browser-restored controls.
+    const inputs = [...settings.querySelectorAll('input')];
+    checked = new Map(inputs.map(input => [input, restoring && checked.has(input) ? checked.get(input) : input.checked]));
+    const ids = new Set(trip.days.filter((day, i) => checked.get(days[i])).map(day => day.dayId));
     const options = {
-      title: title.checked, locations: locations.checked,
-      reservations: reservations?.checked, payments: payments?.checked,
+      title: checked.get(title), locations: checked.get(locations),
+      reservations: checked.get(reservations), payments: checked.get(payments),
     };
-    reviewed = itineraryForPrint(trip, ids, options);
-    // A different unselected day or an unrelated edit must not interrupt
-    // an active print job. Compare the reviewed data before localization.
-    const changed = restoring && JSON.stringify(reviewed) !== JSON.stringify(previous.reviewed);
+    const next = itineraryForPrint(trip, ids, options);
+    // Compare only the chosen content, in its original units and language.
+    const changed = restoring && JSON.stringify(next) !== JSON.stringify(session.selection.reviewed);
+    session.selection = { ids, options, reviewed: next };
+    if (restoring && reviewed && !changed) return;
+    reviewed = next;
     if (!restoring || changed) closeOutput(session);
     error.textContent = changed ? t('The selected itinerary changed. Review it before printing.') : '';
-    session.selection = { ids, options, reviewed };
     submit.disabled = !reviewed.days.length;
-    status.textContent = submit.disabled ? t('Choose at least one day.') : t('Selected days · {0}', reviewed.days.length);
+    const count = submit.disabled ? t('Choose at least one day.') : t('Selected days · {0}', reviewed.days.length);
+    if (status.textContent !== count) status.textContent = count;
     view.replaceChildren(paperFor(reviewed));
+  }
+  function update(next) {
+    if (!dialog.open || !dialog.isConnected) return retire();
+    const focused = document.activeElement;
+    const index = days.indexOf(focused);
+    const dayId = trip.days[index]?.dayId;
+    const top = dialog.scrollTop, listTop = items.scrollTop;
+    const before = trip.days;
+    trip = next;
+    if (before.length !== trip.days.length || before.some((day, i) => day.dayId !== trip.days[i].dayId)) {
+      items.replaceChildren();
+      days = dayFields(session.selection);
+    } else {
+      trip.days.forEach((day, i) => {
+        if (day.date !== before[i].date || day.offset !== before[i].offset) {
+          days[i].nextElementSibling.textContent = dayLabel({ ...day, number: day.offset + 1 });
+        }
+      });
+    }
+    detailFields(session.selection);
+    refresh(true);
+    if (!focused.isConnected || (focused === submit && submit.disabled)) {
+      // Match a moved day by identity before falling back to its former position.
+      const moved = trip.days.findIndex(day => day.dayId === dayId);
+      const replacement = days[moved] ?? days[Math.min(index, days.length - 1)];
+      (replacement ?? title).focus({ preventScroll: true });
+    }
+    items.scrollTop = listTop;
+    dialog.scrollTop = top;
   }
   function print() {
     if (!dialog.open || !opener.isConnected) return;
     // Some browsers restore form values without dispatching change.
-    if (fields.some((field, index) => field.checked !== checked[index])) {
+    if ([...checked].some(([field, value]) => field.checked !== value)) {
       refresh();
       error.textContent = t('Selections changed. Review this preview before printing.');
       return;
@@ -214,6 +264,7 @@ function preview(trip, current, opener, session) {
     try {
       // Isolate both the printable DOM and the browser's automatic headers.
       // No application URL, private page title or persisted document.
+      const beforePrint = document.activeElement;
       const output = session.child = window.open('about:blank', '_blank');
       if (!output) throw new Error();
       output.opener = null;
@@ -225,7 +276,9 @@ function preview(trip, current, opener, session) {
         output.close();
         if (session.child === output) {
           session.child = null;
-          session.submit?.focus();
+          if (document.activeElement === beforePrint || document.activeElement === document.body) {
+            session.submit?.focus();
+          }
         }
       }, { once: true });
       output.focus();
@@ -245,7 +298,7 @@ function preview(trip, current, opener, session) {
       session.selection = null;
     }
     dialog.remove();
-    session.detach = session.submit = null;
+    session.detach = session.update = session.submit = null;
   }
   function retire() {
     detach();
@@ -258,6 +311,7 @@ function preview(trip, current, opener, session) {
     if (!opener.isConnected || !dialog.open) retire();
   });
   session.detach = detach;
+  session.update = update;
   session.submit = submit;
   dialog.addEventListener('change', () => refresh());
   dialog.addEventListener('close', retire, { once: true });
@@ -274,7 +328,11 @@ export function printButton(trip, current = trip.days[0], session = {}) {
     styleSheet(window, paperStyle + previewStyle);
     styled = true;
   }
-  const open = button(t('Print itinerary'), () => preview(trip, current, open, session));
+  session.trip = trip;
+  session.current = current;
+  const open = button(t('Print itinerary'), () => {
+    if (!open.disabled) preview(session.trip, session.current, open, session);
+  });
   open.id = 'print-itinerary';
   open.disabled = !trip.days.length;
   return open;
@@ -305,12 +363,16 @@ export function createSharedPrinter() {
       return;
     }
     session ??= { shared: true, tripId: trip.tripId, scope, role, permissions };
-    if (!session.button || session.revision !== trip.revision || session.language !== locale()) {
+    if (!session.button || session.language !== locale()) {
       session.detach?.();
-      session.revision = trip.revision;
       session.language = locale();
       session.button = printButton(trip, trip.days[0], session);
+    } else if (session.revision !== trip.revision) {
+      session.update?.(trip);
     }
+    session.revision = trip.revision;
+    session.trip = trip;
+    session.current = trip.days[0];
     if (previousButton && previousButton !== session.button) previousButton.disabled = true;
     session.button.disabled = !trip.days.length;
     document.body.dataset.printHint = session.button.disabled ? t('Printing requires at least one trip day.')

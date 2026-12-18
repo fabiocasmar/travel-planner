@@ -1,4 +1,4 @@
-import { forgetDeviceDays } from '../shared/offline.mjs';
+import { confirmSavedSignOut, forgetDeviceDays } from '../shared/offline.mjs';
 import { shared } from '../shared/i18n/shared.mjs';
 import { installLanguage, t } from '../shared/i18n/language.mjs';
 const message = document.getElementById('status');
@@ -67,6 +67,7 @@ async function start() {
 }
 
 document.getElementById('sign-out').onclick = async () => {
+  if (!confirmSavedSignOut(t)) return;
   forgetDeviceDays();
   try {
     if ((await fetch('/logout', { method: 'POST', redirect: 'error' })).ok) return location.replace('/');
