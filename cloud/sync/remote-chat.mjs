@@ -197,9 +197,9 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
   }
 
   const revoke = () => button(() => t('Revoke chat access'), async () => {
-    ownerSetup?.lock(true);
-    try { await command('revoke'); }
-    finally { ownerSetup?.lock(false); }
+    clearTimeout(timer);
+    if (ownerSetup) return ownerSetup.revoke();
+    await command('revoke');
     onStatus({ enabled: false, revoked: true });
     setup();
     bindText(message, () => t('Chat access revoked.'));

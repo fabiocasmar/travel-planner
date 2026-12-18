@@ -55,7 +55,7 @@ export function mapButton(trip, day, { navigate, streets }) {
     document.body.append(dialog);
     dialog.showModal();
 
-    let view, pins, drag, stopped = false;
+    let view, pins, groups, drag, stopped = false;
     const picked = new Set();
     const markerGroups = new WeakMap();
     const canDraw = typeof Path2D === 'function' && canvas.getContext('2d') !== null;
@@ -111,10 +111,12 @@ export function mapButton(trip, day, { navigate, streets }) {
       selected.querySelector('button').focus();
     }
 
-    function draw(updatePins = true) {
+    function draw(viewChanged = true) {
       if (stopped || !view) return;
-      paintMap(canvas, view, pins, street, Boolean(drag));
-      if (!updatePins) return;
+      // A tile repaint during a stationary pointer hold is not a pan.
+      if (viewChanged) groups = clusters(pins, view);
+      paintMap(canvas, view, pins, street, viewChanged && Boolean(drag), groups);
+      if (!viewChanged) return;
       const missing = pins.filter(pin => !pin.point).length;
       const lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * view.y))) * 180 / Math.PI;
       const lon = view.x * 360 - 180;
@@ -132,7 +134,7 @@ export function mapButton(trip, day, { navigate, streets }) {
       const focusedIds = focus && new Set(focus.pins.map(pin => pin.visitId));
       let focusTarget;
       markers.replaceChildren();
-      for (const group of clusters(pins, view)) {
+      for (const group of groups) {
         const [pin] = group.pins;
         const multiple = group.pins.length > 1;
         const label = multiple ? t('{0} stops near marker {1}', group.pins.length, pin.number)

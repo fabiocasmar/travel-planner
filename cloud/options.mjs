@@ -49,7 +49,7 @@ async function loadAlternative(scope, { tripId, tripRevision }) {
 }
 
 // Check the full set before reading their private scenario documents.
-async function branch(scope, { selection, tripId, tripRevision }) {
+async function branch(scope, { selection, tripId, tripRevision }, translate) {
   const { db, tx } = scope;
   const winner = validateSelection(selection);
   check(winner.tripId === tripId);
@@ -68,7 +68,7 @@ async function branch(scope, { selection, tripId, tripRevision }) {
     const trip = db.collection('trips').doc(tripId);
     sources.get(tripId).trip = (await readSharedPlan({ tx, trip })).value;
   }
-  const copy = buildAlternative(selection, sources);
+  const copy = buildAlternative(selection, sources, translate);
   return { value: await insertTrip(scope, copy, { requireUnused: true }) };
 }
 
@@ -78,16 +78,18 @@ export function createOptions({ db, access, ownerUid, pilotTripId }) {
   return async function options({ uid, token }, input) {
     if (uid !== ownerUid) throw new Error('Trip access denied.');
     const { operation, tripId, tripRevision, list, sourceRevision } = input;
+    const languageField = Object.hasOwn(input, 'language') ? ['language'] : [];
     const fields = {
       loadShortlist: [], saveShortlist: ['list'], loadScenarios: [],
       saveScenarios: ['list', ...(Object.hasOwn(input, 'sourceRevision') ? ['sourceRevision'] : [])],
       approve: ['revision', 'approval'],
-      promote: ['revision', 'scenarioId', ...(Object.hasOwn(input, 'language') ? ['language'] : [])],
-      branch: ['selection'], loadAlternative: [],
+      promote: ['revision', 'scenarioId', ...languageField],
+      branch: ['selection', ...languageField], loadAlternative: [],
     };
     check(input.action === 'options' && typeof operation === 'string' && Object.hasOwn(fields, operation));
     requireFields(input, ['action', 'operation', 'tripId', 'tripRevision', ...fields[operation]]);
-    if (Object.hasOwn(input, 'language')) check(input.language === 'en' || input.language === 'es');
+    if (languageField.length) check(input.language === 'en' || input.language === 'es');
+    const translate = domainTranslator(languageField.length ? input.language : 'en');
     validateId(tripId);
     check(Number.isSafeInteger(tripRevision) && tripRevision > 0);
     if (Object.hasOwn(input, 'sourceRevision')) validateId(sourceRevision);
@@ -100,7 +102,7 @@ export function createOptions({ db, access, ownerUid, pilotTripId }) {
     return access.withTrip(token, anchor, 'owner', async scope => {
       const { tx, trip, uid: verified, role } = scope;
       if (verified !== ownerUid || role !== 'owner') throw new Error('Trip access denied.');
-      if (operation === 'branch') return branch(scope, input);
+      if (operation === 'branch') return branch(scope, input, translate);
       if (operation === 'loadAlternative') return loadAlternative(scope, input);
       sameRevision((await tx.get(trip)).get('revision'), tripRevision);
       const collection = trip.collection('ownerOptions');
@@ -124,7 +126,7 @@ export function createOptions({ db, access, ownerUid, pilotTripId }) {
         const id = validateId(input.scenarioId);
         const chosen = current.scenarios.find(item => item.scenarioId === id);
         check(chosen);
-        const value = await insertTrip({ db, tx, uid }, scenarioTrip(chosen, domainTranslator(input.language)));
+        const value = await insertTrip({ db, tx, uid }, scenarioTrip(chosen, translate));
         write(tx, ref, { ...current, selected: value.selectedScenario });
         return { value };
       }

@@ -223,10 +223,10 @@ test('promotion accepts a supported language only and translates just generated 
 });
 
 test('private alternatives recheck every owner, source and estimate and never inherit charges or guests', async () => {
-  const { alternativesFixture, estimate } = await import('../../tests/alternatives-fixture.mjs');
+  const { alternativesFixture, estimate, withPrivateEstimate } = await import('../../tests/alternatives-fixture.mjs');
   const { first, second } = alternativesFixture();
   const insert = async (trip, uid = owner.uid) => (await plans.migrate(uid, { ...trip, revision: 0 })).trip;
-  const a = await insert(first), b = await insert(second);
+  const a = await insert(withPrivateEstimate(first)), b = await insert(second);
   const grant = await access.issueInvitation(owner.token, a.tripId, { recipientUid: 'editor', role: 'editor' });
   await access.redeemInvitation('editor', a.tripId, grant.code);
   const send = async (operation, extra, identity = owner) => (await options(identity,
@@ -244,10 +244,18 @@ test('private alternatives recheck every owner, source and estimate and never in
   await assert.rejects(create({ expenses: [] }));
   const copy = await create();
   assert.equal(copy.title, data.title);
+  assert.equal(copy.participants[0].name, 'Traveler 1');
+  assert.equal(copy.forecastSettings.items[0].label, 'Estimate 1');
   assert.deepEqual(copy.expenses, []);
   assert.doesNotMatch(JSON.stringify(copy), /Private/);
   await assert.rejects(plans.load('editor', copy.tripId), /denied/i);
   await assert.rejects(create(), /exists/i);
+  const localized = await send('branch', { selection: { ...data, copyId: crypto.randomUUID() }, language: 'es' });
+  assert.equal(localized.forecastSettings.items[0].label, planner['Estimate '] + '1');
+  assert.equal(localized.forecastSettings.items[0].estimateMinor, 1739);
+  assert.equal(localized.participants[1].name, planner['Traveler '] + '2');
+  assert.doesNotMatch(JSON.stringify(localized), /Private/);
+  await assert.rejects(plans.load('editor', localized.tripId), /denied/i);
   const branch = await create({ winner: 2, copyId: crypto.randomUUID() });
   assert.equal(branch.days[0].visits[0].name, 'Seabirds');
   assert.deepEqual(branch.expenses, []);
@@ -287,7 +295,7 @@ test('private alternatives distinguish the verified owner’s deletions from unk
 });
 
 test('hosted alternatives start a private trip once after review and never replay an interrupted reply', { timeout: 60000 }, async t => {
-  const { alternativesFixture, estimate } = await import('../../tests/alternatives-fixture.mjs');
+  const { alternativesFixture, estimate, copyInSpanish } = await import('../../tests/alternatives-fixture.mjs');
   const { first, second } = alternativesFixture();
   const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
   const uid = crypto.randomUUID();
@@ -434,5 +442,42 @@ test('hosted alternatives start a private trip once after review and never repla
   await dialog.getByRole('alert').filter({ hasText: /changed or was removed/ }).waitFor();
   assert.equal(await dialog.getByLabel('New trip name').inputValue(), 'Fresh choice');
   assert.equal(writes.length, 5);
+  await click('Cancel');
+  removeSource = false;
+  await copyInSpanish(page, estimate.name, 'Activities');
+  assert.equal(writes.at(-1).language, 'es');
+  assert.doesNotMatch(JSON.stringify(writes.at(-1)), /Private|Seabirds|South island/);
+  const { trip: copy } = await plans.load(uid, writes.at(-1).selection.copyId);
+  assert.equal(copy.title, 'Activities');
+  assert.equal(copy.participants[0].name, planner['Traveler '] + '1');
+  assert.equal(copy.forecastSettings.items[0].label, planner['Complete package']);
+  assert.equal(copy.forecastSettings.items[0].estimateMinor, estimate.packageMinor);
+  await assert.rejects(plans.load('viewer', copy.tripId), /denied/i);
   assert.deepEqual(errors, []);
+});
+
+test('branch accepts only a supported language beside the selection and reads labels from authorized records', async () => {
+  const { trip, tripId, send } = await fixture();
+  const list = await send('saveScenarios', { list: upsertScenario(emptyScenarios(tripId), {
+    ...proposal, destination: 'Flights', stops: [{ name: 'Meals', day: 1, mode: '' }],
+  }) });
+  const ref = { tripId, revision: trip.revision, scenarioId: null, listRevision: null };
+  const selection = { title: 'Accommodation', copyId: crypto.randomUUID(), winner: 1,
+    choices: [ref, { ...ref, scenarioId: list.scenarios[0].scenarioId, listRevision: list.revision }] };
+  for (const language of ['invalid', 'es-ES', null, false, ['es'], { Flights: 'Custom' }]) {
+    await assert.rejects(send('branch', { selection, language }), TypeError);
+  }
+  await assert.rejects(send('loadAlternative', { language: 'es' }), TypeError);
+  await assert.rejects(send('branch', { selection: { ...selection, language: 'es' } }), TypeError);
+  await assert.rejects(send('branch', { selection, language: 'es', labels: ['Custom'] }), TypeError);
+  await assert.rejects(send('branch', { selection, language: 'es' }, { uid: owner.uid, token: 'viewer' }), /denied/i);
+  assert.equal((await db.collection('trips').doc(selection.copyId).get()).exists, false);
+  const copy = await send('branch', { selection, language: 'es' });
+  assert.equal(copy.title, 'Accommodation');
+  assert.deepEqual(copy.destinations, ['Flights']);
+  assert.equal(copy.days[0].visits[0].name, 'Meals');
+  assert.equal(copy.forecastSettings.items[0].label, planner.Flights);
+  assert.equal(copy.participants[0].name, planner['Traveler '] + '1');
+  assert.deepEqual((await plans.load(owner.token, copy.tripId)).trip, copy);
+  assert.deepEqual(await send('loadScenarios'), list);
 });
