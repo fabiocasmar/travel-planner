@@ -30,7 +30,7 @@
         const record = JSON.parse(raw);
         if (!Number.isSafeInteger(record?.savedAt) || Date.now() - record.savedAt >= 86400000) {
           localStorage.removeItem(key);
-          return report('expired', false);
+          return report(!record.pending ? 'expired' : record.sealed ? 'expired-sealed' : 'expired-pending', false);
         }
         if (record.paused !== 'signin' && localStorage.getItem(key) === raw) {
           localStorage.setItem(key, JSON.stringify({ ...record, paused: 'signin' }));
@@ -43,7 +43,7 @@
       ]);
       const store = deviceDays(localStorage);
       const current = store.read();
-      if (!current) return report('expired', false);
+      if (!current) return report(store.expiry() ?? 'expired', false);
       const foreign = location.hash.startsWith('#trip=') && location.hash.slice(6) !== current.snapshot.trip.tripId;
       const checked = await reconcileDays(store, syncRequest, true, foreign);
       const latest = store.read();
@@ -86,6 +86,12 @@
     else if (outcome === 'confirmed-removed') result.textContent = spanish
       ? 'Visitas confirmadas. Se eliminó la copia local porque cambiaron las fechas guardadas.'
       : 'Visits confirmed. The saved dates changed, so the local copy was removed.';
+    else if (outcome === 'expired-pending') result.textContent = spanish
+      ? 'Las visitas sin enviar vencieron. Revisa el viaje antes de registrarlas de nuevo.'
+      : 'Unsent visits expired. Check the live trip before recording them again.';
+    else if (outcome === 'expired-sealed') result.textContent = spanish
+      ? 'Los días guardados vencieron. Es posible que las visitas enviadas ya estén guardadas. Revisa el viaje.'
+      : 'Saved days expired. Sent visits may already be saved. Check the live trip.';
     else if (outcome === 'expired') result.textContent = spanish
       ? 'Ya no hay días guardados vigentes en este dispositivo.' : 'No unexpired saved days on this device.';
     else if (outcome === 'confirmed') result.textContent = spanish ? 'Visitas confirmadas' : 'Visits confirmed';

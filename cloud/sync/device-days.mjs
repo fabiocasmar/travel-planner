@@ -49,7 +49,7 @@ export function hostedDays(language) {
 export function dayControls({ t, locale, calendarDate, bindText }, planner = false, changed = () => {}) {
   const label = (tag, read) => bindText(document.createElement(tag), read);
   const panel = document.createElement('div');
-  let state, client, loading = false, closed = false, timer;
+  let state, client, notice, loading = false, closed = false, timer;
   let store;
   try { store = deviceDays(localStorage); }
   catch { /* The online planner remains usable when storage is blocked. */ }
@@ -83,7 +83,18 @@ export function dayControls({ t, locale, calendarDate, bindText }, planner = fal
       panel.append(label('small', () => t('Offline storage is unavailable on this device.')));
       return;
     }
+    if (!saved) {
+      const expired = store.expiry();
+      if (expired === 'expired-sealed') notice = 'Saved days expired. Sent visits may already be saved. Check the live trip.';
+      if (expired === 'expired-pending') notice = 'Unsent visits expired. Check the live trip before recording them again.';
+      if (notice) {
+        const message = label('p', () => t(notice));
+        message.role = 'status';
+        panel.append(message);
+      }
+    }
     if (saved) {
+      notice = undefined;
       const count = saved.snapshot.trip.days.length;
       const age = () => t('{0} saved days · {1} min ago · Expires {2}', count,
         Math.floor((Date.now() - saved.savedAt) / 60000), new Date(saved.savedAt + lifetime).toLocaleString(locale()));
@@ -191,6 +202,12 @@ export function dayControls({ t, locale, calendarDate, bindText }, planner = fal
       // confirmation obtains fresh authorization immediately before replay.
       if (saved.paused || (saved.pending && !saved.conflict)) {
         void reconcileDays(store, syncRequest, planner).then(render, render);
+      } else if (!saved.pending) {
+        try {
+          const outcome = store.refresh(snapshot);
+          if (outcome === 'removed') notice = 'The saved dates changed. The local copy was removed.';
+          if (outcome) render();
+        } catch { /* A failed refresh must not interrupt the shared session. */ }
       }
     },
     onExit(reason) {

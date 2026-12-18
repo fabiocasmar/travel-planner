@@ -110,7 +110,7 @@ function responseStatus(error) {
   return 503;
 }
 
-export function createSyncHandler({ origin, access, plans = createCloudTrips(access), session, signOut, extensions = {}, ownerChatOnly = false }) {
+export function createSyncHandler({ origin, access, plans = createCloudTrips(access), session, signOut, extensions = {}, ownerChatOnly = false, hostedReader = false }) {
   const host = new URL(origin);
   check(origin === host.origin && (host.protocol === 'https:' ||
     (host.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(host.hostname))));
@@ -209,7 +209,11 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
         const [file, type] = available.get(req.url);
         const data = await readFile(new URL('sync/' + file, import.meta.url));
         res.setHeader('Content-Type', type + '; charset=utf-8');
-        res.end(data);
+        // The same protected HTML is stored at opt-in. A hard reload
+        // may bypass the worker and must still check the right host.
+        res.end(hostedReader && file === 'saved.html'
+          ? data.toString().replace('<html lang="en">', '<html lang="en" data-reader-host="planner">')
+          : data);
         return;
       }
       check(req.url === '/shared/api' && req.method === 'POST', 404);

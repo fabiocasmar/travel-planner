@@ -128,7 +128,7 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
   }) } : access;
   const planner = createPrivateHost({
     enabled: true, origin, access: scoped, session, signOut, trustedTlsEdge: true,
-    invitations: google?.extension, ownerChatOnly: Boolean(workspace),
+    invitations: google?.extension, ownerChatOnly: Boolean(workspace), hostedReader: Boolean(workspace),
     remote: remote && { enabled: true, issuer: remote.issuer, jwks: remote.jwks,
       bindingKey: remote.bindingKey, clients: ['claude-pilot'] },
   });

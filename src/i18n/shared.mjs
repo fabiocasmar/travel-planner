@@ -1,6 +1,16 @@
 import { domain } from './domain.mjs';
 
 export const shared = Object.fromEntries([
+  ["Unsent visits expired. Check the live trip before recording them again.","Las visitas sin enviar vencieron. Revisa el viaje antes de registrarlas de nuevo."],
+  ["Saved days expired. Sent visits may already be saved. Check the live trip.","Los días guardados vencieron. Es posible que las visitas enviadas ya estén guardadas. Revisa el viaje."],
+  ["Sign in to sync","Inicia sesión para sincronizar"],
+  ["Review queued visits","Revisar visitas pendientes"],
+  ["The queued stops and dates still match. Confirm them against the latest revision.","Las paradas y fechas pendientes aún coinciden. Confírmalas en la revisión más reciente."],
+  ["Confirm visits on revision {0}","Confirmar visitas en la revisión {0}"],
+  ["Check the live trip. This batch cannot be resubmitted automatically.","Comprueba el viaje actualizado. Estas visitas no se pueden reenviar automáticamente."],
+  ["Check latest trip","Revisar viaje actualizado"],
+  ["Discard queued visits","Descartar visitas pendientes"],
+  ["Confirm discard","Confirmar descarte"],
   ["Offline storage is unavailable on this device.","No se puede guardar contenido sin conexión en este dispositivo."],
   ["{0} saved days · {1} min ago · Expires {2}","{0} días guardados · Hace {1} min · Vence el {2}"],
   ["Open saved days","Abrir días guardados"],

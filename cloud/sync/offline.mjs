@@ -125,6 +125,7 @@ function batch(snapshot, key, entries) {
 export function deviceDays(storage, clock = Date.now) {
   const write = value => storage.setItem(daysKey, JSON.stringify(value));
   const clear = () => storage.removeItem(daysKey);
+  let expiry;
   function read() {
     const raw = storage.getItem(daysKey);
     if (raw == null) return null;
@@ -132,6 +133,9 @@ export function deviceDays(storage, clock = Date.now) {
       const data = JSON.parse(raw);
       const { selection, savedAt, sealed, conflict } = data;
       const elapsed = clock() - savedAt;
+      if (counter(savedAt) && elapsed >= dayMs) {
+        expiry = !data.pending ? 'expired' : sealed ? 'expired-sealed' : 'expired-pending';
+      }
       check(id(selection) && counter(savedAt) && elapsed >= 0 && elapsed < dayMs);
       const snapshot = selected(data.snapshot, data.snapshot.trip.days.map(day => day.dayId));
       const pending = data.pending ? batch(snapshot, data.pending.key, data.pending.operation.completions) : null;
@@ -146,15 +150,27 @@ export function deviceDays(storage, clock = Date.now) {
     }
   }
   return {
-    read, clear,
+    read, clear, expiry: () => expiry,
+    refresh(input) {
+      const current = read();
+      if (!current || current.pending || current.paused || !sameMember(current, input)
+          || input.trip.revision <= current.snapshot.trip.revision) return;
+      const snapshot = refreshed(current.snapshot.trip, input);
+      if (!this.replace(current, snapshot ? { ...current, snapshot } : null)) return 'changed';
+      return snapshot ? 'ready' : 'removed';
+    },
+    discard(current) {
+      check(current?.pending && this.replace(current, { ...current, pending: null, sealed: false, conflict: false }));
+    },
     save(input, ids) {
       check(!storage.getItem(storageKey) && !read()?.pending);
       const snapshot = selected(input, ids);
+      expiry = undefined;
       write({ selection: crypto.randomUUID(), savedAt: clock(), snapshot, pending: null, sealed: false, conflict: false });
     },
     confirm(visitId, actualDate, selection) {
       const current = read();
-      check(current && !current.paused && !current.sealed && !current.conflict && (!selection || current.selection === selection));
+      check(current && current.paused !== 'different' && !current.sealed && !current.conflict && (!selection || current.selection === selection));
       const entries = current.pending?.operation.completions ?? [];
       const pending = batch(current.snapshot, current.pending?.key ?? crypto.randomUUID(), [...entries, { visitId, actualDate }]);
       write({ ...current, pending });
@@ -175,10 +191,30 @@ function sameMember({ snapshot }, result) {
     && result.trip?.tripId === snapshot.trip.tripId;
 }
 
+function refreshed(trip, live) {
+  if (trip.days.some(day => !live.trip.days.some(next => day.dayId === next.dayId && day.date === next.date))) return null;
+  return selected(live, trip.days.map(day => day.dayId));
+}
+
+// An overlapping edit needs manual correction. Compare each queued
+// activity's saved day, slot and visible fields, not just its identifier.
+// An uncertain server receipt must always retain its original key.
+function reviewable(current, snapshot) {
+  if (!snapshot || current.sealed) return false;
+  const recorded = new Set(snapshot.trip.visitFacts.map(row => row.visitId));
+  return current.pending.operation.completions.every(({ visitId }) => {
+    if (recorded.has(visitId)) return false;
+    const day = current.snapshot.trip.days.find(day => day.visits.some(row => row.visitId === visitId));
+    const index = day.visits.findIndex(row => row.visitId === visitId);
+    const latest = snapshot.trip.days.find(row => row.dayId === day.dayId);
+    return JSON.stringify(day.visits[index]) === JSON.stringify(latest?.visits[index]);
+  });
+}
+
 // The load checks live scope before any write. Replaying a sealed request
 // after a lost reply is safe because the server checks its receipt before
 // comparing the base. Never retry a different payload under the same key.
-export async function reconcileDays(store, request, hosted = false, inspectOnly = false) {
+export async function reconcileDays(store, request, hosted = false, inspectOnly = false, review = {}) {
   let current = store.read();
   if (!current) return 'removed';
   const { scope, trip } = current.snapshot;
@@ -223,10 +259,23 @@ export async function reconcileDays(store, request, hosted = false, inspectOnly 
       current = resumed;
     }
     if (inspectOnly) return 'ready';
-    if (current.conflict) return 'conflict';
+    if (review.approved && !current.conflict) return 'changed';
     if (current.pending) {
-      if (!current.sealed && JSON.stringify(version(trip)) !== JSON.stringify(version(result.trip))) return conflict();
-      const sealed = { ...current, sealed: true };
+      let sealed = { ...current, sealed: true };
+      if (current.conflict || (!current.sealed && JSON.stringify(version(trip)) !== JSON.stringify(version(result.trip)))) {
+        const snapshot = refreshed(trip, result);
+        if (!reviewable(current, snapshot)) return conflict();
+        const offer = { selection: current.selection, key: current.pending.key, ...version(result.trip),
+          completions: current.pending.operation.completions };
+        if (!current.conflict || JSON.stringify(review.approved) !== JSON.stringify(offer)) {
+          review.offer = offer;
+          return conflict();
+        }
+        // Only a second, explicit confirmation matching this fresh read
+        // can create a new immutable batch on the reviewed revision.
+        const pending = batch(snapshot, crypto.randomUUID(), offer.completions);
+        sealed = { ...sealed, snapshot, pending, conflict: false };
+      }
       if (!store.replace(current, sealed)) return 'changed';
       current = sealed;
       result = await request('apply', { scope, input: current.pending }, AbortSignal.timeout(20000));
@@ -235,11 +284,11 @@ export async function reconcileDays(store, request, hosted = false, inspectOnly 
         f.visitId === entry.visitId && f.actualDate === entry.actualDate))) return conflict();
     }
     if (result.trip.revision < trip.revision) return 'waiting';
-    if (trip.days.some(day => !result.trip.days.some(next => day.dayId === next.dayId && day.date === next.date))) {
+    const snapshot = refreshed(trip, result);
+    if (!snapshot) {
       if (!store.replace(current, null)) return 'changed';
       return current.pending ? 'confirmed-removed' : 'removed';
     }
-    const snapshot = selected(result, trip.days.map(day => day.dayId));
     if (!store.replace(current, { ...current, snapshot, pending: null, sealed: false })) return 'changed';
     return current.pending ? 'confirmed' : 'ready';
   } catch (error) {

@@ -413,3 +413,98 @@ test('after a lost reply, a confirmed completion survives a subsequent day chang
   assert.equal(await reconcileDays(store, async action => action === 'load' ? current : { ...current, replayed: true }), 'confirmed-removed');
   assert.equal(store.read(), null);
 });
+
+test('live device refresh advances only the opted-in days and keeps the original expiry and subsequent queue', () => {
+  const { snapshot, store, advance } = personalDays();
+  store.save(snapshot, ['day0', 'day1']);
+  const first = store.read();
+  advance(300000);
+  const newer = structuredClone(snapshot);
+  newer.trip.revision++;
+  newer.trip.factsRevision++;
+  newer.trip.visitFacts.push({ visitId: 'visit0', actualDate: '2038-03-20' });
+  store.refresh(newer);
+  assert.equal(store.read().savedAt, first.savedAt);
+  assert.deepEqual(store.read().snapshot.trip.visitFacts.map(row => row.visitId), ['visit0']);
+  assert.deepEqual(store.read().snapshot.trip.days.map(row => row.dayId), ['day0', 'day1']);
+  assert.throws(() => store.confirm('visit0', '2038-03-20'));
+  store.confirm('visit1', '2038-03-21');
+  const current = store.read();
+  assert.equal(current.pending.base.revision, newer.trip.revision);
+  store.refresh(snapshot);
+  assert.deepEqual(store.read(), current);
+  store.discard(current);
+  newer.trip.days[1].date = '2038-03-28';
+  newer.trip.revision++;
+  assert.equal(store.refresh(newer), 'removed');
+  assert.equal(store.read(), null);
+});
+
+test('an unrelated expense needs explicit fresh approval and an immutable new key before resubmission', async () => {
+  const { store, snapshot } = personalDays();
+  store.save(snapshot, ['day0', 'day1']);
+  store.confirm('visit0', '2038-03-20');
+  const first = store.read();
+  const writes = [];
+  const request = async (action, { input }) => {
+    if (action === 'load') return snapshot;
+    writes.push(input);
+    snapshot.trip.visitFacts.push(...input.operation.completions);
+    snapshot.trip.revision++;
+    return snapshot;
+  };
+  snapshot.trip.revision++;
+  const review = {};
+  assert.equal(await reconcileDays(store, request, false, false, review), 'conflict');
+  assert.equal(review.offer.revision, snapshot.trip.revision);
+  assert.deepEqual(store.read().pending, first.pending);
+  snapshot.trip.revision++;
+  const again = { approved: review.offer };
+  assert.equal(await reconcileDays(store, request, false, false, again), 'conflict');
+  assert.deepEqual(writes, []);
+  assert.equal(again.offer.revision, snapshot.trip.revision);
+  assert.equal(await reconcileDays(store, request, false, false, { approved: again.offer }), 'confirmed');
+  assert.equal(writes.length, 1);
+  assert.notEqual(writes[0].key, first.pending.key);
+  assert.deepEqual(writes[0].operation, first.pending.operation);
+  assert.equal(writes[0].base.revision, again.offer.revision);
+});
+
+test('a moved, renamed, completed or already sent visit cannot silently acquire a new base', async () => {
+  for (const issue of ['moved', 'renamed', 'complete', 'sent']) {
+    const { store, snapshot } = personalDays();
+    store.save(snapshot, ['day0', 'day1']);
+    store.confirm('visit0', '2038-03-20');
+    const first = store.read();
+    if (issue === 'sent') store.replace(first, { ...first, sealed: true, conflict: true });
+    if (issue === 'moved') snapshot.trip.days[1].visits.push(snapshot.trip.days[0].visits.pop());
+    if (issue === 'renamed') snapshot.trip.days[0].visits[0].name = 'New venue';
+    if (issue === 'complete') snapshot.trip.visitFacts.push({ visitId: 'visit0', actualDate: '2038-03-20' });
+    snapshot.trip.revision++;
+    const review = {};
+    assert.equal(await reconcileDays(store, async action => {
+      assert.equal(action, 'load');
+      return snapshot;
+    }, false, false, review), 'conflict');
+    assert.equal(review.offer, undefined);
+    assert.deepEqual(store.read().pending, first.pending);
+    store.discard(store.read());
+    assert.equal(store.read().pending, null);
+    assert.equal(store.read().selection, first.selection);
+  }
+});
+
+test('routine login expiry keeps device reading and queuing available until the 24 hour deadline with a loss notice', async () => {
+  for (const sent of [false, true]) {
+    const { store, snapshot, advance } = personalDays();
+    store.save(snapshot, ['day0', 'day1']);
+    const denied = async () => { throw { status: 401 }; };
+    assert.equal(await reconcileDays(store, denied), 'signin');
+    store.confirm('visit0', '2038-03-20');
+    const current = store.read();
+    if (sent) store.replace(current, { ...current, sealed: true });
+    advance(86400000);
+    assert.equal(store.read(), null);
+    assert.equal(store.expiry(), sent ? 'expired-sealed' : 'expired-pending');
+  }
+});

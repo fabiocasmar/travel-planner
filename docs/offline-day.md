@@ -30,15 +30,20 @@ Clearing site data also removes any unsent changes.
    service verifies the current membership and trip revision. All queued
    visits commit together. An interrupted request freezes the batch so
    retry can use the same key and payload. If sign-in expires, use the
-   original account. The reader hides the copy but keeps its queue
-   within the original 24-hour window. When a different trip is active,
+   original account to sync. The sign-in page shows no trip details.
+   The personal device reader can still show the chosen days and queue
+   visits within the original 24 hours. When a different trip is active,
    choose **Open saved days** and **Return to saved trip**. A verified
    account or membership mismatch clears the old record. An explicit
    sign-out discards the queue.
 6. When a conflict appears, open the live trip to check the latest facts.
    The reader does not silently apply visits to a different revision.
-   Check each actual date against the live trip before entering any
-   remaining visits. **Remove saved days** discards the local queue.
+   For unsent visits that still match, check the dates and use
+   **Confirm visits on revision** to approve the latest version. A
+   conflicting stop or previously sent batch needs manual review.
+   **Discard queued visits** and **Confirm discard** keep the saved
+   days when they are still available. **Remove saved days** discards
+   the entire local copy.
    A request that already reached the server may still have committed.
    If a retry confirms the visits after the dates changed, the message
    reports both confirmation and removal of the outdated local copy.
