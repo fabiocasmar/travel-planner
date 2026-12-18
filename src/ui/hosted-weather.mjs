@@ -21,7 +21,7 @@ function source() {
 
 // This capability is loaded only by the authenticated owner bundle.
 // Closing the panel, changing stops or leaving the trip cancels consent.
-export function hostedWeather(panel) {
+export function hostedWeather(panel, { appendAdvice, scopedPreferences }) {
   const node = el('section', null, 'forecast-request');
   node.setAttribute('aria-label', t('Optional forecast'));
   const title = el('h3', t('Optional forecast'));
@@ -135,24 +135,26 @@ export function hostedWeather(panel) {
     if (result?.state === 'fresh') {
       const { entry, target } = result;
       const now = Date.now();
-      const report = weatherReport(stop, entry, {}, now);
+      // Recheck priority when a response arrives. Preferences never enter
+      // the request, the provider cache or the manual weather record.
+      const manualFresh = time => Boolean(manual && weatherReport(stop, manual, {}, time).fresh);
+      const manualFirst = manualFresh(now);
+      const preferences = !manualFirst && manual?.usePreferences ? scopedPreferences() : {};
+      const report = weatherReport(stop, entry, preferences, now, manual);
       const age = el('small');
       announce(t('Forecast for {0} · {1}', calendarDate(target.local), stop.timeZone));
       body.append(age, el('p', t('Feels like ') + entry.feelsLike + t(' °C · Wind ') + entry.wind
         + t(' km/h · Rain ') + entry.rain + '%'), attribution);
-      // The manual reading can expire while the request is in flight.
-      const manualFirst = manual && weatherReport(stop, manual, {}, now).fresh;
       if (manualFirst) {
         body.append(el('p', t('Manual entry takes priority for clothing and pace while it is current.')));
-      } else if (report.fresh) body.append(el('p', t('Consider packing · ') + report.consider.map(key => t(key)).join(', ')),
-        el('small', t(report.pace)));
+      } else if (report.fresh) appendAdvice(body, report);
       body.append(forgetButton);
       function updateAge() {
         if (!mounted()) return clear();
         const latest = session.read(stop);
         const time = Date.now();
         if (latest?.state !== 'fresh' || weatherReport(stop, latest.entry, {}, time).fresh !== report.fresh
-            || (manualFirst && !weatherReport(stop, manual, {}, time).fresh)) return render();
+            || manualFresh(time) !== manualFirst) return render();
         const fetched = t('Fetched {0} min ago', latest.age);
         if (age.textContent !== fetched) age.textContent = fetched;
         const end = Math.min(latest.checkedAt, latest.target.epoch * 1000) + 3600000;
