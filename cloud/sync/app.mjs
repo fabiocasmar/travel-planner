@@ -800,7 +800,8 @@ function render() {
     next.id = 'spending-details';
     next.parentElement.open = Boolean(scope && spendingOpenFor === scope);
   }
-  if (!resume && availableControl(focused)) return;
+  // Reattaching the same print button after a live edit can leave focus on the body.
+  if (!resume && document.activeElement === focused && availableControl(focused)) return;
   const { key, id, field, start, end, direction } = target;
   const match = key ? openers.get(key) : id ? byId(id)
     : field && [...panel.querySelectorAll('input,select')].find(item => item.name === field);

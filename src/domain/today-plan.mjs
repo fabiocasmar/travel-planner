@@ -49,7 +49,8 @@ export function localClock(now, zone) {
 // the itinerary's walking pace even when it is part of a transit leg.
 export function pacedLeg(leg, pacePercent = 100) {
   if (leg.minutes == null) return leg;
-  const walking = leg.mode === 'walking' ? leg.minutes : leg.walkingMinutes ?? 0;
+  const walking = leg.mode === 'walking' ? leg.minutes : leg.walkingMinutes;
+  if (walking == null) return leg;
   const walkingMinutes = Math.ceil(walking * pacePercent / 100);
   return { ...leg, walkingMinutes, minutes: leg.minutes + walkingMinutes - walking };
 }
@@ -67,6 +68,16 @@ function spending(trip, day) {
 export function dayClockZone(day, configured) {
   const first = day.visits[0];
   return configured || day.timeZone || first?.timeZone || first?.zone;
+}
+
+// Confirmed visits and then queued visits are in recording order. A leg
+// starts at the last stop recorded on this day, or at the unused origin.
+export function followsProgress(day, index, facts = []) {
+  if (!facts.length) return index === 0;
+  const stops = new Set(day.visits.map(visit => visit.visitId));
+  let last;
+  for (const { visitId } of facts) if (stops.has(visitId)) last = visitId;
+  return day.visits[index - 1]?.visitId === last;
 }
 
 // Take the first unfinished stop in itinerary order, even if already late.
@@ -149,7 +160,8 @@ export function todayPlan(trip, now = Date.now(), approach) {
       if (itineraryOnly) active.problem = 'itinerary';
       else active.minutesUntil = Math.floor(instant / 60000) - Math.floor(now / 60000);
       const lead = visit.lead ?? approach?.(trip, day, index).lead;
-      if (Number.isSafeInteger(lead) && lead >= 0 && date === day.date) {
+      // A saved estimate can predate an out-of-order completion.
+      if (Number.isSafeInteger(lead) && lead >= 0 && date === day.date && followsProgress(day, index, trip.visitFacts)) {
         active.departure = localClock(instant - lead * 60000, zone);
         if (!itineraryOnly) active.departure.remaining = active.minutesUntil - lead;
       }
