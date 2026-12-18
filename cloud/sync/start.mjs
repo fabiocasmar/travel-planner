@@ -35,10 +35,39 @@ function mountAccess(container, context) {
   });
 }
 
-let historyPanel, historyKey, pollTrip;
+// A poll is an interactive editor. Keep it inside the extension area,
+// which hides controls while offline or checking access. History is a
+// separate read-only panel that can be removed on every interruption.
+let poll;
+const pollKey = state => state.scope + ':' + state.role + ':' + state.trip.tripId;
+function closePoll() {
+  poll?.panel.remove();
+  poll = undefined;
+}
+
+function mountGroupPoll(container, { state, client }) {
+  const key = pollKey(state);
+  if (poll?.key === key) {
+    poll.trip = state.trip;
+    return;
+  }
+  closePoll();
+  if (state.phase !== 'confirmed') return;
+  const panel = document.createElement('div');
+  const current = { panel, key, trip: state.trip };
+  poll = current;
+  container.append(panel);
+  import('./polls.mjs').then(({ mountPoll }) => {
+    if (panel.isConnected) mountPoll(panel, { role: state.role, trip: () => current.trip, request: client.poll });
+  }).catch(() => {
+    if (panel.isConnected) bindText(panel, () => t('Poll unavailable. Reload to try again.'));
+  });
+}
+
+let historyPanel, historyKey;
 function closeHistory() {
   historyPanel?.remove();
-  historyPanel = historyKey = pollTrip = undefined;
+  historyPanel = historyKey = undefined;
 }
 
 window.addEventListener('offline', closeHistory);
@@ -49,10 +78,7 @@ function mountHistory(container, { state, client }) {
   // Hold a reader's current page and focus while edits arrive, including
   // this client's pending save. A different scope must fetch its own page.
   if (historyKey === key && !state.refreshing && !state.showSavedDay
-      && ['confirmed', 'pending', 'conflict', 'rejected', 'offline'].includes(state.phase)) {
-    pollTrip = state.trip;
-    return;
-  }
+      && ['confirmed', 'pending', 'conflict', 'rejected', 'offline'].includes(state.phase)) return;
   closeHistory();
   if (state.phase !== 'confirmed') return;
   const panel = document.createElement('div');
@@ -61,14 +87,6 @@ function mountHistory(container, { state, client }) {
   // Every active role can read itinerary history, independently of the
   // optional files, chat and invitation features.
   container.after(panel);
-  pollTrip = state.trip;
-  const polls = document.createElement('div');
-  panel.append(polls);
-  import('./polls.mjs').then(({ mountPoll }) => {
-    if (polls.isConnected) mountPoll(polls, { role: state.role, trip: () => pollTrip, request: client.poll });
-  }).catch(() => {
-    if (polls.isConnected) bindText(polls, () => t('Poll unavailable. Reload to try again.'));
-  });
   import('./activity.mjs').then(({ mountActivity }) => {
     if (panel.isConnected) mountActivity(panel, client.history);
   }).catch(() => {
@@ -280,6 +298,7 @@ if (offline.planner) {
 mountSharedTrip({
   ...offline,
   onChange(next) {
+    if (poll && (!next.trip || poll.key !== pollKey(next))) closePoll();
     if (!next.trip || next.refreshing || next.showSavedDay) closeHistory();
     offline.onChange?.(next);
     // Keep ordinary form inputs, but a proposal that was already granted
@@ -289,10 +308,12 @@ mountSharedTrip({
   mount(container, context) {
     mountAccess(container, context);
     mountHistory(container, context);
+    mountGroupPoll(container, context);
     mountFiles(container, context);
     mountChat(container, context);
   },
   onExit(reason, scope) {
+    closePoll();
     closeHistory();
     closeInvitations();
     pendingReview = undefined;
