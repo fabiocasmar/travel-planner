@@ -169,3 +169,138 @@ test('direct owner printing stays private and current before opening a trip and 
   await page.locator('#print-itinerary').waitFor();
   await check(planner[noDays]);
 });
+
+test('a suspended shared print preview restores only the final confirmed render in one turn', async t => {
+  const { build } = await import('esbuild');
+  const bundled = await build({ entryPoints: ['src/ui/print.mjs'], bundle: true, write: false,
+    format: 'iife', globalName: 'printer' });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ offline: true });
+  page.setDefaultTimeout(3500);
+  await page.setContent('<main></main>');
+  await page.addScriptTag({ content: bundled.outputFiles[0].text });
+  await page.evaluate(() => {
+    const render = printer.createSharedPrinter();
+    const region = document.querySelector('main');
+    const open = window.open;
+    window.open = (...args) => {
+      const child = open(...args);
+      child.print = () => {};
+      return child;
+    };
+    window.update = (revision, name, phase = 'confirmed') => {
+      const trip = { tripId: 'trial', revision, days: [
+        { dayId: 'first', offset: 0, date: '2037-06-02', visits: [{ visitId: 'stop', name, location: 'Selected address' }] },
+        { dayId: 'other', offset: 1, date: '2037-06-03', visits: [{ name: 'Omitted stop' }] },
+      ] };
+      const button = render({ phase, trip, scope: 'same', role: 'viewer' });
+      if (button && region.firstElementChild !== button) region.replaceChildren(button);
+    };
+    update(1, 'Earlier stop');
+    region.firstElementChild.focus();
+    update(1, 'Earlier stop');
+  });
+  assert.ok(await page.locator('#print-itinerary').evaluate(button => document.activeElement === button));
+  await page.getByRole('button', { name: 'Print itinerary' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Print preview' });
+  await dialog.getByLabel('Addresses and time zones').check();
+  const submit = dialog.getByRole('button', { name: 'Print or save PDF' });
+  const [before] = await Promise.all([page.waitForEvent('popup'), submit.click()]);
+  await page.evaluate(() => {
+    update(1, 'Earlier stop', 'loading');
+    update(1, 'Earlier stop');
+    update(2, 'Latest stop');
+  });
+  assert.match(await dialog.locator('.itinerary-paper').innerText(), /Latest stop/);
+  assert.match(await dialog.getByRole('alert').innerText(), /selected itinerary changed/);
+  assert.ok(await dialog.getByLabel('Addresses and time zones').isChecked());
+  assert.equal(await dialog.count(), 1);
+  if (!before.isClosed()) await before.waitForEvent('close');
+  const [after] = await Promise.all([page.waitForEvent('popup'), submit.click()]);
+  assert.match(await after.locator('body').innerText(), /Latest stop/);
+  assert.doesNotMatch(await after.locator('body').innerText(), /Earlier stop|Omitted stop/);
+  await page.evaluate(() => {
+    update(2, 'Latest stop', 'loading');
+    update(3, 'Pending stop');
+    // The hosting page can defer replacing the controls during this check.
+    update(3, 'Pending stop', 'loading');
+  });
+  assert.equal(await dialog.count(), 0);
+  assert.equal(await page.locator('#print-itinerary').isDisabled(), true);
+  await page.evaluate(() => update(3, 'Pending stop'));
+  assert.equal(await page.locator('#print-itinerary').isEnabled(), true);
+  assert.match(await dialog.locator('.itinerary-paper').innerText(), /Pending stop/);
+});
+
+test('shared print tracks changed days and optional sections without stealing focus on late cancellation', async t => {
+  const { build } = await import('esbuild');
+  const bundled = await build({ entryPoints: ['src/ui/print.mjs'], bundle: true, write: false,
+    format: 'iife', globalName: 'printer' });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ offline: true });
+  page.setDefaultTimeout(3500);
+  await page.setContent('<main></main>');
+  await page.addScriptTag({ content: bundled.outputFiles[0].text });
+  await page.evaluate(() => {
+    const render = printer.createSharedPrinter();
+    const region = document.querySelector('main');
+    const open = window.open;
+    window.open = (...args) => {
+      const child = open(...args);
+      child.print = () => {};
+      return child;
+    };
+    window.show = (revision, ids, paid = false, scope = 'same') => {
+      const days = ids.map((dayId, offset) => ({
+        dayId, offset, date: '2037-06-0' + (offset + 1), visits: [{ visitId: dayId, name: 'Visit ' + dayId }],
+      }));
+      const trip = { tripId: 'trial', title: 'Chosen title', revision, days, currency: 'EUR', reservations: [],
+        expenses: paid ? [{ dayId: 'B', amountMinor: 1550 }] : [] };
+      const button = render({ phase: 'confirmed', trip, scope, role: 'viewer' });
+      region.replaceChildren(button);
+    };
+    show(1, ['A', 'B', 'C']);
+  });
+  await page.locator('#print-itinerary').click();
+  const dialog = page.getByRole('dialog');
+  const submit = dialog.getByRole('button', { name: 'Print or save PDF' });
+  const days = dialog.locator('.print-days input');
+  await days.nth(1).check();
+  await days.nth(1).focus();
+  await page.evaluate(() => show(2, ['B', 'C', 'D'], true));
+  assert.deepEqual(await days.evaluateAll(inputs => inputs.map(node => node.checked)), [true, false, false]);
+  assert.ok(await days.first().evaluate(node => node === document.activeElement));
+  assert.match(await dialog.getByRole('alert').innerText(), /selected itinerary changed/);
+  const payments = dialog.getByLabel('Payments in trip currency');
+  await payments.check();
+  assert.match(await dialog.locator('.itinerary-paper').innerText(), /15\.50/);
+  const [child] = await Promise.all([page.waitForEvent('popup'), submit.click()]);
+  await payments.focus();
+  await page.evaluate(() => show(3, ['B', 'C', 'D', 'E'], true));
+  assert.ok(!child.isClosed());
+  const closed = child.waitForEvent('close');
+  await child.evaluate(() => { setTimeout(() => dispatchEvent(new Event('afterprint'))); });
+  await closed;
+  assert.ok(await payments.evaluate(node => node === document.activeElement));
+  await page.evaluate(() => show(4, ['B', 'C', 'D', 'E']));
+  assert.equal(await payments.count(), 0);
+  assert.doesNotMatch(await dialog.locator('.itinerary-paper').innerText(), /15\.50/);
+  assert.match(await dialog.getByRole('alert').innerText(), /selected itinerary changed/);
+  assert.ok(await dialog.evaluate(node => node.contains(document.activeElement)));
+  // A watch event cannot silently accept a checkbox restored by the browser.
+  await dialog.getByLabel('Trip title').evaluate(node => { node.checked = true; });
+  await page.evaluate(() => show(5, ['B', 'C', 'D', 'E']));
+  assert.equal(await dialog.locator('.paper-title').count(), 0);
+  await submit.click();
+  assert.equal(await dialog.locator('.paper-title').innerText(), 'Chosen title');
+  assert.match(await dialog.getByRole('alert').innerText(), /Selections changed/);
+  await page.evaluate(() => show(6, ['B', 'C', 'D', 'E']));
+  assert.match(await dialog.getByRole('alert').innerText(), /Selections changed/);
+  await page.evaluate(() => show(7, ['B', 'C', 'D', 'E'], true, 'another'));
+  assert.equal(await dialog.count(), 0);
+  await page.locator('#print-itinerary').click();
+  assert.ok(!(await payments.isChecked()));
+  assert.ok(!(await dialog.getByLabel('Trip title').isChecked()));
+});

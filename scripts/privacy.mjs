@@ -25,7 +25,14 @@ function scan(scope, name, data) {
       issues.add('unapproved screenshot');
     }
   } else if (data.includes(0) || !isUtf8(data)) issues.add('binary file');
-  const text = name + '\n' + (data?.toString() ?? '');
+  let text = name + '\n' + (data?.toString() ?? '');
+  // In this archived source file the hyphen in one comment looks like
+  // a reference separator. Account for that exact sentence only. Scan
+  // the rest of the file and all current copies with the normal rules.
+  if (scope.startsWith('history ') && name === 'cloud/sync/offline.mjs' && data
+      && createHash('sha256').update(data).digest('hex') === '79584d62dd63a10979c4903ea574986b9df56c60eaca1837466baac05f36b945') {
+    text = text.replace(['// even at the same revision to drop reservation', 'derived lock flags.'].join('-'), '');
+  }
   for (const category of privateCategories(text)) issues.add(category);
   for (const category of issues) {
     console.error(`${scope}: ${category}`);

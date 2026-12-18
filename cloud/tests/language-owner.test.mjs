@@ -1555,6 +1555,160 @@ test('a poll outcome review uses the displayed revision after a late same-trip s
   assert.deepEqual(errors, []);
 });
 
+function ownerVote(open = true) {
+  return { id: 'choice', kind: 'activity', labels: ['Bay', 'Lake'], counts: [1, 0], leaders: [0], mine: 0,
+    status: open ? 'open' : 'closed', version: 1 };
+}
+
+test('poll navigation protects a changed ballot and a pending vote but allows viewing totals', async t => {
+  const { page, db, trip, url, click, button, errors } = await setup(t);
+  const other = await db.saveTrip(createTrip({ title: 'Another trip' }));
+  const next = url.replace(trip.tripId, other.tripId);
+  const started = Promise.withResolvers(), release = Promise.withResolvers();
+  t.after(() => release.resolve());
+  await page.route('**/planner/api', async route => {
+    const { action, input } = route.request().postDataJSON();
+    if (action !== 'poll') return route.fallback();
+    if (input.op === 'load') return route.fulfill({ json: { poll: ownerVote() } });
+    assert.equal(input.op, 'vote');
+    started.resolve();
+    await release.promise;
+    return route.fulfill({ json: { poll: { ...ownerVote(), mine: 1, counts: [0, 1], leaders: [1], version: 2 } } });
+  });
+  const blocked = async () => {
+    await page.goto(next);
+    await page.waitForURL(url);
+    await page.getByText('Finish or cancel your edits before opening a different trip link.').waitFor();
+  };
+  await page.goto(url);
+  await click('Group poll');
+  await page.getByRole('radio', { name: 'Lake' }).press('Space');
+  await blocked();
+  await button('Change vote').press('Enter');
+  await started.promise;
+  await blocked();
+  release.resolve();
+  await page.getByText('Vote saved.', { exact: true }).waitFor();
+  await page.goto(next);
+  await page.waitForFunction(id => document.querySelector('#workspace').dataset.active === id
+    || location.hash !== '#trip=' + id, other.tripId);
+  assert.equal(page.url(), next);
+  await page.getByRole('heading', { name: other.title, level: 1 }).waitFor();
+  assert.equal(await page.locator('#group-poll').isVisible(), false);
+  assert.deepEqual(errors, []);
+});
+
+for (const mode of ['draft', 'vote', 'review', 'totals after returning']) {
+  test('poll state and keyboard focus survive an inline save · ' + mode, async t => {
+    const { page, click, trip, url, button, errors } = await setup(t);
+    const field = name => page.getByRole(name.startsWith('Option') ? 'textbox' : 'combobox', { name, exact: true });
+    const started = Promise.withResolvers(), release = Promise.withResolvers();
+    t.after(() => release.resolve());
+    const approvals = [];
+    await page.route('**/planner/api', async route => {
+      const { action, input } = route.request().postDataJSON();
+      if (action === 'save') {
+        started.resolve();
+        await release.promise;
+      }
+      if (action !== 'poll') return route.fallback();
+      if (input.op === 'load') return route.fulfill({ json: { poll: ownerVote(mode === 'vote') } });
+      if (input.op === 'preview') return route.fulfill({ json: { kind: 'activity', label: 'Bay', day: 2, review: 'first' } });
+      approvals.push(input);
+      return route.fulfill({ status: 409 });
+    });
+    await page.goto(url);
+    await click('Archive');
+    await started.promise;
+    if (mode === 'totals after returning') {
+      await click('My trips');
+      await click(trip.title);
+    }
+    await button('Group poll').press('Enter');
+    const panel = page.locator('#group-poll');
+    await panel.getByText('Total votes · 1', { exact: true }).waitFor();
+    let focus;
+    if (mode === 'draft') {
+      await button('New poll').press('Enter');
+      await field('Poll topic').selectOption('accommodation');
+      await field('Option 1').fill('South');
+      await field('Option 2').fill('North');
+      await panel.getByRole('checkbox').press('Space');
+      focus = field('Option 2');
+    } else if (mode === 'review') {
+      await field('Add to day').selectOption(trip.days[1].dayId);
+      await button('Review outcome').press('Enter');
+      focus = button('Apply to trip');
+    } else if (mode === 'vote') {
+      focus = panel.getByRole('radio', { name: 'Lake' });
+      await focus.press('Space');
+    } else focus = button('Refresh poll');
+    await focus.focus();
+    const original = await focus.elementHandle();
+    release.resolve();
+    await page.waitForFunction(() => !document.getElementById('newer-save').hidden
+      || [...document.querySelectorAll('button')].some(button => button.textContent === 'Unarchive'));
+    assert.ok(await button('Unarchive').isVisible());
+    assert.ok(await panel.isVisible());
+    assert.ok(await original.evaluate(node => document.activeElement === node));
+    if (mode === 'draft') {
+      assert.equal(await field('Poll topic').inputValue(), 'accommodation');
+      assert.equal(await field('Option 1').inputValue(), 'South');
+      assert.equal(await field('Option 2').inputValue(), 'North');
+      assert.ok(await panel.getByRole('checkbox').isChecked());
+    } else if (mode === 'vote') assert.ok(await focus.isChecked());
+    else if (mode === 'review') {
+      await focus.press('Enter');
+      await panel.getByText(/trip changed/).waitFor();
+      assert.equal(approvals.length, 1);
+      assert.equal(approvals[0].expectedRevision, trip.revision);
+      assert.equal(approvals[0].dayId, trip.days[1].dayId);
+    }
+    assert.deepEqual(errors, []);
+  });
+}
+
+test('poll navigation protects a pending close and a draft, then releases the discarded form after a failed read', async t => {
+  const { page, db, trip, url, click, button, errors } = await setup(t);
+  const other = await db.saveTrip(createTrip({ title: 'Next trip' }));
+  const next = url.replace(trip.tripId, other.tripId);
+  const started = Promise.withResolvers(), release = Promise.withResolvers();
+  t.after(() => release.resolve());
+  let loads = 0;
+  await page.route('**/planner/api', async route => {
+    const { action, input } = route.request().postDataJSON();
+    if (action !== 'poll') return route.fallback();
+    if (input.op === 'load') {
+      if (++loads > 1) return route.abort();
+      return route.fulfill({ json: { poll: ownerVote() } });
+    }
+    assert.equal(input.op, 'close');
+    started.resolve();
+    await release.promise;
+    return route.fulfill({ json: { poll: ownerVote(false) } });
+  });
+  await page.goto(url);
+  await click('Group poll');
+  await button('Close poll').press('Enter');
+  await started.promise;
+  await page.goto(next);
+  await page.waitForURL(url);
+  release.resolve();
+  await button('New poll').press('Enter');
+  await page.getByRole('textbox', { name: 'Option 1' }).fill('Cliffs');
+  await page.goto(next);
+  await page.waitForURL(url);
+  assert.equal(await page.getByRole('textbox', { name: 'Option 1' }).inputValue(), 'Cliffs');
+  await click('Group poll');
+  await click('Group poll');
+  await page.locator('#group-poll [role=alert]').waitFor();
+  await page.goto(next);
+  await page.waitForFunction(id => document.querySelector('#workspace').dataset.active === id
+    || location.hash !== '#trip=' + id, other.tripId);
+  assert.equal(page.url(), next);
+  assert.deepEqual(errors, []);
+});
+
 for (const superseded of [false, true]) {
   test('an invalid template chosen during library navigation waits for that view and respects a newer selection · ' + superseded, async t => {
     const { page, click, url, errors } = await setup(t);
