@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { auditRepository } from './audit-git.mjs';
 import { version as esbuild } from 'esbuild';
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -73,7 +73,9 @@ export function inventory(root) {
 }
 
 function sourceRevision(root) {
-  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: 'pipe' }).trim();
+  const { git: run, findings } = auditRepository(root);
+  check(!findings.length);
+  const git = (...args) => run(...args).toString().trim();
   check(!git('rev-parse', '--show-prefix'));
   check(!git('status', '--porcelain', '--untracked-files=all', '--ignore-submodules=none'));
   const revision = git('rev-parse', '--verify', 'HEAD');

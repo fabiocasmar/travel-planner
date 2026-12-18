@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { isUtf8 } from 'node:buffer';
-import { execFileSync } from 'node:child_process';
+import { auditRepository } from './audit-git.mjs';
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { privateCategories } from './privacy-rules.mjs';
@@ -33,10 +33,6 @@ function scan(scope, name, data) {
   }
 }
 
-function git(...args) {
-  return execFileSync('git', args, { stdio: 'pipe', maxBuffer: 32 * 1024 * 1024 });
-}
-
 function entries(data) {
   return data.toString().split('\0').filter(Boolean).map(line => {
     const separator = line.indexOf('\t');
@@ -49,7 +45,7 @@ function entries(data) {
 
 const relay = /^(?:[a-z0-9_+.-]+@users\.noreply\.github\.com|noreply@github\.com)$/i;
 
-function auditReferences(strict) {
+function auditReferences(git, strict) {
   const seen = new Set();
   let names = 0, tags = 0;
   for (const ref of git('for-each-ref', '--format=%(objectname) %(refname)').toString().trim().split('\n')) {
@@ -92,7 +88,7 @@ function auditReferences(strict) {
   return tags;
 }
 
-function auditIdentities(strict) {
+function auditIdentities(git, strict) {
   // Raw identities matter even if a mailmap hides them in ordinary log views.
   const records = git('log', '--all', '-z', '--format=%ae%x00%ce').toString().split('\0');
   let count = 0;
@@ -106,7 +102,7 @@ function auditIdentities(strict) {
   return count;
 }
 
-function auditGit() {
+function auditGit(git) {
   if (git('rev-parse', '--is-shallow-repository').toString().trim() !== 'false') {
     throw new Error('Full history required');
   }
@@ -142,10 +138,16 @@ function auditPackage(directory, name = '') {
 }
 
 try {
-  auditGit();
+  const { git, findings } = auditRepository(process.cwd());
+  for (const finding of findings) {
+    console.error(finding);
+    process.exitCode = 1;
+  }
+  // Still inspect the real parent chain and identities after an override.
+  auditGit(git);
   const args = process.argv.slice(2);
   const strict = args.includes('--metadata');
-  const identityAdvisories = { commits: auditIdentities(strict), tags: auditReferences(strict) };
+  const identityAdvisories = { commits: auditIdentities(git, strict), tags: auditReferences(git, strict) };
   if (args.includes('--distribution')) {
     if (args.some(arg => !['--metadata', '--distribution', '--with-example'].includes(arg))) throw new Error();
     if (!process.exitCode) {
