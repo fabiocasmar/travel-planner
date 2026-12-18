@@ -590,6 +590,10 @@ test('the hosted owner can duplicate a shared trip once even after a lost reply'
   const url = origin + '/planner/#trip=' + tripId;
   await page.goto(url);
   await button('Duplicate trip').click();
+  await page.getByLabel('Copy name', { exact: true }).fill('https://example.invalid/');
+  await button('Create private copy').click();
+  await page.getByRole('dialog').getByRole('alert').filter({ hasText: /Remove contact/ }).waitFor({ timeout: 2200 });
+  assert.deepEqual(attempts, []);
   await page.getByLabel('Copy name', { exact: true }).fill('Quiet trip');
   await page.getByLabel('New start date').fill('2032-02-29');
   await button('Create private copy').click();

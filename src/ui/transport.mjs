@@ -41,8 +41,9 @@ export function labelLeg(link, origin, destination) {
   link.setAttribute('aria-label', link.textContent + t(' from ') + origin.trim() + t(' to ') + destination.trim());
 }
 
-function operatorSettings({ city, label, address, save }) {
+function operatorSettings({ visitId, city, label, address, save }) {
   const details = element('details');
+  details.id = 'trip-operator-' + visitId;
   const input = element('input');
   input.type = 'url';
   input.placeholder = 'https://';
@@ -128,7 +129,7 @@ export function renderDirections(visit, previous, trip, changeMode) {
     if (!key) return;
 
     output.append(operatorSettings({
-      city, label: t(label), address,
+      visitId: visit.visitId, city, label: t(label), address,
       async save(value) {
         if (value !== null && !route(value).url) return t('Enter a public HTTPS link without credentials.');
         try {

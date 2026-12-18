@@ -114,6 +114,8 @@ function duplicateForm(trip, duplicate) {
       ? t('If saving is interrupted, retry here with the same choices. Check My trips and Trash before reopening this dialog to start a new copy.')
       : t('If saving is interrupted, check My trips before trying again. Use a different name for another copy.'), 'wide'),
   ], async data => {
+    const selected = options(data);
+    inspectDuplicate(trip, selected);
     const grid = form.querySelector('.fields');
     // The shared editor locks submit, Cancel and Escape synchronously.
     // Keep the progress message outside the inert fields during the write.
@@ -122,7 +124,7 @@ function duplicateForm(trip, duplicate) {
     progress.textContent = t('Creating private copy…');
     progress.scrollIntoView({ block: 'nearest' });
     try {
-      await duplicate(options(data), () => form.isConnected && form.closest('dialog')?.open);
+      await duplicate(selected, () => form.isConnected && form.closest('dialog')?.open);
     } finally {
       progress.hidden = true;
       progress.textContent = '';
@@ -151,11 +153,21 @@ function duplicateForm(trip, duplicate) {
       if (copy.destinations.length) preview.append(el('p', copy.destinations.join(' · ')));
       if (copy.budgetMinor != null) preview.append(el('p', t('Budget · ') + money(copy.budgetMinor, copy.currency)));
       const list = el('ul');
+      const routes = copy.routeData;
+      const pins = new Set(routes?.stops.filter(s => s.latitude != null && s.longitude != null).map(s => s.visitId));
+      const estimate = item => item.estimateMinor == null ? '' : money(item.estimateMinor, copy.currency);
+      const detail = visit => [visit.name, [visit.time, visit.timeZone].filter(Boolean).join(' '),
+        visit.location, visit.city, pins.has(visit.visitId) && t('Map pin'), estimate(visit)].filter(Boolean).join(' · ');
       for (const day of copy.days) {
-        if (day.visits.length) list.append(el('li', (calendarDate(day.date) || t('Day ') + (day.offset + 1)) + ' · '
-          + day.visits.map(visit => visit.name).join(' → ')));
+        const route = routes?.days.find(row => row.dayId === day.dayId);
+        const stops = day.visits.map(detail);
+        const legs = routes?.legs.filter(leg => leg.dayId === day.dayId && leg.estimateMinor != null) ?? [];
+        const items = [stops.join(' → '), route?.startTime, route?.origin && t('From · ') + route.origin,
+          route?.returnTo && t('Return · ') + route.returnTo,
+          legs.length && t('Travel estimates · ') + legs.map(estimate).join(' + ')].filter(Boolean);
+        if (items.length) list.append(el('li', (calendarDate(day.date) || t('Day ') + (day.offset + 1)) + ' · ' + items.join(' · ')));
       }
-      for (const item of copy.pendingVisits ?? []) list.append(el('li', t('Pending · ') + item.name));
+      for (const item of copy.pendingVisits ?? []) list.append(el('li', t('Pending · ') + detail(item)));
       for (const task of tasks) {
         const due = calendarDate(task.due);
         list.append(el('li', task.title + ' · ' + (due ? (due === task.due ? due : due.replace('T', ' ')) : t('Date pending'))));
