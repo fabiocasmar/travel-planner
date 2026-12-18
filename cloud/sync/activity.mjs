@@ -32,6 +32,10 @@ function entry({ revision, author, at, changes }) {
   const label = revision === null ? 'Access' : 'Revision ' + revision;
   row.append(el('strong', label + ' · ' + roles[author]), time);
   for (const { item, operation, number, day, count } of changes) {
+    if (item === 'history') {
+      row.append(el('small', 'Some earlier changes could not be read.'));
+      continue;
+    }
     const target = items[item] + (number ? ' ' + number : '');
     const pending = ['visit', 'estimate', 'visitRecord'].includes(item);
     const position = day ? 'Day ' + day + ' · ' + target : pending ? 'Pending · ' + target : target;
@@ -90,11 +94,12 @@ export function mountActivity(container, request) {
         ? 'Newest first. Positions refer to the time of each change. Up to 50 changes are kept per trip.'
         : 'No changes to show for this filter.';
       panel.append(filter, list, controls);
-      select.focus();
+      // A delayed response must not move focus out of another form.
+      if (document.activeElement === toggle || document.activeElement === document.body) select.focus();
     } catch {
       if (!active()) return;
       status.textContent = 'History unavailable. Reload the latest changes.';
-      panel.append(button('Latest changes', () => load('all')));
+      panel.append(button('Latest changes', () => load(topic)));
     }
   }
 }

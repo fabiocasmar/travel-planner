@@ -1897,6 +1897,18 @@ test('two roles in the trip history stay ordered after reload and lose older pay
     await list.getByLabel('Filter changes').selectOption('spending');
     await list.getByText('Revision 11 · Owner', { exact: true }).waitFor();
     assert.doesNotMatch(await list.innerText(), /@|Unpublished|Sensitive code|Ferry ticket|Park renamed|565/);
+    if (page === shared) {
+      await button(shared, 'Older changes').tap();
+      await list.getByText('Revision 3 · Owner').waitFor();
+      const filter = list.getByLabel('Filter changes');
+      await filter.focus();
+      const older = await list.innerText();
+      await owner.json({ action: 'save', trip: { ...trip, title: 'Long weekend' }, expectedRevision: trip.revision });
+      await shared.getByText('Revision 12', { exact: true }).waitFor();
+      assert.equal(await list.innerText(), older);
+      assert.equal(await filter.inputValue(), 'spending');
+      assert.ok(await filter.evaluate(node => node === document.activeElement));
+    }
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   }
   await invite({ action: 'update', email, expectedVersion: version, role: 'viewer',
@@ -1911,7 +1923,9 @@ test('two roles in the trip history stay ordered after reload and lose older pay
   await shared.reload();
   await button(shared, 'Change history').tap();
   await panel(shared).getByText('Revision 2 · Editor', { exact: true }).waitFor();
-  assert.equal(await panel(shared).locator('time').count(), 2);
+  assert.deepEqual(await panel(shared).locator('li > strong').allTextContents(), [
+    'Revision 12 · Owner', 'Revision 2 · Editor', 'Revision 1 · Owner',
+  ]);
   assert.doesNotMatch(await panel(shared).innerText(), /Payment|spending|access|reservation|private/i);
   await invite({ action: 'revoke', email });
   await shared.getByText('Access ended', { exact: true }).waitFor();

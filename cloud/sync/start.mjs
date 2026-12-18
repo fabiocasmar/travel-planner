@@ -30,18 +30,25 @@ function mountAccess(container, context) {
   });
 }
 
-let historyPanel;
+let historyPanel, historyKey;
 function closeHistory() {
   historyPanel?.remove();
-  historyPanel = undefined;
+  historyPanel = historyKey = undefined;
 }
+
+window.addEventListener('offline', closeHistory);
 
 // The offline shell never needs this module or a copy of the history.
 function mountHistory(container, { state, client }) {
+  const key = state.scope + ':' + state.role;
+  // Hold a reader's current page and focus while edits arrive, including
+  // this client's pending save. A different scope must fetch its own page.
+  if (historyKey === key && (state.phase === 'confirmed' || state.phase === 'pending')) return;
   closeHistory();
   if (state.phase !== 'confirmed') return;
   const panel = document.createElement('div');
   historyPanel = panel;
+  historyKey = key;
   // Every active role can read itinerary history, independently of the
   // optional files, chat and invitation features.
   container.after(panel);

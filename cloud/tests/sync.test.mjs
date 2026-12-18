@@ -1566,3 +1566,108 @@ test('a protected venue change keeps the itinerary editor signed in and the draf
   assert.deepEqual(next.routeData.legs, trip.routeData.legs);
   assert.deepEqual(next.reservations, trip.reservations);
 });
+
+async function olderActivity(t) {
+  const { trip, phone } = await fixture(t);
+  const { tripId } = trip;
+  let latest = trip;
+  const rename = async () => {
+    latest = (await plans.apply('host', tripId, {
+      key: 'rename-' + latest.revision, base: baseOf(latest),
+      operation: { type: 'edit', visitId: trip.days[0].visits[0].visitId, changes: { name: 'Stop ' + latest.revision } },
+    })).trip;
+  };
+  for (let i = 0; i < 9; i++) await rename();
+  const { page, tap, text, fill } = await phone('partner');
+  await tap('Change history');
+  const panel = page.getByRole('region', { name: 'Trip history' });
+  const filter = panel.getByLabel('Filter changes');
+  await filter.selectOption('itinerary');
+  await panel.getByText('Revision 10 · Owner').waitFor();
+  return { page, panel, filter, tap, text, fill, rename };
+}
+
+test('live changes preserve an older activity history page, filter and focus through remote edits and a local save', async t => {
+  const { page, panel, filter, tap, text, fill, rename } = await olderActivity(t);
+  await tap('Older changes');
+  await panel.getByText('Revision 2 · Owner').waitFor();
+  await filter.focus();
+  const previous = await panel.innerText();
+  await rename();
+  await text('Revision 11');
+  assert.equal(await panel.count(), 1);
+  assert.equal(await filter.inputValue(), 'itinerary');
+  assert.ok(await filter.evaluate(node => node === document.activeElement));
+  assert.equal(await panel.innerText(), previous);
+  await tap('Rename Gallery');
+  await fill('Activity name', 'Updated gallery');
+  await tap('Save activity');
+  await text('Revision 12');
+  assert.equal(await panel.innerText(), previous);
+  await tap('Latest changes');
+  await panel.getByText('Revision 12 · Editor').waitFor();
+  assert.equal(await filter.inputValue(), 'itinerary');
+  await visibility(page, true);
+  assert.equal(await panel.count(), 0);
+  await visibility(page, false);
+  await text('Confirmed');
+  assert.equal(await panel.count(), 0);
+});
+
+test('an expired history page recovers at the latest entries of the same topic', async t => {
+  const { page, panel, filter, tap } = await olderActivity(t);
+  const seen = [];
+  await page.route('**/shared/api', async route => {
+    if (sharedAction(route.request()) === 'history') {
+      const { input } = route.request().postDataJSON();
+      seen.push(input.topic);
+      if (input.before) return route.fulfill({ status: 409, json: {} });
+    }
+    return route.continue();
+  });
+  await tap('Older changes');
+  await panel.getByText('History unavailable. Reload the latest changes.').waitFor();
+  await tap('Latest changes');
+  await panel.getByText('Revision 10 · Owner').waitFor();
+  assert.equal(await filter.inputValue(), 'itinerary');
+  assert.deepEqual(seen, ['itinerary', 'itinerary']);
+});
+
+test('a delayed activity history response keeps focus with the draft and cannot outlive revocation', { timeout: 20000 }, async t => {
+  const { trip, phone } = await fixture(t);
+  const { page, tap, text, fill } = await phone('partner');
+  const gate = () => ({ arrived: Promise.withResolvers(), release: Promise.withResolvers(), sent: Promise.withResolvers() });
+  let current = gate();
+  await page.route('**/shared/api', async route => {
+    if (sharedAction(route.request()) !== 'history') return route.continue();
+    const block = current;
+    const result = await route.fetch();
+    block.arrived.resolve();
+    await block.release.promise;
+    await route.fulfill({ response: result }).catch(() => {});
+    block.sent.resolve();
+  });
+  await tap('Change history');
+  await current.arrived.promise;
+  await plans.apply('host', trip.tripId, {
+    key: 'live-rename', base: baseOf(trip),
+    operation: { type: 'edit', visitId: trip.days[0].visits[0].visitId, changes: { name: 'Harbor' } },
+  });
+  await text('Revision 2');
+  await tap('Rename Gallery');
+  await fill('Activity name', 'Keep this draft');
+  current.release.resolve();
+  const panel = page.getByRole('region', { name: 'Trip history' });
+  await panel.getByText('Revision 1 · Owner').waitFor();
+  assert.ok(await page.getByLabel('Activity name').evaluate(node => node === document.activeElement));
+  await tap('Cancel draft');
+  current = gate();
+  await tap('Latest changes');
+  await current.arrived.promise;
+  await access.revoke('host', trip.tripId, 'partner');
+  await text('Access ended');
+  current.release.resolve();
+  await current.sent.promise;
+  assert.equal(await panel.count(), 0);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Keep this draft|Revision 2 · Owner/);
+});

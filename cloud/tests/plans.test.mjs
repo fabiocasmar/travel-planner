@@ -242,7 +242,9 @@ test('activity history rejects a tainted record without blocking owner revocatio
   await access.revoke('owner', tripId, 'visitor');
   await assert.rejects(plans.load('visitor', tripId));
   const log = await plans.history('owner', tripId, { topic: 'all', before: null });
-  assert.deepEqual(log.entries.map(row => row.changes), [[{ item: 'access', operation: 'revoked' }]]);
+  assert.deepEqual(log.entries.map(row => row.changes), [
+    [{ item: 'access', operation: 'revoked' }, { item: 'history', operation: 'omitted' }],
+  ]);
 });
 
 test('activity history identifies the reviewed stop after a same-day reorder', async () => {

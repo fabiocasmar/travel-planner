@@ -10,9 +10,9 @@ const pageSize = 8;
 const topics = {
   trip: 'itinerary', visit: 'itinerary', visitRecord: 'itinerary',
   payment: 'spending', estimate: 'spending', settlement: 'spending',
-  reservationRecord: 'reservations', access: 'private', details: 'private',
+  reservationRecord: 'reservations', access: 'private', details: 'private', history: 'private',
 };
-const ownerOnly = new Set(['settlement', 'details', 'access']);
+const ownerOnly = new Set(['settlement', 'details', 'access', 'history']);
 const actions = [
   'created', 'shared', 'restored', 'added', 'removed', 'edited', 'moved', 'completed',
   'reversed', 'approved', 'undone', 'rescheduled', 'invited', 'joined', 'revoked', 'linked', 'unlinked',
@@ -24,34 +24,59 @@ function check(value) {
   if (!value) throw new TypeError('Invalid activity history.');
 }
 
-// Read only the versioned vocabulary. Reject unexpected properties even
-// on private entries before returning any rows or using their cursors.
-function read(activity) {
-  if (activity === undefined) return [];
-  check(typeof activity === 'string' && Buffer.byteLength(activity) <= maxBytes);
-  const entries = JSON.parse(activity);
-  check(Array.isArray(entries) && entries.length <= maxEntries);
-  for (const row of entries) {
-    requireFields(row, ['key', 'revision', 'at', 'author', 'changes']);
-    check(validKey(row.key) && (row.revision === null || positive(row.revision))
-      && Number.isSafeInteger(row.at) && row.at >= 0 && row.at <= 8640000000000000
-      && ['owner', 'editor', 'viewer'].includes(row.author));
-    check(Array.isArray(row.changes) && row.changes.length);
-    for (const detail of row.changes) {
+// Reads reject untrusted data. An authorized mutation can recover known
+// changes from an older or newer log, without copying unknown fields.
+function read(activity, repair = false) {
+  if (activity === undefined) return { entries: [], omitted: false };
+  let omitted = false;
+  function validated(work) {
+    try { return work(); }
+    catch (error) {
+      if (!repair || !(error instanceof TypeError || error instanceof SyntaxError)) throw error;
+      omitted = true;
+      return undefined;
+    }
+  }
+  const rows = validated(() => {
+    check(typeof activity === 'string' && Buffer.byteLength(activity) <= maxBytes);
+    const data = JSON.parse(activity);
+    check(Array.isArray(data) && (repair || data.length <= maxEntries));
+    return data;
+  });
+  const entries = [];
+  const keys = new Set();
+  for (const row of rows ?? []) {
+    const valid = validated(() => {
+      requireFields(row, ['key', 'revision', 'at', 'author', 'changes']);
+      check(validKey(row.key) && !keys.has(row.key) && (row.revision === null || positive(row.revision))
+        && Number.isSafeInteger(row.at) && row.at >= 0 && row.at <= 8640000000000000
+        && ['owner', 'editor', 'viewer'].includes(row.author));
+      check(Array.isArray(row.changes) && row.changes.length);
+      return true;
+    });
+    if (!valid) continue;
+    const changes = row.changes.filter(detail => validated(() => {
       const fields = ['number', 'day', 'count'].filter(field => Object.hasOwn(detail, field));
       requireFields(detail, ['item', 'operation', ...fields]);
       check(typeof detail.item === 'string' && Object.hasOwn(topics, detail.item)
-        && actions.includes(detail.operation) && fields.every(field => positive(detail[field])));
-    }
+        && fields.every(field => positive(detail[field])));
+      check(detail.item === 'history' ? detail.operation === 'omitted' : actions.includes(detail.operation));
+      return true;
+    }));
+    if (!changes.length) continue;
+    keys.add(row.key);
+    entries.push({ ...row, changes });
   }
-  return entries;
+  return { entries, omitted };
 }
 
 function append({ activity, role, now = Date.now }, revision, changes) {
   // Ordering follows serialized commits, including ties and clock skew.
   // Opaque row keys reveal no count of hidden permission or payment events.
+  const prior = read(activity, true);
+  if (prior.omitted) changes = [...changes, { item: 'history', operation: 'omitted' }];
   const entries = [{ key: randomUUID(), revision, author: role, at: now(), changes },
-    ...read(activity).slice(0, maxEntries - 1)];
+    ...prior.entries.slice(0, maxEntries - 1)];
   let encoded = JSON.stringify(entries);
   while (Buffer.byteLength(encoded) > maxBytes && entries.length > 1) {
     entries.pop();
@@ -62,13 +87,6 @@ function append({ activity, role, now = Date.now }, revision, changes) {
 }
 
 export function recordAccess(scope, operation) {
-  // A malformed record must never prevent revocation or a downgrade.
-  // Discard only an unreadable log on an authorized access change.
-  try { read(scope.activity); }
-  catch (error) {
-    if (!(error instanceof TypeError || error instanceof SyntaxError)) throw error;
-    scope = { ...scope, activity: undefined };
-  }
   const activity = append(scope, null, [{ item: 'access', operation }]);
   scope.tx.update(scope.db.collection('tripAccess').doc(scope.trip.id), { activity });
 }
@@ -181,7 +199,7 @@ export function historyPage(scope, input) {
   const entries = [];
   let found = before === null;
   let last = null;
-  for (const { key, revision, at, author, changes } of read(scope.activity)) {
+  for (const { key, revision, at, author, changes } of read(scope.activity).entries) {
     const visible = changes.filter(({ item }) => (owner || !ownerOnly.has(item)) && available.includes(topics[item])
       && (topic === 'all' || topic === topics[item]));
     if (!visible.length) continue;

@@ -264,3 +264,47 @@ test('activity history follows successful revisions, bounded retention, old regi
     [[{ item: 'trip', operation: 'restored' }]]);
   await assert.rejects(history(initial.next));
 });
+
+test('activity history repairs bad JSON on planner save and preserves valid records across an unknown event on guest apply', async () => {
+  const { save, call, ownerUid } = await fixture();
+  const draft = createTrip({ title: 'Initial plan', relativeDays: 1 });
+  const initial = await save(addVisit(draft, draft.days[0].dayId, { name: 'Square' }));
+  const { tripId } = initial;
+  const ref = db.doc('tripAccess/' + tripId);
+  const { code } = await access.issueInvitation(ownerUid, tripId, { recipientUid: 'guest', role: 'editor' });
+  await access.redeemInvitation('guest', tripId, code);
+  const input = { topic: 'all', before: null };
+  const history = () => call({ action: 'history', tripId, input });
+  const visible = () => shared.history('guest', tripId, input);
+  await ref.update({ activity: '{malformed' });
+  await assert.rejects(visible());
+  const updated = await save({ ...initial, title: 'Reviewed plan' });
+  assert.deepEqual((await history()).entries.map(row => row.revision), [2]);
+  const stored = JSON.parse((await ref.get()).get('activity'));
+  const [prior] = stored;
+  const unknown = { item: 'future', operation: 'edited', number: 1 };
+  const action = { item: 'visit', operation: 'futureAction' };
+  prior.changes.push(unknown);
+  const tainted = [
+    { ...prior, key: crypto.randomUUID(), changes: [action] }, null,
+    { ...prior, key: crypto.randomUUID(), note: 'Hidden text' }, prior,
+  ];
+  await ref.update({ activity: JSON.stringify(tainted) });
+  await assert.rejects(visible());
+  await assert.rejects(history());
+  const key = crypto.randomUUID();
+  const operation = { type: 'edit', visitId: updated.days[0].visits[0].visitId, changes: { name: 'New square' } };
+  const apply = () => shared.apply('guest', tripId, { key, operation, base: baseOf(updated) });
+  assert.equal((await apply()).trip.revision, 3);
+  assert.equal((await apply()).replayed, true);
+  const guest = await visible();
+  assert.deepEqual(guest.entries.map(row => [row.revision, row.author]), [[3, 'editor'], [2, 'owner']]);
+  assert.deepEqual(guest.entries[1].changes, [{ item: 'trip', operation: 'edited' }]);
+  assert.doesNotMatch(JSON.stringify(guest), /future|Hidden|history|omitted|guest|New square/);
+  const owner = await history();
+  assert.ok(owner.entries.every(row => row.changes.some(change => change.item === 'history')));
+  assert.doesNotMatch((await ref.get()).get('activity'), /future|Hidden|New square|malformed/);
+  const full = (await call({ action: 'load', tripId })).trip;
+  await save({ ...full, title: 'Owner update' });
+  assert.deepEqual((await visible()).entries.map(row => row.revision), [4, 3, 2]);
+});
