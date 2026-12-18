@@ -31,6 +31,7 @@ export const planner = Object.fromEntries([
   ["Included in the file", "Contenido del archivo"],
   ["Could not open this template. Check the format, file size and public labels.", "No se pudo abrir la plantilla. Revisa el formato, el tamaño del archivo y los textos públicos."],
   ["Export template", "Exportar plantilla"],
+  ["Review paused. Choose {0} again to check access and continue.", "Revisión en pausa. Vuelve a elegir {0} para comprobar el acceso y continuar."],
   ["Could not verify access to this version. Reopen the trip with the owner account.", "No se pudo comprobar el acceso a esta versión. Vuelve a abrir el viaje con la cuenta propietaria."],
   ["Download template", "Descargar plantilla"],
   ["Public title", "Título público"],
