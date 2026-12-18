@@ -25,8 +25,8 @@
   link.href = '/shared/saved.html';
   days.append(result, link);
   let outcome;
-  function report(checked, available) {
-    outcome = checked;
+  function report(checked, available, pending) {
+    outcome = checked === 'signin' && !pending ? 'signin-empty' : checked;
     link.hidden = !available;
     if (!days.isConnected) main.prepend(days);
     render();
@@ -85,7 +85,7 @@
           if (record.paused !== paused && navigator.locks) {
             localStorage.setItem(key, JSON.stringify({ ...record, paused }));
           }
-          return report(paused, false);
+          return report(paused === 'permissions' ? paused : 'signin', false, record.pending);
         };
         if (navigator.locks) await navigator.locks.request(key, pause);
         else pause();
@@ -105,7 +105,7 @@
       if (!latest) return report(checked === 'absent' ? store.expiry() ?? 'expired' : checked, false);
       if (latest.selection !== current.selection || foreign) return days.remove();
       const changedGrant = review.offer && review.offer.scope !== current.snapshot.scope;
-      report(checked === 'conflict' && changedGrant ? 'review-permissions' : checked, true);
+      report(checked === 'conflict' && changedGrant ? 'review-permissions' : checked, true, latest.pending);
     } catch { /* A disconnected launch can still use the saved reader. */ }
   }
   window.addEventListener('online', resumeSavedDays);
@@ -133,6 +133,9 @@
     if (outcome === 'permissions') result.textContent = spanish
       ? 'Cambiaron los permisos. Vuelve a iniciar sesión para comprobar las visitas guardadas.'
       : 'Permissions changed. Sign in again to check the saved visits.';
+    else if (outcome === 'signin-empty') result.textContent = spanish
+      ? 'Vuelve a iniciar sesión para comprobar los días guardados.'
+      : 'Sign in again to check saved days.';
     else if (outcome === 'signin') result.textContent = spanish
       ? 'Vuelve a iniciar sesión para sincronizar. Las visitas pendientes siguen en este dispositivo.'
       : 'Sign in again to sync saved days. Your queued visits are still on this device.';
@@ -174,6 +177,9 @@
       : 'Permissions changed. Review the saved visits before sending.';
     else if (outcome === 'conflict') result.textContent = spanish
       ? 'El viaje cambió. Revisa las visitas pendientes.' : 'The trip changed. Check your queued visits.';
+    else if (outcome === 'unchecked') result.textContent = spanish
+      ? 'No se pudieron comprobar los días guardados. Vuelve a intentarlo cuando tengas conexión.'
+      : 'Could not check saved days. Try again when connected.';
     else if (outcome === 'waiting') result.textContent = spanish
       ? 'No se pudo confirmar la sincronización.' : 'Sync could not be confirmed.';
     else result.textContent = '';

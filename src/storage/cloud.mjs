@@ -118,8 +118,8 @@ export async function request(body, { deferSignIn = false } = {}) {
     throw failure('This copy may already exist. Check My trips and Trash before starting another copy. If necessary, reopen the original trip.');
   }
   if (response.status === 409) throw failure('The saved version changed or already exists. Reload before trying again.');
-  if (response.status === 413) throw new Error('This change is too large. Try a smaller trip or update.');
-  if (response.status === 422) throw new Error('The planner could not accept this change. Check the details and try again.');
+  if (response.status === 413) throw failure('This change is too large. Try a smaller trip or update.');
+  if (response.status === 422) throw failure('The planner could not accept this change. Check the details and try again.');
   if (body.action === 'duplicate') throw failure('Copy not confirmed. Retry here with the same choices, or check My trips and Trash.');
   throw failure('The planner could not confirm this request. Reload before trying again.');
 }
