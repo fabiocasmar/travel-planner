@@ -1,19 +1,28 @@
-:root { color-scheme: light; color: #1a362f; background: #f5f6ef; font: 17px/1.5 system-ui, sans-serif; }
+:root { color-scheme: light; color: #1a362f; background: #f5f6ef; font: 106.25%/1.5 system-ui, sans-serif; }
 * { box-sizing: border-box; min-width: 0; overflow-wrap: anywhere; }
 body { margin: 0 auto; padding: 16px; max-width: 760px; }
 header, .line { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 header { justify-content: space-between; margin-bottom: 16px; font-weight: 650; }
-button, input, select { border: 1px solid #acc0b9; padding: 10px; border-radius: 10px; font: inherit; color: inherit; background: white; max-width: 100%; min-height: 44px; }
-button { cursor: pointer; font-size: 15px; font-weight: 600; }
+button, input, select { border: 1px solid #668178; padding: 10px; border-radius: 10px; font: inherit; color: inherit; background: white; max-width: 100%; min-height: 44px; }
+button { cursor: pointer; font-size: 0.9375rem; font-weight: 600; }
 button:hover { background: #e2f4ec; }
 button:disabled { opacity: .55; cursor: default; }
 button.primary { background: #165548; color: white; border-color: transparent; }
 input, select { display: block; width: 100%; }
-input:focus-visible, select:focus-visible, button:focus-visible { outline: 3px solid #cc6628; outline-offset: 2px; }
-label { display: block; font-size: 16px; font-weight: 600; margin-block: 12px; }
+#language { width: auto; }
+select {
+  appearance: none; cursor: pointer; padding: 8px 30px 8px 10px;
+  color: #12594e; background-color: white;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: right 15px center, right 10px center;
+  background-size: 5px 5px; background-repeat: no-repeat;
+}
+input:focus-visible, select:focus-visible, button:focus-visible { outline: 3px solid #a34314; outline-offset: 2px; }
+label { display: block; font-size: 1rem; font-weight: 600; margin-block: 12px; }
 h1, h2, p { margin: 0 0 10px; }
-h1 { font: 600 clamp(28px, 6vw, 40px)/1.15 Georgia, serif; margin-top: 16px; }
-h2 { font-size: 21px; }
+h1 { font: 600 clamp(1.75rem, 6vw, 2.5rem)/1.15 Georgia, serif; margin-top: 16px; }
+h2 { font-size: 1.3125rem; }
 small { display: block; color: #4c665e; }
 section { background: white; border: 1px solid #d1dcd5; border-radius: 18px; padding: 16px; margin-top: 16px; }
 article { padding-block: 12px; border-top: 1px solid #dbe2dc; }
@@ -22,7 +31,7 @@ article .line { margin-top: 8px; }
 .notice, #status { padding: 12px; border-radius: 12px; }
 #status { background: #def1e6; }
 .notice, #status.waiting { background: #fff1d6; color: #70421e; }
-#extensions pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
+#extensions pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.875rem; }
 #extensions input[type=checkbox] { display: inline; min-height: 0; width: 18px; height: 18px; vertical-align: middle; margin-right: 8px; }
 #extensions button { margin: 4px 6px 4px 0; }
 .invitations a { color: #12594e; text-underline-offset: .15em; }
@@ -44,3 +53,17 @@ article .line { margin-top: 8px; }
 
 .spending-summary h2:not(:first-child) { margin-top: 16px; }
 .spending-summary .line { margin-top: 8px; overflow-wrap: anywhere; }
+
+input::placeholder { color: #566a64; opacity: 1; }
+:focus-visible { outline: 3px solid #a34314; outline-offset: 3px; }
+:where(button, select, input, textarea, summary, [tabindex], a) { scroll-margin-block: 12px; }
+button, summary, #extensions label, .invitations a { min-width: 44px; min-height: 44px; }
+.invitations a { display: inline-flex; align-items: center; max-width: 100%; }
+.field-error, .invitations [role=alert] { color: #872f21; }
+input[aria-invalid=true] { border-color: #872f21; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
+#draft label:has(.full-value) { display: grid; }
+#draft .full-value { order: 1; font-weight: 400; }
+.full-value::after { content: attr(data-value); }

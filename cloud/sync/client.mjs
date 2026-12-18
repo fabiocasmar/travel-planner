@@ -80,22 +80,24 @@ export function createSyncClient({
     update({ phase });
     return onExit(reason, previous);
   }
-  function accept(result) {
+  function accept(result, discarded = false) {
     const { scope, trip, role } = result;
     const snapshot = { scope, trip, role, features: result.features ?? [],
       traveler: result.traveler, travelerVersion: result.travelerVersion };
     const pending = state.pending;
     // A resume read cannot acknowledge a write. With read-only access even
     // retrying is forbidden, and the outcome of an earlier attempt is unknown.
-    const keepPending = state.refreshing && Boolean(pending);
+    const keepPending = state.refreshing && Boolean(pending) && !discarded;
     if (keepPending && role === 'viewer') {
-      update({ ...snapshot, refreshing: false, showSavedDay: false, phase: 'rejected', pending: null,
+      update({ ...snapshot, refreshing: false, showSavedDay: false, phase: 'confirmed', skippedEdit: true, pending: null,
         change: 'You now have view-only access. Your queued change was not retried. Check the latest plan.' });
       onPending(null, scope, pending.key);
+      onConfirmed(snapshot);
       return;
     }
-    const changeLabel = change(state.trip, trip) || state.change;
-    update({ ...snapshot, refreshing: false, showSavedDay: false, change: changeLabel,
+    const changeLabel = discarded ? 'Offline copy expired or removed. Review the latest trip.'
+      : change(state.trip, trip) || state.change;
+    update({ ...snapshot, refreshing: false, showSavedDay: false, change: changeLabel, skippedEdit: false,
       phase: keepPending ? 'pending' : 'confirmed', pending: keepPending ? pending : null });
     if (keepPending) return;
     if (pending) onPending(null, scope, pending.key);
@@ -157,16 +159,23 @@ export function createSyncClient({
     try {
       // Never start with an edit after a hidden interval. The server checks
       // the original scope first, even when an earlier commit lost its reply.
+      let discarded = Boolean(!snapshot && !state.refreshing && state.pending
+        && !canReplay(state.pending, state.scope));
+      if (discarded) {
+        // The stored completion disappeared during backoff. Mask the
+        // outgoing view without detaching its owner panels or inputs.
+        update({ refreshing: true, showSavedDay: false, phase: 'loading' });
+      }
       if (state.refreshing) {
         if (!state.pending && state.phase !== 'loading') update({ phase: 'loading' });
         snapshot = await rpc('load', undefined, signal);
         if (signal.aborted) return;
         if (state.scope && state.scope !== snapshot.scope) return stop('denied');
       }
-      if (state.pending && !canReplay(state.pending, state.scope)) {
-        update({ phase: 'loading', trip: undefined, pending: null, change: 'Offline copy expired or removed. Review the latest trip.' });
-      }
-      if (snapshot) accept(snapshot);
+      if (snapshot && state.pending && !discarded) discarded = !canReplay(state.pending, state.scope);
+      // Publish an authorized snapshot and retire its discarded edit in
+      // one transition. A transient empty trip would detach owner panels.
+      if (snapshot) accept(snapshot, discarded);
       if (signal.aborted) return;
       if (!snapshot || state.pending) {
         if (state.pending?.operation.type === 'expense' && state.pending.operation.offlineInput) {
@@ -242,6 +251,9 @@ export function createSyncClient({
       disconnected = true;
       cancel();
       offline();
+    },
+    hideSavedDay() {
+      if (!lifetime.signal.aborted && state.showSavedDay) update({ showSavedDay: false });
     },
     apply(operation, base = baseOf(state.trip)) {
       if (!state.trip || (state.refreshing && !state.showSavedDay)

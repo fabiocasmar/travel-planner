@@ -26,6 +26,9 @@ async function fixture(t) {
     if (url === origin + '/shared/payments.mjs') return route.fulfill({
       contentType: 'text/javascript', body: readFileSync(new URL('../sync/payments.mjs', import.meta.url), 'utf8'),
     });
+    if (url === origin + '/shared/i18n/language.mjs') return route.fulfill({
+      contentType: 'text/javascript', body: readFileSync(new URL('../../src/i18n/language.mjs', import.meta.url)),
+    });
     if (url === origin + '/shared/invitations.mjs') return route.fulfill({
       contentType: 'text/javascript', body: script,
     });
@@ -229,4 +232,43 @@ test('a duplicate invite keeps proposed rights for review in Change access witho
   await button('Save access').click();
   assert.deepEqual((await calls()).at(-1), ['invitations', { action: 'update', email, role: 'editor',
     permissions: { spending: true, reservations: false }, expectedVersion: guest.version }]);
+});
+
+test('switching languages keeps pending permissions and the open guest preview without translating user labels', async t => {
+  const { shared } = await import('../../src/i18n/shared.mjs');
+  const { page, button, mount, reply, calls } = await fixture(t);
+  await page.evaluate(async messages => {
+    document.body.prepend(document.createElement('header'));
+    const { installLanguage } = await import('/shared/i18n/language.mjs');
+    installLanguage(messages, () => {});
+  }, shared);
+  await mount(owner);
+  await button('Manage access').click();
+  await reply([{ email, role: 'editor', status: 'active', version: 'initial',
+    permissions: { reservations: true, spending: false } }]);
+  await button('Change access for ' + email).click();
+  await page.getByLabel('Share spending').check();
+  await button('Preview guest view').click();
+  await page.evaluate(() => window.reply({ role: 'editor', trip: {
+    title: 'Spending', currency: 'EUR', visitFacts: [], pendingVisits: [],
+    revision: 8, routeRevision: 7, factsRevision: 0, currentVersionId: 'current',
+    days: [{ offset: 0, dayId: 'day', date: '2030-03-19',
+      visits: [{ visitId: 'one', name: 'Share spending' }, { visitId: 'two', name: 'Gardens' }] }],
+    expenses: [{ dayId: 'day', description: 'Admission', amountMinor: 1209 }],
+    reservations: [{ dayId: 'day', name: 'Gardens', status: 'confirmed', date: '2030-03-19', time: '09:30', timeZone: 'UTC' }],
+  } }));
+  const languages = page.locator('#language');
+  await languages.selectOption('es');
+  const preview = page.getByRole('region', { name: shared['Guest preview'] });
+  assert.ok(await preview.getByRole('heading', { name: 'Spending', exact: true }).isVisible());
+  assert.ok(await page.getByLabel(shared['Share spending'], { exact: true }).isChecked());
+  assert.ok(await page.getByLabel(shared['Share reservations'], { exact: true }).isChecked());
+  assert.match(await preview.innerText(), /Admission\s+12,09\s+EUR/);
+  assert.match(await preview.innerText(), /Gardens · confirmada · 19\/03\/2030/);
+  assert.ok(await button(shared['Move '] + 'Share spending').isDisabled());
+  assert.ok(await button(shared['Save access']).isEnabled());
+  await languages.selectOption('en');
+  assert.equal(await page.getByLabel('Google account email').inputValue(), email);
+  assert.ok(await button('Move Share spending').isDisabled());
+  assert.equal((await calls()).length, 2);
 });

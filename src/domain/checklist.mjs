@@ -67,11 +67,15 @@ export function saveTask(trip, changes) {
   return next;
 }
 
-export function addSuggestions(trip, zone) {
+// Only new tasks receive the chosen label. Recognize prior suggestions
+// across languages without relabeling a saved or edited task.
+export function addSuggestions(trip, zone, titlesFor = title => [title]) {
   const next = structuredClone(trip);
   const items = next.checklist ??= [];
-  for (const [title, daysBefore] of suggestions) {
-    if (!items.some(item => item.title === title)) {
+  for (const [key, daysBefore] of suggestions) {
+    const titles = titlesFor(key);
+    const [title] = titles;
+    if (!items.some(item => titles.includes(item.title))) {
       items.push({ ...defaults(), title, daysBefore, zone, time: '09:00', taskId: crypto.randomUUID() });
     }
   }
@@ -106,4 +110,13 @@ export function reminders(trip) {
     const owner = index < 0 ? 'Unassigned' : trip.participants[index].name || 'Traveler ' + (index + 1);
     return { owner, due: t.due, zone: t.zone };
   });
+}
+
+// Confirmed deadlines are implicit tasks unless the owner closed or waived them.
+// The compact owner library needs only a count, never a title or an assignee.
+export function openTaskCount(trip) {
+  const tasks = trip.checklist ?? [];
+  const closed = new Set(tasks.filter(t => t.reservationId && t.status !== 'open').map(t => t.reservationId));
+  return tasks.filter(t => !t.reservationId && t.status === 'open').length
+    + confirmed(trip).filter(r => !closed.has(r.reservationId)).length;
 }

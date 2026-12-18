@@ -5,6 +5,15 @@ import { upcomingVisits } from './visits.mjs';
 
 const encoder = new TextEncoder();
 const minuteMs = 60000;
+let lastSequence = 0;
+
+function exportSequence(now) {
+  // Restoring a backup can lower the route revision without changing any
+  // event UIDs. Order exports by time and break ties within this page.
+  const seconds = Math.floor((now.getTime() - Date.UTC(2020, 0, 1)) / 1000);
+  lastSequence = Math.min(2147483647, Math.max(lastSequence + 1, seconds));
+  return lastSequence;
+}
 
 function utc(ms) {
   const date = new Date(ms);
@@ -92,7 +101,7 @@ export async function exportCalendar(trip, selected, now = new Date()) {
   }
   const stamp = utc(now);
   if (!stamp) throw new TypeError('Check your device date.');
-  const sequence = Math.min(trip.routeRevision, 2147483647);
+  const sequence = exportSequence(now);
   const uids = await Promise.all(events.map(event => uid(trip.tripId, event.visitId)));
   const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Travel Planner//Itinerary//EN'];
   for (const [i, event] of events.entries()) {
