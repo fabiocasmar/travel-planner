@@ -560,30 +560,64 @@ function renderDraft() {
   if (waiting) for (const control of panel.querySelectorAll('button,input,select')) control.disabled = true;
 }
 
+let proposalErrorScope;
+let fileAttempt = 0;
 function reviewFile() {
+  const scope = state.scope;
+  const tripId = state.trip.tripId;
   const wrapper = el('label', t('Review proposal file'));
   const file = el('input');
   file.type = 'file';
   file.id = 'shared-proposal';
   file.accept = '.json,application/json';
+  const notice = el('small');
+  notice.id = 'shared-proposal-error';
+  function describe(input, message, announce) {
+    input.setAttribute('aria-invalid', 'true');
+    input.setAttribute('aria-describedby', message.id);
+    if (announce) message.role = 'alert';
+    message.hidden = false;
+    message.textContent = t('Choose a single move proposal for this trip.');
+  }
+  notice.hidden = true;
+  if (proposalErrorScope === scope && scope) describe(file, notice, false);
   file.onchange = async () => {
     const source = file.files[0];
     if (!source) return;
+    file.value = '';
+    const attempt = ++fileAttempt;
+    const current = () => attempt === fileAttempt && state.scope === scope && state.trip?.tripId === tripId
+      && state.role !== 'viewer' && !draft && !state.pending && !state.refreshing && !state.trip.offlineDay;
+    proposalErrorScope = null;
+    file.removeAttribute('aria-invalid');
+    file.removeAttribute('aria-describedby');
+    notice.hidden = true;
+    notice.removeAttribute('role');
+    notice.textContent = '';
     try {
       if (source.size > 1024 * 1024) throw new Error();
       const proposal = JSON.parse(await source.text());
-      if (proposal.tripId !== state.trip.tripId || proposal.operations?.length !== 1
+      if (!current()) return;
+      if (proposal.tripId !== tripId || proposal.operations?.length !== 1
         || proposal.operations[0]?.type !== 'moveVisit') throw new Error();
       const { visitId, dayId, index } = proposal.operations[0];
       if (index !== undefined && (!Number.isSafeInteger(index) || index < 0)) throw new Error();
       begin({ type: 'move', title: () => t('Review move'), visitId, dayId, index });
       await preview(proposal);
     } catch {
-      wrapper.append(el('small', t('Choose a single move proposal for this trip.')));
+      if (!current()) return;
+      proposalErrorScope = scope;
+      // A language change or background refresh may have rebuilt
+      // the picker while the browser read the selected file.
+      const input = byId('shared-proposal');
+      const message = byId('shared-proposal-error');
+      if (input && message) describe(input, message, true);
     }
   };
   wrapper.append(file);
-  return wrapper;
+  const group = document.createDocumentFragment();
+  group.append(wrapper, notice);
+  return group;
 }
 
 function itinerary(day, editable) {
@@ -699,10 +733,13 @@ function renderPage() {
     return hideDraft();
   }
   if (!trip) {
+    proposalErrorScope = null;
+    fileAttempt++;
     clearDraft();
     signOut.hidden = ['closed', 'denied', 'signingOut', 'signedOut', 'signOutIncomplete'].includes(phase);
     return;
   }
+  if (role === 'viewer' || state.scope !== proposalErrorScope) proposalErrorScope = null;
   if (role === 'viewer') clearDraft();
   if (change) status.append(el('span', t(change)));
   const meta = el('div', null, 'line');

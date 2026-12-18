@@ -295,3 +295,39 @@ test('a dismissed Spanish copy hands focus to the section while its action remai
   await focused(target);
   assert.ok(await duplicate.isEnabled());
 });
+
+test('an invalid invitation stays described across language changes without shifting the desktop controls', async t => {
+  const { page, url, button } = await setup(t);
+  await page.route('**/planner/api', route => route.request().postDataJSON().action === 'invitations'
+    ? route.fulfill({ json: { members: [] } }) : route.fallback());
+  await page.goto(url);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await button('Manage access').click();
+  const form = page.locator('.sharing form');
+  const field = form.locator('input[type=email]');
+  const controls = form.locator('input[type=email], select, button.primary');
+  const row = () => controls.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().bottom));
+  await field.fill('missing');
+  const before = await row();
+  assert.equal(before.length, 3);
+  const native = await field.evaluate(node => node.validationMessage);
+  await button('Invite').click();
+  const notice = form.locator('.field-error');
+  await notice.waitFor();
+  assert.deepEqual(await row(), before);
+  const link = await field.getAttribute('aria-describedby');
+  assert.ok(link.includes(await notice.getAttribute('id')));
+  for (const language of ['es', 'en']) {
+    await page.locator('#language').selectOption(language);
+    assert.equal(await field.getAttribute('aria-invalid'), 'true');
+    assert.equal(await field.getAttribute('aria-describedby'), link);
+    const explanation = language === 'es' ? planner['Enter a valid email address.'] : native;
+    assert.equal(await notice.innerText(), explanation);
+    assert.equal(await field.evaluate(node => node.validationMessage), explanation);
+    await fits(page);
+  }
+  await field.fill(['guest', 'example.invalid'].join('@'));
+  assert.equal(await notice.count(), 0);
+  assert.equal(await field.getAttribute('aria-invalid'), null);
+  assert.equal(await field.evaluate(node => node.validity.valid), true);
+});

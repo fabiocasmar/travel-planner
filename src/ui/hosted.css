@@ -141,6 +141,7 @@ main.access-restricted > .restricted-draft > :not(.owner-conflict, .actions) {
 .cloud-trash .actions { justify-content: flex-start; }
 .cloud-trash .actions button { padding-inline: 10px; }
 .sharing .field-error { color: #872f21; }
+.sharing form .field-error { grid-column: 1 / -1; grid-row: 2; }
 .sharing [role=alert] { color: #872f21; font-weight: 600; }
 .sharing [role=group] { max-width: 100%; }
 @media (max-width: 48rem) {
