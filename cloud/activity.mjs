@@ -122,8 +122,12 @@ export function recordAccess(scope, operation) {
   scope.tx.update(scope.db.collection('tripAccess').doc(scope.trip.id), { activity });
 }
 
+// Older records omit optional booleans that project to false. Compare
+// their displayed values so normalizing a record never consumes history.
+const comparable = (row, key) => key === 'fixed' || key === 'reimburse' ? Boolean(row[key]) : row[key] ?? null;
 const changed = (before, after, fields) =>
-  fields.some(key => before[key] !== after[key] && canonical(before[key] ?? null) !== canonical(after[key] ?? null));
+  fields.some(key => before[key] !== after[key]
+    && canonical(comparable(before, key)) !== canonical(comparable(after, key)));
 
 // Treat fields outside the item projection as private, including fields
 // added by future planners. Never store their names or values in the log.
@@ -200,7 +204,7 @@ function differences(before, next, operation, reviewedVisitId) {
       if (routeAction) described.add(row.visitId);
     }
     privateEdit ||= privateChange(old, row, classifiedVisit);
-    if (old.estimateMinor !== row.estimateMinor) add('estimate', routeAction ?? 'edited', row.number, row.day);
+    if ((old.estimateMinor ?? null) !== (row.estimateMinor ?? null)) add('estimate', routeAction ?? 'edited', row.number, row.day);
   }
   for (const row of prior.values()) {
     add('visit', routeAction ?? 'removed', row.number, row.day);
