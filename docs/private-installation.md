@@ -127,20 +127,33 @@ Install the entire lock, including development and optional dependencies.
 The comparison does not authenticate package contents. Start from trusted
 installs and keep both checkouts unchanged during the trial.
 
-The [checkout check](../cloud/rehearsal/checkouts.mjs) compares every
-tracked JavaScript module (`.mjs`) under `cloud`, `src` and `scripts` with
-its committed Git blob, including files skipped by Git status. It checks
-the rules, cloud package manifest and lock as well. A [loader
-hook](../cloud/rehearsal/runtime.mjs) checks each imported application
-module against that checkout's recorded bytes before Node runs it. This
-includes indirect and dynamic imports. Built-ins, installed packages and
-the rehearsal tools are outside the application fingerprint.
+The [source check](../cloud/rehearsal/sources.mjs) compares the index and
+files under `cloud`, `src` and `scripts` plus the root `.gitattributes`
+against the commit, including files skipped by Git status. It accepts
+Git's LF-to-CRLF checkout conversion for text when enabled by the applicable
+Git settings or attributes. Reversing that conversion must recover the
+exact committed bytes. Both releases must still have identical committed
+Firestore rules.
 
-For each release the driver combines its phases' loaded modules and
-computes SHA-256 over a sorted list of paths and content digests.
-At least one module loaded in either release must differ in the two
-checkouts. Different phase coverage, documentation, unused code, tests
-and rehearsal changes alone cannot establish a distinct runtime.
+If the runner asks for a clean checkout without custom filters, check
+`git config --get core.autocrlf` and the applicable text and line ending
+attributes in both checkouts. A clean Git status alone is insufficient.
+The runner rejects mixed conversions, custom filters, encoding conversions
+and keyword expansion. It never invokes clean or smudge filters to validate
+files. Preserve any local work and use fresh, trusted copies with the
+committed line endings and no custom conversions if in doubt. Keep the
+standalone distribution audit separate. It still requires byte-for-byte
+agreement with its committed inputs.
+
+A [loader hook](../cloud/rehearsal/runtime.mjs) verifies the raw source
+bytes of every imported application module before Node runs it, including
+indirect and dynamic imports. Built-ins, installed packages and rehearsal
+tools are outside the application fingerprint. For each release the driver
+combines its phases' loaded modules and computes SHA-256 over sorted paths
+and raw file digests. A different line ending can change that fingerprint.
+At least one loaded module must differ after treating CRLF and LF alike.
+Different phase coverage, documentation, unused code, tests and rehearsal
+changes alone cannot establish a distinct runtime.
 Inspect the reported changes for meaningful behavior. Loading a module
 does not prove every branch executed, and a fingerprint cannot tell a
 behavior change from an edited comment.
