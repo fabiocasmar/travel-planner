@@ -51,6 +51,8 @@ export const shared = Object.fromEntries([
   ["Traveler linked for this trip.","Viajero vinculado para este viaje."],
   ["Traveler link removed.","Se quitó el vínculo del viajero."],
   ["The traveler list or invitation changed. Refresh access and review the travelers before saving.","Cambió la lista de viajeros o la invitación. Actualiza el acceso y revisa los viajeros antes de guardar."],
+  ["Schedule changes are unavailable on this day.", "No se puede cambiar el horario de este día."],
+  ["Editors see which days allow schedule changes. Restrictions may suggest a private commitment.", "Los editores ven qué días permiten cambios de horario. Una restricción puede indicar un compromiso privado."],
   ["Access blocked","Acceso bloqueado"],
   ["Change access","Cambiar acceso"],
   ["Change access for {0}","Cambiar acceso de {0}"],

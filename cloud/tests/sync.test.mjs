@@ -1544,6 +1544,7 @@ test('another day’s booking permits a scoped delay preview and approval withou
   const { scope, trip: view } = await (await post('partner', { action: 'load' })).json();
   const allowed = value => value.days.map(day => Boolean(day.delay));
   assert.deepEqual(allowed(view), [true, true, false]);
+  assert.deepEqual(view.days.map(day => day.scheduleEditable), [true, true, false]);
   const preview = await access.withTrip('host', trip.tripId, 'owner', ctx =>
     previewGuest(ctx, 'editor', { spending: false, reservations: false }));
   assert.deepEqual(preview.trip, view);
@@ -1552,6 +1553,12 @@ test('another day’s booking permits a scoped delay preview and approval withou
   const { page } = await phone('partner');
   assert.deepEqual(await page.getByRole('button', { name: /Compare after a delay/ }).allTextContents(),
     ['Compare after a delay', 'Compare after a delay']);
+  assert.equal(await page.getByRole('button', { name: 'Move Garden' }).count(), 0);
+  await page.getByText('Schedule changes are unavailable on this day.', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Move Lookout' }).click();
+  const targets = page.getByRole('combobox', { name: 'Move to day' });
+  assert.deepEqual(await targets.locator('option').allTextContents(), ['Day 1', 'Day 2']);
+  await page.getByRole('button', { name: 'Cancel draft', exact: true }).click();
   const base = baseOf(trip);
   const query = { dayId: trip.days[0].dayId, baseTime: '17:20', delayMinutes: 50 };
   const compare = query => post('partner', { action: 'delay', scope, input: { base, query } });
@@ -2345,3 +2352,53 @@ test('the shared fund can pay without being named as a traveler who benefits', a
   await text('Paid by · Shared fund');
   assert.doesNotMatch(await page.locator('body').innerText(), /Benefits · Shared fund/);
 });
+test('a route-only editor cannot bypass schedule restrictions using detailed additions or edits', async t => {
+  const { trip, post } = await fixture(t, { local: dinnerTrip() });
+  const grant = await access.issueInvitation('host', trip.tripId, { recipientUid: 'partner', role: 'editor' });
+  await access.redeemInvitation('partner', trip.tripId, grant.code);
+  const { scope } = await (await post('partner', { action: 'load' })).json();
+  const { dayId, visitId } = trip.reservations[0];
+  for (const [key, value] of Object.entries({ time: '08:00', timeZone: 'UTC', location: 'Pier',
+    fixed: false, city: 'Bay', mode: 'Walking', durationMinutes: 600 })) {
+    const detail = { name: 'Dinner', [key]: value };
+    for (const operation of [{ type: 'edit', visitId, changes: detail }, { type: 'add', dayId, visit: detail }]) {
+      const input = { base: baseOf(trip), key: operation.type + '-' + key, operation };
+      const http = await post('partner', { action: 'apply', scope, input });
+      assert.equal(http.status, 422);
+      assert.deepEqual(await http.json(), {});
+      await assert.rejects(plans.apply('partner', trip.tripId, input, scope),
+        error => error.status === 422 && error.code === 'protected');
+    }
+  }
+  assert.deepEqual((await plans.load('host', trip.tripId)).trip, trip);
+});
+for (const scenario of ['extra release', 'missing shell', 'incomplete shell']) {
+  test('a saved day follows the active shared shell · ' + scenario, async t => {
+    const { phone, trip } = await fixture(t);
+    const { page, tap } = await phone('partner');
+    const open = () => page.getByText('Offline access', { exact: true }).click();
+    await open();
+    await tap('Save day offline');
+    await page.getByText(/Saved day · Revision 1/).waitFor();
+    const before = await page.evaluate(() => localStorage.getItem('travel-planner:single-day:v1'));
+    const activeKey = await page.evaluate(async scenario => {
+      const [active] = (await caches.keys()).filter(name => name.startsWith('travel-planner-shared-shell-'));
+      const stale = await caches.open('travel-planner-shared-shell-' + 'f'.repeat(64));
+      await stale.put('./', new Response('Stale release'));
+      if (scenario === 'missing shell') await caches.delete(active);
+      if (scenario === 'incomplete shell') await (await caches.open(active)).delete('./i18n/language.mjs');
+      return active;
+    }, scenario);
+    await open();
+    await page.getByLabel('Day to keep offline').selectOption(trip.days[1].dayId);
+    await tap('Save day offline');
+    if (scenario === 'extra release') {
+      await page.waitForFunction(id => JSON.parse(localStorage.getItem('travel-planner:single-day:v1')).dayId === id, trip.days[1].dayId);
+      assert.equal(await page.getByText(/Could not save the day/).count(), 0);
+    } else {
+      await page.getByText(/Could not save the day/).waitFor();
+      assert.equal(await page.evaluate(() => localStorage.getItem('travel-planner:single-day:v1')), before);
+      if (scenario === 'missing shell') assert.ok(!await page.evaluate(name => caches.has(name), activeKey));
+    }
+  });
+}

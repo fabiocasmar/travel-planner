@@ -270,7 +270,7 @@ function renderDelay(stale, waiting) {
 }
 
 function moveFields() {
-  const days = state.trip.days;
+  const days = state.trip.days.filter(day => day.scheduleEditable !== false);
   const picker = input(t('Move to day'), 'dayId', 'select',
     days.map(day => [day.dayId, t('Day ') + (day.offset + 1)]));
   const position = input(t('Position'), 'index', 'select', []);
@@ -372,6 +372,13 @@ function renderDraft() {
     });
   }
   const destination = type === 'move' ? state.trip.days.find(day => day.dayId === dayId) : undefined;
+  const lockedMove = type === 'move' && (destination?.scheduleEditable === false
+    || state.trip.days.some(day => day.scheduleEditable === false && day.visits.some(visit => visit.visitId === visitId)));
+  if (lockedMove && !waiting) {
+    panel.append(el('p', t('Schedule changes are unavailable on this day.'), 'notice'),
+      command('cancel', t('Cancel draft'), cancelDraft));
+    return;
+  }
   const position = destination?.visits.findIndex(visit => visit.visitId === visitId) ?? -1;
   const delivered = position >= 0 && (index === undefined || position === index);
   // moveVisit removes the source before inserting at the requested index.
@@ -515,6 +522,7 @@ function itinerary(day, editable) {
   const reorder = visits.filter(visit => !completed.has(visit.visitId)).length > 1;
   const section = el('section');
   section.append(el('h2', [t('Day ') + number, calendarDate(date)].filter(Boolean).join(' · ')));
+  if (day.scheduleEditable === false) section.append(el('small', t('Schedule changes are unavailable on this day.')));
   for (const { visitId, name, time, location, fixed } of visits) {
     const row = el('article');
     const fact = trip.visitFacts.find(v => v.visitId === visitId);
@@ -525,8 +533,8 @@ function itinerary(day, editable) {
         const tools = el('div', null, 'line');
         if (!trip.offlineDay) tools.append(trigger(t('Rename'),
           { type: 'edit', title: () => t('Rename ') + name, visitId, name }, t('Rename ') + name));
-        const target = trip.days.find(d => d.dayId !== dayId);
-        if (!trip.offlineDay && !fixed && (target || reorder)) tools.append(trigger(t('Move'), {
+        const target = trip.days.find(d => d.dayId !== dayId && d.scheduleEditable !== false);
+        if (day.scheduleEditable !== false && !trip.offlineDay && !fixed && (target || reorder)) tools.append(trigger(t('Move'), {
           type: 'move', title: () => t('Move ') + name, visitId, dayId: target?.dayId ?? dayId, manual: true,
         }, t('Move ') + name));
         if (date) tools.append(trigger(t('Complete'), {
