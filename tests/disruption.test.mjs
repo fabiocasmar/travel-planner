@@ -7,7 +7,7 @@ import { addExpense, addVisit, createTrip, toBackup } from '../src/domain/trips.
 import { confirmVisit, editVisit, pendingVisits, postponeVisit, upcomingVisits } from '../src/domain/visits.mjs';
 import { replacementForDay, searchRecovery } from '../src/domain/recovery.mjs';
 import { weatherStops } from '../src/domain/weather.mjs';
-import { clock, gallery, now } from './delay-fixture.mjs';
+import { clock, gallery, now, longerWalks } from './delay-fixture.mjs';
 import { dayInZone, zones } from './disruption-zones.mjs';
 
 const options = (report, query, time = now) => ({ canEdit: true, now: time, disruption: { proof: report.proof, query } });
@@ -412,4 +412,46 @@ test('a finished day reports no unfinished stops when its zone came from visits'
     assert.throws(() => compareDisruption(updated, dayId, { ...query, reason }),
       { message: 'This day has no unfinished stops.' });
   }
+});
+
+for (const [direct, delayMinutes, expected] of [[20, 0, 20], [null, 0, 25], [20, 85, 30]]) {
+  test('fatigue reports the least walking among verified alternatives · ' + expected + ' min', () => {
+    const { trip, dayId, dinner } = longerWalks(direct);
+    const before = structuredClone(trip);
+    const query = { ...clock, delayMinutes, reason: 'fatigue' };
+    const report = compareDisruption(trip, dayId, query);
+    assert.equal(report.original.status, delayMinutes ? 'blocked' : 'verified');
+    assert.equal(report.original.walkingMinutes, 15);
+    assert.deepEqual(report.options, []);
+    assert.equal(report.minimumExcludedWalk, expected);
+    if (direct === null) assert.deepEqual(report.blockers, ['Enter the travel mode and minutes to Dinner.']);
+    else if (delayMinutes) assert.ok(report.blockers.some(issue => issue.startsWith('Late for Dinner')));
+    else assert.deepEqual(report.blockers, []);
+    const more = compareDisruption(trip, dayId, { ...query, reason: 'delay' });
+    assert.equal(more.minimumExcludedWalk, null);
+    assert.equal(Math.min(...more.options.map(choice => choice.route.walkingMinutes)), expected);
+    assert.ok(more.options.every(choice => choice.route.status === 'verified' && choice.route.order.includes(dinner)));
+    assert.deepEqual(trip, before);
+  });
+}
+
+test('fatigue avoids a walking warning for equal, shorter, unavailable or incomparable routes', () => {
+  const query = { ...clock, delayMinutes: 0, reason: 'fatigue' };
+  for (const direct of [15, 8]) {
+    const { trip, dayId } = longerWalks(direct);
+    const result = compareDisruption(trip, dayId, query);
+    assert.deepEqual(result.options.map(option => option.route.walkingMinutes), [direct]);
+    assert.equal(result.minimumExcludedWalk, null);
+  }
+  const { trip, dayId, book, dinner, leg } = longerWalks(null);
+  const none = configureRoute(trip, { legs: [leg(null, book, null), leg(null, dinner, null)] });
+  const unavailable = compareDisruption(none, dayId, query);
+  assert.deepEqual(unavailable.options, []);
+  assert.ok(unavailable.blockers.length);
+  assert.equal(unavailable.minimumExcludedWalk, null);
+  const unknown = configureRoute(trip, { legs: [leg(book, dinner, null)] });
+  const incomparable = compareDisruption(unknown, dayId, query);
+  assert.equal(incomparable.original.walkingMinutes, null);
+  assert.ok(incomparable.options.length);
+  assert.equal(incomparable.minimumExcludedWalk, null);
 });

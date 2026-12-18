@@ -1916,3 +1916,23 @@ for (const language of ['en', 'es']) {
     assert.deepEqual(errors, []);
   });
 }
+
+for (const language of ['en', 'es']) {
+  test('the comparison currency stays hidden after a failed first read · ' + language, async t => {
+    const { page, url, click, writes, errors } = await setup(t);
+    const label = text => language === 'es' ? planner[text] : text;
+    await page.route('**/planner/api', route => route.request().postDataJSON().operation === 'loadAlternative'
+      ? route.fulfill({ status: 409, body: 'Private failure text' }) : route.fallback());
+    await page.goto(url);
+    await page.locator('#language').selectOption(language);
+    await click(label('Compare trips'));
+    const dialog = page.getByRole('dialog', { name: label('Compare trips') });
+    await dialog.getByText(label('A saved plan changed or was removed. Reopen the comparison.')).waitFor();
+    assert.ok(await dialog.getByLabel(label('Comparison currency')).isHidden());
+    assert.equal(await dialog.getByRole('combobox', { name: label('Comparison currency') }).count(), 0);
+    await dialog.getByRole('button', { name: label('Cancel'), exact: true }).press('Enter');
+    await dialog.waitFor({ state: 'detached' });
+    assert.equal(writes().length, 0);
+    assert.deepEqual(errors, []);
+  });
+}
