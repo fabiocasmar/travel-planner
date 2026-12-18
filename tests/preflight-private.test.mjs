@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -151,7 +153,7 @@ test('offline preflight never consults a provider, requests credentials or expos
   assert.deepEqual(state.calls, []);
 });
 
-test('the command reports an empty checkout without printing the path, tracing errors or accepting secret arguments', t => {
+test('the command rejects an unrelated working directory and invalid flags without exposing paths or inputs', t => {
   const cwd = mkdtempSync(join(tmpdir(), 'preflight-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   for (const args of [[], ['--token', hidden], ['--with-remote'], ['--initial'], ['--hosted', '--global-config']]) {
@@ -174,19 +176,25 @@ test('a real hosted checkout requires all three locked packages before it reads 
   git('config', 'user.name', 'Fixture');
   git('config', 'user.email', ['fixture', 'users.noreply.github.com'].join('@'));
   git('config', 'commit.gpgsign', 'false');
-  for (const path of ['LICENSE', 'src', 'package-lock.json', 'cloud/package-lock.json', 'docs/dependencies.md',
-    'scripts/preflight-private.mjs', 'scripts/distribution.mjs', 'scripts/audit-git.mjs', 'scripts/build.mjs', 'scripts/privacy-rules.mjs']) {
-    cpSync(new URL('../' + path, import.meta.url), join(cwd, path), { recursive: true });
+  // The no-example suite runs in a nested copy. Use the top-level index
+  // for tracked names and take only the selected files from the copy under test.
+  const source = realpathSync(new URL('../', import.meta.url));
+  const inputs = ['LICENSE', 'src', 'package.json', 'package-lock.json', 'cloud/package-lock.json', 'docs/dependencies.md',
+    'scripts/preflight-private.mjs', 'scripts/distribution.mjs', 'scripts/audit-git.mjs', 'scripts/build.mjs',
+    'scripts/privacy.mjs', 'scripts/privacy-rules.mjs'];
+  const tracked = execFileSync('git', ['ls-files', '--full-name', '-z', '--', ...inputs.map(name => ':(top)' + name)],
+    { cwd: source, encoding: 'utf8' }).split('\0').filter(Boolean);
+  for (const name of tracked) {
+    const from = join(source, name), to = join(cwd, name);
+    assert.ok(lstatSync(from).isFile() && realpathSync(from) === from);
+    mkdirSync(dirname(to), { recursive: true });
+    copyFileSync(from, to);
   }
-  // Reuse only the local build tool. No provider adapter or live settings enter the checkout.
-  mkdirSync(join(cwd, 'node_modules'));
-  const esbuild = dirname(fileURLToPath(import.meta.resolve('esbuild/package.json')));
-  symlinkSync(esbuild, join(cwd, 'node_modules/esbuild'), 'junction');
   put('.gitignore', 'dist/\nnode_modules/\n');
   put('.nvmrc', process.versions.node);
   git('add', '.');
   git('commit', '-qm', 'Synthetic checkout');
-  await buildClient(cwd);
+  git('cat-file', '-e', 'HEAD:scripts/privacy.mjs');
 
   function run(...args) {
     const result = spawnSync(process.execPath, ['scripts/preflight-private.mjs', ...args], {
@@ -196,11 +204,12 @@ test('a real hosted checkout requires all three locked packages before it reads 
     assert.doesNotMatch(result.stderr, /Error:|stack|planner-checkout-/);
     return result;
   }
-  function stopped(label) {
-    const result = run('--hosted');
+  function stopped(label, args = ['--hosted']) {
+    const result = run(...args);
     assert.equal(result.status, 1, label);
     assert.equal(result.stdout, '', label);
-    assert.match(result.stderr, /^STOP\. Check the clean checkout, .*offline package in dist\.\s*$/, label);
+    assert.equal(result.stderr.trimEnd(),
+      'STOP. Check the clean checkout, pinned Node version, locked dependencies and default offline package in dist.', label);
   }
   const lock = JSON.parse(readFileSync(join(cwd, 'cloud/package-lock.json')));
   function install(name, fields = {}) {
@@ -209,6 +218,27 @@ test('a real hosted checkout requires all three locked packages before it reads 
     const version = lock.packages['node_modules/' + name].version;
     put(path + '/package.json', JSON.stringify({ name, version, ...fields }));
   }
+  function checkUnbuilt(label) {
+    assert.equal(git('status', '--porcelain').length, 0);
+    assert.equal(existsSync(join(cwd, 'dist')), false);
+    stopped(label + ' offline', []);
+    stopped(label + ' hosted');
+  }
+  await t.test('a fresh checkout without dependencies stops offline and hosted checks', () => {
+    assert.equal(existsSync(join(cwd, 'node_modules')), false);
+    checkUnbuilt('empty checkout');
+  });
+
+  // Only the local build tool is needed. No provider adapter or live settings enter the fixture.
+  mkdirSync(join(cwd, 'node_modules'));
+  const esbuild = dirname(fileURLToPath(import.meta.resolve('esbuild/package.json')));
+  symlinkSync(esbuild, join(cwd, 'node_modules/esbuild'), 'junction');
+  await t.test('an installed build tool without dist still stops both checks', () => {
+    assert.ok(existsSync(join(cwd, 'node_modules/esbuild/package.json')));
+    checkUnbuilt('missing distribution');
+  });
+
+  await buildClient(cwd);
   assert.equal(run().status, 0);
   stopped('missing cloud install');
   const names = ['firebase-admin', 'firebase', 'jose'];
