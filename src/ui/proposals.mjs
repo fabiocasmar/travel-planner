@@ -131,19 +131,20 @@ export function createReview({ trip, storage, save, index, canEdit = () => true 
     file.id = 'proposal-file';
     file.hidden = true;
     const error = tripAlert(trip, 'proposal');
-    file.onchange = async () => {
+    const open = button(t('Review proposal file'), () => file.click());
+    error.bindPending(busy => { open.disabled = file.disabled = busy; });
+    file.onchange = () => error.run(async () => {
       const input = file.files[0];
       file.value = '';
       if (!input) return;
-      error.node.hidden = true;
       try {
         if (input.size > 1024 * 1024) throw new Error();
         await review(JSON.parse(await input.text()));
       } catch {
         error.show(() => t('Cannot review this proposal. Check the trip, permissions, format and revision.'));
       }
-    };
-    panel.append(button(t('Review proposal file'), () => file.click()), file, error.node);
+    });
+    panel.append(open, file, error.node);
     if (trip.proposalUndo) {
       panel.append(button(t('Undo approved change'), () => editor(t('Undo approved change?'), t('Undo approval'), [
         el('p', t('Restore the previous itinerary. Completed visits and payments stay on record.'), 'wide'),

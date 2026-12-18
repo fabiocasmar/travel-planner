@@ -1,8 +1,8 @@
 import { bindText, decimalInput, feedback, t } from '../i18n/language.mjs';
 
 // A language change rebuilds the controls for the same in-memory trip.
-// Keep only its alert nodes, so a pending request can still report its
-// result. Reloads and saved revisions receive separate trip objects.
+// Keep each alert and pending operation attached to the latest controls.
+// Reloads and saved revisions receive separate trip objects.
 const alerts = new WeakMap();
 export function tripAlert(trip, key, tag = 'p') {
   if (!alerts.has(trip)) alerts.set(trip, new Map());
@@ -11,11 +11,33 @@ export function tripAlert(trip, key, tag = 'p') {
     const node = el(tag, null, 'error');
     node.role = 'alert';
     node.hidden = true;
-    nodes.set(key, node);
+    nodes.set(key, { node });
   }
-  const node = nodes.get(key);
+  const entry = nodes.get(key);
+  const { node } = entry;
+  let update;
   return {
     node,
+    bindPending(render) {
+      update = render;
+      if (entry.pending) {
+        entry.pending.update = render;
+        render(true, entry.pending.value);
+      }
+    },
+    async run(work, value) {
+      if (entry.pending) return;
+      entry.pending = { update, value };
+      node.hidden = true;
+      try {
+        update?.(true, value);
+        return await work();
+      } finally {
+        const latest = entry.pending.update;
+        delete entry.pending;
+        latest?.(false);
+      }
+    },
     show(read) {
       bindText(node, read);
       node.hidden = false;

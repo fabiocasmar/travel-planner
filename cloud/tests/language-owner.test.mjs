@@ -1120,3 +1120,42 @@ for (const editing of [false, true]) {
     } finally { finish.resolve(); }
   });
 }
+
+for (const success of [false, true]) {
+  test('a translated travel mode stays locked until its write finishes · success ' + success, async t => {
+    const { page, url, db, trip, errors } = await setup(t);
+    const day = trip.days[0].dayId;
+    const first = addVisit(trip, day, { name: 'Square', location: 'West' });
+    const next = addVisit(first, day, { name: 'Bay', location: 'East', mode: 'train' });
+    const saved = await db.saveTrip(next, trip.revision);
+    await page.goto(url);
+    const mode = page.getByLabel('Travel mode to Bay');
+    const entered = Promise.withResolvers(), reply = Promise.withResolvers();
+    let writes = 0;
+    await page.route('**/planner/api', async route => {
+      if (route.request().postDataJSON().action !== 'save') return route.fallback();
+      writes++;
+      entered.resolve();
+      await reply.promise;
+      return success ? route.fallback() : route.fulfill({ status: 503 });
+    });
+    try {
+      await mode.selectOption('walking');
+      await entered.promise;
+      for (const lang of ['es', 'en']) {
+        await page.locator('#language').selectOption(lang);
+        const current = page.getByLabel((lang === 'es' ? planner['Travel mode to '] : 'Travel mode to ') + 'Bay');
+        assert.equal(await current.isDisabled(), true);
+        assert.equal(await current.inputValue(), 'walking');
+      }
+      reply.resolve();
+      if (success) await page.getByText('Saved to cloud').waitFor();
+      else await page.getByText('Could not save this travel mode. Reopen the trip and try again.').waitFor();
+      assert.equal(await mode.isDisabled(), false);
+      assert.equal(await mode.inputValue(), success ? 'walking' : 'train');
+      assert.equal(writes, 1);
+      assert.equal((await db.loadTrip(trip.tripId)).revision, saved.revision + Number(success));
+      assert.deepEqual(errors, []);
+    } finally { reply.resolve(); }
+  });
+}
