@@ -33,12 +33,14 @@ for (const language of ['en', 'es']) {
   test('keyboard creation and validation expose field errors to Chromium · ' + language, async t => {
     const { page, field, button, text, enter } = await session(t, chromium, language);
     await enter('Save an idea');
-    await page.keyboard.press('Enter');
     const title = field('Trip name');
+    const native = await title.evaluate(input => input.validationMessage);
+    assert.ok(native);
+    await page.keyboard.press('Enter');
     await focused(title);
     const node = await treeNode(page, 'textbox', text('Trip name'));
     assert.equal(node.properties.invalid, 'true');
-    assert.equal(node.description, text('Please complete this field.'));
+    assert.equal(node.description, language === 'es' ? text('Please complete this field.') : native);
     await visibleFocus(title);
     await page.keyboard.type('River walk');
     assert.equal(await title.getAttribute('aria-invalid'), null);

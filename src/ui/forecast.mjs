@@ -126,6 +126,7 @@ export function renderForecast(trip, day, save, options = {}) {
     el('small', t('Includes the buffer. Payments stay on their assigned itinerary days.')));
 
   const daily = el('details');
+  daily.id = 'trip-daily-breakdown';
   daily.append(el('summary', t('Daily breakdown')));
   for (const [index, row] of plan.days.entries()) {
     daily.append(el('small', t('Day ') + (index + 1) + (row.closed ? t(' · Closed') : '')

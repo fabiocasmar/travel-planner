@@ -2,7 +2,6 @@ import { rejected, retryDelay, syncRequest } from './client.mjs';
 import { daysKey, offlineStore } from './offline.mjs';
 import { dayControls } from './device-days.mjs';
 
-const shell = 'travel-planner-shared-shell-v1';
 const dayMs = 86400000;
 const element = (tag, text) => {
   const node = document.createElement(tag);
@@ -10,20 +9,59 @@ const element = (tag, text) => {
   return node;
 };
 
-async function install() {
-  const registration = await navigator.serviceWorker.register('./offline-worker.mjs', { scope: './' });
-  const worker = registration.installing ?? registration.waiting ?? registration.active;
-  if (!worker) throw new Error('Offline support unavailable.');
-  await new Promise((resolve, reject) => {
+// Ask the active controller about its own release. Other workers may
+// still be installing, or old caches may survive interrupted cleanup.
+function shellVersion(worker) {
+  return new Promise(resolve => {
+    const { port1, port2 } = new MessageChannel();
+    const timer = setTimeout(() => finish(), 4000);
+    function finish(version) {
+      clearTimeout(timer);
+      port1.close();
+      resolve(version);
+    }
+    port1.onmessage = event => finish(event.data);
+    port1.onmessageerror = () => finish();
+    try { worker.postMessage('shared-shell-version', [port2]); }
+    catch { finish(); }
+  });
+}
+
+function waitForActivation(worker) {
+  return new Promise(resolve => {
+    const timer = setTimeout(() => finish(false), 30000);
+    function finish(settled) {
+      clearTimeout(timer);
+      worker.removeEventListener('statechange', check);
+      resolve(settled);
+    }
     function check() {
-      if (worker.state === 'activated') resolve();
-      if (worker.state === 'redundant') reject(new Error('Offline support unavailable.'));
+      if (worker.state === 'activated' || worker.state === 'redundant') finish(true);
     }
     worker.addEventListener('statechange', check);
     check();
   });
-  const cache = await caches.open(shell);
-  if (!await cache.match(new URL('./', location.href))) throw new Error('Offline support unavailable.');
+}
+
+async function install() {
+  const registration = await navigator.serviceWorker.register('./offline-worker.mjs', { scope: './' });
+  // A release may activate while the response is in flight. Check the
+  // replacement once and keep the prior saved day if readiness is unknown.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    // A v1 worker cannot answer version requests. Give a pending
+    // replacement time to activate, even on the first save after upgrade.
+    const worker = registration.installing ?? registration.waiting ?? registration.active;
+    if (!worker || !await waitForActivation(worker)) break;
+    if (worker !== registration.active) continue;
+    const version = await shellVersion(worker);
+    const ready = typeof version === 'string' && /^[a-f0-9]{64}$/.test(version)
+      && await caches.match(registration.scope, { cacheName: 'travel-planner-shared-shell-' + version });
+    if (worker !== registration.active) continue;
+    if (worker.state === 'activated' && ready) return;
+    // The update may have started while the old worker was unresponsive.
+    if (!registration.installing && !registration.waiting) break;
+  }
+  throw new Error('Offline support unavailable.');
 }
 
 const localTrip = trip => ({ ...trip, expenses: [], offlineDay: true });

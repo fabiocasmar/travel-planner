@@ -3,7 +3,7 @@ import { adventureForm } from './wrap-up.mjs';
 import { deadlinePreview } from './checklist.mjs';
 import { createTrip, updateTrip } from '../domain/trips.mjs';
 import { datedCopy, dateImpact, planningOf, setPlanning, stages } from '../domain/ideas.mjs';
-import { button, editor, el, field, select } from './controls.mjs';
+import { button, editor, el, field, select, tripAlert } from './controls.mjs';
 
 export function ideaFields(trip) {
   const { timeWindow, notes } = planningOf(trip);
@@ -103,19 +103,18 @@ export function ideaPanel(trip, index, save, preferences) {
   if (stage === 'Completed') {
     actions.append(button(t('Next adventure'), () => adventureForm(trip, save)));
   }
-  const message = el('p', '', 'error');
-  message.role = 'alert';
-  message.hidden = true;
-  actions.append(button(archived ? t('Unarchive') : t('Archive'), async () => {
+  const message = tripAlert(trip, 'archive');
+  const archive = button(archived ? t('Unarchive') : t('Archive'), () => message.run(async () => {
     try {
       await change({ archived: !archived });
     } catch (error) {
-      message.textContent = feedback(error.message) || t('Could not change archive status.');
-      message.hidden = false;
+      message.show(() => feedback(error.message) || t('Could not change archive status.'));
     }
-  }, 'quiet'));
+  }), 'quiet');
+  message.bindPending(busy => { archive.disabled = busy; });
+  actions.append(archive);
   heading.append(actions);
-  panel.append(heading, message);
+  panel.append(heading, message.node);
   if (timeWindow && !trip.startDate) panel.append(el('p', timeWindow));
   if (notes) panel.append(el('p', notes, 'notes'));
   if (!trip.days.length) panel.append(el('p', t('Choose Edit trip to plan relative days or Add dates to create a dated copy.')));

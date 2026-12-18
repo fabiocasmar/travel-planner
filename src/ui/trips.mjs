@@ -1,4 +1,4 @@
-import { calendarDate, feedback, t } from '../i18n/language.mjs';
+import { calendarDate, feedback, t, watchValues } from '../i18n/language.mjs';
 import { delayButton } from './delay.mjs';
 import { scenariosButton } from './scenarios.mjs';
 import { site } from './site.mjs';
@@ -77,6 +77,34 @@ function section(heading, action) {
   return panel;
 }
 
+// A system back gesture can dismiss the dialog before the write returns.
+// Keep the lock on the source across day changes and trips opened meanwhile.
+const pendingCopies = new Set();
+
+function copyAction(container, trip, duplicate) {
+  const id = trip.tripId;
+  const action = button(t('Duplicate trip'), () => {
+    if (pendingCopies.has(id)) return;
+    duplicateForm(trip, async (options, isOpen) => {
+      if (pendingCopies.has(id)) return;
+      pendingCopies.add(id);
+      action.disabled = true;
+      try {
+        await duplicate(options, isOpen);
+      } finally {
+        pendingCopies.delete(id);
+        if (container.dataset.active === id) {
+          const current = container.querySelector('button[data-duplicate-trip]');
+          if (current) current.disabled = false;
+        }
+      }
+    });
+  }, 'quiet');
+  action.dataset.duplicateTrip = '';
+  action.disabled = pendingCopies.has(id);
+  return action;
+}
+
 function duplicateForm(trip, duplicate) {
   const choice = (name, text) => {
     const wrapper = el('label', null, 'wide choice');
@@ -114,6 +142,8 @@ function duplicateForm(trip, duplicate) {
       ? t('If saving is interrupted, retry here with the same choices. Check My trips and Trash before reopening this dialog to start a new copy.')
       : t('If saving is interrupted, check My trips before trying again. Use a different name for another copy.'), 'wide'),
   ], async data => {
+    const selected = options(data);
+    inspectDuplicate(trip, selected);
     const grid = form.querySelector('.fields');
     // The shared editor locks submit, Cancel and Escape synchronously.
     // Keep the progress message outside the inert fields during the write.
@@ -122,7 +152,7 @@ function duplicateForm(trip, duplicate) {
     progress.textContent = t('Creating private copy…');
     progress.scrollIntoView({ block: 'nearest' });
     try {
-      await duplicate(options(data), () => form.isConnected && form.closest('dialog')?.open);
+      await duplicate(selected, () => form.isConnected && form.closest('dialog')?.open);
     } finally {
       progress.hidden = true;
       progress.textContent = '';
@@ -151,11 +181,21 @@ function duplicateForm(trip, duplicate) {
       if (copy.destinations.length) preview.append(el('p', copy.destinations.join(' · ')));
       if (copy.budgetMinor != null) preview.append(el('p', t('Budget · ') + money(copy.budgetMinor, copy.currency)));
       const list = el('ul');
+      const routes = copy.routeData;
+      const pins = new Set(routes?.stops.filter(s => s.latitude != null && s.longitude != null).map(s => s.visitId));
+      const estimate = item => item.estimateMinor == null ? '' : money(item.estimateMinor, copy.currency);
+      const detail = visit => [visit.name, [visit.time, visit.timeZone].filter(Boolean).join(' '),
+        visit.location, visit.city, pins.has(visit.visitId) && t('Map pin'), estimate(visit)].filter(Boolean).join(' · ');
       for (const day of copy.days) {
-        if (day.visits.length) list.append(el('li', (calendarDate(day.date) || t('Day ') + (day.offset + 1)) + ' · '
-          + day.visits.map(visit => visit.name).join(' → ')));
+        const route = routes?.days.find(row => row.dayId === day.dayId);
+        const stops = day.visits.map(detail);
+        const legs = routes?.legs.filter(leg => leg.dayId === day.dayId && leg.estimateMinor != null) ?? [];
+        const items = [stops.join(' → '), route?.startTime, route?.origin && t('From · ') + route.origin,
+          route?.returnTo && t('Return · ') + route.returnTo,
+          legs.length && t('Travel estimates · ') + legs.map(estimate).join(' + ')].filter(Boolean);
+        if (items.length) list.append(el('li', (calendarDate(day.date) || t('Day ') + (day.offset + 1)) + ' · ' + items.join(' · ')));
       }
-      for (const item of copy.pendingVisits ?? []) list.append(el('li', t('Pending · ') + item.name));
+      for (const item of copy.pendingVisits ?? []) list.append(el('li', t('Pending · ') + detail(item)));
       for (const task of tasks) {
         const due = calendarDate(task.due);
         list.append(el('li', task.title + ' · ' + (due ? (due === task.due ? due : due.replace('T', ' ')) : t('Date pending'))));
@@ -189,7 +229,7 @@ export function showTrip(container, trip, index, { home, save, duplicate, remove
   toolbar.append(button(t('My trips'), home, 'quiet back'), edit);
   actions.append(
     button(t('Trip preferences'), () => preferences.editTrip(trip.tripId), 'quiet'),
-    button(t('Duplicate trip'), () => duplicateForm(trip, duplicate), 'quiet'),
+    copyAction(container, trip, duplicate),
     calendarButton(trip),
     button(t('Download backup'), () => download('backup'), 'quiet'));
   if (storage.canDelete?.(trip.tripId) !== false) {
@@ -211,7 +251,7 @@ export function showTrip(container, trip, index, { home, save, duplicate, remove
     index, save, editBudget: () => tripForm(trip, false, next => save(next, index)).elements.budget.focus(),
   }));
   if (sharing) container.append(sharing);
-  else site.sharing?.(container, trip.tripId);
+  else site.sharing?.(container, trip.tripId, trip.revision, openTrip);
   if (!day) {
     container.append(settings);
     return;
@@ -226,6 +266,7 @@ export function showTrip(container, trip, index, { home, save, duplicate, remove
   const nav = el('nav', null, 'sections');
   nav.setAttribute('aria-label', t('Trip sections'));
   container.append(picker, nav);
+  watchValues(picker);
   const persist = next => save(next, index);
   const grid = el('div', null, 'agenda');
   const visits = section(t('Itinerary'), button(t('Add activity'), () => visitForm(trip, day, persist), ''));
@@ -265,32 +306,32 @@ export function showTrip(container, trip, index, { home, save, duplicate, remove
     jump.setAttribute('aria-controls', map.id);
     toolbar.insertBefore(jump, toolbar.lastElementChild);
   }
-  const sections = [['Plan', visits]];
+  const sections = [['plan', t('Plan'), visits]];
   if (day.date) {
     const expenses = section(t('Expenses'), trip.currency && button(t('Add expense'), () => expenseForm(trip, day, persist)));
     expenses.append(trip.currency ? renderLedger(trip, day, persist)
       : el('p', t('Choose a currency in Edit trip to record expenses.')));
     grid.append(visits, expenses);
     container.append(grid, renderReservations(trip, day, save), renderWeather(trip, day, preferences));
-    sections.push(['Costs', expenses]);
+    sections.push(['costs', t('Costs'), expenses]);
   } else {
     container.append(visits);
   }
   container.append(route);
-  sections.push(['Route', route]);
+  sections.push(['route', t('Route'), route]);
   if (forecast) {
     container.append(forecast);
-    sections.push(['Forecast', forecast]);
+    sections.push(['forecast', t('Forecast'), forecast]);
   }
   container.append(settings);
-  sections.push(['Trip', settings]);
-  for (const [label, panel] of sections) {
+  sections.push(['trip', t('Trip'), settings]);
+  for (const [id, label, panel] of sections) {
     const heading = panel.querySelector('h2');
     heading.tabIndex = -1;
-    heading.id = 'heading-' + label.toLowerCase();
-    panel.id = 'section-' + label.toLowerCase();
+    heading.id = 'heading-' + id;
+    panel.id = 'section-' + id;
     panel.setAttribute('aria-labelledby', heading.id);
-    const shortcut = button(t(label), () => {
+    const shortcut = button(label, () => {
       heading.focus({ preventScroll: true });
       panel.scrollIntoView({ block: 'start' });
     }, 'quiet');

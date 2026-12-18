@@ -2,7 +2,8 @@
 // specific email and Firebase UID. Only a fresh Google sign-in activates it.
 import { randomUUID } from 'node:crypto';
 import { FieldValue } from 'firebase-admin/firestore';
-import { guestPermissions } from './access.mjs';
+import { recordAccess } from './activity.mjs';
+import { guestPermissions, readGuestPermissions } from './access.mjs';
 import { digest } from './records.mjs';
 import { previewGuest, travelerChoices } from './plans.mjs';
 import { requireFields, validateId } from '../src/domain/validation.mjs';
@@ -15,7 +16,7 @@ function samePermissions(a, b) {
 }
 
 function recordPermissions(doc) {
-  try { return guestPermissions(doc.get('permissions')); }
+  try { return readGuestPermissions(doc.get('permissions')); }
   catch (error) {
     if (!(error instanceof TypeError)) throw error;
     return null;
@@ -39,7 +40,9 @@ function invitationRow(doc, member) {
   // A stale form must not silently reverse a later operator change. Repair
   // requires the owner to have reviewed this exact pair of stored records.
   const version = blocked ? digest([changedAt(doc), changedAt(member)]) : doc.get('version') ?? changedAt(doc);
-  return { email, role, status, permissions, version, ...(blocked && { blocked }), ...(reinvite && { reinvite }) };
+  const reviewSpending = !blocked && doc.get('permissions')?.spending === true && !permissions.spending;
+  return { email, role, status, permissions, version, ...(reviewSpending && { reviewSpending }),
+    ...(blocked && { blocked }), ...(reinvite && { reinvite }) };
 }
 
 function check(valid) {
@@ -98,11 +101,11 @@ export function changedLinkTargets(before, after) {
 
 export async function clearChangedLinks({ tx, db, trip }, before, after) {
   const removed = changedLinkTargets(before, after);
-  if (!removed.size) return;
+  if (!removed.size) return 0;
   const entries = await tx.get(db.collection('tripAccess').doc(trip.id).collection('googleGuests'));
-  for (const row of entries.docs) {
-    if (removed.has(row.get('participantId'))) tx.update(row.ref, { participantId: null, version: randomUUID() });
-  }
+  const linked = entries.docs.filter(row => removed.has(row.get('participantId')));
+  for (const row of linked) tx.update(row.ref, { participantId: null, version: randomUUID() });
+  return linked.length;
 }
 
 export function createGoogleRoster({ auth, db, access, ownerUid, tripId, now = Date.now }) {
@@ -132,7 +135,10 @@ export function createGoogleRoster({ auth, db, access, ownerUid, tripId, now = D
       if (guest.status === 'active') return matches(member, guest.role, permissions);
       if (!claims || guest.status !== 'pending' || member.exists) return false;
       tx.create(member.ref, { role: guest.role, permissions });
-      tx.update(entry.ref, { status: 'active' });
+      // Acceptance alone does not invalidate rights the owner has just
+      // reviewed. Preserve the same version even on legacy invitations.
+      tx.update(entry.ref, { status: 'active', version: guest.version ?? changedAt(entry) });
+      recordAccess({ db, tx, trip: marker, role: guest.role, now, activity: root.get('activity') }, 'joined');
       return true;
     }, { readOnly: !claims });
   }
@@ -218,6 +224,7 @@ export function createGoogleRoster({ auth, db, access, ownerUid, tripId, now = D
           tx.create(roster.doc(uid), { ...invitation, issuedAt: now() });
           tx.set(discovery(uid), { tripId });
           tx.delete(invitations.doc(uid));
+          recordAccess(scope, 'invited');
           rows.push({ ...invitation, ...(core && { participantId: null }) });
         }
       }
@@ -232,6 +239,7 @@ export function createGoogleRoster({ auth, db, access, ownerUid, tripId, now = D
           // A link confers no access. Preserve the membership and its session.
           const change = { participantId, version: randomUUID() };
           tx.update(guest.ref, change);
+          recordAccess(scope, participantId === null ? 'unlinked' : 'linked');
           Object.assign(row, change);
         }
       }
@@ -239,7 +247,7 @@ export function createGoogleRoster({ auth, db, access, ownerUid, tripId, now = D
         if (index < 0 || rows[index].version !== input.expectedVersion) throw new Error('Invitation changed.');
         const guest = entries[index], member = memberships[index], row = rows[index];
         if (row.reinvite) throw new Error('Invitation changed.');
-        if (!row.blocked && row.role === role && samePermissions(row.permissions, permissions)) {
+        if (!row.blocked && !row.reviewSpending && row.role === role && samePermissions(row.permissions, permissions)) {
           return result();
         }
         const grants = await tx.get(trip.collection('assistantGrants').where('ownerUid', '==', guest.id).select());
@@ -259,7 +267,9 @@ export function createGoogleRoster({ auth, db, access, ownerUid, tripId, now = D
           tx.update(member.ref, { ...change, ...(offlineOrigin && { offlineOrigin }) });
         }
         Object.assign(row, change);
+        recordAccess(scope, 'edited');
         delete row.blocked;
+        delete row.reviewSpending;
       }
       if (action === 'revoke' && index >= 0) {
         const guest = entries[index];
@@ -269,6 +279,7 @@ export function createGoogleRoster({ auth, db, access, ownerUid, tripId, now = D
         tx.delete(members.doc(guest.id));
         tx.delete(discovery(guest.id));
         tx.delete(guest.ref);
+        recordAccess(scope, 'revoked');
         rows.splice(index, 1);
       }
       return result();

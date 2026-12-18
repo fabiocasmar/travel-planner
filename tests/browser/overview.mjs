@@ -220,3 +220,39 @@ test('the cancellation card does not count the displayed unknown deadline twice'
   assert.ok(await panel.getByRole('button', { name: 'All bookings · 2' }).isVisible());
   await fits();
 });
+
+test('Check deadlines opens the task with an invalid local time', async t => {
+  let trip = createTrip({ title: 'March', startDate: '2030-03-10', endDate: '2030-03-10' });
+  trip = saveTask(trip, { title: 'Known', daysBefore: 5, time: '09:00', zone: 'UTC' });
+  trip = saveTask(trip, { title: 'Skipped hour', daysBefore: 0, time: '02:30', zone: 'America/New_York' });
+  const { page, panel } = await open(t, trip);
+  assert.match(await panel.innerText(), /Check deadlines/);
+  await panel.getByRole('button', { name: 'Review task' }).click();
+  assert.equal(await page.getByLabel('Task', { exact: true }).inputValue(), 'Skipped hour');
+});
+
+test('three undated tasks show the selected unknown deadline and two further unknowns', async t => {
+  let trip = createTrip({ title: 'Undated', relativeDays: 2 });
+  for (const title of ['One', 'Two', 'Three']) trip = saveTask(trip, { title, daysBefore: 1, time: '08:00', zone: 'UTC' });
+  const { panel } = await open(t, trip);
+  const note = await panel.locator('#overview-tasks-note').innerText();
+  assert.match(note, /Deadline unknown\s+Unknown · 2/);
+});
+
+test('the all-clear note follows the language when every preparation task is done or waived', async t => {
+  const { planner } = await import('../../src/i18n/planner.mjs');
+  let trip = createTrip({ title: 'All clear', startDate: '2030-03-01', endDate: '2030-03-01' });
+  for (const status of ['done', 'waived']) {
+    trip = saveTask(trip, { title: status, status, daysBefore: 1, time: '12:00', zone: 'UTC' });
+  }
+  const { page, fits } = await open(t, trip);
+  const note = page.locator('#overview-tasks-note');
+  await page.locator('#language').selectOption('es');
+  assert.equal(await note.innerText(), planner['All clear']);
+  assert.equal(await page.locator('h1').innerText(), trip.title);
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  assert.equal(await note.innerText(), planner['All clear']);
+  await fits();
+  await page.locator('#language').selectOption('en');
+  assert.equal(await note.innerText(), 'All clear');
+});

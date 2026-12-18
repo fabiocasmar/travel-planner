@@ -40,13 +40,34 @@ article .line { margin-top: 8px; }
 .invitations form { margin-bottom: 10px; }
 .invitations .traveler-picker { margin-top: 8px; display: grid; gap: 6px; }
 .invitations article small { margin-top: 3px; }
+
+#draft .payment-toggle { display: flex; align-items: center; gap: 10px; min-height: 44px; margin: 4px 0; }
+#draft .payment-toggle input { flex: 0 0 22px; width: 22px; height: 22px; min-height: 0; margin: 0; }
+#draft fieldset { border: 1px solid #acc0b9; border-radius: 12px; margin: 16px 0; padding: 10px; }
+#draft legend { font-weight: 650; }
+.spending-summary, .payment-details { padding-block: 12px; border-top: 1px solid #dbe2dc; }
+.spending-summary summary { cursor: pointer; padding: 10px 0; }
+.spending-summary p, .payment-details p { margin-bottom: 4px; }
+.spending-summary h2 { font-size: 19px; }
+.payment-details p { justify-content: space-between; }
+
+#draft .schedule-confirm { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+#draft .schedule-confirm input { flex: 0 0 22px; width: 22px; height: 22px; min-height: 0; margin: 0; }
+#draft h3 { font-size: 17px; margin: 14px 0 4px; }
+
+.spending-summary h2:not(:first-child) { margin-top: 16px; }
+.spending-summary .line { margin-top: 8px; overflow-wrap: anywhere; }
+.trip-history ol { list-style: none; padding: 0; margin: 12px 0; }
+.trip-history li { padding: 12px 0; border-top: 1px solid #d1dcd5; }
+.trip-history time { display: block; color: #48675f; font-size: 14px; margin-bottom: 4px; }
+
 input::placeholder { color: #566a64; opacity: 1; }
 :focus-visible { outline: 3px solid #a34314; outline-offset: 3px; }
 :where(button, select, input, textarea, summary, [tabindex], a) { scroll-margin-block: 12px; }
 button, summary, #extensions label, .invitations a { min-width: 44px; min-height: 44px; }
 .invitations a { display: inline-flex; align-items: center; max-width: 100%; }
 .field-error, .invitations [role=alert] { color: #872f21; }
-input[aria-invalid=true] { border-color: #872f21; }
+input[aria-invalid=true], select[aria-invalid=true] { border-color: #872f21; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }

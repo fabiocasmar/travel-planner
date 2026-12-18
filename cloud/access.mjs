@@ -1,6 +1,7 @@
 // Server-only. Neither the Admin app nor transaction callbacks cross the
 // application boundary. A request supplies an ID token, never a claimed role.
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { recordAccess } from './activity.mjs';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
 import { requireFields, validateId } from '../src/domain/validation.mjs';
@@ -15,16 +16,27 @@ function requireAccess(valid) {
 // Old role-only invitations retain their itinerary role. Optional visibility
 // must be granted explicitly, with a complete pair of boolean choices.
 export function guestPermissions(value = { spending: false, reservations: false }) {
-  requireFields(value, ['spending', 'reservations']);
+  requireFields(value, ['spending', 'reservations', ...(value?.spending === true ? ['spendingVersion'] : [])]);
   const { spending, reservations } = value;
   if (typeof spending !== 'boolean' || typeof reservations !== 'boolean') throw new TypeError('Invalid guest permissions.');
-  return { spending, reservations };
+  if (spending && value.spendingVersion !== 2) throw new TypeError('Review spending access.');
+  return { spending, reservations, ...(spending && { spendingVersion: 2 }) };
+}
+
+// Existing grants covered basic receipts only. They must not silently
+// expose other people's allocations, debts or estimates after an upgrade.
+export function readGuestPermissions(value) {
+  if (value?.spending === true && !Object.hasOwn(value, 'spendingVersion')) {
+    requireFields(value, ['spending', 'reservations']);
+    return guestPermissions({ spending: false, reservations: value.reservations });
+  }
+  return guestPermissions(value);
 }
 
 // A malformed stored membership is an authorization failure. Keep input
 // validation errors distinct for owners entering new invitation choices.
 function storedPermissions(value) {
-  try { return guestPermissions(value); }
+  try { return readGuestPermissions(value); }
   catch (error) {
     if (!(error instanceof TypeError)) throw error;
     requireAccess(false);
@@ -76,7 +88,8 @@ function adapter(app, verifyIdToken, now) {
     const { trip, registry, member } = refs(tripId, uid);
     return db.runTransaction(async tx => {
       const [marker, access, membership] = await tx.getAll(trip, registry, member);
-      const scope = { db, tx, trip, uid, role: 'owner' };
+      const initialRegistry = { ownerUid: uid };
+      const scope = { db, tx, trip, uid, role: 'owner', now, initialRegistry };
       if (marker.exists || access.exists || membership.exists) {
         requireAccess(marker.get('tripId') === tripId && access.get('ownerUid') === uid && membership.get('role') === 'owner'
           && typeof workExisting === 'function');
@@ -92,7 +105,7 @@ function adapter(app, verifyIdToken, now) {
       let result;
       if (work) result = await work(scope);
       else tx.create(trip, { tripId });
-      tx.create(registry, { ownerUid: uid });
+      tx.create(registry, initialRegistry);
       tx.create(member, { role: 'owner' });
       return result;
     });
@@ -118,7 +131,8 @@ function adapter(app, verifyIdToken, now) {
       const epoch = membership.get('offlineOrigin');
       const offlineOrigin = shareable(role) && typeof epoch === 'string' && /^\d+:\d+$/.test(epoch) ? epoch : null;
       return work({ db, tx, trip, uid, role, ownerUid: owner, now, membershipVersion, permissions,
-        offlineOrigin, tripRevision: marker.get('revision') });
+        activity: access.get('activity'), itineraries: access.get('itineraries'),
+        offlineOrigin, tripRevision: marker.get('revision'), guestUndoRevision: access.get('guestUndoRevision') });
     }, { readOnly: permission === 'read' });
   }
 
@@ -140,13 +154,15 @@ function adapter(app, verifyIdToken, now) {
     const optional = input.permissions === undefined ? {} : { permissions: guestPermissions(input.permissions) };
     const { recipientUid, role, ttlMs = dayMs } = input;
     requireAccess(shareable(role) && Number.isSafeInteger(ttlMs) && ttlMs > 0 && ttlMs <= 7 * dayMs);
-    return withTrip(token, tripId, 'owner', ({ tx, uid }) => {
+    return withTrip(token, tripId, 'owner', scope => {
+      const { tx, uid } = scope;
       requireAccess(uid !== recipientUid);
       const { invitation } = refs(tripId, recipientUid);
       const code = randomBytes(32).toString('base64url');
       const expiresAt = now() + ttlMs;
       // One slot per recipient. Replacing it invalidates every older code.
       tx.set(invitation, { role, ...optional, expiresAt, digest: digest(tripId, recipientUid, code).toString('hex') });
+      recordAccess(scope, 'invited');
       return { code, expiresAt };
     });
   }
@@ -164,20 +180,24 @@ function adapter(app, verifyIdToken, now) {
         && Number.isSafeInteger(offer.expiresAt) && offer.expiresAt > now()
         && /^[0-9a-f]{64}$/.test(offer.digest)
         && timingSafeEqual(digest(tripId, uid, code), Buffer.from(offer.digest, 'hex')));
-      const optional = offer.permissions === undefined ? {} : { permissions: guestPermissions(offer.permissions) };
+      const optional = offer.permissions === undefined ? {} : { permissions: readGuestPermissions(offer.permissions) };
       tx.set(member, { role: offer.role, ...optional });
       tx.delete(invitation);
+      recordAccess({ db, tx, trip, role: offer.role, now, activity: access.get('activity') }, 'joined');
       return offer.role;
     });
   }
 
   async function revoke(token, tripId, recipientUid) {
-    return withTrip(token, tripId, 'owner', async ({ tx, trip, uid }) => {
+    return withTrip(token, tripId, 'owner', async scope => {
+      const { tx, trip, uid } = scope;
       requireAccess(recipientUid !== uid);
       const { member, invitation } = refs(tripId, recipientUid);
       // A later invitation must never reactivate a revoked member's files.
       const files = await tx.get(trip.collection('privateFiles').where('ownerUid', '==', recipientUid).select());
       const grants = await tx.get(trip.collection('assistantGrants').where('ownerUid', '==', recipientUid).select());
+      const active = (await tx.getAll(member, invitation)).some(row => row.exists);
+      if (active) recordAccess(scope, 'revoked');
       for (const file of files.docs) tx.delete(file.ref);
       for (const grant of grants.docs) tx.delete(grant.ref);
       tx.delete(member);
