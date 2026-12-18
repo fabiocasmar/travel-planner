@@ -190,6 +190,10 @@ for (const kind of ['destination', 'accommodation', 'activity']) {
     const history = await api({ action: 'history', tripId, input: { topic: 'itinerary', before: null } });
     assert.deepEqual(history.entries.map(entry => entry.revision), [saved.revision, next.revision, trip.revision]);
     assert.doesNotMatch(JSON.stringify(history), /Gallery|Harbor|Park|writer|ballot/);
+    if (kind === 'destination') {
+      const all = await api({ action: 'history', tripId, input: { topic: 'all', before: null } });
+      assert.deepEqual(all.entries[0].changes, [{ item: 'trip', operation: 'edited' }]);
+    }
     assert.equal((await poll({ op: 'load' })).poll.status, 'applied');
     await assert.rejects(poll({ ...approved, key: crypto.randomUUID() }), /changed/);
     await assert.rejects(poll({ ...approved, review: 'forged' }), /changed/);
