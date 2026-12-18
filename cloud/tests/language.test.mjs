@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { randomUUID } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright-core';
+import { createGoogleLogin } from '../google-login.mjs';
+import { buildClient } from '../../scripts/build.mjs';
+import { explicitKeys, messages } from '../../tests/message-keys.mjs';
+import { changeMessages } from '../sync/client.mjs';
 import { planner } from '../../src/i18n/planner.mjs';
 import { owner } from '../../src/i18n/owner.mjs';
 import { login } from '../../src/i18n/login.mjs';
@@ -19,7 +26,7 @@ test('hosted controls, sign-in and shared modules have translated message keys',
     }
     for (const file of files) {
       const source = readFileSync(new URL('../' + file + '.mjs', import.meta.url), 'utf8');
-      for (const [, key] of source.matchAll(/\b(?:t|show)\('([^']+)'/g)) {
+      for (const key of explicitKeys(source)) {
         assert.ok(Object.hasOwn(catalog, key) && catalog[key].trim(), file + ' lacks ' + key);
       }
     }
@@ -44,4 +51,53 @@ test('private conflict translations stay in the hosted owner catalog', () => {
     assert.ok(owner[key]?.trim() && owner[key] !== key, key);
     assert.ok(!Object.hasOwn(planner, key) && !Object.hasOwn(shared, key), key);
   }
+});
+
+test('shared changes, draft errors and owner comparisons retain Spanish feedback', () => {
+  for (const key of ['owner', 'viewer', 'editor', ...Object.values(changeMessages)]) {
+    assert.ok(shared[key]?.trim(), key);
+  }
+  for (const [catalog, file] of [[shared, '../sync/app.mjs'], [owner, '../../src/domain/owner-conflicts.mjs']]) {
+    const source = readFileSync(new URL(file, import.meta.url), 'utf8');
+    for (const key of messages(source)) assert.ok(catalog[key]?.trim(), file + ' lacks ' + key);
+  }
+});
+
+test('bound text, accessible labels and placeholders have translations in every app shell', async t => {
+  const root = fileURLToPath(new URL('../../', import.meta.url));
+  const projectId = ['demo', randomUUID().slice(0, 8)].join('-');
+  const config = { projectId, apiKey: randomUUID(), authDomain: projectId + '.firebaseapp.com' };
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.route('**/*', route => route.abort());
+  const source = path => readFileSync(new URL(path, import.meta.url), 'utf8');
+  // Parse inert markup so the runtime language choice cannot rewrite the
+  // original strings before we compare them with the app's own catalog.
+  async function check(name, html, catalog) {
+    const keys = await page.evaluate(markup => {
+      const doc = new DOMParser().parseFromString(markup, 'text/html');
+      return [...doc.querySelectorAll('[data-i18n]')].flatMap(node => [
+        node.dataset.i18n, node.getAttribute('aria-label'), node.getAttribute('placeholder'),
+        ...[...node.childNodes].filter(child => child.nodeType === Node.TEXT_NODE && child.data.trim())
+          .map(child => node.dataset.i18n || child.data.trim()),
+      ].filter(Boolean));
+    }, html);
+    assert.ok(keys.length, name);
+    for (const key of new Set(keys)) {
+      assert.ok(Object.hasOwn(catalog, key) && catalog[key].trim(), name + ' lacks ' + key);
+    }
+  }
+  await check('offline planner template', source('../../src/ui/index.html'), planner);
+  const files = await buildClient(root, { hosted: true });
+  await check('owner', files.get('index.html'), { ...planner, ...shared, ...owner });
+  for (const enabled of [false, true]) {
+    await check('Google sign-in', createGoogleLogin({ ...config, planner: enabled }).html, login);
+  }
+  await check('guest list', source('../guest.html'), shared);
+  const trip = source('../sync/index.html');
+  await check('shared trip', trip, shared);
+  const missing = { ...shared };
+  delete missing['Travel Planner / Shared trip'];
+  await assert.rejects(check('shared trip', trip, missing), /lacks Travel Planner \/ Shared trip/);
 });

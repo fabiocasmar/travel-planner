@@ -143,11 +143,12 @@ for (const language of ['en', 'es']) {
     t.after(() => browser.close());
     const page = await browser.newPage({ viewport: { width: 320, height: 600 }, hasTouch: true });
     page.setDefaultTimeout(5000);
+    const invitations = [['Hill', 'editor'], ['Bay', 'editor'], ['Open to edit', 'viewer']];
     await page.route('**/*', route => {
       const { pathname, origin: requestOrigin } = new URL(route.request().url());
       assert.equal(requestOrigin, origin);
       if (pathname === '/planner/api') return route.request().postDataJSON().action === 'list'
-        ? route.fulfill({ json: { trips: ['Hill', 'Bay'].map(title => ({ title, role: 'editor', tripId: title })) } })
+        ? route.fulfill({ json: { trips: invitations.map(([title, role]) => ({ title, role, tripId: title })) } })
         : route.fulfill({ status: 409 });
       const files = {
         '/guest/': '../guest.html', '/guest/guest.js': '../guest.mjs', '/shared/style.css': '../sync/style.css',
@@ -160,14 +161,23 @@ for (const language of ['en', 'es']) {
         body: readFileSync(new URL(file, import.meta.url)) });
     });
     await page.goto(origin + '/guest/');
-    await page.locator('#language').selectOption(language);
-    const buttons = page.getByRole('button', { name: text('Open to edit'), exact: true });
-    await buttons.last().waitFor();
-    assert.equal((await treeNode(page, 'button', text('Open to edit'))).description, 'Hill');
+    await page.locator('#trips button').last().waitFor();
+    for (const locale of [language === 'en' ? 'es' : 'en', language]) {
+      await page.locator('#language').selectOption(locale);
+      for (const [title, role] of invitations) {
+        const label = role === 'editor' ? 'Open to edit' : 'View trip';
+        const action = locale === 'es' ? shared[label] : label;
+        const name = action + ' · ' + title;
+        const node = await treeNode(page, 'button', name);
+        assert.ok(!node.description);
+        assert.equal(await page.getByRole('button', { name, exact: true }).innerText(), action);
+      }
+    }
     await scale(page);
-    await buttons.last().tap();
+    const button = page.getByRole('button', { name: text('Open to edit') + ' · Bay', exact: true });
+    await button.tap();
     await page.getByText(text('Could not open this trip. Refresh to check access.')).waitFor();
-    await focused(buttons.last());
+    await focused(button);
     await scale(page, 'zoom');
   });
 }
