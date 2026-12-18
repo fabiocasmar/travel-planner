@@ -149,9 +149,18 @@ On a day with upcoming visits, choose **Map** between **My trips** and
 **Edit trip** to jump to its numbered route. Each directions link shows
 its start and end points in the list below the map.
 
+Under **Route & meals**, save coordinates in **Stop details** and open
+**Geographic map**. Select a day or **All days**, drag to pan and use **+** or
+**−** to zoom. Choose a numbered marker or group and select a stop to jump
+to the itinerary. **All stops** includes visits without coordinates.
+The local land outlines and the original numbered schematic work offline.
+Owners using the hosted planner can also [opt in to street detail](docs/validation/r23.md)
+for the open map. This shares the viewed areas, IP address and planner site
+with OpenStreetMap.
+
 **Route & meals** uses the current itinerary. Save the day's start, stop opening
-hours, accessibility constraints and directed travel times. The numbered map is
-schematic. Suggestions compare saved estimates, including breaks and entry buffers.
+hours, accessibility constraints and directed travel times. Suggestions compare
+saved estimates, including breaks and entry buffers.
 The search checks every permutation of up to six flexible visits and a bounded set
 of swaps on longer routes. Review missing inputs and confirm any proposed reorder.
 
@@ -245,7 +254,7 @@ The local server uses a different browser storage origin. Live model conversatio
 and remote phone access remain unverified.
 
 Check hours, availability, routes, prices and conditions with the relevant
-providers. The map is schematic. Weather and travel times use manual inputs.
+providers. Map lines indicate visit order. Weather and travel times use manual inputs.
 The planner records reservations and spending. It cannot book, cancel or pay.
 
 ## Support

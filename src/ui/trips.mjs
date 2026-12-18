@@ -334,7 +334,22 @@ export function showTrip(container, trip, index, { home, save, duplicate, remove
   if (day.date && stops.children.length) visits.append(delayButton(trip, day, preferences, review));
   visits.append(renderPending(trip, day, save, preferences, review.recover));
   const forecast = trip.currency ? renderForecast(trip, day, persist, { legs: overview.legs, plan: overview.plan, onExport: () => download('forecast') }) : null;
-  const route = renderRoute(trip, day, save);
+  const route = renderRoute(trip, day, save, {
+    streets: site.streets,
+    navigate(offset, visitId) {
+      if (offset !== index) {
+        const control = picker.querySelector('select');
+        control.value = String(offset);
+        control.dispatchEvent(new Event('change'));
+      }
+      const target = document.getElementById(visitId ? 'activity-' + visitId : 'day-map')
+        ?? document.getElementById('heading-route');
+      if (!target) return;
+      target.tabIndex = -1;
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: 'center' });
+    },
+  });
   const map = route.querySelector('svg[role="img"]');
   if (map) {
     map.id = 'day-map';

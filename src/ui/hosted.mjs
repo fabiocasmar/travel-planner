@@ -1,3 +1,4 @@
+import { mountStreets } from './street-map.mjs';
 import { confirmSavedSignOut } from '../../cloud/sync/offline.mjs';
 import { mountActivity } from '../../cloud/sync/activity.mjs';
 import { owner } from '../i18n/owner.mjs';
@@ -82,7 +83,7 @@ function sharing(container, tripId, readRevision, openTrip) {
 }
 
 export const site = {
-  mode: 'cloud', messages: { ...messages, ...owner }, readPrivate, savePrivate,
+  mode: 'cloud', streets: mountStreets, messages: { ...messages, ...owner }, readPrivate, savePrivate,
   createTripStorage, setup, sharing, requestedTrip, drafts, confirmOversizedDeletion,
   loadPrivate: async () => drafts.connect(await loadPrivate()),
   get loading() { return t('Loading your planner…'); },

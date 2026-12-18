@@ -1,5 +1,6 @@
 import { owner as ownerMessages } from '../../src/i18n/owner.mjs';
 import assert from 'node:assert/strict';
+import { oceanRoute } from '../../tests/map-fixture.mjs';
 import { shared as sharedMessages } from '../../src/i18n/shared.mjs';
 import { threePayments } from '../../tests/settlement-fixture.mjs';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -243,7 +244,7 @@ async function routeSession(page, session, drop, nativeCookies = false) {
         return route.abort();
       }
       const headers = {};
-      for (const key of ['content-type', 'content-security-policy']) {
+      for (const key of ['content-type', 'content-security-policy', 'referrer-policy']) {
         if (response.headers.has(key)) headers[key] = response.headers.get(key);
       }
       if (nativeCookies) {
@@ -926,7 +927,7 @@ test('guest and owner reopen the same localized expense with unchanged dates, mi
       try {
         const response = await session.send(url.pathname, req.method() === 'POST' ? req.postDataJSON() : undefined);
         const headers = {};
-        for (const key of ['content-type', 'content-security-policy']) {
+        for (const key of ['content-type', 'content-security-policy', 'referrer-policy']) {
           if (response.headers.has(key)) headers[key] = response.headers.get(key);
         }
         await route.fulfill({ status: response.status, headers, body: Buffer.from(await response.arrayBuffer()) });
@@ -3310,6 +3311,150 @@ test('expiry after a lost payment reply keeps a manual copy and one committed ex
   assert.equal(calls.filter(([action]) => action === 'save').length, 1);
 });
 
+test('the geographic map requests only visible tiles after explicit consent and drops the street layer on error or disconnect', { timeout: 25000 }, async t => {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const { client, ownerUid } = await setup(t, assets);
+  const owner = client();
+  await owner.login(ownerUid);
+  const { trip } = await owner.json({ action: 'save', trip: oceanRoute(), expectedRevision: null });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  // Keep all tile attempts inside the synthetic HTTPS route handlers.
+  const page = await browser.newPage({ viewport: { width: 360, height: 790 }, hasTouch: true, serviceWorkers: 'block' });
+  page.setDefaultTimeout(5200);
+  await routeSession(page, owner);
+  const pageHeaders = await owner.send('/planner/');
+  assert.match(pageHeaders.headers.get('content-security-policy'), /connect-src 'self' https:\/\/tile\.openstreetmap\.org;/);
+  await page.addInitScript(() => {
+    const original = window.fetch;
+    window.policies = [];
+    window.fetch = (url, options) => {
+      if (String(url).startsWith('https://tile.openstreetmap.org/')) {
+        const { credentials, redirect, referrerPolicy, cache } = options;
+        window.policies.push([credentials, redirect, referrerPolicy, cache ?? 'default']);
+      }
+      return original(url, options);
+    };
+  });
+  const errors = [], requests = [];
+  let fail = false, hold;
+  page.on('pageerror', error => errors.push(error.name));
+  await page.context().addCookies([{ url: 'https://tile.openstreetmap.org/', name: 'unrelated', value: 'test',
+    sameSite: 'None', secure: true }]);
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 256;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#e5d7bc';
+    ctx.fillRect(0, 0, 256, 256);
+    return canvas.toDataURL().split(',')[1];
+  });
+  await page.route('https://tile.openstreetmap.org/**', async route => {
+    const req = route.request();
+    requests.push({ url: req.url(), method: req.method(), headers: await req.allHeaders() });
+    if (hold) {
+      hold.started.resolve();
+      await hold.response.promise;
+    }
+    await route.fulfill({ status: fail ? 503 : 200, contentType: 'image/png',
+      headers: { 'Access-Control-Allow-Origin': '*' }, body: Buffer.from(png, 'base64') }).catch(() => {});
+  });
+  await page.goto(origin + '/planner/#trip=' + trip.tripId);
+  const tap = name => page.getByRole('button', { name, exact: true }).tap();
+  await tap('Geographic map');
+  await tap('Zoom in');
+  await tap('Fit route');
+  const dialog = page.getByRole('dialog', { name: 'Route map' });
+  const consent = dialog.getByRole('checkbox', { name: 'Allow street tiles for this map' });
+  const start = dialog.getByRole('button', { name: 'Load street map' });
+  assert.ok(await start.isDisabled());
+  assert.match(await dialog.innerText(), /IP address/);
+  assert.equal(requests.length, 0);
+  await consent.check();
+  assert.equal(requests.length, 0);
+  await start.tap();
+  await dialog.getByText('Street map active.', { exact: true }).waitFor();
+  const credit = dialog.getByRole('link', { name: '© OpenStreetMap contributors' });
+  assert.equal(await credit.getAttribute('href'), 'https://www.openstreetmap.org/copyright');
+  assert.ok(requests.length > 0 && requests.length <= 9);
+  assert.equal(new Set(requests.map(req => req.url)).size, requests.length);
+  for (const req of requests) {
+    assert.match(req.url, /^https:\/\/tile\.openstreetmap\.org\/\d+\/\d+\/\d+\.png$/);
+    assert.equal(req.method, 'GET');
+    assert.equal(req.headers.referer, origin + '/');
+    assert.equal(req.headers.authorization, undefined);
+    assert.equal(req.headers.cookie, undefined);
+    assert.ok(!JSON.stringify(req).includes(trip.tripId));
+    assert.doesNotMatch(JSON.stringify(req), /Private crossing|Market|Pier|Private journal|Private address/);
+  }
+  const policies = await page.evaluate(() => window.policies);
+  assert.equal(policies.length, requests.length);
+  for (const policy of policies) assert.deepEqual(policy, ['omit', 'error', 'origin', 'default']);
+  await tap('Turn off street map');
+  const count = requests.length;
+  await tap('Zoom out');
+  assert.equal(await consent.isChecked(), false);
+  assert.equal(requests.length, count);
+  fail = true;
+  await consent.check();
+  await start.tap();
+  await dialog.getByText(/Street map unavailable/).waitFor();
+  assert.equal(await consent.isChecked(), false);
+  fail = false;
+  await tap('Fit route');
+  await consent.check();
+  await start.tap();
+  await dialog.getByText('Street map active.', { exact: true }).waitFor();
+  await dialog.getByLabel('Map day').selectOption(trip.days[1].dayId);
+  const active = dialog.getByText('Street map active.', { exact: true });
+  await active.waitFor();
+  await tap('Zoom out');
+  const canvas = dialog.locator('canvas');
+  await canvas.press('ArrowRight');
+  await active.waitFor();
+  await tap('2 stops near marker 1');
+  const center = await dialog.locator('.map-center').textContent();
+  const width = await canvas.evaluate(node => node.width);
+  const prior = requests.length;
+  await page.setViewportSize({ width: 790, height: 360 });
+  await page.waitForFunction(size => document.querySelector('.map-frame canvas').width !== size, width);
+  await active.waitFor();
+  assert.equal(await dialog.locator('.map-center').textContent(), center);
+  assert.match(await dialog.locator('.map-status').textContent(), /^Zoom 14 /);
+  assert.equal(await dialog.locator('.map-marker[aria-pressed=true]').count(), 1);
+  assert.equal(await dialog.locator('.map-picked button:focus').count(), 1);
+  assert.ok(requests.length > prior);
+  for (const req of requests.slice(prior)) assert.ok(new URL(req.url).pathname.startsWith('/14/'));
+  await page.context().setOffline(true);
+  await dialog.getByText(/Street map disconnected/).waitFor();
+  assert.equal(await consent.isChecked(), false);
+  const last = requests.length;
+  await tap('2 stops near marker 1');
+  await tap('Schematic map');
+  await page.context().setOffline(false);
+  await page.locator('#day-map').waitFor();
+  await tap('Geographic map');
+  assert.equal(await consent.isChecked(), false);
+  assert.equal(requests.length, last);
+  await dialog.getByLabel('Map day').selectOption(trip.days[2].dayId);
+  await consent.check();
+  assert.ok(await start.isDisabled());
+  await dialog.getByLabel('Map day').selectOption(trip.days[0].dayId);
+  hold = { started: Promise.withResolvers(), response: Promise.withResolvers() };
+  await start.tap();
+  await hold.started.promise;
+  await page.keyboard.press('Escape');
+  const closed = requests.length;
+  assert.ok(closed <= last + 2);
+  hold.response.resolve();
+  await tap('Geographic map');
+  assert.ok(!(await consent.isChecked()));
+  await tap('Zoom out');
+  await dialog.getByText(/Natural Earth/).waitFor();
+  assert.equal(requests.length, closed);
+  assert.deepEqual(errors, []);
+});
+
 async function deviceCase(t, proxy) {
   if (proxy) proxy.loginPage = {
     html: '<!doctype html><html lang="en"><head><title>Sign in</title></head><body><main><h1>Sign in</h1></main></body></html>',
@@ -5151,6 +5296,75 @@ test('itinerary restore previews a changed day in both languages and saves only 
   assert.equal(restored.revision, changed.revision + 1);
   assert.equal((await shared()).trip.revision, restored.revision);
 });
+
+for (const engine of [chromium, webkit]) {
+  test(engine.name() + ' geographic map keyboard focus follows street consent and leaves other controls alone', async t => {
+    const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+    const { client, ownerUid } = await setup(t, assets);
+    const owner = client();
+    await owner.login(ownerUid);
+    const { trip } = await owner.json({ action: 'save', trip: oceanRoute(), expectedRevision: null });
+    const browser = await engine.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 320, height: 740 }, hasTouch: true, serviceWorkers: 'block' });
+    page.setDefaultTimeout(6000);
+    await routeSession(page, owner);
+    const release = Promise.withResolvers();
+    t.after(() => release.resolve());
+    let attempts = 0;
+    await page.route('https://tile.openstreetmap.org/**', async route => {
+      attempts++;
+      await release.promise;
+      await route.fulfill({ status: 503, body: '' }).catch(() => {});
+    });
+    await page.goto(origin + '/planner/#trip=' + trip.tripId);
+    await page.getByRole('button', { name: 'Geographic map' }).press('Enter');
+    const dialog = page.getByRole('dialog', { name: 'Route map' });
+    const consent = dialog.getByRole('checkbox', { name: 'Allow street tiles for this map' });
+    const start = dialog.getByRole('button', { name: 'Load street map' });
+    const stop = dialog.getByRole('button', { name: 'Turn off street map' });
+    const focused = locator => locator.evaluate(node => document.activeElement === node);
+    const optIn = async () => {
+      const before = attempts;
+      await consent.focus();
+      await page.keyboard.press('Space');
+      // With default keyboard settings on macOS, Option-Tab includes buttons.
+      await page.keyboard.press(engine === webkit && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab');
+      assert.ok(await focused(start));
+      assert.equal(attempts, before);
+      await page.keyboard.press('Enter');
+      await stop.waitFor();
+      assert.ok(await focused(stop), 'Turn off receives focus when Load disappears');
+    };
+    await optIn();
+    await page.keyboard.press('Enter');
+    await consent.waitFor();
+    assert.ok(await focused(consent));
+    assert.equal(await consent.isChecked(), false);
+    assert.ok(await start.isDisabled());
+    await optIn();
+    const canvas = dialog.locator('canvas');
+    await canvas.focus();
+    release.resolve();
+    await dialog.getByText(/Street map unavailable/).waitFor();
+    assert.ok(await focused(canvas), 'A tile failure must not take focus from the map');
+    assert.equal(await consent.isChecked(), false);
+    await optIn();
+    await dialog.getByText(/Street map unavailable/).waitFor();
+    assert.ok(await focused(consent), 'A hidden Turn off button must not lose focus');
+    assert.equal(await consent.isChecked(), false);
+    await consent.press('Space');
+    await start.focus();
+    await dialog.getByLabel('Map day').evaluate((picker, id) => {
+      picker.value = id;
+      picker.dispatchEvent(new Event('change', { bubbles: true }));
+    }, trip.days[2].dayId);
+    assert.ok(await start.isDisabled());
+    assert.ok(await focused(consent), 'Load became disabled on a day without map points');
+    assert.ok(attempts > 0);
+    assert.deepEqual((await owner.json({ action: 'load', tripId: trip.tripId })).trip, trip);
+  });
+}
 
 test('device grant explains a permissions-only review at planner launch in both languages', async t => {
   const device = await queuedDevice(t);
