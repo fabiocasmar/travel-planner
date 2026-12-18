@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { compareDisruption } from '../src/domain/delay.mjs';
 import { approveProposal, makeProposal, previewProposal, undoProposal } from '../src/domain/proposals.mjs';
-import { configureRoute, dayRules } from '../src/domain/routes.mjs';
+import { configureRoute, dayRules, routeClock } from '../src/domain/routes.mjs';
 import { addExpense, addVisit, createTrip, toBackup } from '../src/domain/trips.mjs';
 import { confirmVisit, pendingVisits, postponeVisit, upcomingVisits } from '../src/domain/visits.mjs';
 import { weatherStops } from '../src/domain/weather.mjs';
 import { clock, gallery, now } from './delay-fixture.mjs';
+import { dayInZone, zones } from './disruption-zones.mjs';
 
 const options = (report, query, time = now) => ({ canEdit: true, now: time, disruption: { proof: report.proof, query } });
 const action = (trip, choice) => makeProposal(trip, [choice.operation], crypto.randomUUID());
@@ -169,4 +170,41 @@ test('the comparison rejects a past departure, a finished day and a concurrent p
     completed = confirmVisit(completed, visit.visitId, { actualDate: trip.startDate });
   }
   assert.throws(() => compareDisruption(completed, dayId, query), /unfinished/);
+});
+
+for (const example of zones) test('zoned departure and replacement · ' + example.zone + ' · ' + example.at, async () => {
+  const { zone, date, baseTime, delayMinutes, start, at, ambiguous } = example;
+  const { trip, dayId, visitId, fixed, replacementId } = dayInZone(example);
+  const query = { now: Date.parse(example.now), reason: 'cancel', baseTime, delayMinutes, visitId, replacementId };
+  const clock = routeClock(trip, trip.days[0], zone);
+  const elapsed = clock.at(baseTime) + delayMinutes;
+  assert.equal(Date.parse(date + 'T00:00:00Z') + elapsed * 60000, Date.parse(at));
+  assert.equal(clock.display(elapsed), start);
+  if (ambiguous) assert.throws(() => compareDisruption(trip, dayId, {
+    ...query, baseTime: ambiguous, delayMinutes: 0,
+  }), /missing or repeated/);
+  const report = compareDisruption(trip, dayId, query);
+  assert.equal(report.startTime, start);
+  const choice = report.options.find(item => item.replacement?.visitId === replacementId);
+  assert.deepEqual(choice?.route.order, [replacementId, fixed]);
+  const access = options(report, query, query.now);
+  const preview = await previewProposal(trip, action(trip, choice), access);
+  const changed = await approveProposal(trip, preview, access);
+  assert.equal(dayRules(changed, changed.days[0]).startTime, start);
+  assert.deepEqual(upcomingVisits(changed, changed.days[0]).map(item => item.visitId), [replacementId, fixed]);
+  const after = Date.parse(at) + 60000;
+  await assert.rejects(approveProposal(trip, preview, options(report, query, after)), /has passed/);
+  for (const reason of ['delay', 'rain', 'fatigue', 'cancel']) {
+    assert.throws(() => compareDisruption(trip, dayId, {
+      ...query, now: after, reason, observed: true, replacementId: undefined,
+    }), /has passed/);
+  }
+});
+
+test('18:00 in Tokyo has passed at 20:00 on the same local date', () => {
+  const example = zones.find(row => row.zone === 'Asia/Tokyo' && row.date === '2034-06-01');
+  const { trip, dayId, visitId, replacementId } = dayInZone(example);
+  assert.throws(() => compareDisruption(trip, dayId, {
+    reason: 'cancel', baseTime: '18:00', now: Date.parse('2034-06-01T11:00Z'), delayMinutes: 0, visitId, replacementId,
+  }), /has passed/);
 });

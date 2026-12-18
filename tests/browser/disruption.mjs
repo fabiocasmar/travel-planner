@@ -9,11 +9,10 @@ import { configureRoute } from '../../src/domain/routes.mjs';
 import { addExpense, addVisit, toBackup } from '../../src/domain/trips.mjs';
 import { editVisit, postponeVisit } from '../../src/domain/visits.mjs';
 import { gallery, now } from '../delay-fixture.mjs';
+import { dayInZone, zones } from '../disruption-zones.mjs';
 import { workspace } from '../client-fixture.mjs';
 
-async function openDay(t, engine, substitute = false) {
-  const { root, dist } = workspace(t);
-  await buildClient(root);
+function evening(substitute) {
   const { trip, book, dayId, lookout, dinner, leg } = gallery();
   let plan = configureRoute(editVisit(trip, book, { time: '18:15' }), {
     stops: [{ visitId: book, latitude: 1, longitude: 2 }],
@@ -25,18 +24,27 @@ async function openDay(t, engine, substitute = false) {
     plan = configureRoute(postponeVisit(plan, id), { stops: [{ visitId: id, alwaysOpen: true }],
       legs: [leg(lookout, id, 5), leg(id, dinner, 5)] });
   }
+  return { trip: plan, book };
+}
+
+async function openDay(t, engine, { substitute = false, example } = {}) {
+  const { root, dist } = workspace(t);
+  await buildClient(root);
+  const { trip, book } = example ? dayInZone(example) : evening(substitute);
   const browser = await engine.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage({ offline: engine === chromium, hasTouch: true, viewport: { width: 320, height: 730 } });
+  const page = await browser.newPage({ offline: engine === chromium, hasTouch: true, viewport: { width: 320, height: 730 },
+    timezoneId: example?.zone === 'Asia/Tokyo' ? 'Pacific/Honolulu' : 'Asia/Tokyo' });
   await page.route('**/*', route => route.request().url().startsWith('file:') ? route.continue() : route.abort());
   const errors = [];
   page.on('request', request => { if (!request.url().startsWith('file:')) errors.push('network'); });
   page.on('pageerror', error => errors.push(error.name));
   page.setDefaultTimeout(4900);
-  await page.clock.install({ time: new Date(now) });
+  await page.clock.install({ time: new Date(example?.now ?? now) });
   await page.goto(pathToFileURL(join(dist, 'index.html')).href);
   await page.locator('#restore-file').setInputFiles({
-    name: 'trip.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(toBackup(plan))),
+    name: 'trip.json', mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(toBackup(trip))),
   });
   const tap = name => page.getByRole('button', { name, exact: true }).tap();
   const saved = async () => {
@@ -144,7 +152,7 @@ test('an expired manual weather reading blocks approval even when the original r
 });
 
 test('a replacement from Pending shows the day cost and remains reversible without moving finished stops', async t => {
-  const { page, book, dialog, review, tap, saved, errors } = await openDay(t, chromium, true);
+  const { page, book, dialog, review, tap, saved, errors } = await openDay(t, chromium, { substitute: true });
   const before = await saved();
   await tap('Replan this day');
   await dialog.getByRole('combobox', { name: 'Disruption', exact: true }).selectOption('cancel');
@@ -170,3 +178,37 @@ test('a replacement from Pending shows the day cost and remains reversible witho
   assert.deepEqual(rollback.pendingVisits, before.pendingVisits);
   assert.deepEqual(errors, []);
 });
+
+for (const example of zones.filter(row => row.zone !== 'UTC' && row.start !== '00:20')) {
+  test('replanning follows the trip clock across device zones · ' + example.at, async t => {
+    const engine = example.zone === 'Asia/Tokyo' || example.ambiguous === '01:15' ? webkit : chromium;
+    const { dialog, review, tap, saved, errors } = await openDay(t, engine, { example });
+    await tap('Replan this day');
+    await dialog.getByRole('combobox', { name: 'Disruption', exact: true }).selectOption('cancel');
+    await dialog.getByLabel('Replacement from Pending').selectOption({ label: 'Studio' });
+    const local = dialog.getByLabel('Local time');
+    const extra = dialog.getByLabel('Extra time (min)');
+    await extra.fill('0');
+    await local.fill('00:00');
+    await tap('Compare options');
+    await dialog.getByText(/departure time has passed/).waitFor();
+    assert.equal(await dialog.getByRole('button', { name: /^Review option/ }).count(), 0);
+    if (example.ambiguous) {
+      await local.fill(example.ambiguous);
+      await tap('Compare options');
+      await dialog.getByText(/missing or repeated local time/).waitFor();
+    }
+    await local.fill(example.baseTime);
+    await extra.fill(String(example.delayMinutes));
+    await tap('Compare options');
+    await dialog.getByText('From Pending · Studio', { exact: true }).waitFor();
+    await tap('Review option 1');
+    await review.getByText('Start at ' + example.start + ' · ' + example.zone, { exact: true }).waitFor();
+    await tap('Approve changes');
+    await dialog.waitFor({ state: 'detached' });
+    const current = await saved();
+    assert.equal(current.routeData.days[0].startTime, example.start);
+    assert.deepEqual(current.days[0].visits.map(row => row.name), ['Studio', 'Dinner']);
+    assert.deepEqual(errors, []);
+  });
+}

@@ -255,6 +255,9 @@ function disruptedContext(trip, dayId, query) {
   const start = base + delayMinutes;
   const startTime = clock.display(start);
   check(!clock.outside(start) && clock.at(startTime) === start, 'Choose an unambiguous start on the same day.');
+  // routeClock.at already subtracts the stop's UTC offset. Its minute
+  // count is relative to UTC midnight and can be negative or exceed 1440.
+  // Both the cutoff and replacement search need this same absolute instant.
   const departure = Date.parse(day.date + 'T00:00:00Z') + start * 60000;
   check(departure >= Math.floor(now / 60000) * 60000,
     'The departure time has passed. Enter the current local time for a fresh preview.');
