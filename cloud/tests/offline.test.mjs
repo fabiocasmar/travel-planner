@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { deviceDays, daysKey, offlineStore, reconcileDays } from '../sync/offline.mjs';
+import { sharedView } from '../plans.mjs';
+import { addVisit, createTrip } from '../../src/domain/trips.mjs';
+import { configureRoute } from '../../src/domain/routes.mjs';
 
 function setup() {
   const values = new Map();
@@ -1175,4 +1178,121 @@ for (const role of ['owner', 'editor', 'viewer']) test('same-revision timing is 
   store.refresh(snapshot);
   assert.equal(values.get(daysKey), queued);
   assert.equal(values.has(timing), false);
+});
+
+function trackSelectionWrites(storage) {
+  const writes = [];
+  for (const method of ['setItem', 'removeItem']) {
+    const original = storage[method];
+    storage[method] = (key, ...args) => {
+      writes.push(key);
+      return original(key, ...args);
+    };
+  }
+  return writes;
+}
+
+for (const role of ['editor', 'owner', 'viewer']) test('an inferred route clock settles after one timing repair for ' + role, () => {
+  const { store, storage, values, reopen } = personalDays();
+  const date = '2038-03-20';
+  let trip = createTrip({ title: 'Local walk', startDate: date, endDate: date });
+  const [{ dayId }] = trip.days;
+  trip = addVisit(trip, dayId, { name: 'Pier', time: '08:00', mode: 'walking' });
+  const [{ visitId }] = trip.days[0].visits;
+  trip = configureRoute(trip, { days: [{ dayId, timeZone: 'europe/paris', origin: 'Private point' }],
+    legs: [{ dayId, fromId: null, toId: visitId, mode: 'walking', minutes: 20 }] });
+  const live = { scope: 'a'.repeat(64), role, trip: sharedView(trip, role) };
+  assert.equal(live.trip.days[0].visits[0].zone, 'europe/paris');
+  store.save(live, [dayId]);
+  const timing = daysKey + ':approach';
+  const raw = values.get(daysKey);
+  assert.doesNotMatch(raw, /paris|Private point|"lead"|"zone"/i);
+  values.delete(timing);
+  assert.equal(reopen().refresh(live), 'ready');
+  assert.equal(values.get(daysKey), raw);
+  const estimates = values.get(timing);
+  assert.deepEqual(JSON.parse(estimates).estimates, [[20, 'Europe/Paris']]);
+  assert.doesNotMatch(estimates, /Private point|Pier/);
+  const writes = trackSelectionWrites(storage);
+  for (const reader of [store, reopen()]) {
+    assert.equal(reader.refresh(live), undefined);
+    const stop = reader.read().snapshot.trip.days[0].visits[0];
+    assert.equal(stop.zone, 'Europe/Paris');
+    assert.equal(stop.timeZone, '');
+    assert.equal(stop.lead, 20);
+  }
+  assert.deepEqual(writes, []);
+  assert.equal(values.get(daysKey), raw);
+  if (role === 'viewer') return;
+  store.confirm(visitId, date);
+  const queued = values.get(daysKey);
+  const pending = store.read().pending;
+  writes.length = 0;
+  live.trip.days[0].visits[0].zone = 'America/Lima';
+  assert.equal(reopen().refresh(live), undefined);
+  assert.deepEqual(writes, []);
+  assert.equal(values.get(daysKey), queued);
+  assert.equal(values.get(timing), estimates);
+  assert.deepEqual(reopen().read().pending, pending);
+});
+
+test('unusable inferred clocks do not cause repeated writes or replace explicit stop clocks', () => {
+  for (const zone of ['Not/AZone', '+09:00', 'x'.repeat(101), 'x'.repeat(301), null, 73, 'us/eastern']) {
+    const { store, snapshot, storage, reopen, values } = personalDays();
+    const [first, second] = snapshot.trip.days;
+    Object.assign(first.visits[0], { timeZone: '', zone, lead: 0 });
+    Object.assign(second.visits[0], { timeZone: 'europe/paris', zone, lead: 1440 });
+    store.save(snapshot, ['day0', 'day1']);
+    const original = values.get(daysKey);
+    const writes = trackSelectionWrites(storage);
+    const expected = zone === 'us/eastern'
+      ? new Intl.DateTimeFormat('en', { timeZone: zone }).resolvedOptions().timeZone : undefined;
+    for (const reader of [store, reopen()]) {
+      assert.equal(reader.refresh(snapshot), undefined, zone);
+      const [inferred, explicit] = reader.read().snapshot.trip.days.map(day => day.visits[0]);
+      assert.equal(inferred.zone, expected);
+      assert.equal(inferred.lead, 0);
+      assert.equal(explicit.timeZone, 'europe/paris');
+      assert.equal(explicit.zone, undefined);
+      assert.equal(explicit.lead, 1440);
+    }
+    assert.equal(values.get(daysKey), original);
+    assert.deepEqual(writes, []);
+  }
+});
+
+test('a full timing store causes no false refresh and recovers without rewriting the selection', () => {
+  const { snapshot, store, storage, reopen, values } = personalDays();
+  const timing = daysKey + ':approach';
+  const save = storage.setItem;
+  let full = true;
+  storage.setItem = (key, value) => {
+    if (full && key === timing) throw new Error('No space for estimates');
+    save(key, value);
+  };
+  const stop = snapshot.trip.days[0].visits[0];
+  Object.assign(stop, { timeZone: '', zone: 'europe/paris', lead: 20 });
+  store.save(snapshot, ['day0']);
+  const original = values.get(daysKey);
+  const writes = trackSelectionWrites(storage);
+  for (const reader of [store, reopen()]) {
+    assert.equal(reader.refresh(snapshot), undefined);
+    assert.equal(reader.read().snapshot.trip.days[0].visits[0].zone, undefined);
+  }
+  assert.equal(values.get(daysKey), original);
+  assert.ok(!writes.includes(daysKey));
+
+  // A real authorization projection change must still reach the saved day.
+  stop.fixed = true;
+  assert.equal(store.refresh(snapshot), 'ready');
+  assert.equal(reopen().read().snapshot.trip.days[0].visits[0].fixed, true);
+  const locked = values.get(daysKey);
+  writes.length = 0;
+  full = false;
+  assert.equal(store.refresh(snapshot), 'ready');
+  assert.deepEqual(writes, [timing]);
+  assert.equal(reopen().refresh(snapshot), undefined);
+  assert.deepEqual(writes, [timing]);
+  assert.equal(values.get(daysKey), locked);
+  assert.equal(reopen().read().snapshot.trip.days[0].visits[0].zone, 'Europe/Paris');
 });

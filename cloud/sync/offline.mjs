@@ -23,11 +23,14 @@ function project({ scope, role, trip }, dayId) {
   check(['owner', 'editor', 'viewer'].includes(role));
   const selected = trip.days.find(day => day.dayId === dayId);
   check(id(dayId) && selected && date(selected.date) && counter(selected.offset));
-  const visits = selected.visits.map(({ visitId, name, location = '', time = '', timeZone: visitZone = '', zone = '', fixed = false, lead }) => {
-    check(id(visitId) && [name, location, time, visitZone, zone].every(text) && typeof fixed === 'boolean');
+  const visits = selected.visits.map(({ visitId, name, location = '', time = '', timeZone: visitZone = '', zone: inferred, fixed = false, lead }) => {
+    check(id(visitId) && [name, location, time, visitZone].every(text) && typeof fixed === 'boolean');
+    // Compare inferred clocks in the same form the timing cache restores.
+    // The explicit stop clock is part of the original queued visit.
+    const zone = !visitZone && advisoryZone(inferred);
     // Keep only the bounded duration of the approach. A saved day has
     // no current booking status, private origin, fare or transfer matrix.
-    return { visitId, name, location, time, timeZone: visitZone, fixed, ...(!visitZone && zone && { zone }),
+    return { visitId, name, location, time, timeZone: visitZone, fixed, ...(zone && { zone }),
       ...(counter(lead) && lead <= 1440 && { lead }) };
   });
   const day = { dayId, offset: selected.offset, date: selected.date, visits };
@@ -175,9 +178,11 @@ function canonical(value, estimates) {
   });
 }
 
-function writeSelection(storage, value, slot = daysKey) {
+function writeSelection(storage, value, slot = daysKey, previous) {
   const estimates = [];
-  storage.setItem(slot, canonical(value, estimates));
+  const record = canonical(value, estimates);
+  // A timing-only repair must not rewrite the authoritative selection.
+  if (record !== previous) storage.setItem(slot, record);
   const zones = value.snapshot.trip.days.map(day => day.visits.length ? null : advisoryZone(day.timeZone));
   const hasZones = zones.some(Boolean);
   if (!hasZones && !estimates.some(([lead, inferred]) => lead !== null || inferred)) return dropTiming(storage, slot);
@@ -286,8 +291,12 @@ export function deviceDays(storage, clock = Date.now) {
       // timing out of date even when the trip revision has not advanced.
       if (input.trip.revision < previous) return;
       const snapshot = refreshed(current.snapshot.trip, input);
-      if (snapshot && JSON.stringify(snapshot) === JSON.stringify(current.snapshot)) return;
+      const before = JSON.stringify(current.snapshot);
+      if (snapshot && JSON.stringify(snapshot) === before) return;
       if (!this.replace(current, snapshot ? { ...current, snapshot } : null)) return 'changed';
+      // A full timing cache can refuse the repair. Retry on a later load,
+      // but only notify the reader if the visible projection changed.
+      if (snapshot && input.trip.revision === previous && JSON.stringify(read()?.snapshot) === before) return;
       return snapshot ? 'ready' : snapshot === null ? 'removed' : 'unavailable';
     },
     discard(current) {
@@ -311,9 +320,10 @@ export function deviceDays(storage, clock = Date.now) {
     replace(expected, next) {
       // An advisory entry can disappear between sealing and the receipt.
       // Compare every authoritative field, including all queued operations.
-      if (canonical(read()) !== canonical(expected)) return false;
+      const previous = canonical(expected);
+      if (canonical(read()) !== previous) return false;
       if (!next) clear();
-      else write(next);
+      else writeSelection(storage, next, daysKey, previous);
       return true;
     },
   };
