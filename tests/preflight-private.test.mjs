@@ -3,7 +3,7 @@ import test from 'node:test';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildClient } from '../scripts/build.mjs';
 import { inventory } from '../scripts/distribution.mjs';
@@ -91,7 +91,7 @@ function fixtures(remote = false) {
         return state.expired ? { status: 1, stderr: hidden } : success(credential);
       }
     }
-    if (file !== '/opt/testing/vercel' || args[0] !== 'api') throw new Error(hidden);
+    if (!['vercel', '/opt/testing/vercel'].includes(file) || args[0] !== 'api') throw new Error(hidden);
     const { pathname, searchParams } = new URL(args[1], 'https://api.vercel.com');
     if (pathname === '/v2/user') return success(metadata.vercel);
     if (pathname === '/v2/teams/' + teamId) return success(metadata.team);
@@ -132,6 +132,7 @@ function fixtures(remote = false) {
       details: [{ reason: state.reason, metadata: { service: hidden, consumer: projectNumber } }] } }, { status: 403 });
     return Response.json(metadata[paths[pathname]]);
   };
+  state.env = env;
   state.run = (args = [...command, ...(remote ? ['--with-remote'] : [])], options = {}) =>
     preflight(args, { platform: 'linux', env, spawn, request, audit: async () => {}, read: () => JSON.stringify(state.target), ...options });
   return state;
@@ -277,6 +278,52 @@ for (const remote of [false, true]) test('private preflight checks only the sele
     }
   }
   assert.equal(state.calls.some(call => call.args?.join(' ').includes(issuer.projectId)), remote);
+});
+
+test('only the Vercel subprocess inherits the selected XDG data directory', async () => {
+  for (const folder of ['/private/sample data', 'relative/profile data']) {
+    const state = fixtures();
+    state.env.XDG_DATA_HOME = folder;
+    state.env.XDG_CONFIG_HOME = hidden;
+    const result = await state.run(['--hosted']);
+    assert.ok(result.ok, result.report);
+    expectRedacted(result);
+    assert.ok(!result.report.includes(folder));
+    const calls = state.calls.filter(call => call.file === 'vercel');
+    assert.ok(calls.length > 1);
+    for (const { args, options } of calls) {
+      assert.equal(options.env.XDG_DATA_HOME, resolve(folder));
+      assert.deepEqual(Object.keys(options.env).sort(),
+        ['CI', 'HOME', 'NO_COLOR', 'PATH', 'VERCEL_TELEMETRY_DISABLED', 'XDG_DATA_HOME']);
+      assert.ok(!args.includes('--global-config') && !args.join(' ').includes(folder));
+    }
+    for (const { options } of state.calls.filter(call => call.file === 'gcloud')) {
+      assert.equal(options.env.CLOUDSDK_CONFIG, privatePath);
+      assert.ok(!Object.hasOwn(options.env, 'XDG_DATA_HOME'));
+    }
+    state.metadata.vercel.user.id = 'different-user';
+    const denied = await state.run(['--hosted']);
+    assert.ok(!denied.ok && denied.report.includes('personal Vercel login'));
+    assert.ok(!denied.report.includes(folder));
+    expectRedacted(denied);
+  }
+});
+
+test('an explicit Vercel profile takes precedence and an empty XDG value preserves the default', async () => {
+  for (const explicit of [true, false]) {
+    const state = fixtures();
+    state.env.XDG_DATA_HOME = explicit ? hidden : '';
+    const result = await state.run(explicit ? command : ['--hosted']);
+    assert.ok(result.ok, result.report);
+    expectRedacted(result);
+    const calls = state.calls.filter(call => call.file === (explicit ? '/opt/testing/vercel' : 'vercel'));
+    assert.ok(calls.length > 1);
+    for (const { args, options } of calls) {
+      assert.ok(!Object.hasOwn(options.env, 'XDG_DATA_HOME'));
+      assert.equal(args.includes('--global-config'), explicit);
+      if (explicit) assert.equal(args[args.indexOf('--global-config') + 1], privatePath);
+    }
+  }
 });
 
 async function expectSettingsStop(state, args) {

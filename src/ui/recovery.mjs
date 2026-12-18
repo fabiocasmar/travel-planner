@@ -337,7 +337,11 @@ function replanDay(trip, day, review, readWeather) {
         for (const issue of report.replacementBlockers) results.append(el('small', feedback(issue)));
       }
       if (!report.options.length) {
-        results.append(el('p', t('No verified alternative for this request. Check the route times and protected stops.')));
+        const explanation = report.minimumExcludedWalk === null
+          ? t('No verified alternative for this request. Check the route times and protected stops.')
+          : t('Walking takes at least {0} min on the alternatives we verified, compared with {1} min on the original route. Choose Delay to compare routes with more walking.',
+            report.minimumExcludedWalk, report.original.walkingMinutes);
+        results.append(el('p', explanation));
         for (const issue of report.blockers) results.append(el('small', feedback(issue)));
       }
       for (const [index, option] of report.options.entries()) {

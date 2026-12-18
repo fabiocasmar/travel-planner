@@ -126,6 +126,7 @@ export const planner = Object.fromEntries([
   ["The day changed. Check the date and local time before comparing again.","El día cambió. Revisa la fecha y la hora local antes de volver a comparar."],
   ["This day is no longer available. Reopen the trip and choose a dated day.","Este día ya no está disponible. Vuelve a abrir el viaje y elige un día con fecha."],
   ["No verified alternative for this request. Check the route times and protected stops.","No hay alternativas verificadas para esta solicitud. Revisa los tiempos de la ruta y las paradas protegidas."],
+  ["Walking takes at least {0} min on the alternatives we verified, compared with {1} min on the original route. Choose Delay to compare routes with more walking.", "Las alternativas que verificamos requieren al menos {0} min a pie, frente a {1} min en la ruta original. Elige Retraso para comparar rutas con más caminata."],
   ["Review option {0}","Revisar opción {0}"],
   ["Compare options","Comparar opciones"],
   ["Checking the latest trip…","Consultando la última versión del viaje…"],

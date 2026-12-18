@@ -127,3 +127,16 @@ test('the optional package includes only explicitly listed companion templates a
   await buildClient(root);
   assert.deepEqual(snapshot(dist), plain);
 });
+
+test('escaped private labels in a listed example are rejected before replacing the existing build', async t => {
+  const { root, example, dist, putExample } = workspace(t);
+  putExample(sample);
+  await buildClient(root, { withExample: true });
+  const before = snapshot(dist);
+  const label = ['Record locator', 'DEMO'].join(': ');
+  const escaped = JSON.stringify({ ...sample, title: label }).replace('Record', '\\u0052ecord');
+  assert.equal(JSON.parse(escaped).title, label);
+  writeFileSync(example, escaped);
+  await assert.rejects(buildClient(root, { withExample: true }), /Private data/);
+  assert.deepEqual(snapshot(dist), before);
+});

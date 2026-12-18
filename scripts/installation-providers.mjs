@@ -65,7 +65,11 @@ function clients(options, { spawn = spawnSync, env = process.env, request = fetc
     CLOUDSDK_COMPONENT_MANAGER_DISABLE_UPDATE_CHECK: 'true', CLOUDSDK_CORE_DISABLE_PROMPTS: 'true',
   });
   const vercel = path => JSON.parse(run(options.vercel, ['api', path, '--method', 'GET', '--raw',
-    ...(options.globalConfig ? ['--global-config', options.globalConfig] : [])], { VERCEL_TELEMETRY_DISABLED: '1' }));
+    ...(options.globalConfig ? ['--global-config', options.globalConfig] : [])], {
+    // Resolve the profile selector before the child changes directory.
+    ...(!options.globalConfig && env.XDG_DATA_HOME && { XDG_DATA_HOME: resolve(env.XDG_DATA_HOME) }),
+    VERCEL_TELEMETRY_DISABLED: '1',
+  }));
   function google(project) {
     const token = gcloud(['auth', 'print-access-token']);
     check(token && !/\s/.test(token));

@@ -22,7 +22,9 @@ and the [planner consent boundaries](remote-mcp.md) before testing.
    initial context. Only if you agree, choose **Grant chat access** within
    two minutes. If the preview expires or another tab replaces it, choose
    **Check access** and review the data again. If the trip changed, choose
-   **Reload trip** first. Keep the pairing code on screen after granting access.
+   **Reload trip** first. In the shared view, reopen **Remote chat**
+   after reloading and confirm your choices on the new trip revision.
+   Keep the pairing code on screen after granting access.
 2. On Claude web open **Customize → Connectors** and add a custom connector.
    Use the planner's exact HTTPS origin followed by `/mcp`. Use OAuth and
    **Your own OAuth client**. The public client ID is `claude-pilot`.
@@ -31,8 +33,10 @@ and the [planner consent boundaries](remote-mcp.md) before testing.
 3. Choose **Connect**. Only for a request you started, enter the eight
    characters from your trip in the planner site's **Connect Claude** form
    in the same browser. This prevents a different selected trip in another
-   tab from being connected by mistake. For a failed pairing check, reopen
-   the intended trip, choose **Assistant setup**, **Use this trip** and
+   tab from being connected by mistake. The form follows the browser
+   language and names the setup button in both supported languages.
+   If pairing fails, sign in to the planner in the same browser, reopen
+   the intended trip and choose **Assistant setup**, **Use this trip** and
    **Claude**. Check the pairing code and restart from Claude. Never
    paste a code, bearer token or planner password into chat.
 4. Use the connector in Claude with a new conversation. Ask it to read the
@@ -64,6 +68,12 @@ and the [planner consent boundaries](remote-mcp.md) before testing.
    you intend to revoke the replacement. To resume a connection, choose
    **Use this trip** and **Claude**.
    The owner can also use **Remote chat** in this trip's shared view.
+   That panel offers revocation only after confirming an active grant.
+   After a failed preview, a missing reply or a stale grant, choose
+   **Check access** first. The panel checks the current grant without
+   repeating the change. Refresh older shared tabs after a site update.
+   If the shared trip changed in another tab, return to **Assistant
+   setup** on the intended trip.
 
 Access lasts up to 15 minutes. A proposal lasts at most two minutes and
 cannot outlive the relevant credentials. A manual edit or approval ends
