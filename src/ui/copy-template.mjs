@@ -72,7 +72,7 @@ function reviewExport(trip) {
   const form = editor(t('Export template'), t('Download template'), fields, ({ title, attribution }) => {
     const days = choices.map(items => items.map(read => read()));
     if (!days.some(day => day.some(Boolean))) throw new Error(t('Include at least one public stop.'));
-    const data = communityTemplate(trip, { title, attribution, days });
+    const data = communityTemplate(trip, { title, attribution, days }, { reviewed: approval.control.checked });
     const file = new Blob([JSON.stringify(data)], { type: 'application/json' });
     if (file.size > 1024 * 1024) throw new Error(t('This itinerary exceeds the template size limit.'));
     const link = el('a');

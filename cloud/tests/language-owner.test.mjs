@@ -1226,3 +1226,53 @@ test('a standalone owner conflict also blocks pasted links until reviewed', asyn
   await page.getByRole('heading', { level: 1, name: other.title }).waitFor();
   assert.equal(writes().length, 0);
 });
+
+for (const superseded of [false, true]) {
+  test('an invalid template chosen during library navigation waits for that view and respects a newer selection · ' + superseded, async t => {
+    const { page, click, url, errors } = await setup(t);
+    await page.goto(url);
+    const loading = Promise.withResolvers(), release = Promise.withResolvers();
+    t.after(() => release.resolve());
+    await page.route('**/planner/api', async route => {
+      if (route.request().postDataJSON().action === 'list') {
+        loading.resolve();
+        await release.promise;
+      }
+      return route.fallback();
+    });
+    await click('My trips');
+    await loading.promise;
+    await page.evaluate(() => {
+      const original = File.prototype.arrayBuffer;
+      window.readCount = 0;
+      File.prototype.arrayBuffer = async function () {
+        const value = await original.call(this);
+        window.readCount++;
+        return value;
+      };
+    });
+    const select = json => page.locator('#template').setInputFiles({
+      name: 'selection.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(json)),
+    });
+    await select({ private: 'Hidden' });
+    await page.waitForFunction(() => window.readCount === 1);
+    if (superseded) {
+      await select({ kind: 'itinerary-template', schemaVersion: 3, title: 'Newer route', attribution: 'Example club',
+        days: [{ offset: 0, stops: [{ name: 'Pier', city: '', kind: 'visit' }] }] });
+      await page.waitForFunction(() => window.readCount === 2);
+    }
+    release.resolve();
+    await page.locator('#library').waitFor();
+    const message = 'Could not open this template. Check the format, file size and public labels.';
+    if (superseded) {
+      await page.getByRole('dialog', { name: 'Newer route' }).waitFor();
+      assert.ok(!await page.locator('#error').isVisible());
+    } else {
+      assert.equal(await page.locator('#error').innerText(), message);
+      assert.ok(await page.locator('#error').isVisible());
+      await page.locator('#language').selectOption('es');
+      assert.equal(await page.locator('#error').innerText(), planner[message]);
+    }
+    assert.deepEqual(errors, []);
+  });
+}

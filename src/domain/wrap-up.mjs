@@ -15,7 +15,9 @@ function mealIds(trip) {
 // A template deliberately has no ledger, timestamps, names of travelers,
 // locations, free-form trip title, history, planned prices or provider records.
 export function placeTemplate(trip) {
-  const { days, redacted } = templateDraft(trip);
+  // Existing public labels are shown in full in Review places. Still
+  // reject known traveler names, references and unsafe label patterns.
+  const { days, redacted } = templateDraft(trip, { preclear: false });
   if (redacted) throw new TypeError('Remove private details or use Export template to review each place.');
   return validateCopy({ schemaVersion: 2, kind: 'itinerary-template', title: 'Saved itinerary', days });
 }

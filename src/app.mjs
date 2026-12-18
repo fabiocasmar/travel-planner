@@ -390,6 +390,7 @@ async function preview(load) {
     if (arriving) await new Promise(resolve => afterNavigation(resolve));
     if (active()) showPreview(template, save);
   } catch {
+    if (arriving) await new Promise(resolve => afterNavigation(resolve));
     if (active()) reportError(() => t('Could not open this template. Check the format, file size and public labels.'));
   }
 }

@@ -143,3 +143,55 @@ test('a template cannot conceal dates, street addresses, private paths or contac
   malformed[malformed.indexOf('Coast walks')] = 0xff;
   await assert.rejects(readTemplate(new Blob([malformed])), TypeError);
 });
+
+test('an ordinary trip title and short note never permanently block a reviewed public city or stop', async () => {
+  const { placeTemplate } = await import('../src/domain/wrap-up.mjs');
+  let trip = createTrip({ destinations: ['East Bay'], relativeDays: 1 });
+  trip = addVisit(trip, trip.days[0].dayId, { name: 'Market lunch', city: 'East Bay', note: 'lunch' });
+  assert.equal(trip.title, 'East Bay');
+  const expected = [{ name: 'Market lunch', city: 'East Bay', kind: 'visit' }];
+  assert.deepEqual(templates.templateDraft(trip).days[0].stops, expected);
+  assert.deepEqual(placeTemplate(trip).days[0].stops, expected);
+  const reviewed = templates.communityTemplate(trip,
+    { title: 'East Bay', attribution: 'Walking club', days: [expected] }, { reviewed: true });
+  assert.deepEqual(reviewed.days[0].stops, expected);
+});
+
+test('draft hints can be re-entered after review while known people and booking references remain blocked', async () => {
+  const { placeTemplate } = await import('../src/domain/wrap-up.mjs');
+  let trip = createTrip({ title: 'Morning walks', participants: ['Traveler One'], relativeDays: 1 });
+  trip = addVisit(trip, trip.days[0].dayId, { name: 'Picnic at the gardens', city: 'Port', note: 'The gardens' });
+  assert.equal(templates.templateDraft(trip).days[0].stops[0].name, '');
+  assert.equal(placeTemplate(trip).days[0].stops[0].name, 'Picnic at the gardens');
+  const input = { title: 'Morning walks', attribution: 'Walking club', days: [[{ name: 'Picnic at the gardens', city: 'Port' }]] };
+  assert.equal(templates.communityTemplate(trip, input, { reviewed: true }).days[0].stops[0].name, 'Picnic at the gardens');
+  const guarded = { ...trip, reservations: [{ providerReference: 'ABCDEF' }] };
+  for (const value of ['Traveler One', 'Guest ABCDEF', ['guest', 'example.invalid'].join('@')]) {
+    const unsafe = { ...input, days: [[{ name: value, city: 'Port' }]] };
+    assert.throws(() => templates.communityTemplate(guarded, unsafe, { reviewed: true }));
+    const privateLabels = structuredClone(guarded);
+    privateLabels.days[0].visits[0].name = value;
+    assert.throws(() => placeTemplate(privateLabels));
+  }
+});
+
+test('a blank or padded city imports consistently with its preview and destination across both place formats', async () => {
+  for (const version of [2, 3]) {
+    const raw = structuredClone(community);
+    if (version === 2) {
+      raw.schemaVersion = 2;
+      raw.title = 'Saved itinerary';
+      delete raw.attribution;
+    }
+    raw.days[0].stops[0].city = '  Port  ';
+    raw.days[1].stops[0].city = '  \u00a0 ';
+    const parsed = await read(raw);
+    for (const input of [raw, parsed]) {
+      const trip = templates.copyTemplate(input, { destination: '  Island  ', startDate });
+      assert.deepEqual(trip.days.map(day => day.visits[0].city), ['Port', 'Island']);
+      assert.equal(templates.copyTemplate(input, { startDate }).days[1].visits[0].city, '');
+    }
+    assert.deepEqual(parsed.days.map(day => day.stops[0].city), ['Port', '']);
+    assert.equal(raw.days[0].stops[0].city, '  Port  ');
+  }
+});

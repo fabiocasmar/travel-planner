@@ -91,5 +91,11 @@ export function parseTemplate(text) {
       objects.at(-1).add(name);
     }
   }
-  return validateTemplate(data);
+  validateTemplate(data);
+  // Normalize only this freshly parsed object. A blank city inherits the
+  // destination selected at import, even for files written by hand.
+  if (data.schemaVersion !== 1) {
+    for (const day of data.days) for (const stop of day.stops) stop.city = stop.city.trim();
+  }
+  return data;
 }
