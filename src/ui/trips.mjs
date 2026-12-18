@@ -1,5 +1,6 @@
 import { calendarDate, feedback, t } from '../i18n/language.mjs';
 import { delayButton } from './delay.mjs';
+import { alternativesButton } from './alternatives.mjs';
 import { scenariosButton } from './scenarios.mjs';
 import { site } from './site.mjs';
 import { summaryButton } from './wrap-up.mjs';
@@ -237,7 +238,8 @@ export function showTrip(container, trip, index, { home, save, duplicate, remove
   }
   if (trip.planning?.stage === 'Completed') actions.prepend(summaryButton(trip, next => save(next, index), wishlist));
   const planning = el('div', null, 'actions tools');
-  planning.append(shortlistButton(trip, preferences), scenariosButton(trip, openTrip), briefButton(trip, preferences, review, storage));
+  planning.append(shortlistButton(trip, preferences), scenariosButton(trip, openTrip),
+    alternativesButton(trip, { storage, preferences, openTrip }), briefButton(trip, preferences, review, storage));
   settings.append(planning, actions, review.controls(), ...(site.chatControls?.(trip, storage, review) ?? []));
   settings.append(checklist(trip, next => save(next, index), container));
   if (trip.reservations?.length) {

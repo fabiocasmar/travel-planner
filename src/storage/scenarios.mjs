@@ -1,3 +1,4 @@
+import { buildAlternative, validateSelection } from '../domain/alternatives.mjs';
 import { approveEstimate, emptyScenarios, scenarioTrip, validateScenarios } from '../domain/scenarios.mjs';
 import { openDatabase, prepareTrip, scenariosKey, shortlistKey } from './trips.mjs';
 
@@ -80,4 +81,44 @@ export function promoteScenario(list, tripRevision, scenarioId) {
 export function saveApprovedEstimate(list, tripRevision, approval) {
   if (!approval) throw new Error('Review a comparable quote first.');
   return transact(list.tripId, tripRevision, { revision: list.revision }, { approval: structuredClone(approval) });
+}
+
+// Read every reviewed source and add the copy inside one IndexedDB
+// transaction. No outstanding asynchronous work can close the transaction.
+export async function startAlternative(selection) {
+  const chosen = structuredClone(selection);
+  validateSelection(chosen);
+  const db = await openDatabase();
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(['trips', 'metadata'], 'readwrite');
+      const trips = tx.objectStore('trips');
+      const meta = tx.objectStore('metadata');
+      const reads = new Map();
+      for (const { tripId, scenarioId } of chosen.choices) {
+        if (!reads.has(tripId)) reads.set(tripId, { trip: trips.get(tripId) });
+        const read = reads.get(tripId);
+        if (scenarioId) read.list ??= meta.get(scenariosKey(tripId));
+      }
+      const sequence = meta.get('revision');
+      let result;
+      sequence.onsuccess = () => {
+        try {
+          const persisted = new Map();
+          for (const [id, read] of reads) persisted.set(id, { trip: read.trip.result, list: read.list?.result });
+          result = prepareTrip(buildAlternative(chosen, persisted), null);
+          result.revision = (sequence.result ?? 0) + 1;
+          trips.add(result);
+          meta.put(result.revision, 'revision');
+        } catch (error) {
+          tx.abort();
+          reject(error);
+        }
+      };
+      tx.oncomplete = () => resolve(result);
+      tx.onabort = () => reject(new Error('Could not save the scenarios. Check browser storage.'));
+    });
+  } finally {
+    db.close();
+  }
 }

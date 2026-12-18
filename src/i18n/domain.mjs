@@ -495,4 +495,6 @@ export const domain = Object.fromEntries([
   ["Enter a value of at least {0}.", "Introduce un valor de al menos {0}."],
   ["Enter a value of at most {0}.", "Introduce un valor de {0} como máximo."],
   ["Enter a valid web address.", "Introduce una dirección web válida."],
+  ["Choose two to four different saved plans.", "Elige entre dos y cuatro planes guardados diferentes."],
+  ["A saved plan changed or was removed. Reopen the comparison.", "Un plan guardado cambió o se eliminó. Vuelve a abrir la comparación."],
 ]);

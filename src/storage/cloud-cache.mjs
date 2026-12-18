@@ -57,7 +57,7 @@ export function saved(body) {
   if (body.action === 'delete' || body.action === 'restoreTrash') {
     library.cancelRead();
     preferences.cancelRead();
-  } else if (body.action === 'save' || body.action === 'duplicate' || (body.action === 'options' && body.operation === 'promote')) {
+  } else if (body.action === 'save' || body.action === 'duplicate' || (body.action === 'options' && ['promote', 'branch'].includes(body.operation))) {
     library.cancelRead();
   } else if (body.action === 'putPrivate') {
     preferences.cancelRead();

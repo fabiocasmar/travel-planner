@@ -199,3 +199,125 @@ test('the hosted planner can reopen a private shortlist in another browser conte
   assert.deepEqual(trips.map(row => row.title).sort(), ['Outing', 'Pilot', 'Weekend']);
   assert.deepEqual(errors, []);
 });
+
+test('private alternatives recheck every owner, source and estimate and never inherit charges or guests', async () => {
+  const { alternativesFixture, estimate } = await import('../../tests/alternatives-fixture.mjs');
+  const { first, second } = alternativesFixture();
+  const insert = async (trip, uid = owner.uid) => (await plans.migrate(uid, { ...trip, revision: 0 })).trip;
+  const a = await insert(first), b = await insert(second);
+  const grant = await access.issueInvitation(owner.token, a.tripId, { recipientUid: 'editor', role: 'editor' });
+  await access.redeemInvitation('editor', a.tripId, grant.code);
+  const send = async (operation, extra, identity = owner) => (await options(identity,
+    { action: 'options', operation, tripId: a.tripId, tripRevision: a.revision, ...extra })).value;
+  const list = await send('saveScenarios', { list: upsertScenario(emptyScenarios(a.tripId), estimate) });
+  const ref = trip => ({ tripId: trip.tripId, revision: trip.revision, scenarioId: null, listRevision: null });
+  const scenario = { ...ref(a), scenarioId: list.scenarios[0].scenarioId, listRevision: list.revision };
+  const data = { choices: [ref(a), ref(b), scenario], title: 'Fresh trip', winner: 0, copyId: crypto.randomUUID() };
+  const create = (patch = {}, identity) => send('branch', { selection: { ...data, ...patch } }, identity);
+  await assert.rejects(create({}, { uid: 'editor', token: 'editor' }), /denied/i);
+  await assert.rejects(create({}, { uid: owner.uid, token: 'editor' }), /denied/i);
+  const foreign = await insert(createTrip({ title: 'Other owner' }), 'other-owner');
+  await assert.rejects(create({ choices: [ref(a), ref(foreign)] }), /denied/i);
+  await assert.rejects(create({ choices: [ref(a), { ...ref(b), revision: b.revision + 1 }] }), /changed/i);
+  await assert.rejects(create({ expenses: [] }));
+  const copy = await create();
+  assert.equal(copy.title, data.title);
+  assert.deepEqual(copy.expenses, []);
+  assert.doesNotMatch(JSON.stringify(copy), /Private/);
+  await assert.rejects(plans.load('editor', copy.tripId), /denied/i);
+  await assert.rejects(create(), /exists/i);
+  const branch = await create({ winner: 2, copyId: crypto.randomUUID() });
+  assert.equal(branch.days[0].visits[0].name, 'Seabirds');
+  assert.deepEqual(branch.expenses, []);
+  assert.deepEqual(await send('loadScenarios', {}), list);
+  assert.deepEqual((await plans.load(owner.uid, a.tripId)).trip, a);
+  const changed = upsertScenario(list, { ...estimate, packageMinor: 40000 }, scenario.scenarioId);
+  await send('saveScenarios', { list: changed });
+  const unused = crypto.randomUUID();
+  await assert.rejects(create({ copyId: unused }), /changed/i);
+  assert.equal((await db.collection('trips').doc(unused).get()).exists, false);
+});
+
+test('hosted alternatives start a private trip once after review and never replay an interrupted reply', async t => {
+  const { alternativesFixture, estimate } = await import('../../tests/alternatives-fixture.mjs');
+  const { first, second } = alternativesFixture();
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const uid = crypto.randomUUID();
+  const { trip: a } = await plans.migrate(uid, { ...first, revision: 0 });
+  const workspace = createWorkspace({ db, access, ownerUid: uid, tripId: a.tripId, assets });
+  const dispatch = input => workspace.dispatch({ uid, token: uid }, input);
+  const { trip: b } = await dispatch({ action: 'save', trip: { ...second, revision: 0 }, expectedRevision: null });
+  const invitation = await access.issueInvitation(uid, a.tripId, { recipientUid: 'viewer', role: 'viewer' });
+  await access.redeemInvitation('viewer', a.tripId, invitation.code);
+  const saved = (await dispatch({
+    action: 'options', operation: 'saveScenarios', tripId: a.tripId, tripRevision: a.revision,
+    list: upsertScenario(emptyScenarios(a.tripId), { ...estimate, conversion: { currency: 'EUR', rate: '3.1', date: '2020-01-03' } }),
+  })).value;
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 375, height: 800 } });
+  page.setDefaultTimeout(6000);
+  const errors = [], writes = [];
+  page.on('pageerror', error => errors.push(error.name));
+  const origin = 'https://planner.example.test';
+  let lose = false;
+  await page.route('**/*', async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    assert.equal(url.origin, origin);
+    if (request.method() === 'POST') {
+      const body = request.postDataJSON();
+      const json = await dispatch(body);
+      if (body.operation === 'branch') {
+        writes.push(body);
+        if (lose) return route.abort();
+      }
+      return route.fulfill({ json });
+    }
+    const name = url.pathname.slice('/planner/'.length) || 'index.html';
+    const types = { js: 'text/javascript', html: 'text/html', css: 'text/css', svg: 'image/svg+xml' };
+    return route.fulfill({ contentType: types[name.split('.').at(-1)], body: assets.get(name) });
+  });
+  const click = name => page.getByRole('button', { name, exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Compare trips' });
+  const open = async () => {
+    await page.goto(origin + '/planner/#trip=' + a.tripId);
+    await page.getByRole('heading', { name: a.title, exact: true }).waitFor();
+    await click('Compare trips');
+    await dialog.getByLabel('Add a saved plan').selectOption({ label: 'Scenario · Island retreat' });
+    await click('Add plan');
+    await dialog.getByLabel('Saved trip').selectOption(b.tripId);
+    await dialog.getByLabel('Add a saved plan').selectOption({ label: 'Trip · Mountain trail' });
+    await click('Add plan');
+    assert.match(await dialog.getByRole('table').innerText(), /24\.80/);
+    assert.match(await dialog.getByRole('table').innerText(), /2020-01-03/);
+    await click('Start from Island retreat');
+    await dialog.getByLabel('New trip name').fill('https://example.invalid/');
+    await click('Create private trip');
+    await dialog.getByText(/Remove contact or booking details/).waitFor();
+    await dialog.getByLabel('New trip name').fill(lose ? 'Lost reply' : 'Fresh choice');
+    await click('Create private trip');
+  };
+  await open();
+  await page.getByText('Fresh choice', { exact: true }).first().waitFor();
+  assert.equal(writes.length, 1);
+  assert.doesNotMatch(JSON.stringify(writes), /Private|Seabirds|South island/);
+  const found = await plans.load(uid, writes[0].selection.copyId);
+  assert.deepEqual(found.trip.expenses, []);
+  assert.equal(found.trip.days[0].visits[0].name, 'Seabirds');
+  await assert.rejects(plans.load('viewer', found.trip.tripId), /denied/i);
+  await assert.rejects(workspace.dispatch({ uid: 'viewer', token: 'viewer' }, writes[0]), /denied/i);
+  await page.reload();
+  await page.getByText('Fresh choice', { exact: true }).first().waitFor();
+  lose = true;
+  await open();
+  await dialog.getByText(/Could not confirm the new trip/).waitFor();
+  assert.ok(await dialog.getByRole('button', { name: 'Create private trip' }).isDisabled());
+  await click('Cancel');
+  await click('My trips');
+  await page.getByRole('button', { name: 'Lost reply', exact: true }).waitFor();
+  assert.equal(writes.length, 2);
+  const current = await dispatch({ action: 'options', operation: 'loadScenarios', tripId: a.tripId, tripRevision: a.revision });
+  assert.deepEqual(current.value, saved);
+  assert.deepEqual(errors, []);
+});

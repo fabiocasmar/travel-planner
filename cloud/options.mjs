@@ -1,3 +1,5 @@
+import { buildAlternative, validateSelection } from '../src/domain/alternatives.mjs';
+import { readSharedPlan } from './plans.mjs';
 import { requireFields, validateId } from '../src/domain/validation.mjs';
 import { emptyShortlist, validateShortlist } from '../src/domain/shortlist.mjs';
 import { approveEstimate, emptyScenarios, scenarioTrip, validateScenarios } from '../src/domain/scenarios.mjs';
@@ -18,6 +20,32 @@ function write(tx, ref, value) {
   return { value: next };
 }
 
+// Ownership of the selected trip does not imply access to its competitors.
+// Check the full set before reading their private scenario documents.
+async function branch(scope, selection) {
+  const { db, tx, trip, uid } = scope;
+  const winner = validateSelection(selection);
+  check(winner.tripId === trip.id);
+  const sources = new Map();
+  for (const id of new Set(selection.choices.map(ref => ref.tripId))) {
+    const ref = db.collection('trips').doc(id);
+    const access = db.collection('tripAccess').doc(id);
+    const [marker, registry, member] = await tx.getAll(ref, access, access.collection('members').doc(uid));
+    if (marker.get('tripId') !== id || registry.get('ownerUid') !== uid || member.get('role') !== 'owner') {
+      throw new Error('Trip access denied.');
+    }
+    sources.set(id, { trip: { tripId: id, revision: marker.get('revision') } });
+  }
+  for (const [id, source] of sources) {
+    if (selection.choices.some(ref => ref.tripId === id && ref.scenarioId)) {
+      source.list = (await tx.get(db.collection('trips').doc(id).collection('ownerOptions').doc('scenarios'))).data();
+    }
+  }
+  if (!winner.scenarioId) sources.get(trip.id).trip = (await readSharedPlan(scope)).value;
+  const copy = buildAlternative(selection, sources);
+  return { value: await insertTrip(scope, copy, { requireUnused: true }) };
+}
+
 // Private research stays outside trip parts, the shared view and trip exports.
 // A new comparison revision never advances the itinerary's independent revision.
 export function createOptions({ db, access, ownerUid }) {
@@ -27,7 +55,7 @@ export function createOptions({ db, access, ownerUid }) {
     const fields = {
       loadShortlist: [], saveShortlist: ['list'], loadScenarios: [],
       saveScenarios: ['list', ...(Object.hasOwn(input, 'sourceRevision') ? ['sourceRevision'] : [])],
-      approve: ['revision', 'approval'], promote: ['revision', 'scenarioId'],
+      approve: ['revision', 'approval'], promote: ['revision', 'scenarioId'], branch: ['selection'],
     };
     check(input.action === 'options' && typeof operation === 'string' && Object.hasOwn(fields, operation));
     requireFields(input, ['action', 'operation', 'tripId', 'tripRevision', ...fields[operation]]);
@@ -38,9 +66,11 @@ export function createOptions({ db, access, ownerUid }) {
     const validate = shortlist ? validateShortlist : validateScenarios;
     if (Object.hasOwn(input, 'list')) check(validate(list).tripId === tripId);
 
-    return access.withTrip(token, tripId, 'owner', async ({ tx, trip, uid: verified, role }) => {
+    return access.withTrip(token, tripId, 'owner', async scope => {
+      const { tx, trip, uid: verified, role } = scope;
       if (verified !== ownerUid || role !== 'owner') throw new Error('Trip access denied.');
       sameRevision((await tx.get(trip)).get('revision'), tripRevision);
+      if (operation === 'branch') return branch(scope, input.selection);
       const collection = trip.collection('ownerOptions');
       const ref = collection.doc(shortlist ? 'shortlist' : 'scenarios');
       const saved = await tx.get(ref);

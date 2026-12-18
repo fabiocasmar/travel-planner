@@ -353,3 +353,40 @@ header .mode { margin-left: auto; flex-wrap: wrap; }
   #departures > div { grid-template-columns: minmax(0, 1fr); }
   #departures button { justify-self: start; padding-inline: 0; }
 }
+
+dialog.alternatives { width: min(96vw, 1100px); max-width: 96vw; padding: clamp(12px, 3vw, 26px); }
+.alternatives .alternative-picker {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr));
+  gap: 12px; align-items: end; margin-top: 20px;
+}
+.alternatives :is(fieldset, label, select, input, form) { margin: 0; min-width: 0; max-width: 100%; }
+.alternatives [hidden] { display: none; }
+.alternatives fieldset {
+  display: flex; flex-wrap: wrap; column-gap: 18px; border: 1px solid #cdd9d0;
+  border-radius: 12px; margin: 18px 0 10px; padding: 8px 14px;
+}
+.alternatives label.choice { display: flex; min-height: 44px; align-items: center; flex-direction: row-reverse; gap: 8px; }
+.alternatives :is(button, select) { min-height: 44px; overflow-wrap: anywhere; white-space: normal; }
+.alternatives input[type=checkbox] { width: 20px; height: 20px; min-height: 20px; accent-color: #14584b; }
+.alternatives form { display: grid; gap: 12px; margin: 20px 0; }
+.alternatives [role=alert] { color: #8b311a; }
+.alternatives-scroll { margin-top: 20px; overflow: auto; border: 1px solid var(--line); border-radius: 12px; }
+.alternatives-scroll:focus-visible { outline: 3px solid #a34314; }
+.alternatives table { width: 100%; text-align: left; border-spacing: 0; font-size: .94rem; font-variant-numeric: tabular-nums; }
+.alternatives caption { text-align: left; padding: 12px; font-weight: 600; color: #18584a; }
+.alternatives tr > * {
+  vertical-align: top; overflow-wrap: anywhere; min-width: 182px; padding: 12px;
+  border-top: 1px solid var(--line); max-width: 245px;
+}
+.alternatives tr > :first-child {
+  position: sticky; left: 0; z-index: 1; background: #eef1e9; min-width: 100px;
+  width: 138px; border-right: 1px solid var(--line);
+}
+.alternatives thead th { background: #e3eee8; font-size: 1.06rem; }
+.alternatives thead small { display: block; font-size: .86rem; font-weight: 500; }
+.alternatives td button { width: 100%; padding: 7px; }
+.alternatives tr:nth-child(even) td { background: #fafbf8; }
+@media (max-width: 420px) {
+  .alternatives tr > * { min-width: 155px; padding: 8px; }
+  .alternatives tr > :first-child { min-width: 90px; width: 94px; }
+}

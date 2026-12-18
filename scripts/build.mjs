@@ -18,7 +18,7 @@ const modules = [
   'domain/proposals.mjs',
   'domain/quotes.mjs', 'ui/quotes.mjs',
   'domain/delay.mjs', 'ui/delay.mjs',
-  'domain/scenarios.mjs', 'storage/scenarios.mjs', 'ui/scenarios.mjs',
+  'domain/alternatives.mjs', 'ui/alternatives.mjs', 'domain/scenarios.mjs', 'storage/scenarios.mjs', 'ui/scenarios.mjs',
   'domain/mcp-grant.mjs', 'ui/mcp.mjs',
   'domain/shortlist.mjs', 'storage/shortlist.mjs', 'ui/shortlist.mjs',
   'domain/reserved-stops.mjs', 'domain/reservations.mjs', 'ui/reservations.mjs',
