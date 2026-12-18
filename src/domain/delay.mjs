@@ -208,6 +208,7 @@ export function delaySnapshot(trip, op, now) {
 
 const stalePlan = 'This replan changed. Compare the day again.';
 const weatherNeeded = 'Use a fresh rain forecast for this stop or confirm that you see rain.';
+const lowManual = 'Manual weather shows less than 40% rain. Update or remove it in Weather & clothing to use the forecast, or confirm that you see rain.';
 const outdatedManual = 'Manual weather is outdated. Update or remove it in Weather & clothing to use a fresh rain forecast, or confirm that you see rain.';
 
 export function validateDisruptionOperation(op) {
@@ -232,8 +233,9 @@ function currentRain(trip, day, query) {
   // The saved override still takes priority when the forecast panel is
   // open. Never silently switch sources at review or approval time.
   check(weatherReport(stop, entry, {}, query.now).fresh, source === 'manual' ? outdatedManual : weatherNeeded);
-  check(entry.rain >= 40 && (source === 'manual' || (source === 'online' && Number.isSafeInteger(expiresAt)
-    && expiresAt > query.now && expiresAt <= entry.checkedAt + 3600000)), weatherNeeded);
+  check(entry.rain >= 40, source === 'manual' ? lowManual : weatherNeeded);
+  check(source === 'manual' || (source === 'online' && Number.isSafeInteger(expiresAt)
+    && expiresAt > query.now && expiresAt <= entry.checkedAt + 3600000), weatherNeeded);
   return { source, rain: entry.rain, checkedAt: entry.checkedAt, period: entry.period,
     expiresAt: source === 'online' ? expiresAt : entry.checkedAt + 21600000 };
 }

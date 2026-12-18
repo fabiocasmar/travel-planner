@@ -204,12 +204,7 @@ function optionSummary(trip, option) {
   return panel;
 }
 
-function replanDay(trip, day, review, readWeather) {
-  const dialog = el('dialog');
-  const title = t('Replan this day');
-  dialog.setAttribute('aria-label', title);
-  const header = el('div', null, 'row');
-  header.append(el('h2', title), button(t('Close'), () => dialog.close()));
+function replanInputs(trip, day) {
   const active = upcomingVisits(trip, day);
   const flexible = stop => !stop.fixed && !activeReservation(trip, stop.visitId)
     && !stopRules(trip, stop.visitId).breakMinutes;
@@ -220,17 +215,33 @@ function replanDay(trip, day, review, readWeather) {
     const current = zone && localClock(Date.now(), zone);
     if (current?.date === day.date && (!start || current.time > start)) start = current.time;
   } catch { /* The comparison will ask for a supported time zone. */ }
+  const asOption = stop => [stop.visitId, stop.name];
+  return {
+    date: day.date, zone, start, startTime, routeRevision: trip.routeRevision,
+    targets: active.filter(flexible).map(asOption),
+    replacements: [['', t('Skip without a replacement')], ...pendingVisits(trip).filter(flexible).map(asOption)],
+  };
+}
+
+function replanDay(trip, day, review, readWeather) {
+  const dialog = el('dialog');
+  const title = t('Replan this day');
+  dialog.setAttribute('aria-label', title);
+  const header = el('div', null, 'row');
+  header.append(el('h2', title), button(t('Close'), () => dialog.close()));
+  const { dayId } = day;
+  let inputs = replanInputs(trip, day);
+  const date = el('p');
+  const showDate = () => { date.textContent = [calendarDate(inputs.date), inputs.zone].filter(Boolean).join(' · '); };
+  showDate();
   const reason = select(t('Disruption'), 'reason', [
     ['delay', t('Delay')], ['rain', t('Rain')], ['fatigue', t('Fatigue')], ['cancel', t('Canceled stop')],
   ]);
-  const time = field(t('Local time'), 'baseTime', start, { type: 'time' });
+  const time = field(t('Local time'), 'baseTime', inputs.start, { type: 'time' });
   const extra = field(t('Extra time (min)'), 'delay', 20, { type: 'number', min: 0, max: 1439, step: 1 });
-  const asOption = stop => [stop.visitId, stop.name];
-  const affected = select(t('Affected stop'), 'target', active.filter(flexible).map(asOption));
+  const affected = select(t('Affected stop'), 'target', inputs.targets);
   const observed = toggle(t('I see rain at this stop'));
-  const replacement = select(t('Replacement from Pending'), 'replacement', [
-    ['', t('Skip without a replacement')], ...pendingVisits(trip).filter(flexible).map(asOption),
-  ]);
+  const replacement = select(t('Replacement from Pending'), 'replacement', inputs.replacements);
   const controls = el('div', null, 'fields');
   const results = el('div');
   results.setAttribute('aria-live', 'polite');
@@ -239,43 +250,82 @@ function replanDay(trip, day, review, readWeather) {
   message.tabIndex = -1;
   const hint = el('small', t('Use a forecast with at least 40% rain or confirm what you see. No forecast request is sent.'));
   controls.append(reason, time, extra);
+  const compareButton = button(t('Compare options'), compare);
   let generation = 0;
-  function reset(event) {
-    generation++;
-    results.replaceChildren();
-    message.textContent = '';
+  function showControls() {
     const cause = reason.lastChild.value;
     const targeted = cause === 'rain' || cause === 'cancel';
-    if (!event || event.target === reason.lastChild) {
-      for (const input of [affected, replacement, observed, hint]) input.remove();
-      if (targeted) controls.append(affected);
-      if (targeted && replacement.lastChild.options.length > 1) controls.append(replacement);
-      if (cause === 'rain') controls.append(observed, hint);
-    }
+    for (const input of [affected, replacement, observed, hint]) input.remove();
+    if (targeted) controls.append(affected);
+    if (targeted && replacement.lastChild.options.length > 1) controls.append(replacement);
+    if (cause === 'rain') controls.append(observed, hint);
+  }
+  function reset(event) {
+    generation++;
+    compareButton.disabled = false;
+    results.replaceChildren();
+    message.textContent = '';
+    if (!event || event.target === reason.lastChild) showControls();
     if (event?.target === reason.lastChild || event?.target === affected.lastChild) {
       observed.lastChild.checked = false;
       replacement.lastChild.value = '';
     }
   }
-  function query() {
+  function refreshChoices(field, options) {
+    const select = field.lastChild;
+    const id = select.value;
+    const name = select.selectedOptions[0]?.text;
+    select.replaceChildren(...options.map(([key, label]) => new Option(label, key)));
+    // A moved or newly protected stop must never select its neighbor.
+    select.value = id;
+    return Boolean(id) && select.selectedOptions[0]?.text !== name;
+  }
+  function refresh(next) {
+    const scheduleChanged = next.date !== inputs.date || next.zone !== inputs.zone || next.startTime !== inputs.startTime;
+    const targetChanged = refreshChoices(affected, next.targets);
+    const replacementChanged = refreshChoices(replacement, next.replacements);
+    const observationChanged = observed.lastChild.checked && next.routeRevision !== inputs.routeRevision;
+    if (scheduleChanged && time.lastChild.value === inputs.start) time.lastChild.value = next.start;
+    inputs = next;
+    showDate();
+    showControls();
+    if (scheduleChanged || targetChanged || replacementChanged || observationChanged) observed.lastChild.checked = false;
+    if (scheduleChanged) throw new Error(t('The day changed. Check the date and local time before comparing again.'));
+    if (affected.isConnected && (targetChanged || replacementChanged || observationChanged)) {
+      throw new Error(t('The route changed. Check the affected stop and replacement before comparing again.'));
+    }
+  }
+  function query(current, selected) {
     const cause = reason.lastChild.value;
     const visitId = affected.lastChild.value;
     const rain = cause === 'rain';
     const seen = rain && observed.lastChild.checked;
     return { reason: cause, now: Date.now(), baseTime: time.lastChild.value, delayMinutes: extra.lastChild.valueAsNumber,
       ...((rain || cause === 'cancel') && { visitId, replacementId: replacement.lastChild.value }),
-      ...(rain && { observed: seen, weather: seen ? undefined : readWeather(visitId) }) };
+      ...(rain && { observed: seen, weather: seen ? undefined : readWeather(current, selected, visitId) }) };
   }
   function fail(error) {
+    results.replaceChildren();
     message.textContent = feedback(error.message);
     message.focus();
   }
-  function compare() {
+  async function compare() {
     reset();
     const selected = generation;
+    const active = () => dialog.open && selected === generation;
+    compareButton.disabled = true;
+    results.append(el('p', t('Checking the latest trip…')));
     try {
-      const input = query();
-      const report = compareDisruption(trip, day.dayId, input);
+      // Compare, describe and propose against the same fresh snapshot.
+      // Review and approval still reload and verify the proof independently.
+      const current = await review.current();
+      if (!active()) return;
+      results.replaceChildren();
+      const selectedDay = current.days.find(item => item.dayId === dayId);
+      if (!selectedDay?.date) throw new Error(t('This day is no longer available. Reopen the trip and choose a dated day.'));
+      refresh(replanInputs(current, selectedDay));
+      const input = query(current, selectedDay);
+      const report = compareDisruption(current, dayId, input);
       results.append(reasonFor(report, input));
       if (input.replacementId && !report.options.some(row => row.replacement)) {
         const name = replacement.lastChild.selectedOptions[0].textContent;
@@ -289,32 +339,32 @@ function replanDay(trip, day, review, readWeather) {
       for (const [index, option] of report.options.entries()) {
         const result = el('section', null, 'panel');
         const open = button(t('Review option {0}', index + 1), async () => {
-          if (open.disabled || !dialog.open || selected !== generation) return;
+          if (open.disabled || !active()) return;
           open.disabled = true;
           try {
-            const proposal = makeProposal(trip, [option.operation], crypto.randomUUID());
+            const proposal = makeProposal(current, [option.operation], crypto.randomUUID());
             await review.review(proposal, {
-              disruption: () => ({ proof: report.proof, query: query() }),
-              allowed: () => dialog.open && selected === generation,
+              disruption: () => ({ proof: report.proof, query: query(current, selectedDay) }),
+              allowed: active,
               explanation() {
                 const body = el('section', null, 'wide');
-                body.append(reasonFor(report, input), optionSummary(trip, option));
+                body.append(reasonFor(report, input), optionSummary(current, option));
                 return body;
               },
               onDecision(decision) { if (decision === 'approved') dialog.close(); },
             });
-          } catch (error) { fail(error); }
+          } catch (error) { if (active()) fail(error); }
           finally { open.disabled = false; }
         });
-        result.append(el('h3', t('Option {0}', index + 1)), optionSummary(trip, option), open);
+        result.append(el('h3', t('Option {0}', index + 1)), optionSummary(current, option), open);
         results.append(result);
       }
-    } catch (error) { fail(error); }
+    } catch (error) { if (active()) fail(error); }
+    finally { if (active()) compareButton.disabled = false; }
   }
   controls.oninput = controls.onchange = reset;
   reset();
-  dialog.append(header, el('p', [calendarDate(day.date), zone].filter(Boolean).join(' · ')),
-    controls, button(t('Compare options'), compare), message, results);
+  dialog.append(header, date, controls, compareButton, message, results);
   dialog.onclose = () => dialog.remove();
   document.body.append(dialog);
   dialog.showModal();

@@ -83,7 +83,7 @@ function reviewFields(trip, preview) {
 export function createReview({ trip, storage, save, index, canEdit = () => true }) {
   const current = async () => {
     const latest = await storage.loadTrip(trip.tripId);
-    if (!latest || !canEdit()) throw new Error(t('Reopen this trip and check your access.'));
+    if (latest?.tripId !== trip.tripId || !canEdit()) throw new Error(t('Reopen this trip and check your access.'));
     return latest;
   };
 
@@ -165,7 +165,7 @@ export function createReview({ trip, storage, save, index, canEdit = () => true 
   }
 
   return {
-    review, controls,
+    current, review, controls,
     recover: candidate => review(makeProposal(trip, [{ type: 'recoverVisit', candidate }], crypto.randomUUID())),
   };
 }

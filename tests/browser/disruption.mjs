@@ -33,9 +33,10 @@ async function openDay(t, engine, { substitute = false, example } = {}) {
   const { trip, book } = example ? dayInZone(example) : evening(substitute);
   const browser = await engine.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage({ offline: engine === chromium, hasTouch: true, viewport: { width: 320, height: 730 },
+  const context = await browser.newContext({ offline: engine === chromium, hasTouch: true, viewport: { width: 320, height: 730 },
     timezoneId: example?.zone === 'Asia/Tokyo' ? 'Pacific/Honolulu' : 'Asia/Tokyo' });
-  await page.route('**/*', route => route.request().url().startsWith('file:') ? route.continue() : route.abort());
+  const page = await context.newPage();
+  await context.route('**/*', route => route.request().url().startsWith('file:') ? route.continue() : route.abort());
   const errors = [];
   page.on('request', request => { if (!request.url().startsWith('file:')) errors.push('network'); });
   page.on('pageerror', error => errors.push(error.name));
@@ -46,7 +47,12 @@ async function openDay(t, engine, { substitute = false, example } = {}) {
     name: 'trip.json', mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(toBackup(trip))),
   });
-  const tap = name => page.getByRole('button', { name, exact: true }).tap();
+  const tap = async name => {
+    await page.getByRole('button', { name, exact: true }).tap();
+    if (['Compare options', 'Comparar opciones'].includes(name)) {
+      await page.getByRole('button', { name, exact: true, disabled: false }).waitFor();
+    }
+  };
   const saved = async () => {
     const download = page.waitForEvent('download');
     await tap('Download backup');
@@ -263,5 +269,66 @@ for (const configured of [true, false]) test('day replanning uses the current tr
   const updated = await saved();
   assert.equal(updated.routeData.days[0].startTime, '17:45');
   assert.equal(updated.proposalReceipts.length, 1);
+  assert.deepEqual(errors, []);
+});
+
+test('a second local tab postponing the affected stop clears observed rain and refreshes both choices', async t => {
+  const { page, tap, book, dialog, review, errors, saved } = await openDay(t, chromium);
+  const original = await saved();
+  await tap('Replan this day');
+  const cause = dialog.locator('select[name=reason]');
+  const affected = dialog.getByLabel('Affected stop');
+  await cause.selectOption('rain');
+  await affected.selectOption(book);
+  await dialog.getByLabel('I see rain at this stop').check();
+  await tap('Compare options');
+  await dialog.getByText('Observed rain', { exact: true }).waitFor();
+
+  const other = await page.context().newPage();
+  other.setDefaultTimeout(4900);
+  await other.goto(page.url());
+  await other.getByRole('button', { name: original.title, exact: true }).tap();
+  await other.locator('button[aria-describedby="activity-' + book + '"]').filter({ hasText: 'Postpone' }).tap();
+  await other.getByRole('button', { name: 'Save for later' }).tap();
+  await other.getByRole('button', { name: 'Where else does it fit?' }).waitFor();
+  await other.close();
+  await tap('Compare options');
+  await dialog.getByText(/Check the affected stop/).waitFor();
+  assert.equal(await affected.inputValue(), '');
+  assert.doesNotMatch(await affected.innerText(), /Bookshop/);
+  assert.match(await dialog.getByLabel('Replacement from Pending').innerText(), /Bookshop/);
+  assert.equal(await dialog.getByLabel('I see rain at this stop').isChecked(), false);
+  assert.equal(await dialog.getByRole('button', { name: /^Review option/ }).count(), 0);
+  await cause.selectOption('cancel');
+  await affected.selectOption({ label: 'Lookout' });
+  await tap('Compare options');
+  await tap('Review option 1');
+  await review.getByText(/Pending · Lookout/).waitFor();
+  await tap('Approve changes');
+  await dialog.waitFor({ state: 'detached' });
+  const final = await saved();
+  assert.deepEqual(final.pendingVisits.map(row => row.name).sort(), ['Bookshop', 'Lookout']);
+  assert.deepEqual(final.expenses, original.expenses);
+  assert.deepEqual(final.reservations, original.reservations);
+  assert.deepEqual(errors, []);
+});
+
+test('Spanish rain guidance identifies a current manual override below the threshold', async t => {
+  const { page, tap, book, errors } = await openDay(t, chromium);
+  await page.getByText('Weather & clothing', { exact: true }).click();
+  await tap('Add weather');
+  for (const [name, value] of [['age', '0'], ['temperature', '11'], ['wind', '20'], ['rain', '5']]) {
+    await page.locator('dialog input[name=' + name + ']').fill(value);
+  }
+  await tap('Save weather');
+  await page.getByText('Fresh manual entry', { exact: true }).waitFor();
+  await page.locator('#language').selectOption('es');
+  await tap('Replanificar el día');
+  await page.locator('dialog select[name=reason]').selectOption('rain');
+  await page.locator('dialog select[name=target]').selectOption(book);
+  await tap('Comparar opciones');
+  const notice = page.getByRole('dialog').getByRole('alert');
+  await notice.waitFor();
+  assert.match(await notice.innerText(), /pronóstico manual.*40%.*Tiempo y ropa/);
   assert.deepEqual(errors, []);
 });

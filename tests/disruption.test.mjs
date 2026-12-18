@@ -259,3 +259,17 @@ for (const kind of ['replanDay', 'delayChoice']) test('a reviewed ' + kind + ' s
   tampered.days[0].before.timeline[0].arrival = '00:00';
   await assert.rejects(approveProposal(trip, tampered, later), /impact changed/);
 });
+
+test('fresh manual weather below the rain threshold explains its priority without authorizing a replan', () => {
+  const { trip, dayId, query } = rainCase();
+  for (const rain of [0, 5, 39.9]) {
+    const weather = { ...query.weather, entry: { ...query.weather.entry, rain } };
+    assert.throws(() => compareDisruption(trip, dayId, { ...query, weather }),
+      /Manual weather.*40% rain.*Update or remove.*Weather & clothing.*confirm/);
+    assert.equal(compareDisruption(trip, dayId, { ...query, weather, observed: true }).weather.source, 'observed');
+    assert.throws(() => compareDisruption(trip, dayId, { ...query, weather: { ...weather,
+      source: 'online', expiresAt: now + 3600000 } }), /Use a fresh rain forecast/);
+  }
+  const weather = { ...query.weather, entry: { ...query.weather.entry, rain: 40 } };
+  assert.equal(compareDisruption(trip, dayId, { ...query, weather }).weather.rain, 40);
+});

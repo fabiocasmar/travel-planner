@@ -266,7 +266,7 @@ export function showTrip(container, trip, index, { home, save, duplicate, remove
   const weather = day.date && renderWeather(trip, day, preferences);
   if (day.date && stops.children.length) {
     visits.append(delayButton(trip, day, preferences, review),
-      disruptionButton(trip, day, review, id => planningWeather(weather, trip, day, id)));
+      disruptionButton(trip, day, review, (current, selected, id) => planningWeather(weather, current, selected, id)));
   }
   visits.append(renderPending(trip, day, save, preferences, review.recover));
   const forecast = trip.currency ? renderForecast(trip, day, persist, { legs: overview.legs, plan: overview.plan, onExport: () => download('forecast') }) : null;
