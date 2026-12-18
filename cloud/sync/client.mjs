@@ -10,10 +10,13 @@ export async function syncRequest(action, { input, scope } = {}, signal) {
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, input, scope }),
   });
   if (!response.ok) {
+    const assistant = response.status === 409 && action === 'extension' && input?.name === 'remoteMcp';
     const detail = [409, 422].includes(response.status) ? await response.json().catch(() => null) : null;
     throw Object.assign(new Error('Shared request failed.'), {
-      status: response.status, retryAfter: response.headers.get('Retry-After'), protectedDetails: detail?.reason === 'protected',
+      status: response.status, retryAfter: response.headers.get('Retry-After'),
+      protectedDetails: response.status === 422 && detail?.reason === 'protected',
       uncommitted: detail?.reason === 'uncommitted',
+      ...(assistant && ['consent', 'revision'].includes(detail?.reason) && { assistantConflict: detail.reason }),
     });
   }
   return response.json();
@@ -215,6 +218,15 @@ export function createSyncClient({
     if (state.phase !== 'refreshFailed') return synchronize();
   }
 
+  function refreshTrip() {
+    // A stale preview has no write to replay. Stop the old watch and
+    // verify this session before offering new consent or payment choices.
+    if (lifetime.signal.aborted || hidden || state.refreshing || state.pending || !state.scope) return;
+    cancel();
+    update({ refreshing: true, showSavedDay: false, phase: 'loading' });
+    return synchronize();
+  }
+
   async function auxiliary(action, input) {
     if (!state.scope || state.refreshing || lifetime.signal.aborted) throw new Error('Reopen this trip.');
     try {
@@ -284,14 +296,8 @@ export function createSyncClient({
     preview: proposal => auxiliary('preview', proposal),
     reviewSchedule: input => auxiliary('reviewSchedule', input),
     reviewExpense: input => auxiliary('reviewExpense', input),
-    refreshExpense() {
-      // A stale review has no write to replay. Stop the old watch and
-      // check this session before offering the current traveler choices.
-      if (lifetime.signal.aborted || hidden || state.refreshing || state.pending || !state.scope) return;
-      cancel();
-      update({ refreshing: true, showSavedDay: false, phase: 'loading' });
-      return synchronize();
-    },
+    refreshTrip,
+    refreshExpense: refreshTrip,
     delay: (base, query) => auxiliary('delay', { base, query }),
     extension: (name, input) => auxiliary('extension', { name, input }),
     close: () => stop('closed'),

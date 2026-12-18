@@ -50,6 +50,7 @@ const hostedAliases = new Map([
 ]);
 const hostedModules = new Set([
   'ui/street-map.mjs', 'i18n/shared.mjs', 'i18n/owner.mjs', 'ui/draft-fields.mjs',
+  'domain/assistant.mjs', 'ui/owner-assistant.mjs', '../cloud/sync/client.mjs', '../cloud/sync/remote-chat.mjs',
   'storage/cloud-drafts.mjs', 'ui/drafts.mjs', 'ui/owner-conflicts.mjs', 'domain/owner-conflicts.mjs',
   'storage/cloud-usage.mjs', 'ui/cloud-usage.mjs', 'ui/cloud-trash.mjs', 'ui/itineraries.mjs', 'ui/hosted-weather.mjs', 'storage/cloud-cache.mjs',
   ...hostedAliases.values(), 'storage/cloud.mjs', 'storage/cloud-private.mjs',
@@ -101,10 +102,10 @@ export async function buildClient(directory, { withExample = false, hosted = fal
           if (importer === join(root, 'cloud/sync/itinerary.mjs') && path === './transport.mjs') {
             return { path: join(src, 'domain/transport.mjs') };
           }
-          // The invitation module also runs under the shared host, which
+          // The shared controls also run under the shared host, which
           // mounts the same language module at /shared/i18n/language.mjs.
           if (path === './i18n/language.mjs' &&
-              ['invitations', 'payments', 'activity', 'itinerary'].some(name => importer === join(root, 'cloud/sync/' + name + '.mjs'))) {
+              ['invitations', 'payments', 'activity', 'itinerary', 'remote-chat'].some(name => importer === join(root, 'cloud/sync/' + name + '.mjs'))) {
             return { path: join(src, 'i18n/language.mjs') };
           }
           if (!importer || (!relative(src, importer).split(sep).join('/').startsWith('ui/') && importer !== join(src, 'app.mjs'))) return;

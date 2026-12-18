@@ -1,5 +1,17 @@
 // Private planner only. Keep these messages out of guest and file builds.
 export const owner = Object.fromEntries([
+  ["Chat access is active for this trip.", "El acceso al chat está activo para este viaje."],
+  ["Could not verify chat access for this trip. Check access again.", "No se pudo verificar el acceso al chat para este viaje. Vuelve a comprobar el acceso."],
+  ["No active chat access for this trip.", "No hay acceso activo al chat para este viaje."],
+  ["Revocation unconfirmed. Check access to this trip again.", "Revocación sin confirmar. Vuelve a comprobar el acceso a este viaje."],
+  ["Assistant setup", "Configurar asistente"],
+  ["Checking assistant support…", "Comprobando la compatibilidad del asistente…"],
+  ["Assistant setup is unavailable. Continue planning manually or check your connection.", "No se puede configurar el asistente. Planifica manualmente o revisa la conexión."],
+  ["This site supports remote MCP and OAuth. Use your own assistant account.", "Este sitio admite MCP remoto y OAuth. Usa tu propia cuenta de asistente."],
+  ["Selecting this trip changes the shared view in this browser. Other tabs may need to reconnect.", "Al elegir este viaje cambiará la vista compartida en este navegador. Es posible que otras pestañas deban volver a conectarse."],
+  ["When you grant access and connect your account, the assistant can read the data you select.", "Cuando concedes acceso y conectas tu cuenta, el asistente puede leer los datos que elijas."],
+  ["Approval unconfirmed. Check the latest itinerary before trying again.", "Aprobación sin confirmar. Revisa el último itinerario antes de volver a intentarlo."],
+  ["The proposal is unavailable or the trip changed. Reload before approving.", "La propuesta no está disponible o el viaje cambió. Vuelve a cargarlo antes de aprobar."],
   ["Optional forecast","Pronóstico opcional"],
   ["Review forecast request","Revisar solicitud del pronóstico"],
   ["Allow one request to Open-Meteo","Permitir una consulta a Open-Meteo"],

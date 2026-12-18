@@ -4,6 +4,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { requireFields, validateId } from '../src/domain/validation.mjs';
 import { accountRevoked } from './access.mjs';
 import { digest } from './records.mjs';
+import { ownerGrant } from './remote-grants.mjs';
 import { installPage, installAsset } from './install.mjs';
 import { createPrivateHost } from './private-host.mjs';
 
@@ -128,14 +129,15 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
     }
     return claims;
   }) } : access;
+  const clientId = 'claude-pilot';
   const planner = createPrivateHost({
     enabled: true, origin, access: scoped, session, signOut, trustedTlsEdge: true,
     invitations: google?.extension, ownerChatOnly: Boolean(workspace), hostedReader: Boolean(workspace),
     remote: remote && { enabled: true, issuer: remote.issuer, jwks: remote.jwks,
-      bindingKey: remote.bindingKey, clients: ['claude-pilot'] },
+      bindingKey: remote.bindingKey, clients: [clientId] },
   });
   const consent = remote?.createConsent({
-    origin, session: async req => {
+    origin, guided: Boolean(workspace), session: async req => {
       const identity = await session(req);
       return !workspace || identity?.uid === workspace.ownerUid ? identity : null;
     }, authorization: planner.authorization, db: remote.db, exchangeKey: remote.exchangeKey, now,
@@ -218,6 +220,20 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
       if (!identity) throw new Rejected(401);
       const input = await readBody(req, 3 * 1024 * 1024);
       if (!input || typeof input.action !== 'string') throw new Rejected(400);
+      if (input.action === 'assistantStatus' || input.action === 'revokeAssistant') {
+        const revoke = input.action === 'revokeAssistant';
+        requireFields(input, ['action', 'tripId', ...(revoke ? ['grant'] : [])]);
+        const target = validateId(input.tripId);
+        if (!consent || identity.uid !== workspace.ownerUid || !await workspace.authorizeSelection(identity, target)) {
+          throw new Rejected(403);
+        }
+        const result = await access.withTrip(identity.token, target, revoke ? 'owner' : 'read', scope => {
+          if (scope.uid !== identity.uid || scope.role !== 'owner') throw new Rejected(403);
+          return ownerGrant(scope, clientId, input.grant);
+        });
+        if (!result) throw new Rejected(403);
+        return res.end(JSON.stringify(result));
+      }
       if (input.action === 'select') {
         requireFields(input, ['action', 'tripId']);
         const selected = validateId(input.tripId);

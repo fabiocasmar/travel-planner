@@ -232,7 +232,10 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
         if (input.name === 'invitations') check(canInvite && role === 'owner', 403);
         check(typeof input.name === 'string' && Object.hasOwn(extensions, input.name)
           && typeof extensions[input.name] === 'function', 404);
-        return extensions[input.name]({ token, tripId, input: input.input, access, plans });
+        // This is a server-selected policy. The client cannot turn off
+        // owner-only checks or supply its own membership digest.
+        const guide = input.name === 'remoteMcp' && ownerChatOnly ? scope : undefined;
+        return extensions[input.name]({ token, tripId, input: input.input, access, plans, guide });
       default: check(false);
     }
   }
@@ -264,6 +267,9 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
     } catch (error) {
       if (!res.destroyed) {
         res.statusCode = responseStatus(error);
+        if (ownerChatOnly && res.statusCode === 409 && ['consent', 'revision'].includes(error.code)) {
+          return res.end(JSON.stringify({ reason: error.code }));
+        }
         if ([409, 422].includes(res.statusCode) && error.code === 'OFFLINE_NOT_COMMITTED') {
           return res.end(JSON.stringify({ reason: 'uncommitted' }));
         }
