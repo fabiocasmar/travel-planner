@@ -44,6 +44,23 @@ private relay address. Untracked source, unreachable objects, remote-only refs, 
 contents, personal names and disguised values need separate review. Pattern matching
 cannot prove absence of private data.
 
+### Original Git objects
+
+Run the audit from the checkout itself, including when using a linked
+worktree. Every audit command disables Git object replacement and ignores
+legacy grafts. The scanner still walks the original commits and checks
+their identities when it reports replacement references or grafts. These
+findings block even a private distribution report. A locally substituted
+view cannot remove the original content from a published branch.
+
+Use an independent full clone with the normal object directory and index.
+A repository, graft, replacement namespace or object directory override
+blocks the audit. A linked or alternate object store makes the inspection
+incomplete. The distribution check repeats these safeguards before and
+after comparing the staged client to the committed source. Use a clean
+checkout to resolve a local overlay. Never modify shared refs or rewrite
+history as part of this check.
+
 ## Reviewed documentation captures
 
 Only `docs/screenshots/start.png` and `docs/screenshots/day-plan.png` have a
@@ -96,6 +113,14 @@ npm run build -- --with-example
 npm run audit:distribution -- --with-example
 ```
 
+Keep Git activity paused in each release checkout during its audit. The
+source check binds the package to the commit captured before the history
+walk. The strict metadata and distribution checks compare that commit,
+local refs and the original commit identity records again before success.
+A new commit or tag during the walk invalidates the run even when the
+client files have identical bytes. Wait for changes to finish and rerun
+from the intended revision. No commit identities are printed.
+
 At handoff rerun only the matching audit command in each checkout. Compare
 each distribution digest and file list with that variant's original report.
 
@@ -111,23 +136,42 @@ The audit reads the staged client directory without replacing any files. It comp
 in-memory build with the same options, rejects unexpected entries, checks the
 project license and both lockfiles, and reports the exact file list, byte counts
 and SHA-256 digests. Its distribution digest covers the UTF-8 JSON serialization
-of that sorted list. The inventory digest identifies the reviewed license report.
+of that sorted list. The inventory digest identifies the reviewed license report. The JSON also
+lists the excluded materials and counts commits and annotated tags with
+identity advisories. It never includes the underlying names or addresses.
 Use only a successful run. Keep the artifact unchanged and compare the digests
 again at handoff. These digests describe the unpacked standalone files.
 A private hosting package has its own separate digest and dependency inventory.
 
-Only the listed client files belong in this distribution. Git history, author
-addresses, tags, server configuration, credentials, screenshots, host dependencies,
-issue text and Actions logs remain outside the artifact. This preserves private
-author history in place. The owner's selected GitHub handle remains in the
-MIT notice. A private distribution audit may succeed with historical identity
-advisories. The strict source publication check still fails for those identities.
+### Distribution exclusions
+
+Only the listed client files belong in this distribution. The JSON report
+records these exclusions.
+
+- Git history
+- Git metadata
+- Hosting configuration
+- Server dependencies
+- Documentation images
+- Credentials
+- Issue and PR text
+- Actions logs
+
+Git metadata includes author addresses and tags. Documentation images
+include screenshots. The owner's selected GitHub handle remains in the
+MIT notice. The audit leaves private history in place. A private distribution
+audit may succeed with historical identity advisories. The strict source
+publication check still fails for those identities.
 
 ### Review before any visibility change
 
 - Refresh the authorized refs and check that the checkout has complete history.
   The scanner includes local ref names, annotated tag messages, tagger names
-  and raw tagger email policy. It also scans files in direct tree refs and
+  and raw tagger email policy. It checks the original tag embedded in a
+  merge commit even after the corresponding tag ref is removed. A tag
+  present in both locations contributes only one identity advisory.
+  This scan does not validate cryptographic signatures. Review other
+  nonstandard commit headers manually. It also scans files in direct tree refs and
   individual blob refs outside the commit graph. Review names
   and commit, branch and tag context manually too.
 - Review repository settings, descriptions, topics, releases and assets, issue

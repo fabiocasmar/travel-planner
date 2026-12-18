@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +15,7 @@ function fixture(t) {
   git('config', 'user.name', 'Fixture');
   git('config', 'user.email', ['fixture', 'users.noreply.github.com'].join('@'));
   git('config', 'commit.gpgsign', 'false');
+  git('config', 'tag.gpgsign', 'false');
   const write = (name, value) => writeFileSync(join(cwd, name), value);
   write('notes.md', 'Review the booking process.');
   git('add', 'notes.md');
@@ -165,4 +166,72 @@ test('direct tree and blob refs cannot hide removed generated files', t => {
     assert.match(stderr, /ref.*credential/);
     assert.doesNotMatch(stderr, /concealed/);
   }
+});
+
+for (const mode of ['replacement', 'graft', 'custom graft']) test('original commits remain auditable with a local ' + mode, t => {
+  const { cwd, git, write } = fixture(t);
+  const base = git('rev-parse', 'HEAD').toString().trim();
+  const author = ['synthetic-author', 'example.invalid'].join('@');
+  const marker = ['accessToken', '"historical-marker"'].join(' = ');
+  write('notes.md', marker);
+  git('commit', '-qam', 'Fictional revision', '--author', 'Other <' + author + '>');
+  const original = git('rev-parse', 'HEAD').toString().trim();
+  write('notes.md', 'Clean');
+  git('commit', '-qam', 'Cleaned copy');
+  const env = { ...process.env };
+  if (mode === 'replacement') git('replace', original, base);
+  else {
+    const file = mode === 'graft' ? '.git/info/grafts' : '.git/fixture-grafts';
+    write(file, git('rev-parse', 'HEAD'));
+    if (mode === 'custom graft') env.GIT_GRAFT_FILE = join(cwd, file);
+  }
+  for (const args of [[], ['--metadata']]) {
+    const { status, stdout, stderr } = spawnSync(process.execPath, [script, ...args], { cwd, env, encoding: 'utf8' });
+    assert.equal(status, 1);
+    assert.match(stderr, mode === 'replacement' ? /replacement/i : /graft/i);
+    assert.match(stderr, /history .*credential/);
+    assert.match(stderr, /1 commits.*identity review/);
+    for (const text of [author, 'historical-marker', cwd]) assert.ok(!(stdout + stderr).includes(text));
+  }
+});
+
+test('object store overrides block a private audit even when pointing at the normal object store', t => {
+  const { cwd } = fixture(t);
+  for (const key of ['GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES']) {
+    const env = { ...process.env, [key]: join(cwd, '.git', 'objects') };
+    const result = spawnSync(process.execPath, [script], { cwd, env, encoding: 'utf8' });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /object directory/i);
+    assert.ok(!(result.stdout + result.stderr).includes(cwd));
+  }
+});
+
+test('signature display cannot contaminate the Git metadata and message inputs', t => {
+  const { cwd, git, scan } = fixture(t);
+  // A synthetic signature gives Git a reason to call its verifier without
+  // loading a maintainer key or changing a personal configuration file.
+  const base = git('cat-file', 'commit', 'HEAD').toString();
+  const sample = base.replace('\n\n', '\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n ZmFrZQ==\n -----END PGP SIGNATURE-----\n\n');
+  const commit = execFileSync('git', ['hash-object', '-w', '-t', 'commit', '--stdin'],
+    { cwd, stdio: 'pipe', input: sample }).toString().trim();
+  git('update-ref', 'HEAD', commit);
+  const verifier = join(cwd, '.git', 'test-verifier');
+  const invoked = join(cwd, '.git', 'checked-signature');
+  writeFileSync(verifier, '#!/bin/sh\n' +
+    'echo called >.git/checked-signature\n' +
+    'echo "Fixture diagnostic" >&2\nexit 1\n');
+  chmodSync(verifier, 0o700);
+  git('config', 'gpg.program', verifier);
+  git('config', 'log.showSignature', 'false');
+  const baseline = scan('--metadata');
+  assert.equal(baseline.status, 0);
+  git('config', 'log.showSignature', 'true');
+  git('log', '-1');
+  assert.equal(existsSync(invoked), true);
+  rmSync(invoked);
+  const result = scan('--metadata');
+  assert.equal(existsSync(invoked), false);
+  assert.equal(result.status, baseline.status, result.stderr);
+  assert.equal(result.stderr, baseline.stderr);
+  assert.equal(result.stdout, baseline.stdout);
 });

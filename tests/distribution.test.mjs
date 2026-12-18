@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { buildClient } from '../scripts/build.mjs';
-import { inspectDistribution, inventory } from '../scripts/distribution.mjs';
+import { auditDistribution, inspectDistribution, inventory } from '../scripts/distribution.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -80,7 +80,7 @@ test('dependency licenses cover both lockfiles, include the reviewed exception a
   assert.throws(() => inventory(directory));
 });
 
-test('the CLI binds the exact private package to source and tools separately from publishing Git history', async t => {
+async function stagedPackage(t) {
   const cwd = temporary(t);
   const git = (...args) => execFileSync('git', args, { cwd, stdio: 'pipe' }).toString().trim();
   const put = (path, text) => writeFileSync(join(cwd, path), text);
@@ -88,6 +88,7 @@ test('the CLI binds the exact private package to source and tools separately fro
   git('config', 'user.name', 'Fixture');
   git('config', 'user.email', ['fixture', 'users.noreply.github.com'].join('@'));
   git('config', 'commit.gpgsign', 'false');
+  git('config', 'tag.gpgsign', 'false');
   for (const path of ['LICENSE', 'src', 'cloud/package-lock.json', 'package-lock.json', 'docs/dependencies.md']) {
     cpSync(join(root, path), join(cwd, path), { recursive: true });
   }
@@ -104,6 +105,11 @@ test('the CLI binds the exact private package to source and tools separately fro
     assert.ok(!((result.stdout + result.stderr).includes(privateEmail)));
     return result;
   };
+  return { cwd, git, put, audit, privateEmail };
+}
+
+test('the CLI binds the exact private package to source and tools separately from publishing Git history', async t => {
+  const { cwd, git, put, audit, privateEmail } = await stagedPackage(t);
   const first = audit('--metadata');
   assert.equal(first.status, 0, first.stderr);
   assert.equal(first.stderr, '');
@@ -113,11 +119,24 @@ test('the CLI binds the exact private package to source and tools separately fro
   assert.equal(report.esbuild, JSON.parse(readFileSync(join(cwd, 'package-lock.json'))).packages['node_modules/esbuild'].version);
   assert.equal(report.exampleSha256, null);
   assert.equal(report.publicationApproved, false);
+  assert.deepEqual(report.identityAdvisories, { commits: 0, tags: 0 });
+  for (const name of ['Git history', 'Credentials', 'Issue and PR text', 'Actions logs']) {
+    assert.ok(report.exclusions.includes(name), name);
+  }
+  const guide = readFileSync(join(root, 'docs/privacy.md'), 'utf8');
+  const section = guide.split('### Distribution exclusions')[1].split('### ')[0];
+  assert.deepEqual(report.exclusions, [...section.matchAll(/^- (.+)$/gm)].map(match => match[1]));
   git('commit', '-qm', 'Historical author', '--allow-empty', '--author', 'Other <' + privateEmail + '>');
   assert.equal(audit('--metadata').status, 1);
   const advisory = audit();
   assert.equal(advisory.status, 0);
   assert.match(advisory.stderr, /identity review/);
+  const records = result => JSON.parse(result.stdout.trim().split('\n').at(-1));
+  assert.deepEqual(records(advisory).identityAdvisories, { commits: 1, tags: 0 });
+  git('config', 'user.email', privateEmail);
+  git('tag', '-a', 'older', '-m', 'Earlier version');
+  git('config', 'user.email', ['fixture', 'users.noreply.github.com'].join('@'));
+  assert.deepEqual(records(audit()).identityAdvisories, { commits: 1, tags: 1 });
   assert.notEqual(audit('--unknown').status, 0);
   assert.notEqual(audit('--with-example').status, 0);
   put('src/ui/styles.css', 'body { background: white }');
@@ -138,4 +157,92 @@ test('the CLI binds the exact private package to source and tools separately fro
   put('.nvmrc', '1.2.3');
   git('commit', '-qam', 'Wrong tool version');
   assert.notEqual(audit().status, 0);
+});
+
+test('a harmless Git replacement or graft still blocks a distribution report and standalone source binding', async t => {
+  const { cwd, git, put, audit } = await stagedPackage(t);
+  git('commit', '--allow-empty', '-qm', 'Same package');
+  git('replace', 'HEAD', 'HEAD^');
+  for (const mode of ['replacement', 'graft']) {
+    if (mode === 'graft') {
+      git('replace', '-d', 'HEAD');
+      put('.git/info/grafts', git('rev-parse', 'HEAD') + '\n');
+    }
+    const result = audit();
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, new RegExp(mode, 'i'));
+    assert.doesNotMatch(result.stdout, /"sha256"|"publicationApproved"/);
+    await assert.rejects(auditDistribution(cwd, false));
+  }
+});
+
+for (const kind of ['commit', 'tag']) test('the distribution CLI refuses a late ' + kind + ' after metadata review', async t => {
+  const { cwd, put, git } = await stagedPackage(t);
+  // Interleave a real Git update exactly after the reference walk. Both
+  // checkouts still have identical source bytes and clean working trees.
+  const args = kind === 'commit' ? ['commit', '-qm', 'Late revision', '--allow-empty'] : ['tag', 'late'];
+  put('.git/interleave.mjs', [
+    "import { execFileSync } from 'node:child_process';",
+    "const log = console.log;",
+    "console.log = (...values) => {",
+    "  log(...values);",
+    "  if (String(values[0]).includes('local references')) {",
+    "    execFileSync('git', " + JSON.stringify(args) + ", { stdio: 'pipe' });",
+    "    console.log = log;",
+    "  }",
+    "};",
+  ].join('\n'));
+  const before = git('for-each-ref');
+  const result = spawnSync(process.execPath, [
+    '--import', join(cwd, '.git/interleave.mjs'), join(root, 'scripts/privacy.mjs'), '--distribution', '--metadata',
+  ], { cwd, encoding: 'utf8' });
+  assert.notEqual(git('for-each-ref'), before);
+  assert.equal(git('status', '--porcelain'), '');
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /Privacy review incomplete/);
+  assert.doesNotMatch(result.stdout, /"revision"|"sha256"/);
+});
+
+test('a previously scanned commit must still be the staged source even when the bytes match', async t => {
+  const { cwd, git } = await stagedPackage(t);
+  const previous = git('rev-parse', 'HEAD');
+  git('commit', '--allow-empty', '-qm', 'Same source, different history');
+  await assert.rejects(auditDistribution(cwd, false, previous));
+});
+
+test('a merged signed tag remains in the privacy audit after its ref is deleted', async t => {
+  const { cwd, git, audit, privateEmail } = await stagedPackage(t);
+  const side = git('rev-parse', 'HEAD');
+  const tree = git('rev-parse', 'HEAD^{tree}');
+  const merge = text => {
+    // Preserve the exact multiline mergetag layout without a signing key.
+    const input = ['object ' + side, 'type commit', 'tag archived',
+      'tagger Fixture <' + privateEmail + '> 1700000000 +0000', '', text,
+      '-----BEGIN SSH SIGNATURE-----', 'ZmFrZQ==', '-----END SSH SIGNATURE-----'].join('\n') + '\n';
+    const object = (kind, value) => execFileSync('git', ['hash-object', '-t', kind, '-w', '--stdin'],
+      { cwd, input: value, stdio: 'pipe' }).toString().trim();
+    git('update-ref', 'refs/tags/archived', object('tag', input));
+    const stamp = 'Fixture <' + ['fixture', 'users.noreply.github.com'].join('@') + '> 1700000001 +0000';
+    const commit = ['tree ' + tree, 'parent ' + git('rev-parse', 'HEAD'), 'parent ' + side,
+      'author ' + stamp, 'committer ' + stamp, 'mergetag ' + input.trimEnd().replaceAll('\n', '\n '),
+      '', 'Merge archived', ''].join('\n');
+    git('update-ref', 'HEAD', object('commit', commit));
+  };
+  git('commit', '--allow-empty', '-qm', 'Another parent');
+  merge('Audit after tag deletion');
+  const count = () => {
+    const result = audit();
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout.trim().split('\n').at(-1)).identityAdvisories.tags;
+  };
+  assert.equal(count(), 1);
+  git('tag', '-d', 'archived');
+  assert.equal(count(), 1);
+  assert.equal(audit('--metadata').status, 1);
+  merge(['pass', 'word'].join('') + ' = "hidden-example"');
+  git('tag', '-d', 'archived');
+  const result = audit();
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /tag.*credential/);
+  assert.doesNotMatch(result.stdout + result.stderr, /hidden-example/);
 });

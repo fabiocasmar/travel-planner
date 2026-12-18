@@ -1,5 +1,5 @@
 import { activeReservation, reservationConflict } from './reserved-stops.mjs';
-import { delaySnapshot, validateDelayOperation } from './delay.mjs';
+import { delaySnapshot, disruptionSnapshot, validateDelayOperation, validateDisruptionOperation } from './delay.mjs';
 import { compareForecast } from './forecast.mjs';
 import { ledgerSummary } from './ledger.mjs';
 import { recoverySnapshot } from './recovery.mjs';
@@ -96,6 +96,10 @@ function validateOperation(op, count) {
       requiredText(op.description, 300);
       check(nonnegative(op.amountMinor) && op.amountMinor > 0 && typeof op.date === 'string');
       break;
+    case 'replanDay':
+      check(count === 1, 'Review this route and its optional move together.');
+      validateDisruptionOperation(op);
+      break;
     case 'delayChoice':
       check(count === 1, 'Review this route and its optional move together.');
       validateDelayOperation(op);
@@ -154,7 +158,7 @@ function expenseImpact(next, op) {
   };
 }
 
-function applyOperations(trip, proposal, digest, now) {
+function applyOperations(trip, proposal, digest, now, disruption) {
   let next = structuredClone(trip);
   const blockers = [], touched = new Set();
   let expense = null, adjustment = null;
@@ -162,6 +166,11 @@ function applyOperations(trip, proposal, digest, now) {
     if (op.type === 'recordExpense') {
       next = addExpense(next, op.dayId, { ...op, expenseId: 'expense-' + digest });
       expense = expenseImpact(next, op);
+      touched.add(op.dayId);
+      continue;
+    }
+    if (op.type === 'replanDay') {
+      next = disruptionSnapshot(next, op, disruption, now);
       touched.add(op.dayId);
       continue;
     }
@@ -248,12 +257,12 @@ function applyOperations(trip, proposal, digest, now) {
   return { next, touched, blockers, expense, adjustment };
 }
 
-function routeView(trip, day, now) {
+function routeView(trip, day, now, startTime) {
   if (!day) return null;
   const active = upcomingVisits(trip, day);
   const zone = dayRules(trip, day).timeZone || active[0]?.timeZone;
   let local;
-  if (day.date && zone) {
+  if (!startTime && day.date && zone) {
     const format = new Intl.DateTimeFormat('en', {
       timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hourCycle: 'h23', hour: '2-digit', minute: '2-digit',
     });
@@ -264,12 +273,12 @@ function routeView(trip, day, now) {
     ...editable.slice(0, -1).map(field => [field, visit[field] ?? null]), ['visitId', visit.visitId],
     ['fixed', Boolean(visit.fixed)], ['meal', stopRules(trip, visit.visitId).meal],
   ]));
-  const route = validateRoute(trip, day, { now: local });
+  const route = validateRoute(trip, day, startTime ? { startTime } : { now: local });
   for (const row of route.timeline) row.durationMinutes ??= null;
   return { ...route, visits };
 }
 
-async function evaluate(trip, input, { now, canEdit }) {
+async function evaluate(trip, input, { now, canEdit, disruption }) {
   check(canEdit === true, 'Only an authorized traveler can review this change.');
   const proposal = readProposal(input);
   check(proposal.tripId === trip.tripId, 'Proposal belongs to another trip.');
@@ -282,11 +291,16 @@ async function evaluate(trip, input, { now, canEdit }) {
   check(proposal.parentVersionId === trip.currentVersionId && proposal.routeRevision === trip.routeRevision
     && proposal.factsRevision === trip.factsRevision, 'Trip changed. Review a new proposal.');
   check(Number.isFinite(now), 'Supply the current time.');
-  const { next, touched, blockers, expense, adjustment } = applyOperations(trip, proposal, digest, now);
+  const { next, touched, blockers, expense, adjustment } = applyOperations(trip, proposal, digest, now, disruption);
+  // Both route comparisons already use the proposed departure. Anchor the
+  // original route to that same time on its own day. Keep live validation
+  // for the actual operation, the result and any other affected day.
+  const departure = proposal.operations.find(op => op.type === 'delayChoice' || op.type === 'replanDay');
   const days = [], warnings = [];
   for (const day of next.days) {
     if (!touched.has(day.dayId)) continue;
-    const before = routeView(trip, trip.days[day.offset], now);
+    const before = routeView(trip, trip.days[day.offset], now,
+      day.dayId === departure?.dayId ? departure.startTime : undefined);
     const after = routeView(next, day, now);
     days.push({ dayId: day.dayId, offset: day.offset, date: day.date, before, after });
     if (!expense) {

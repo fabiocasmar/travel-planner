@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { normalizePreferences } from '../src/domain/preferences.mjs';
+import { validateJournal } from '../src/domain/journal.mjs';
 import { validateScenarios } from '../src/domain/scenarios.mjs';
 import { validateShortlist } from '../src/domain/shortlist.mjs';
 import { requireFields } from '../src/domain/validation.mjs';
@@ -15,7 +16,7 @@ const retentionDays = 30;
 const lifetime = retentionDays * 86400000;
 const maxBytes = 4000000;
 const maxStored = 800000;
-const validators = { shortlist: validateShortlist, scenarios: validateScenarios };
+const validators = { journal: validateJournal, shortlist: validateShortlist, scenarios: validateScenarios };
 
 function check(valid) {
   if (!valid) throw new TypeError('Invalid private recovery data.');
