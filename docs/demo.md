@@ -65,6 +65,22 @@ port option. Its private local address does not authenticate users.
 Do not expose it through a tunnel, publish the address or install the
 demo on the planner's production origin.
 
+## Recover from a rejected demo folder
+
+The build, audit and server all reject extra files, including hidden files.
+On macOS, browsing the folder in Finder can create `.DS_Store`. Inspect
+the folder privately with `ls -la dist-demo/` or show hidden files in
+Finder with Command-Shift-Period. Keep only the six generated files
+`index.html`, `app.js`, `styles.css`, `icon.svg`, `landscape.svg` and `LICENSE`
+in this directory. Check for links as well as unfamiliar files.
+
+If the folder has unexpected entries, move it to a safe private location
+outside the checkout. Keep the original until you have reviewed its
+contents. If the package is missing or stale, rebuild it with
+`npm run build:demo`. Then rerun `npm run audit:demo` from a clean checkout
+before starting `npm run serve:demo` again. The commands never delete
+unfamiliar entries or print their names in a package error.
+
 ## Inspect or retire the demo
 
 The default and optional planner packages use `dist/`. The standalone

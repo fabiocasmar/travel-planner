@@ -170,6 +170,10 @@ function checkDemo(text) {
   return text;
 }
 
+// Keep diagnostics fixed. Even the name of an unexpected file may be private.
+export const demoOutputHelp = 'Check dist-demo/ for links or extra files, including hidden files such as .DS_Store. '
+  + 'Move unexpected entries to a safe location and run npm run build:demo for a fresh six-file package.';
+
 export async function buildDemo(directory, { write = true } = {}) {
   const root = realpathSync(directory);
   const src = join(root, 'src');
@@ -219,7 +223,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       await buildDemo(fileURLToPath(new URL('../', import.meta.url)));
       console.log('Open dist-demo/index.html for the isolated walkthrough.');
     } catch {
-      console.error('Demo build failed. Check the allowed inputs and dedicated output folder.');
+      console.error('Demo build failed. Check the allowed inputs.', demoOutputHelp);
       process.exitCode = 1;
     }
   } else {

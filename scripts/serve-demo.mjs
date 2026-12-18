@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
+import { demoOutputHelp } from './build.mjs';
 import { verifiedDemo } from './distribution.mjs';
 
 const types = new Map([
@@ -49,10 +50,19 @@ export async function serveDemo(root) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  if (process.argv.length !== 2) throw new Error('The demo accepts no host or port options.');
-  const demo = await serveDemo(fileURLToPath(new URL('../', import.meta.url)));
-  console.log('Open this private demo on this machine. Press Ctrl+C to stop.');
-  console.log(demo.url);
-  process.once('SIGINT', demo.close);
-  process.once('SIGTERM', demo.close);
+  if (process.argv.length !== 2) {
+    console.error('The demo accepts no command-line options. Run npm run serve:demo.');
+    process.exitCode = 1;
+  } else {
+    try {
+      const demo = await serveDemo(fileURLToPath(new URL('../', import.meta.url)));
+      console.log('Open this private demo on this machine. Press Ctrl+C to stop.');
+      console.log(demo.url);
+      process.once('SIGINT', demo.close);
+      process.once('SIGTERM', demo.close);
+    } catch {
+      console.error('Demo server could not start.', demoOutputHelp, 'If the package is ready, check loopback access.');
+      process.exitCode = 1;
+    }
+  }
 }

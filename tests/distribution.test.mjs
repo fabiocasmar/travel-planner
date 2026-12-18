@@ -123,6 +123,14 @@ test('the CLI binds the exact private package to source and tools separately fro
   assert.notEqual(identity.sha256, report.sha256);
   assert.deepEqual(identity.examples, []);
   assert.notEqual(audit('--with-example', '--demo').status, 0);
+  put('dist-demo/.DS_Store', 'private-fixture');
+  const extra = audit('--demo');
+  assert.notEqual(extra.status, 0);
+  assert.match(extra.stderr, /hidden.*\.DS_Store/);
+  assert.match(extra.stderr, /npm run build:demo/);
+  assert.doesNotMatch(extra.stderr, /private-fixture|Error:|planner-candidate-/);
+  assert.equal(readFileSync(join(cwd, 'dist-demo/.DS_Store'), 'utf8'), 'private-fixture');
+  rmSync(join(cwd, 'dist-demo/.DS_Store'));
   put('dist-demo/app.js', 'Unverified');
   assert.notEqual(audit('--demo').status, 0);
   git('commit', '-qm', 'Historical author', '--allow-empty', '--author', 'Other <' + privateEmail + '>');

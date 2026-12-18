@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
-import { appendFileSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { appendFileSync, cpSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { buildDemo } from '../scripts/build.mjs';
 import { serveDemo } from '../scripts/serve-demo.mjs';
@@ -53,4 +55,60 @@ test('the private demo serves only verified static files on its own loopback ori
   appendFileSync(asset, '\n// unverified change');
   assert.equal(await (await fetch(first.url + 'app.js')).text(), old);
   await assert.rejects(serveDemo(root));
+});
+
+function demoCommands(t) {
+  const { root } = workspace(t);
+  const output = join(root, 'dist-demo');
+  for (const file of ['build.mjs', 'privacy-rules.mjs', 'serve-demo.mjs', 'distribution.mjs']) {
+    cpSync(new URL('../scripts/' + file, import.meta.url), join(root, 'scripts', file));
+  }
+  mkdirSync(join(root, 'node_modules'));
+  const esbuild = dirname(fileURLToPath(import.meta.resolve('esbuild/package.json')));
+  symlinkSync(esbuild, join(root, 'node_modules/esbuild'), 'junction');
+  function failure(...args) {
+    const result = spawnSync(process.execPath, args, {
+      cwd: root, env: { PATH: process.env.PATH }, encoding: 'utf8', timeout: 10000,
+    });
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, '');
+    assert.doesNotMatch(result.stderr, /Error:|\n\s+at |file:\/\/|planner-client-|private-fixture|127\.0\.0\.1/);
+    return result.stderr;
+  }
+  return { root, output, failure };
+}
+
+for (const [command, args] of [['build', ['scripts/build.mjs', '--demo']], ['serve', ['scripts/serve-demo.mjs']]]) {
+  test('the demo ' + command + ' command leaves hidden and unexpected files intact and explains safe recovery', async t => {
+    const { root, output, failure } = demoCommands(t);
+    await buildDemo(root);
+    const snapshot = () => readdirSync(output).sort().map(name => [name, readFileSync(join(output, name))]);
+    for (const name of ['.DS_Store', 'private-fixture.txt']) {
+      const path = join(output, name);
+      writeFileSync(path, 'private-fixture');
+      const before = snapshot();
+      const message = failure(...args);
+      assert.match(message, /dist-demo/);
+      assert.match(message, /hidden.*\.DS_Store/);
+      assert.match(message, /move/i);
+      assert.match(message, /npm run build:demo/);
+      assert.deepEqual(snapshot(), before);
+      rmSync(path);
+    }
+    await buildDemo(root);
+    const demo = await serveDemo(root);
+    await demo.close();
+  });
+}
+
+test('the demo server CLI handles missing and stale output and forbidden arguments without a stack trace', async t => {
+  const { root, output, failure } = demoCommands(t);
+  const cli = 'scripts/serve-demo.mjs';
+  assert.match(failure(cli), /npm run build:demo/);
+  await buildDemo(root);
+  const path = join(output, 'index.html');
+  writeFileSync(path, 'private-fixture');
+  assert.match(failure(cli), /npm run build:demo/);
+  assert.equal(readFileSync(path, 'utf8'), 'private-fixture');
+  assert.match(failure(cli, '--host', 'private-fixture'), /no .*options/);
 });

@@ -138,6 +138,7 @@ function auditPackage(directory, name = '') {
   scan('package', name, stat.isFile() ? readFileSync(path) : null);
 }
 
+let failure = 'Privacy review incomplete. Check the full checkout, tracked files and requested package directories.';
 try {
   auditGit();
   const args = process.argv.slice(2);
@@ -150,6 +151,7 @@ try {
         || (demo && args.includes('--with-example'))) throw new Error();
     if (!process.exitCode) {
       const { auditDistribution, auditDemo } = await import('./distribution.mjs');
+      if (demo) failure += ' ' + (await import('./build.mjs')).demoOutputHelp;
       const summary = demo ? await auditDemo(process.cwd()) : await auditDistribution(process.cwd(), args.includes('--with-example'));
       console.log(JSON.stringify(summary));
     }
@@ -157,6 +159,6 @@ try {
     for (const directory of args.filter(arg => arg !== '--metadata')) auditPackage(directory);
   }
 } catch {
-  console.error('Privacy review incomplete. Check the full checkout, tracked files and requested package directories.');
+  console.error(failure);
   process.exitCode = 2;
 }
