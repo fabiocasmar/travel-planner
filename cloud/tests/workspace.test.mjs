@@ -2829,8 +2829,15 @@ test('itinerary restore requires a new comparison after an offline attempt meets
   const page = await browser.newPage({ viewport: { width: 320, height: 680 } });
   await routeSession(page, owner);
   const requests = [];
+  const loading = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  t.after(() => resume.resolve());
   await page.route('**/planner/api', async route => {
     const body = route.request().postDataJSON();
+    if (body.action === 'load' && requests.length === 2) {
+      loading.resolve();
+      await resume.promise;
+    }
     if (body.action === 'restoreItinerary') {
       requests.push(body);
       if (requests.length === 1) return route.abort();
@@ -2853,6 +2860,9 @@ test('itinerary restore requires a new comparison after an offline attempt meets
   assert.equal(await dialog.getByRole('button', { name: /Retry|Restore as/ }).count(), 0);
   assert.deepEqual(await load(), updated);
   await click('Reload trip');
+  await loading.promise;
+  assert.equal(await page.getByRole('button', { name: 'Itinerary versions' }).isDisabled(), true);
+  resume.resolve();
   await page.getByText('Garden', { exact: true }).first().waitFor();
   await click('Itinerary versions');
   await click('Compare revision 1');
