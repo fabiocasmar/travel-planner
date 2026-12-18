@@ -2605,8 +2605,8 @@ test('two roles in the trip history stay ordered after reload and lose older pay
   assert.deepEqual(errors, []);
 });
 
-async function restoreCase(t, assets) {
-  const { client, ownerUid, guest, advance, registry } = await setup(t, assets);
+async function restoreCase(t, assets, proxy) {
+  const { client, ownerUid, guest, advance, registry } = await setup(t, assets, proxy);
   const owner = client(), visitor = client();
   await owner.login(ownerUid);
   const first = await guestTrip(owner, 'Harbor walk');
@@ -2757,7 +2757,11 @@ for (const engine of [chromium, webkit]) test('itinerary restore on mobile ' + e
   const { owner, visitor, tripId, paid, load } = await restoreCase(t, assets);
   const browser = await engine.launch();
   t.after(() => browser.close());
-  const open = () => browser.newPage({ viewport: { width: 320, height: 740 }, hasTouch: true });
+  // The synthetic HTTPS bridge must see every request to inject the lost
+  // restore response. WebKit can route requests outside page.route after a
+  // worker claims this origin. The day settings test uses a real loopback worker.
+  const open = () => browser.newPage({ viewport: { width: 320, height: 740 }, hasTouch: true,
+    ...(engine === webkit && { serviceWorkers: 'block' }) });
   const planner = await open(), shared = await open();
   const errors = [], saves = [];
   for (const page of [planner, shared]) {
@@ -3476,7 +3480,9 @@ for (const delayed of [false, true]) {
 
 test('itinerary restore previews a changed day in both languages and saves only after owner approval', async t => {
   const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
-  const { owner, tripId, paid, load, save, shared } = await restoreCase(t, assets);
+  const proxy = {};
+  const { owner, tripId, paid, load, save, shared } = await restoreCase(t, assets, proxy);
+  proxy.identity = owner;
   const dayId = paid.days[0].dayId;
   const changed = await save(configureRoute(paid, { days: [{ dayId, origin: 'Old harbor', startTime: '07:00',
     returnBy: '20:00', returnTo: 'Central station', timeZone: 'UTC', returnMode: 'bus', walkingLimit: 125 }] }));
@@ -3484,8 +3490,8 @@ test('itinerary restore previews a changed day in both languages and saves only 
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 320, height: 740 } });
   page.setDefaultTimeout(7000);
-  await routeSession(page, owner);
-  await page.goto(origin + '/planner/#trip=' + tripId);
+  await page.goto(proxy.origin + '/planner/#trip=' + tripId);
+  await page.waitForFunction(() => navigator.serviceWorker.controller);
   const click = name => page.getByRole('button', { name, exact: true }).click();
   const dialog = page.locator('dialog.itinerary-versions');
   await click('Itinerary versions');
