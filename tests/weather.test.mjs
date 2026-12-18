@@ -306,3 +306,26 @@ test('a hidden retry header applies a fifteen-minute page-wide wait without reta
   now += 60000;
   assert.ok(replacement.review(stop));
 });
+
+test('weather cooldown accepts only whole seconds or an exact HTTP date, with a conservative wait for malformed dates', async () => {
+  const { forecastSession } = await import('../src/storage/weather.mjs');
+  const stop = forecastStop({ date: '2040-08-11' });
+  let now = providerClock + 3600000;
+  const minute = 60000;
+  for (const [header, wait] of [
+    ['1.5', 15], ['-1', 15], ['2040-08-10', 15], ['Wed, 31 Feb 2021 01:02:03 GMT', 15],
+    ['Mon, 10 Aug 2040 00:00:00 GMT', 15], ['600 seconds', 15], ['0', 1], ['120', 2],
+    [() => new Date(now - minute).toUTCString(), 1], [() => new Date(now + 21 * minute).toUTCString(), 21],
+  ]) {
+    const value = typeof header === 'function' ? header() : header;
+    const session = forecastSession(async () =>
+      new Response(null, { status: 429, headers: { 'Retry-After': value } }), () => now);
+    assert.equal(await session.send(stop, session.review(stop)), 'limited', value);
+    now += wait * minute - 1;
+    assert.equal(session.limited(), true, value);
+    assert.equal(session.review(stop), null, value);
+    now++;
+    assert.equal(session.limited(), false, value);
+    assert.ok(session.review(stop), value);
+  }
+});

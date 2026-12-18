@@ -31,9 +31,10 @@ export function hostedWeather(panel) {
   const body = el('div');
   node.append(title, status, body);
   const session = forecastSession((url, options) => fetch(url, options));
-  let stop, manual, timer, generation = 0, pending = false;
+  let stop, manual, timer, generation = 0, pending = false, reviewing = false;
+  const mounted = () => panel.isConnected && panel.open;
   const observer = new MutationObserver(() => {
-    if (!panel.isConnected || !panel.open) clear();
+    if (!mounted()) clear();
   });
 
   function clear() {
@@ -43,7 +44,7 @@ export function hostedWeather(panel) {
     observer.disconnect();
     removeEventListener('pagehide', clear);
     document.removeEventListener('visibilitychange', visible);
-    pending = false;
+    pending = reviewing = false;
     stop = manual = undefined;
     body.replaceChildren();
     status.textContent = '';
@@ -52,20 +53,21 @@ export function hostedWeather(panel) {
     if (!document.hidden && stop && !pending && session.read(stop)) display(stop, manual);
   }
   function active() {
-    return stop && panel.isConnected && panel.open && !document.hidden;
+    return stop && mounted() && !document.hidden;
   }
   function reset(message) {
     generation++;
-    pending = false;
+    pending = reviewing = false;
     session.forget();
     render(message);
     title.focus();
   }
 
   function review() {
-    if (!active() || pending) return;
+    if (!active() || pending || reviewing) return;
     const target = session.review(stop);
     if (!target) return render();
+    reviewing = true;
     const check = el('input');
     check.type = 'checkbox';
     const label = el('label', null, 'choice');
@@ -73,6 +75,7 @@ export function hostedWeather(panel) {
     const confirm = button(t('Get forecast'), async event => {
       if (!event.isTrusted || !active() || pending || !check.checked || confirm.disabled) return;
       const own = ++generation;
+      reviewing = false;
       pending = true;
       confirm.disabled = true;
       const result = session.send(stop, target);
@@ -81,7 +84,8 @@ export function hostedWeather(panel) {
       body.replaceChildren(revoke);
       revoke.focus();
       const state = await result;
-      if (own !== generation || !panel.isConnected || !panel.open) return;
+      if (own !== generation) return;
+      if (!mounted()) return clear();
       const focused = document.activeElement === revoke;
       pending = false;
       render(state === 'timeout' ? t('The forecast timed out. Try again or enter weather manually.')
@@ -105,6 +109,8 @@ export function hostedWeather(panel) {
   }
 
   function render(message = '') {
+    // A rate-limit timer can fire during navigation.
+    if (!mounted()) return clear();
     clearTimeout(timer);
     body.replaceChildren();
     status.textContent = message;
@@ -124,7 +130,7 @@ export function hostedWeather(panel) {
         el('small', t(report.pace)));
       body.append(button(t('Forget forecast'), () => reset(t('Forecast forgotten.'))));
       function updateAge() {
-        if (!panel.isConnected || !panel.open) return clear();
+        if (!mounted()) return clear();
         const latest = session.read(stop);
         if (latest?.state !== 'fresh') return render();
         age.textContent = t('Fetched {0} min ago', latest.age);
@@ -148,16 +154,19 @@ export function hostedWeather(panel) {
   }
 
   function display(next, entry) {
-    if (!panel.open || !panel.isConnected) return clear();
+    if (!mounted()) return clear();
     if (next !== stop) {
       clear();
       stop = next;
-      observer.observe(panel.parentNode, { childList: true });
+      // Navigation can detach an entire section with the panel inside.
+      // Observe only while the panel is open and disconnect in clear().
+      observer.observe(document, { childList: true, subtree: true });
       addEventListener('pagehide', clear);
       document.addEventListener('visibilitychange', visible);
     }
     manual = entry;
-    if (!pending) render();
+    // Updating manual advice must preserve an open review for the same stop.
+    if (!pending && !reviewing) render();
   }
   return { node, display, clear };
 }
