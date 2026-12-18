@@ -755,15 +755,24 @@ test('denial during nested date confirmation hides the comparison and leaves onl
 });
 
 test('date review stays open at the same revision and yields to a newer foreground version before applying', async t => {
-  const { page, db, trip, url, click, field, button, writes } = await setup(t);
+  const { page, db, trip, url, click, field, button, writes, control } = await setup(t);
   await page.goto(url);
   await click('Edit trip');
   await field('Start date').fill('2030-09-08');
   await click('Save changes');
   await button('Apply dates').waitFor();
+  control.interrupt = true;
+  const failed = page.waitForEvent('requestfailed', req => req.postDataJSON()?.action === 'load');
+  await foreground(page);
+  await failed;
+  await page.locator('[data-date-review] [role=status]').filter({ hasText: 'Could not check' }).waitFor({ timeout: 2000 });
+  assert.ok(await button('Apply dates').isVisible());
+  assert.equal(writes().length, 0);
+  control.interrupt = false;
   const checked = page.waitForResponse(r => r.request().postDataJSON()?.action === 'load');
   await foreground(page);
   await (await checked).finished();
+  await page.locator('[data-date-review] [role=status]').filter({ hasText: 'Could not check' }).waitFor({ state: 'hidden' });
   assert.ok(await button('Apply dates').isVisible());
   await db.saveTrip(updateTrip(trip, { title: 'Latest' }), trip.revision);
   await foreground(page);
@@ -943,8 +952,15 @@ for (const exit of ['Cancel', 'Escape']) {
         await failure;
         await page.getByText(/Could not check the latest trip/).waitFor();
       }
-      if (exit === 'Escape') await page.keyboard.press('Escape');
-      else await button('Cancel').evaluate(node => node.click());
+      if (exit === 'Escape') {
+        await page.keyboard.press('Escape');
+        await page.keyboard.press('Escape');
+        assert.ok(await button('Check again').isVisible());
+        // Model a platform dismissal that skipped the cancel event.
+        await page.locator('dialog[open]').evaluate(node => node.close());
+        await page.locator('dialog[open]').waitFor();
+        assert.equal(await field('Description').inputValue(), 'River crossing');
+      } else await button('Cancel').evaluate(node => node.click());
       assert.equal(await page.locator('dialog[open]').count(), 1);
       assert.ok(await button('Cancel').isDisabled());
       assert.ok(await button('Reopen planner').isVisible());
