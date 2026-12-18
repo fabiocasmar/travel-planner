@@ -178,7 +178,7 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
   // cookie whose selected membership ended can only check an opaque
   // saved scope here. This never reads a plan or rebinds the session.
   async function savedAccess(identity, input) {
-    requireFields(input, ['action', 'tripId', 'scope', 'role']);
+    requireFields(input, ['action', 'tripId', 'scope', 'role', ...(Object.hasOwn(input, 'continuity') ? ['continuity'] : [])]);
     if (!identity?.membershipVersion || identity.expiresAt <= now()) throw new Rejected(401);
     const { token, uid } = identity;
     let claims;
@@ -187,8 +187,15 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
     const id = validateId(input.tripId);
     if (!await google.isMember(uid, id)) throw new Rejected(403);
     return access.withTrip(token, id, 'read', scope => {
-      if (scope.uid !== uid || input.role !== scope.role
-          || input.scope !== digest([uid, id, scope.membershipVersion])) throw new Rejected(403);
+      if (scope.uid !== uid || input.role !== scope.role) throw new Rejected(403);
+      if (input.scope !== digest([uid, id, scope.membershipVersion])) {
+        // This comparison can prompt a new sign-in and explicit review.
+        // It never authorizes a read, a selection or a write.
+        if (scope.role !== 'editor' || !scope.offlineOrigin
+            || (input.continuity ?? input.scope) !== digest([uid, id, scope.offlineOrigin])) throw new Rejected(403);
+        if (identity.tripId === id) throw new Rejected(409);
+        return { selected: false };
+      }
       return { selected: identity.tripId === id && identity.membershipVersion === scope.membershipVersion };
     });
   }

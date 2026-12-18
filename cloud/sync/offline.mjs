@@ -107,7 +107,9 @@ function selected(input, ids) {
   const visitFacts = rows.flatMap(row => row.trip.visitFacts);
   const stops = days.flatMap(day => day.visits.map(v => v.visitId));
   check(new Set(stops).size === stops.length && new Set(days.map(d => d.date)).size === days.length);
-  return { scope, role, trip: { ...trip, days, visitFacts } };
+  const { continuity } = input;
+  if (continuity !== undefined) check(role === 'editor' && typeof continuity === 'string' && /^[a-f0-9]{64}$/.test(continuity));
+  return { scope, role, trip: { ...trip, days, visitFacts }, ...(continuity && { continuity }) };
 }
 
 function batch(snapshot, key, entries) {
@@ -144,7 +146,7 @@ export function deviceDays(storage, clock = Date.now) {
       const pending = data.pending ? batch(snapshot, data.pending.key, data.pending.operation.completions) : null;
       check(typeof sealed === 'boolean' && typeof conflict === 'boolean' && (pending || (!sealed && !conflict)));
       const value = { selection, savedAt, snapshot, pending, sealed, conflict };
-      if (['signin', 'different'].includes(data.paused)) value.paused = data.paused;
+      if (['signin', 'different', 'permissions'].includes(data.paused)) value.paused = data.paused;
       check(JSON.stringify(value) === raw);
       return value;
     } catch {
@@ -173,7 +175,7 @@ export function deviceDays(storage, clock = Date.now) {
     },
     confirm(visitId, actualDate, selection) {
       const current = read();
-      check(current && current.paused !== 'different' && !current.sealed && !current.conflict && (!selection || current.selection === selection));
+      check(current && !['different', 'permissions'].includes(current.paused) && !current.sealed && !current.conflict && (!selection || current.selection === selection));
       const entries = current.pending?.operation.completions ?? [];
       const pending = batch(current.snapshot, current.pending?.key ?? crypto.randomUUID(), [...entries, { visitId, actualDate }]);
       write({ ...current, pending });
@@ -192,6 +194,11 @@ export function deviceDays(storage, clock = Date.now) {
 function sameMember({ snapshot }, result) {
   return result.scope === snapshot.scope && result.role === snapshot.role
     && result.trip?.tripId === snapshot.trip.tripId;
+}
+
+export function sameEditor({ snapshot }, result) {
+  return snapshot.role === 'editor' && result.role === 'editor' && snapshot.trip.tripId === result.trip?.tripId
+    && result.continuity === (snapshot.continuity ?? snapshot.scope);
 }
 
 function refreshed(trip, live) {
@@ -246,17 +253,20 @@ export async function reconcileDays(store, request, hosted = false, inspectOnly 
         const response = await fetch('/planner/api', {
           method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
           headers: { 'Content-Type': 'application/json', 'X-Planner-Access': 'saved-days' },
-          body: JSON.stringify({ action: 'savedAccess', tripId: trip.tripId, scope, role: current.snapshot.role }),
+          body: JSON.stringify({ action: 'savedAccess', tripId: trip.tripId, scope, role: current.snapshot.role,
+            continuity: current.snapshot.continuity }),
           signal: AbortSignal.timeout(8000),
         });
         if (response.status === 403) return revoke();
-        if (response.ok && (await response.json()).selected === false) reason = 'different';
+        if (response.status === 409) reason = 'permissions';
+        else if (response.ok && (await response.json()).selected === false) reason = 'different';
         else reason = 'signin';
       } catch { reason = 'signin'; }
     }
     return locked(() => {
       const latest = store.read();
       if (latest?.selection !== current.selection) return 'changed';
+      if (latest.paused === 'permissions' && reason === 'signin') reason = 'permissions';
       return store.replace(latest, { ...latest, paused: reason }) ? reason : 'changed';
     });
   }
@@ -264,21 +274,22 @@ export async function reconcileDays(store, request, hosted = false, inspectOnly 
   try {
     let result = await request('load', {}, AbortSignal.timeout(8000));
     if (result.trip?.tripId !== trip.tripId) return pause('different');
-    if (!sameMember(current, result)) return revoke();
+    const updated = !sameMember(current, result);
+    if (updated && (!hosted || !sameEditor(current, result))) return revoke();
     if (current.paused) {
       const resumed = { ...current };
       delete resumed.paused;
       if (!await replace(resumed)) return 'changed';
       current = resumed;
     }
-    if (inspectOnly) return 'ready';
+    if (inspectOnly && !updated) return 'ready';
     if (review.approved && !current.conflict) return 'changed';
     if (current.pending) {
       let sealed = { ...current, sealed: true };
-      if (current.conflict || (!current.sealed && JSON.stringify(version(trip)) !== JSON.stringify(version(result.trip)))) {
+      if (updated || current.conflict || (!current.sealed && JSON.stringify(version(trip)) !== JSON.stringify(version(result.trip)))) {
         const snapshot = refreshed(trip, result);
         if (!reviewable(current, snapshot)) return conflict();
-        const offer = { selection: current.selection, key: current.pending.key, ...version(result.trip),
+        const offer = { selection: current.selection, scope: result.scope, key: current.pending.key, ...version(result.trip),
           completions: current.pending.operation.completions };
         if (!current.conflict || JSON.stringify(review.approved) !== JSON.stringify(offer)) {
           review.offer = offer;
@@ -291,7 +302,7 @@ export async function reconcileDays(store, request, hosted = false, inspectOnly 
       }
       if (!await replace(sealed)) return 'changed';
       current = sealed;
-      result = await request('apply', { scope, input: current.pending }, AbortSignal.timeout(20000));
+      result = await request('apply', { scope: current.snapshot.scope, input: current.pending }, AbortSignal.timeout(20000));
       if (!sameMember(current, result)) return revoke();
       if (!current.pending.operation.completions.every(entry => result.trip.visitFacts.some(f =>
         f.visitId === entry.visitId && f.actualDate === entry.actualDate))) return conflict();

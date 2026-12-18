@@ -31,7 +31,7 @@
         // protected probe can still distinguish that case from expiry.
         const saved = JSON.parse(raw);
         const { scope, role, trip } = saved.snapshot ?? {};
-        let revoked = false;
+        let revoked = false, updated = saved.paused === 'permissions';
         if (typeof scope === 'string' && /^[a-f0-9]{64}$/.test(scope) && typeof trip?.tripId === 'string'
             && /^[a-zA-Z0-9_-]{1,100}$/.test(trip.tripId) && ['owner', 'editor', 'viewer'].includes(role)
             && Number.isSafeInteger(saved.savedAt) && Date.now() - saved.savedAt < 86400000) {
@@ -39,10 +39,13 @@
             const response = await fetch('/planner/api', {
               method: 'POST', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
               headers: { 'Content-Type': 'application/json', 'X-Planner-Access': 'saved-days' },
-              body: JSON.stringify({ action: 'savedAccess', tripId: trip.tripId, scope, role }),
+              body: JSON.stringify({ action: 'savedAccess', tripId: trip.tripId, scope, role,
+                continuity: typeof saved.snapshot.continuity === 'string' && /^[a-f0-9]{64}$/.test(saved.snapshot.continuity)
+                  ? saved.snapshot.continuity : undefined }),
               signal: AbortSignal.timeout(8000),
             });
             revoked = response.status === 403;
+            if (response.status === 409) updated = true;
           } catch { /* No proof of revocation. Keep the selection hidden. */ }
         }
         const pause = () => {
@@ -54,10 +57,11 @@
             if (revoked) return report(record.sealed ? 'denied-sealed' : 'denied', false);
             return report(!record.pending ? 'expired' : record.sealed ? 'expired-sealed' : 'expired-pending', false);
           }
-          if (record.paused !== 'signin' && navigator.locks) {
-            localStorage.setItem(key, JSON.stringify({ ...record, paused: 'signin' }));
+          const paused = updated ? 'permissions' : 'signin';
+          if (record.paused !== paused && navigator.locks) {
+            localStorage.setItem(key, JSON.stringify({ ...record, paused }));
           }
-          return report('signin', false);
+          return report(paused, false);
         };
         if (navigator.locks) await navigator.locks.request(key, pause);
         else pause();
@@ -97,7 +101,10 @@
   function render() {
     const spanish = /^es(-|$)/i.test(document.documentElement.lang || navigator.language);
     link.textContent = spanish ? 'Abrir días guardados' : 'Open saved days';
-    if (outcome === 'signin') result.textContent = spanish
+    if (outcome === 'permissions') result.textContent = spanish
+      ? 'Cambiaron los permisos. Vuelve a iniciar sesión para comprobar las visitas guardadas.'
+      : 'Permissions changed. Sign in again to check the saved visits.';
+    else if (outcome === 'signin') result.textContent = spanish
       ? 'Vuelve a iniciar sesión para sincronizar. Las visitas pendientes siguen en este dispositivo.'
       : 'Sign in again to sync saved days. Your queued visits are still on this device.';
     else if (outcome === 'different') result.textContent = spanish

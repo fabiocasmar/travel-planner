@@ -2887,3 +2887,74 @@ test('offline edge expires the reader cache at login and reconnects the installe
   await page.evaluate(() => dispatchEvent(new Event('online')));
   await page.getByRole('heading', { name: 'Sign in' }).waitFor();
 });
+
+async function editDeviceGrant({ member, guest }, role, spending) {
+  const { members } = await member({ action: 'list' });
+  const email = address(guest);
+  const { version } = members.find(row => row.email === email);
+  return member({ action: 'update', email, role, expectedVersion: version, permissions: { spending, reservations: false } });
+}
+
+test('device grant keeps an unsent batch through editor permission changes and rechecks on explicit review', async t => {
+  const device = await queuedDevice(t);
+  const { page, proxy, read, editor, saved, guest, advance, load } = device;
+  await editDeviceGrant(device, 'editor', true);
+  await page.getByRole('button', { name: 'Sync now' }).click();
+  await page.getByText(/Permissions changed. Sign in/).waitFor();
+  assert.deepEqual((await read()).pending, saved.pending);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Seaside|Pier|Private expense/);
+  advance();
+  await editor.login(guest);
+  await page.goto(proxy.origin + '/shared/');
+  await page.getByText(/Permissions changed. Review/).waitFor();
+  assert.equal((await load()).visitFacts?.length ?? 0, 0);
+  await page.getByRole('link', { name: 'Open saved days' }).click();
+  await page.getByRole('button', { name: 'Confirm visits on revision 1' }).waitFor();
+  assert.deepEqual((await read()).pending, saved.pending);
+  await page.getByRole('button', { name: 'Confirm visits on revision 1' }).click();
+  await page.getByText('Visits confirmed', { exact: true }).waitFor();
+  assert.equal((await read()).pending, null);
+  assert.notEqual((await read()).snapshot.scope, saved.snapshot.scope);
+  assert.equal((await load()).visitFacts.length, 1);
+});
+
+for (const change of ['role', 'reinvite']) test('device grant refuses old queue after editor access is lost and restored by ' + change, async t => {
+  const device = await queuedDevice(t);
+  const { page, proxy, editor, guest, member, revoke, advance, load, read } = device;
+  await editDeviceGrant(device, 'editor', true);
+  if (change === 'role') {
+    await editDeviceGrant(device, 'viewer', false);
+    await editDeviceGrant(device, 'editor', true);
+  } else {
+    await revoke();
+    await member({ action: 'invite', role: 'editor', email: address(guest) });
+  }
+  advance();
+  await editor.login(guest);
+  await page.goto(proxy.origin + '/planner/');
+  await page.getByText(/Access ended. Saved days/).waitFor();
+  assert.equal(await read(), null);
+  assert.equal((await load()).visitFacts?.length ?? 0, 0);
+});
+
+test('device grant explains the sign-in limit and disables completion during a live sync', async t => {
+  const { page, read, load } = await queuedDevice(t);
+  const loaded = Promise.withResolvers(), hold = Promise.withResolvers();
+  await page.route('**/shared/api', async route => {
+    if (route.request().postDataJSON().action === 'load') {
+      loaded.resolve();
+      await hold.promise;
+    }
+    await route.continue();
+  });
+  await page.getByRole('button', { name: 'Sync now' }).click();
+  await loaded.promise;
+  try {
+    assert.equal(await page.getByRole('button', { name: 'Complete Seaside' }).count(), 0);
+    assert.ok(await page.getByRole('button', { name: 'Sync now' }).isDisabled());
+    assert.match(await page.locator('body').innerText(), /successful sign-in.*24 hours/);
+  } finally { hold.resolve(); }
+  await page.getByText('Visits confirmed', { exact: true }).waitFor();
+  assert.equal((await read()).pending, null);
+  assert.equal((await load()).visitFacts.length, 1);
+});

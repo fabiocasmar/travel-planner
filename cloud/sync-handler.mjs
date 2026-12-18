@@ -135,12 +135,13 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
     const identity = await session(req);
     check(identity?.token && identity.tripId, 401);
     const { token, tripId } = identity;
-    return access.withTrip(token, tripId, 'read', ({ uid, db, trip, role, membershipVersion, tripRevision }) => {
+    return access.withTrip(token, tripId, 'read', ({ uid, db, trip, role, membershipVersion, tripRevision, offlineOrigin }) => {
       check(identity.membershipVersion === undefined || identity.membershipVersion === membershipVersion, 401);
       const scope = digest([uid, tripId, membershipVersion]);
       check(expected === undefined || expected === scope, 403);
       const registry = db.collection('tripAccess').doc(tripId);
-      return { token, tripId, role, scope, trip, tripRevision, membershipVersion, member: registry.collection('members').doc(uid),
+      const continuity = hostedReader && offlineOrigin ? digest([uid, tripId, offlineOrigin]) : null;
+      return { token, tripId, role, scope, trip, tripRevision, membershipVersion, continuity, member: registry.collection('members').doc(uid),
         guest: canInvite && role !== 'owner' ? registry.collection('googleGuests').doc(uid) : null };
     });
   }
@@ -154,12 +155,13 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
       await signOut(req, res);
       return { ended: true };
     }
-    const { token, tripId, scope, role } = context;
+    const { token, tripId, scope, role, continuity } = context;
+    const reader = continuity ? { continuity } : {};
     const visible = canInvite && role === 'owner' ? [...features, 'invitations']
       : ownerChatOnly && role !== 'owner' ? features.filter(name => name !== 'remoteMcp') : features;
     switch (action) {
       case 'load':
-        return { ...project(await plans.load(token, tripId, scope, canInvite), scope), features: visible };
+        return { ...project(await plans.load(token, tripId, scope, canInvite), scope), ...reader, features: visible };
       case 'watch': {
         const linked = input && Object.hasOwn(input, 'travelerVersion');
         requireFields(input, ['revision', 'role', ...(linked ? ['travelerVersion'] : [])]);
@@ -185,7 +187,7 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
       case 'apply':
         check(role !== 'viewer', 403);
         validateOperation(input?.operation);
-        return { ...project(await plans.apply(token, tripId, input, scope, canInvite), scope), features: visible };
+        return { ...project(await plans.apply(token, tripId, input, scope, canInvite), scope), ...reader, features: visible };
       case 'extension':
         requireFields(input, ['name', 'input']);
         if (input.name === 'remoteMcp' && ownerChatOnly) check(role === 'owner', 403);
