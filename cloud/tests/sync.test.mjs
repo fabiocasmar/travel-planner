@@ -2208,3 +2208,12 @@ test('offline edge returns to the self-hosted one-day fallback after multi-day e
   await reader.getByRole('button', { name: 'Complete Lookout' }).waitFor();
   assert.equal(await reader.getByRole('heading', { name: /Day 2/ }).count(), 0);
 });
+
+test('reader safeguards distinguish an unverified self-hosted identity from explicit withdrawal', async t => {
+  const { post, sessions, trip } = await fixture(t);
+  sessions.get('partner').token = 'invalid/identity';
+  assert.equal((await post('partner', { action: 'load' })).status, 401);
+  sessions.get('partner').token = 'partner';
+  await access.revoke('host', trip.tripId, 'partner');
+  assert.equal((await post('partner', { action: 'load' })).status, 403);
+});

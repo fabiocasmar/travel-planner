@@ -183,7 +183,7 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
     if (!identity?.membershipVersion || identity.expiresAt <= now()) throw new Rejected(401);
     const { token, uid } = identity;
     let claims;
-    try { claims = await verify(token); } catch { throw new Rejected(401); }
+    try { claims = await verify(token, true); } catch { throw new Rejected(401); }
     if (claims?.uid !== uid || claims.email_verified !== true) throw new Rejected(401);
     const id = validateId(input.tripId);
     if (!await google.isMember(uid, id)) throw new Rejected(403);
@@ -238,6 +238,7 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
       return res.end(JSON.stringify(result));
     } catch (error) {
       const status = error instanceof Rejected ? error.status
+        : error.code === 'IDENTITY_UNVERIFIED' ? 401
         : error.code === 'TRASH_FULL' ? 507 : error.code === 'TRASH_SIZE' ? 413 : error.code === 'TRASH_GONE' ? 410
         : /access denied/i.test(error.message) ? 403 : /changed|already exists/i.test(error.message) ? 409
           : error instanceof TypeError || error instanceof RangeError ? 422 : 503;

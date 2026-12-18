@@ -44,7 +44,10 @@ async function setup(t, assets = new Map([['index.html', 'Owner planner'], ['app
     firebase: { sign_in_provider: 'google.com', identities: { 'google.com': [uid] } },
   });
   const auth = { verifyIdToken: verify, getUserByEmail: async email => ({ uid: email === address(outsider) ? outsider : guest, email }) };
-  const access = createEmulatorAccess({ app, verifyIdToken: verify });
+  const access = createEmulatorAccess({ app, verifyIdToken: async (uid, checkRevoked) => {
+    if (browser?.identityUnavailable && uid === guest && checkRevoked) throw new Error('Identity service unavailable');
+    return verify(uid);
+  } });
   const sessions = createPilotSessions({ db, key: randomBytes(32), now });
   assets.set('guest.html', readFileSync(new URL('../guest.html', import.meta.url)));
   assets.set('guest.js', readFileSync(new URL('../guest.mjs', import.meta.url)));
@@ -3156,4 +3159,67 @@ test('Today advances an opted-in offline copy and reconnects once without exposi
   assert.equal((await load()).visitFacts.length, 1);
   const saved = await page.evaluate(key => localStorage.getItem(key), daysKey);
   assert.doesNotMatch(saved, /Private origin|Owner note|Private code|07:15|:8462\b|Breakfast|amountMinor|Other day/);
+});
+
+for (const entry of ['reader', 'login']) test('reader safeguards preserve an unsent queue when a secondary identity check fails on ' + entry, async t => {
+  const { page, proxy, read, saved, load } = await queuedDevice(t);
+  proxy.identityUnavailable = true;
+  if (entry === 'reader') await page.getByRole('button', { name: 'Sync now' }).click();
+  else await page.goto(proxy.origin + '/');
+  await page.getByText('Sign in again to sync saved days. Your queued visits are still on this device.').waitFor();
+  assert.deepEqual((await read()).pending, saved.pending);
+  assert.equal((await read()).sealed, false);
+  assert.deepEqual((await load()).visitFacts ?? [], []);
+  proxy.identityUnavailable = false;
+  await page.goto(proxy.origin + '/shared/saved.html');
+  await page.getByText('Visits confirmed', { exact: true }).waitFor();
+  assert.equal((await load()).visitFacts.length, 1);
+});
+
+test('reader safeguards preserve the open picker, selected dates and a visible failure across live edits', async t => {
+  const proxy = {};
+  const { owner, load, trip } = await deviceCase(t, proxy);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 700 } });
+  page.setDefaultTimeout(8000);
+  await page.goto(proxy.origin + '/shared/');
+  await page.getByText('Keep days on this device', { exact: true }).click();
+  const first = page.getByRole('checkbox', { name: /^Day 1 ·/ });
+  const second = page.getByRole('checkbox', { name: /^Day 2 ·/ });
+  await first.check();
+  await second.check();
+  await second.focus();
+  const change = async () => {
+    const state = await load();
+    const next = addExpense(state, trip.days[0].dayId, { description: 'Water', amountMinor: 135 });
+    await owner.json({ action: 'save', trip: next, expectedRevision: state.revision });
+    await page.getByText('Revision ' + (state.revision + 1), { exact: true }).waitFor({ timeout: 20000 });
+  };
+  await change();
+  assert.equal(await first.count(), 1);
+  assert.ok(await first.isChecked() && await second.isChecked());
+  assert.ok(await second.evaluate(node => document.activeElement === node));
+  await page.evaluate(() => {
+    const original = navigator.serviceWorker.register.bind(navigator.serviceWorker);
+    navigator.serviceWorker.register = async (...args) => {
+      await new Promise(resolve => { window.finishReaderInstall = resolve; });
+      return original(...args);
+    };
+  });
+  const save = page.getByRole('button', { name: 'Save selected days' });
+  await save.click();
+  await page.waitForFunction(() => Boolean(window.finishReaderInstall));
+  await change();
+  assert.ok(await save.isDisabled());
+  await page.evaluate(() => window.finishReaderInstall());
+  const error = page.getByText(/Could not save these days/);
+  await error.waitFor();
+  assert.ok(await error.evaluate(node => document.activeElement === node));
+  assert.ok(await first.isChecked() && await second.isChecked());
+  assert.equal(await page.evaluate(key => localStorage.getItem(key), daysKey), null);
+  await page.evaluate(() => delete navigator.serviceWorker.register);
+  await save.click();
+  await page.getByRole('link', { name: 'Open saved days' }).waitFor();
+  assert.equal(await page.evaluate(key => JSON.parse(localStorage.getItem(key)).snapshot.trip.days.length, daysKey), 2);
 });

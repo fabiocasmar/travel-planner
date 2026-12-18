@@ -104,6 +104,7 @@ function watch(res, { trip, member, membershipVersion, guest }, { revision, role
 }
 
 function responseStatus(error) {
+  if (error?.code === 'IDENTITY_UNVERIFIED') return 401;
   if (Number.isInteger(error?.status) && error.status >= 400 && error.status < 500) return error.status;
   if (/access denied/i.test(error?.message)) return 403;
   if (/changed|already used|fresh preview|undo is unavailable/i.test(error?.message)) return 409;
