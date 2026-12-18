@@ -69,7 +69,7 @@ function reviewer(trip, preclear) {
     return false;
   }
   return (value, limit, optional = false) => {
-    const text = templateLabel(value, limit, optional);
+    const text = templateLabel(value, limit, optional, 'export');
     if (text && sensitive(text)) {
       throw new TypeError('Remove personal names or private text before exporting.');
     }
@@ -101,15 +101,25 @@ export function communityTemplate(trip, { title, attribution, days }, { reviewed
   const check = reviewer(trip, !reviewed);
   const draft = templateDraft(trip);
   if (days.length !== draft.days.length) throw new TypeError('Invalid itinerary template.');
+  // Identify the original schedule position, even after excluded stops.
+  // Never include a rejected value in the error or its field description.
+  function label(field, value, limit, offset, index) {
+    try { return check(value, limit, field === 'city'); }
+    catch (error) {
+      error.templateField = offset === undefined ? { field } : { field, offset, index };
+      throw error;
+    }
+  }
   return validateTemplate({
     schemaVersion: 3, kind: 'itinerary-template',
-    title: check(title, 150), attribution: check(attribution, 100),
+    title: label('title', title, 150), attribution: label('attribution', attribution, 100),
     days: draft.days.map(({ offset, stops }) => {
       if (days[offset].length !== stops.length) throw new TypeError('Invalid itinerary template.');
       return { offset, stops: stops.flatMap(({ kind }, index) => {
         const stop = days[offset][index];
         if (stop === null) return [];
-        return [{ kind, name: check(stop.name, 200), city: check(stop.city, 150, true) }];
+        return [{ kind, name: label('name', stop.name, 200, offset, index),
+          city: label('city', stop.city, 150, offset, index) }];
       }) };
     }),
   });

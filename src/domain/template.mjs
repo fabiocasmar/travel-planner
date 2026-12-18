@@ -1,7 +1,7 @@
 import { requireFields } from './validation.mjs';
 
-function check(condition) {
-  if (!condition) throw new TypeError('Invalid itinerary template.');
+function check(condition, message = 'Invalid itinerary template.') {
+  if (!condition) throw new TypeError(message);
 }
 
 export function hasContactDetails(value) {
@@ -15,25 +15,31 @@ export function hasContactDetails(value) {
   return /(?:\d[\s().+-]*){9,}/.test(text);
 }
 
+function privacyError(action) {
+  return new TypeError(action === 'export' ? 'Remove contact, link or booking details before exporting.'
+    : 'Remove contact, link or booking details from the template before copying.');
+}
+
 // Local files bypass the build's privacy check. Reject obvious contact or
 // reservation details even when they appear inside an allowed label.
-export function publicLabel(value) {
+export function publicLabel(value, action = 'copy') {
   if (hasContactDetails(value)
       || /\b(?:booking|reservation|confirmation|pnr)\s+(?=[a-z\d-]*\d)[a-z\d-]{5,}\b/i.test(value)
       || /\b(?:booking|reservation|confirmation|pnr)\s*(?:code|ref(?:erence)?|id|number)?\s*[:#=-]\s*[\w-]{4,}/i.test(value)) {
-    throw new TypeError('Remove contact, link or booking details from the template before copying.');
+    throw privacyError(action);
   }
   return value.trim();
 }
 
 // All public labels are text, including credit. No link, markup or file
 // contents are interpreted. Screen the normalized form without rewriting it.
-export function templateLabel(value, limit, optional = false) {
-  check(typeof value === 'string' && value.length <= limit && (optional || value.trim()));
+export function templateLabel(value, limit, optional = false, action = 'copy') {
+  check(typeof value === 'string');
+  check(value.length <= limit, action === 'export' ? 'Shorten this public label before exporting.' : undefined);
   // Preserve joiners and soft hyphens in the returned label. Remove them
   // from the comparison so they cannot split a URL or private reference.
   const plain = value.normalize('NFKC').replace(/[\u00ad\u200c\u200d]/gu, '');
-  check(plain.trim() || (optional && !value.trim()));
+  check(plain.trim() || (optional && !value.trim()), action === 'export' ? 'Enter a public label with visible text.' : undefined);
   if (/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(plain)
       || /@|[a-z]+:\/\/|\b(?:mailto|javascript|tel|data|file|https?):|\b[\w-]+[.][a-z]{2,}\b/i.test(plain)
       || /\b(?:booking|reservation|confirmation|pnr|record locator|reserva|confirmación|passport|pasaporte)\b[ #:=_-]+.*\d/iu.test(plain)
@@ -45,9 +51,9 @@ export function templateLabel(value, limit, optional = false) {
       || /\b\d{1,4}[./-]\d{1,2}[./-]\d{1,4}\b/u.test(plain)
       || /(?:^|\s)(?:[a-z]:[\\/]|\/(?:users|home|private|var|tmp)\/)/iu.test(plain)
       || plain.replace(/\P{Nd}/gu, '').length >= 7) {
-    throw new TypeError('Remove contact, link or booking details from the template before copying.');
+    throw privacyError(action);
   }
-  publicLabel(plain);
+  publicLabel(plain, action);
   return value.trim();
 }
 

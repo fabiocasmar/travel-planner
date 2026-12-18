@@ -142,7 +142,11 @@ export async function buildClient(directory, { withExample = false, hosted = fal
       templates.push(data);
     }
     // Classic scripts load from disk without a server or cross-origin fetch.
-    files.set('example.js', 'document.currentScript.templates = ' + JSON.stringify(templates) + ';\n');
+    // JSON escapes can hide a private label in the input. Check the exact
+    // script after decoding every example and before changing the output.
+    const script = 'document.currentScript.templates = ' + JSON.stringify(templates) + ';\n';
+    if (privateCategories(script).length) throw new Error('Private data in a decoded example.');
+    files.set('example.js', script);
   }
   files.set('index.html', files.get('index.html')
     .replace('{{example}}', String(included))
