@@ -2,7 +2,7 @@ import { compareForecast } from './forecast.mjs';
 import { localClock, recoverySnapshot, replacementForDay, searchRecovery } from './recovery.mjs';
 import { activeReservation, reservationConflict } from './reserved-stops.mjs';
 import { mergeData } from './route-data.mjs';
-import { dayRules, routeClock, stopRules, tripLegs, validateRoute } from './routes.mjs';
+import { compareWalking, dayRules, routeClock, stopRules, tripLegs, validateRoute } from './routes.mjs';
 import { validateTrip } from './trips.mjs';
 import { canonical, requireFields, validateId } from './validation.mjs';
 import { pendingVisits, upcomingVisits } from './visits.mjs';
@@ -169,7 +169,7 @@ export function compareDelay(trip, dayId, options) {
   const status = { verified: 0, blocked: 1, unverified: 2 };
   const family = item => Number(item.operation.keepId === familyStopId);
   const rank = (a, b) => status[a.route.status] - status[b.route.status] || family(b) - family(a)
-    || (a.walkingMinutes ?? Infinity) - (b.walkingMinutes ?? Infinity)
+    || compareWalking(a.walkingMinutes, b.walkingMinutes)
     || b.slackMinutes - a.slackMinutes;
   let kept;
   for (const visit of ctx.flexible) {
@@ -180,7 +180,7 @@ export function compareDelay(trip, dayId, options) {
   if (kept) choices.push(kept);
   const feasible = choices.filter(item => item.route.status === 'verified');
   const recommended = preference === 'walk'
-    ? feasible.sort((a, b) => a.walkingMinutes - b.walkingMinutes)[0]
+    ? feasible.sort((a, b) => compareWalking(a.walkingMinutes, b.walkingMinutes))[0]
     : feasible.find(o => o.kind === 'keep') ?? feasible[0];
   return {
     startTime: ctx.startTime, dueBy: ctx.clock.display(ctx.dueBy), availableMinutes: ctx.dueBy - ctx.start,
@@ -310,6 +310,10 @@ function disruptionChoices(trip, dayId, query) {
       for (const issue of [...route.blockers, ...route.missing]) problems.add(issue);
       return;
     }
+    if (query.reason === 'fatigue' && route.walkingMinutes == null) {
+      blockers.add('Enter walking minutes for each transfer to compare walking times.');
+      return;
+    }
     if (query.reason === 'fatigue' && original.walkingMinutes != null && route.walkingMinutes > original.walkingMinutes) {
       // Only count verified alternatives. Missing legs and missed commitments
       // keep their own explanations even when a longer walk would work.
@@ -351,9 +355,10 @@ function disruptionChoices(trip, dayId, query) {
   trySkipping(flexible);
   // Only fatigue prioritizes a shorter walk over keeping other visits.
   choices.sort((a, b) => {
-    const walking = a.route.walkingMinutes - b.route.walkingMinutes;
+    const walking = compareWalking(a.route.walkingMinutes, b.route.walkingMinutes);
     return (query.reason === 'fatigue' ? walking : 0)
       || a.skipped.length - b.skipped.length
+      || Number(a.route.walkingMinutes == null) - Number(b.route.walkingMinutes == null)
       || Number(Boolean(b.replacement)) - Number(Boolean(a.replacement))
       || (targeted ? walking : 0)
       || a.route.elapsedMinutes - b.route.elapsedMinutes;

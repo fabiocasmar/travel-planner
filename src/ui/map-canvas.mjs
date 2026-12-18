@@ -98,11 +98,31 @@ function scaleBar(ctx, view) {
   ctx.fillRect(12, 27, length, 2);
 }
 
-function trace(ctx, pins, view) {
+export function drawVisitTrace(ctx, pins, view) {
   const world = worldSize(view);
-  ctx.lineJoin = 'round';
-  ctx.lineCap = 'round';
-  ctx.beginPath();
+  const segments = [];
+  // Clip before dashing. At high zoom an off-screen leg can be millions
+  // of pixels long. Include the full width of the white outline at edges.
+  function add(x, y, toX, toY) {
+    const dx = toX - x, dy = toY - y;
+    if (!dx && !dy) return;
+    let start = 0, end = 1;
+    for (const [from, delta, size] of [[x, dx, view.width], [y, dy, view.height]]) {
+      if (delta === 0) {
+        if (from < -4 || from > size + 4) return;
+        continue;
+      }
+      const a = (-4 - from) / delta, b = (size + 4 - from) / delta;
+      start = Math.max(start, Math.min(a, b));
+      end = Math.min(end, Math.max(a, b));
+      if (start >= end) return;
+    }
+    segments.push({
+      x: x + start * dx, y: y + start * dy,
+      toX: x + end * dx, toY: y + end * dy,
+      offset: (start * Math.hypot(dx, dy)) % 13,
+    });
+  }
   let previous;
   for (const pin of pins) {
     // A gap or a day change breaks the trace. Never invent a transfer.
@@ -111,26 +131,36 @@ function trace(ctx, pins, view) {
       continue;
     }
     const at = screenPoint(pin.point, view);
-    if (previous?.day === pin.day) {
-      // Draw the short connection at both edges of a wrapped map.
+    if (previous && previous.day === pin.day) {
       const shift = Math.round((previous.x - at.x) / world) * world;
-      ctx.moveTo(previous.x, previous.y);
-      ctx.lineTo(at.x + shift, at.y);
-      if (shift) {
-        ctx.moveTo(previous.x - shift, previous.y);
-        ctx.lineTo(at.x, at.y);
-      }
+      add(previous.x, previous.y, at.x + shift, at.y);
+      if (shift) add(previous.x - shift, previous.y, at.x, at.y);
     }
     previous = { ...at, day: pin.day };
   }
+  if (!segments.length) return;
+  function draw(line) {
+    ctx.moveTo(line.x, line.y);
+    ctx.lineTo(line.toX, line.toY);
+  }
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  for (const line of segments) draw(line);
   ctx.strokeStyle = '#ffffffdd';
   ctx.lineWidth = 7;
   ctx.stroke();
   ctx.strokeStyle = '#137465';
   ctx.lineWidth = 3.5;
   ctx.setLineDash([8, 5]);
-  ctx.stroke();
-  ctx.setLineDash([]);
+  for (const line of segments) {
+    // Retain the phase from the original point when the viewport moves.
+    ctx.lineDashOffset = line.offset;
+    ctx.beginPath();
+    draw(line);
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 export function paintMap(canvas, view, pins, street, dragging, markers) {
@@ -141,7 +171,7 @@ export function paintMap(canvas, view, pins, street, dragging, markers) {
   ctx.scale(ratio, ratio);
   localLayer(ctx, view);
   street?.paint(ctx, view, dragging);
-  trace(ctx, pins, view);
+  drawVisitTrace(ctx, pins, view);
   regionalLocator(ctx, view, markers);
   scaleBar(ctx, view);
 }
