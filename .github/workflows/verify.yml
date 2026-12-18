@@ -34,7 +34,7 @@ jobs:
   cloud:
     name: Verify Firestore
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 20
     # Keep the same browser binaries and libraries as the mobile job.
     container:
       image: mcr.microsoft.com/playwright:v1.62.1-noble@sha256:c091b21d9fae78c76e85cd4356431e9b018402f172a214fc7d7a5e9a7e29d8ac
@@ -56,6 +56,8 @@ jobs:
       - name: Install the optional adapter
         run: npm ci --prefix cloud --ignore-scripts --no-audit --no-fund
       - name: Run all cloud tests on the local Firestore emulator
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
         run: npm run test:cloud
 
   mobile:
