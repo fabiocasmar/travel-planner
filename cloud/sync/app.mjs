@@ -596,7 +596,7 @@ function itinerary(day, editable) {
   return section;
 }
 
-let suspendedFocus;
+let suspendedFocus, previousScope, spendingOpenFor;
 
 function render() {
   const focused = document.activeElement;
@@ -612,7 +612,19 @@ function render() {
   };
   suspendedFocus = undefined;
   openers.clear();
+  // The guest preview may contain another spending breakdown. Only
+  // restore the current trip's disclosure, never a previous role's data.
+  const scope = state.trip && state.scope + ':' + state.role + ':' + state.trip.tripId;
+  const disclosure = byId('spending-details');
+  if (disclosure) spendingOpenFor = disclosure.parentElement.open ? previousScope : undefined;
+  if (scope !== spendingOpenFor) spendingOpenFor = undefined;
+  previousScope = scope;
   renderPage();
+  const next = byId('summary').querySelector('.spending-summary summary');
+  if (next) {
+    next.id = 'spending-details';
+    next.parentElement.open = Boolean(scope && spendingOpenFor === scope);
+  }
   if (focused.isConnected && !resume) return;
   const { key, id, field, start, end, direction } = target;
   const match = key ? openers.get(key) : id ? byId(id)
