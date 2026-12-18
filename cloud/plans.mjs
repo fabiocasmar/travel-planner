@@ -513,7 +513,11 @@ export async function applySharedRequest(scope, input) {
   if (!scope.permissions.spending) checkProtectedDetails(sameRoutePrices(current.value, next));
   next.revision = current.value.revision + 1;
   checkTrip(next);
-  const result = writeSharedPlan(scope, next, current, request.operation.type);
+  // A same-day move can shift several stops. Keep only the reviewed
+  // target for matching positions in memory after validating the proposal.
+  const edits = type === 'approve' ? request.operation.preview.proposal.operations : [];
+  const reviewedVisitId = edits.length === 1 && edits[0].type === 'moveVisit' ? edits[0].visitId : undefined;
+  const result = writeSharedPlan({ ...scope, reviewedVisitId }, next, current, type);
   if (!undoable && current.value.currentVersionId === next.currentVersionId) result.trip = hideUndo(next);
   tx.create(receipt, { hash, revision: next.revision, versionId: next.currentVersionId });
   return result;

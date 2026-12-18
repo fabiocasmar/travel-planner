@@ -91,7 +91,7 @@ function visits(trip) {
 
 // Compare by stable IDs, but store only historical ordinals. A bulk edit
 // groups equivalent operations using the first affected item and a count.
-function differences(before, next, operation) {
+function differences(before, next, operation, reviewedVisitId) {
   const groups = new Map();
   function add(item, action, number, day) {
     const key = item + '/' + action;
@@ -135,9 +135,11 @@ function differences(before, next, operation) {
   for (const row of prior.values()) add('visit', routeAction ?? 'removed', row.number, row.day);
   // Adding or removing a stop also shifts the remaining ordinal positions.
   if (sameDay.length && ![...groups.values()].some(change => change.item === 'visit')) {
-    const target = next.routeUndo?.visitId ?? before.routeUndo?.visitId;
-    const row = sameDay.find(item => item.visitId === target) ?? sameDay[0];
-    add('visit', routeAction ?? 'moved', row.number, row.day);
+    const target = reviewedVisitId ?? next.routeUndo?.visitId ?? (operation === 'undo' && before.routeUndo?.visitId);
+    const moved = sameDay.find(item => item.visitId === target);
+    // Without an explicit target a bulk reorder can only identify the
+    // set of changed positions. Count them together instead of guessing.
+    for (const row of moved ? [moved] : sameDay) add('visit', routeAction ?? 'moved', row.number, row.day);
   }
 
   function compare(field, id, item, visible) {
@@ -161,7 +163,7 @@ function differences(before, next, operation) {
 
 export function revisionActivity(scope, next, previous, operation) {
   const initial = operation === 'migration' ? 'shared' : operation === 'restore' ? 'restored' : 'created';
-  const changes = previous ? differences(previous, next, operation) : [{ item: 'trip', operation: initial }];
+  const changes = previous ? differences(previous, next, operation, scope.reviewedVisitId) : [{ item: 'trip', operation: initial }];
   return append(scope, next.revision, changes);
 }
 

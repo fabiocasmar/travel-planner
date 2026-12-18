@@ -244,3 +244,21 @@ test('activity history rejects a tainted record without blocking owner revocatio
   const log = await plans.history('owner', tripId, { topic: 'all', before: null });
   assert.deepEqual(log.entries.map(row => row.changes), [[{ item: 'access', operation: 'revoked' }]]);
 });
+
+test('activity history identifies the reviewed stop after a same-day reorder', async () => {
+  const source = outline();
+  const local = addVisit(source, source.days[0].dayId, { name: 'Second stop' });
+  const { trip } = await plans.migrate('owner', local);
+  const { tripId, days: [day] } = trip;
+  const visitId = day.visits[0].visitId;
+  const proposal = makeProposal(trip, [{ type: 'moveVisit', visitId, dayId: day.dayId, index: 1 }], 'swap');
+  const preview = await plans.preview('owner', tripId, proposal);
+  const { trip: updated } = await plans.apply('owner', tripId, {
+    key: 'reviewed-move', base: baseOf(trip), operation: { type: 'approve', preview },
+  });
+  assert.equal(updated.days[0].visits[1].visitId, visitId);
+  const history = async () => (await plans.history('owner', tripId, { topic: 'all', before: null })).entries[0].changes;
+  assert.deepEqual(await history(), [{ item: 'visit', operation: 'approved', day: 1, number: 2 }]);
+  await plans.apply('owner', tripId, { key: 'undo', base: baseOf(updated), operation: { type: 'undo' } });
+  assert.deepEqual(await history(), [{ item: 'visit', operation: 'undone', day: 1, number: 1, count: 2 }]);
+});
