@@ -438,6 +438,7 @@ export const planner = Object.fromEntries([
   ["Destination (optional)", "Destino (opcional)"],
   ["Destination undecided", "Destino por decidir"],
   ["Destinations", "Destinos"],
+  ["Destinations · one per line", "Destinos · uno por línea"],
   ["Destinations not shown", "Destinos no disponibles"],
   ["Differs", "Difiere"],
   ["Dismiss", "Descartar"],

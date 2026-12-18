@@ -386,6 +386,7 @@ function display(trip, index = 0, redraw = false) {
     sharing,
     readTrip: () => activeTrip,
     home: () => home(), save, preferences, wishlist, storage, openTrip, pollApplied,
+    pollFailed: () => afterNavigation(() => { byId('earlier-save').hidden = false; }),
     duplicate: async (options, isOpen) => {
       const current = navigation;
       const onSource = () => current === navigation && !workspace.hidden && workspace.dataset.active === trip.tripId;
