@@ -153,11 +153,21 @@ function duplicateForm(trip, duplicate) {
       if (copy.destinations.length) preview.append(el('p', copy.destinations.join(' · ')));
       if (copy.budgetMinor != null) preview.append(el('p', t('Budget · ') + money(copy.budgetMinor, copy.currency)));
       const list = el('ul');
+      const routes = copy.routeData;
+      const pins = new Set(routes?.stops.filter(s => s.latitude != null && s.longitude != null).map(s => s.visitId));
+      const estimate = item => item.estimateMinor == null ? '' : money(item.estimateMinor, copy.currency);
+      const detail = visit => [visit.name, [visit.time, visit.timeZone].filter(Boolean).join(' '),
+        visit.location, visit.city, pins.has(visit.visitId) && t('Map pin'), estimate(visit)].filter(Boolean).join(' · ');
       for (const day of copy.days) {
-        if (day.visits.length) list.append(el('li', (calendarDate(day.date) || t('Day ') + (day.offset + 1)) + ' · '
-          + day.visits.map(visit => visit.name).join(' → ')));
+        const route = routes?.days.find(row => row.dayId === day.dayId);
+        const stops = day.visits.map(detail);
+        const legs = routes?.legs.filter(leg => leg.dayId === day.dayId && leg.estimateMinor != null) ?? [];
+        const items = [stops.join(' → '), route?.startTime, route?.origin && t('From · ') + route.origin,
+          route?.returnTo && t('Return · ') + route.returnTo,
+          legs.length && t('Travel estimates · ') + legs.map(estimate).join(' + ')].filter(Boolean);
+        if (items.length) list.append(el('li', (calendarDate(day.date) || t('Day ') + (day.offset + 1)) + ' · ' + items.join(' · ')));
       }
-      for (const item of copy.pendingVisits ?? []) list.append(el('li', t('Pending · ') + item.name));
+      for (const item of copy.pendingVisits ?? []) list.append(el('li', t('Pending · ') + detail(item)));
       for (const task of tasks) {
         const due = calendarDate(task.due);
         list.append(el('li', task.title + ' · ' + (due ? (due === task.due ? due : due.replace('T', ' ')) : t('Date pending'))));
