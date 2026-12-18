@@ -251,3 +251,37 @@ test('the expired Spanish task dialog exposes only the warning, manual copy and 
   await focused(button(owner['Sign in again']));
   assert.equal(writes().length, 0);
 });
+
+test('a dismissed Spanish copy hands focus to the section while its action remains locked', async t => {
+  const { page, url, button } = await setup(t);
+  const ready = Promise.withResolvers(), release = Promise.withResolvers();
+  await page.route('**/planner/api', async route => {
+    if (route.request().postDataJSON().action !== 'duplicate') return route.fallback();
+    ready.resolve();
+    await release.promise;
+    await route.fulfill({ status: 503 });
+  });
+  await page.goto(url);
+  await button('Edit trip').waitFor();
+  await page.setViewportSize({ width: 320, height: 680 });
+  await page.locator('#language').selectOption('es');
+  const name = planner['Duplicate trip'];
+  const duplicate = button(name);
+  const target = page.locator('#heading-trip');
+  await keyboardTarget(page, duplicate);
+  await page.keyboard.press('Enter');
+  await keyboardTarget(page, button(planner['Create private copy']));
+  await page.keyboard.press('Enter');
+  try {
+    await ready.promise;
+    await page.getByRole('dialog').evaluate(node => node.close());
+    await page.getByRole('dialog').waitFor({ state: 'hidden' });
+    assert.equal((await treeNode(page, 'button', name)).properties.disabled, true);
+    await focused(target);
+  } finally {
+    release.resolve();
+  }
+  await page.getByText(planner['Could not confirm the copy. Check My trips before trying again.']).waitFor();
+  await focused(target);
+  assert.ok(await duplicate.isEnabled());
+});

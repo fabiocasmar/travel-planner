@@ -1907,3 +1907,34 @@ test('shared focus resumes the same field after a scoped access check unless the
   await text('Confirmed');
   await focused(menu);
 });
+
+for (const scenario of ['extra release', 'missing shell', 'incomplete shell']) {
+  test('a saved day follows the active shared shell · ' + scenario, async t => {
+    const { phone, trip } = await fixture(t);
+    const { page, tap } = await phone('partner');
+    const open = () => page.getByText('Offline access', { exact: true }).click();
+    await open();
+    await tap('Save day offline');
+    await page.getByText(/Saved day · Revision 1/).waitFor();
+    const before = await page.evaluate(() => localStorage.getItem('travel-planner:single-day:v1'));
+    const activeKey = await page.evaluate(async scenario => {
+      const [active] = (await caches.keys()).filter(name => name.startsWith('travel-planner-shared-shell-'));
+      const stale = await caches.open('travel-planner-shared-shell-' + 'f'.repeat(64));
+      await stale.put('./', new Response('Stale release'));
+      if (scenario === 'missing shell') await caches.delete(active);
+      if (scenario === 'incomplete shell') await (await caches.open(active)).delete('./i18n/language.mjs');
+      return active;
+    }, scenario);
+    await open();
+    await page.getByLabel('Day to keep offline').selectOption(trip.days[1].dayId);
+    await tap('Save day offline');
+    if (scenario === 'extra release') {
+      await page.waitForFunction(id => JSON.parse(localStorage.getItem('travel-planner:single-day:v1')).dayId === id, trip.days[1].dayId);
+      assert.equal(await page.getByText(/Could not save the day/).count(), 0);
+    } else {
+      await page.getByText(/Could not save the day/).waitFor();
+      assert.equal(await page.evaluate(() => localStorage.getItem('travel-planner:single-day:v1')), before);
+      if (scenario === 'missing shell') assert.ok(!await page.evaluate(name => caches.has(name), activeKey));
+    }
+  });
+}

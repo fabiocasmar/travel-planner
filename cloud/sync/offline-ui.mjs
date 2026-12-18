@@ -1,7 +1,6 @@
 import { rejected, retryDelay, syncRequest } from './client.mjs';
 import { offlineStore } from './offline.mjs';
 
-const shell = /^travel-planner-shared-shell-[a-f0-9]{64}$/;
 const dayMs = 86400000;
 const element = (tag, text) => {
   const node = document.createElement(tag);
@@ -9,24 +8,49 @@ const element = (tag, text) => {
   return node;
 };
 
+// Ask the active controller about its own release. Other workers may
+// still be installing, or old caches may survive interrupted cleanup.
+function shellVersion(worker) {
+  return new Promise(resolve => {
+    const { port1, port2 } = new MessageChannel();
+    const timer = setTimeout(() => finish(), 4000);
+    function finish(version) {
+      clearTimeout(timer);
+      port1.close();
+      resolve(version);
+    }
+    port1.onmessage = event => finish(event.data);
+    port1.onmessageerror = () => finish();
+    try { worker.postMessage('shared-shell-version', [port2]); }
+    catch { finish(); }
+  });
+}
+
 async function install() {
   const registration = await navigator.serviceWorker.register('./offline-worker.mjs', { scope: './' });
-  const worker = registration.installing ?? registration.waiting ?? registration.active;
-  if (!worker) throw new Error('Offline support unavailable.');
-  await new Promise((resolve, reject) => {
-    function check() {
-      if (worker.state === 'activated') resolve();
-      if (worker.state === 'redundant') reject(new Error('Offline support unavailable.'));
-    }
-    worker.addEventListener('statechange', check);
-    check();
-  });
-  // An activated worker retains just its release. Never create a missing
-  // cache here or mistake a separate reader cache for the shared shell.
-  const names = (await caches.keys()).filter(name => shell.test(name));
-  if (names.length !== 1 || !await caches.match(new URL('./', location.href), { cacheName: names[0] })) {
-    throw new Error('Offline support unavailable.');
+  // A release may activate while the response is in flight. Check the
+  // replacement once and keep the prior saved day if readiness is unknown.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const worker = registration.active ?? registration.installing ?? registration.waiting;
+    if (!worker) break;
+    await new Promise(resolve => {
+      function check() {
+        if (worker.state !== 'activated' && worker.state !== 'redundant') return;
+        worker.removeEventListener('statechange', check);
+        resolve();
+      }
+      worker.addEventListener('statechange', check);
+      check();
+    });
+    if (worker !== registration.active) continue;
+    const version = await shellVersion(worker);
+    const ready = typeof version === 'string' && /^[a-f0-9]{64}$/.test(version)
+      && await caches.match(registration.scope, { cacheName: 'travel-planner-shared-shell-' + version });
+    if (worker !== registration.active) continue;
+    if (worker.state === 'activated' && ready) return;
+    break;
   }
+  throw new Error('Offline support unavailable.');
 }
 
 const localTrip = trip => ({ ...trip, expenses: [], offlineDay: true });
