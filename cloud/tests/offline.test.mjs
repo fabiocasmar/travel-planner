@@ -846,3 +846,25 @@ test('replacing a saved selection preserves the new queue when an older removal 
   assert.equal(store.replace(old, null), false);
   assert.equal(store.read().pending.operation.completions.length, 2);
 });
+
+test('reader isolation refreshes a changed viewer grant without a trip revision', () => {
+  const { snapshot, store, advance } = personalDays();
+  snapshot.role = 'viewer';
+  snapshot.trip.days[0].visits[0].fixed = true;
+  store.save(snapshot, ['day0']);
+  const original = store.read();
+  advance(15000);
+  snapshot.continuity = snapshot.scope;
+  snapshot.scope = 'b'.repeat(64);
+  snapshot.trip.days[0].visits[0].fixed = false;
+  store.refresh(snapshot);
+  const saved = store.read();
+  assert.equal(saved.snapshot.trip.days[0].visits[0].fixed, false);
+  assert.equal(saved.savedAt, original.savedAt);
+  assert.equal(saved.selection, original.selection);
+  assert.equal(saved.snapshot.trip.revision, original.snapshot.trip.revision);
+  snapshot.trip.revision--;
+  snapshot.trip.days[0].visits[0].fixed = true;
+  store.refresh(snapshot);
+  assert.deepEqual(store.read(), saved);
+});

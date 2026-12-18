@@ -59,22 +59,38 @@ function offline() {
 }
 
 const reader = '/shared/saved.html';
+const prefix = '/shared/offline-reader/';
 const modules = new Set(['saved', 'offline', 'client', 'i18n/language', 'i18n/shared', 'i18n/domain']
-  .map(name => '/shared/' + name + '.mjs'));
+  .map(name => name + '.mjs'));
+const lookup = path => caches.match(path, { cacheName: 'travel-planner-reader-v2' }).catch(() => null);
+
+// Keep an offline document and all of its relative imports together.
+// A live page must never receive a cached module from a different build.
+// Reconstruct the response so the browser resolves imports under prefix.
+async function copy(response, document = false) {
+  const headers = new Headers(response.headers);
+  headers.delete('content-encoding');
+  headers.delete('content-length');
+  const body = document ? (await response.text()).replaceAll('"/shared/', '"' + prefix) : await response.arrayBuffer();
+  return new Response(body, { headers });
+}
 
 self.addEventListener('fetch', event => {
   const { request } = event;
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin || url.search) return;
-  const page = request.mode === 'navigate' && ['/', '/planner/', '/shared/', reader].includes(url.pathname);
-  const script = request.destination === 'script' && modules.has(url.pathname);
-  const style = request.destination === 'style' && url.pathname === '/shared/style.css';
-  if (!page && !script && !style) return;
-  event.respondWith(fetch(request).catch(async error => {
-    const cached = await caches.match(page ? reader : url.href, { cacheName: 'travel-planner-reader-v2' }).catch(() => null);
-    if (cached) return cached;
-    if (page) return offline();
-    throw error;
-  }));
+  if (request.mode === 'navigate' && ['/', '/planner/', '/shared/', reader].includes(url.pathname)) {
+    event.respondWith(fetch(request).catch(async () => {
+      const cached = await lookup(reader);
+      return cached ? copy(cached, true) : offline();
+    }));
+    return;
+  }
+  if (!url.pathname.startsWith(prefix)) return;
+  const file = url.pathname.slice(prefix.length);
+  const script = request.destination === 'script' && modules.has(file);
+  const style = request.destination === 'style' && file === 'style.css';
+  if (!script && !style) return;
+  event.respondWith(lookup('/shared/' + file).then(cached => cached ? copy(cached) : Response.error()));
 });

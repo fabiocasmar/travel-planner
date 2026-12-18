@@ -2,6 +2,7 @@
 // Browsers may request a switch. Only a fresh server check can bind a session.
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { requireFields, validateId } from '../src/domain/validation.mjs';
+import { accountRevoked } from './access.mjs';
 import { digest } from './records.mjs';
 import { installPage, installAsset } from './install.mjs';
 import { createPrivateHost } from './private-host.mjs';
@@ -182,7 +183,8 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
     if (!identity?.membershipVersion || identity.expiresAt <= now()) throw new Rejected(401);
     const { token, uid } = identity;
     let claims;
-    try { claims = await verify(token, true); } catch { throw new Rejected(401); }
+    try { claims = await verify(token, true); }
+    catch (error) { throw new Rejected(accountRevoked(error) ? 403 : 401); }
     if (claims?.uid !== uid || claims.email_verified !== true) throw new Rejected(401);
     const id = validateId(input.tripId);
     if (!await google.isMember(uid, id)) throw new Rejected(403);
