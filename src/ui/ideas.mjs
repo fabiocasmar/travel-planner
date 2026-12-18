@@ -40,10 +40,19 @@ function reviewDates(before, after, apply) {
   // Keep the original editor open until the review successfully commits.
   return new Promise((resolve, reject) => {
     const form = editor('Review date changes', 'Apply dates', fields, async () => {
-      await apply();
-      resolve();
+      try {
+        await apply();
+        resolve();
+      } catch (error) {
+        // Keep an insert's reviewed copy (including its child IDs) for
+        // retry. Only an existing trip edit has a revision to reconcile.
+        if (!after.revision || error.status == null) throw error;
+        reject(error);
+      }
     });
-    form.closest('dialog').addEventListener('close', () => reject(new Error('No dates changed.')));
+    const dialog = form.closest('dialog');
+    dialog.dataset.dateReview = '';
+    dialog.addEventListener('close', () => reject(new Error('No dates changed.')));
   });
 }
 
