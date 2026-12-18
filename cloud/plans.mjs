@@ -135,11 +135,24 @@ function undoPreservesPrices(value) {
 // A guest may undo operations made through the shared editor. Never let
 // them roll back a private planner edit, which could restore an earlier
 // itinerary or discard the owner's private notes.
-async function canUndo({ tx, trip, role, permissions }, value) {
+function onlyRestoresName(value) {
+  const undo = value.routeUndo;
+  if (!undo?.previous || value.proposalUndo) return false;
+  const day = value.days.find(day => day.dayId === undo.dayId);
+  const visit = day?.visits[undo.index];
+  return visit?.visitId === undo.visitId
+    && digest({ ...visit, name: undo.previous.name }) === digest(undo.previous)
+    && digest(value.routeData ?? null) === digest(undo.previousRouteData ?? null);
+}
+
+async function canUndo({ tx, trip, role, permissions }, value, newOperation) {
   if (role === 'owner' || (!value.routeUndo && !value.proposalUndo)) return true;
-  const version = await tx.get(trip.collection('versions').doc(value.currentVersionId));
-  if (value.routeUndo && activeReservation(value, value.routeUndo.visitId)) return false;
-  return ['move', 'edit', 'reschedule', 'add', 'approveDelay', 'approve'].includes(version.get('operation'))
+  const operation = newOperation ?? (await tx.get(trip.collection('versions').doc(value.currentVersionId))).get('operation');
+  // A rename in the visible itinerary has the same inverse whether or
+  // not the owner has a private booking. Never restore its timing or cost.
+  const rename = operation === 'edit' && !permissions.reservations && onlyRestoresName(value);
+  if (!rename && value.routeUndo && activeReservation(value, value.routeUndo.visitId)) return false;
+  return ['move', 'edit', 'reschedule', 'add', 'approveDelay', 'approve'].includes(operation)
     && (permissions.spending || undoPreservesPrices(value));
 }
 
@@ -543,8 +556,12 @@ export async function applySharedRequest(scope, input) {
   if (!scope.permissions.spending) checkProtectedDetails(sameRoutePrices(current.value, next));
   next.revision = current.value.revision + 1;
   checkTrip(next);
+  // Project the new version with the same checks used by load and replay.
+  // Its operation is already known, so this requires no read after a write.
+  const showUndo = current.value.currentVersionId === next.currentVersionId
+    ? undoable : await canUndo(scope, next, request.operation.type);
   const result = writeSharedPlan(scope, next, current, request.operation.type);
-  if (!undoable && current.value.currentVersionId === next.currentVersionId) result.trip = hideUndo(next);
+  if (!showUndo) result.trip = hideUndo(next);
   tx.create(receipt, { hash, revision: next.revision, versionId: next.currentVersionId });
   return result;
 }

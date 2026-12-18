@@ -2045,7 +2045,9 @@ test('the rename service treats same-name probes and actual renames identically 
     assert.equal(first.trip.days[0].visits.find(item => item.visitId === visitId).fixed, false);
     const receipt = await post('partner', { action: 'apply', scope, input });
     assert.equal(receipt.status, 200);
-    assert.equal((await receipt.json()).replayed, true);
+    const replay = await receipt.json();
+    assert.equal(replay.replayed, true);
+    assert.equal(replay.trip.undo, 'edit');
     const schedule = await post('partner', { action: 'reviewSchedule', scope, input: {
       base: baseOf(first.trip), visitId, dayId: day.dayId, changes: { time: '13:15' },
     } });
@@ -2060,6 +2062,18 @@ test('the rename service treats same-name probes and actual renames identically 
     current = (await plans.load('host', tripId)).trip;
     assert.deepEqual(current.days[0].visits.find(item => item.visitId === visitId), { ...visit, name: 'New ' + name });
     assert.deepEqual(current.reservations, trip.reservations);
+    assert.equal(value.trip.undo, 'edit');
+    const loaded = await (await post('partner', { action: 'load' })).json();
+    assert.equal(loaded.trip.undo, value.trip.undo);
+    const undone = await post('partner', { action: 'apply', scope, input: {
+      key: crypto.randomUUID(), base: baseOf(loaded.trip), operation: { type: 'undo' },
+    } });
+    assert.equal(undone.status, 200);
+    assert.equal((await undone.json()).trip.undo, null);
+    current = (await plans.load('host', tripId)).trip;
+    assert.deepEqual(current.days[0].visits.find(item => item.visitId === visitId), visit);
+    assert.deepEqual(current.reservations, trip.reservations);
+    assert.deepEqual(current.expenses, trip.expenses);
   }
   for (const visitId of [done.visitId, next.visits[0].visitId]) {
     await assert.rejects(projected('partner', { key: crypto.randomUUID(), base: baseOf(current),
@@ -2085,6 +2099,9 @@ test('rename controls match the editor projection for both stops on a hidden boo
     await tap('Save activity');
     assert.equal((await saved).status(), 200);
     await page.getByRole('button', { name: 'Rename ' + name }).waitFor();
+    await page.getByRole('button', { name: 'Undo last edit', exact: true }).waitFor();
+    await page.reload();
+    await page.getByRole('button', { name: 'Undo last edit', exact: true }).waitFor({ timeout: 3000 });
     assert.doesNotMatch(await page.locator('body').innerText(), /Not a shared reference|Private diary|change was rejected/i);
   }
   await page.reload();
