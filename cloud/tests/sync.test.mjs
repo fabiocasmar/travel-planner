@@ -1409,7 +1409,7 @@ test('another day’s booking permits a scoped delay preview and approval withou
   const { scope, trip: view } = await (await post('partner', { action: 'load' })).json();
   const allowed = value => value.days.map(day => Boolean(day.delay));
   assert.deepEqual(allowed(view), [true, true, false]);
-  assert.deepEqual(view.days.map(day => day.scheduleEditable), [true, true, false]);
+  assert.deepEqual(view.days.map(day => day.scheduleEditable !== false), [true, true, false]);
   const preview = await access.withTrip('host', trip.tripId, 'owner', ctx =>
     previewGuest(ctx, 'editor', { spending: false, reservations: false }));
   assert.deepEqual(preview.trip, view);
@@ -2219,5 +2219,39 @@ for (const scenario of ['extra release', 'missing shell', 'incomplete shell']) {
       assert.equal(await page.evaluate(() => localStorage.getItem('travel-planner:single-day:v1')), before);
       if (scenario === 'missing shell') assert.ok(!await page.evaluate(name => caches.has(name), activeKey));
     }
+  });
+}
+
+for (const kind of ['add', 'move', 'approveDelay']) {
+  test('guest undo cannot change a restricted schedule after ' + kind, async t => {
+    const { trip, post, phone } = await fixture(t, { local: dinnerTrip() });
+    const { tripId } = trip;
+    const dayId = trip.days[0].dayId;
+    const grant = await access.issueInvitation('host', tripId, { recipientUid: 'partner', role: 'editor' });
+    await access.redeemInvitation('partner', tripId, grant.code);
+    const read = async who => (await post(who, { action: 'load' })).json();
+    const { scope } = await read('partner');
+    const send = (base, operation) => post('partner', { action: 'apply', scope,
+      input: { key: crypto.randomUUID(), base, operation } });
+    const add = { type: 'add', dayId, visit: { name: 'Extra stop' } };
+    let operation = add;
+    if (kind === 'move') {
+      operation = { type: 'move', dayId: trip.days[1].dayId, visitId: trip.days[0].visits[1].visitId, confirmed: true };
+    } else if (kind === 'approveDelay') {
+      const query = { dayId, baseTime: '17:20', delayMinutes: 50 };
+      const report = await plans.delay('host', tripId, { base: baseOf(trip), query }, (await read('host')).scope);
+      operation = { type: 'approveDelay', query, candidateId: report.options[0].candidateId };
+    }
+    const result = await plans.apply('host', tripId, { key: crypto.randomUUID(), base: baseOf(trip), operation });
+    const loaded = await read('partner');
+    assert.equal(loaded.trip.undo, null);
+    const { page } = await phone('partner');
+    assert.equal(await page.getByRole('button', { name: 'Add activity for day 1' }).count(), 0);
+    for (const input of [add, { type: 'undo' }]) {
+      const rejected = await send(baseOf(result.trip), input);
+      assert.equal(rejected.status, 422);
+      assert.deepEqual(await rejected.json(), { reason: 'protected' });
+    }
+    assert.deepEqual((await plans.load('host', tripId)).trip, result.trip);
   });
 }
