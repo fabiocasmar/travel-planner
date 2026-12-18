@@ -1,5 +1,6 @@
 // Private planner only. Keep these messages out of guest and file builds.
 export const owner = Object.fromEntries([
+  ['Finish or cancel your edits before opening a different trip link.', 'Guarda o cancela los cambios antes de abrir el enlace de otro viaje.'],
   ['Trash', 'Papelera'],
   ['Loading Trash…', 'Cargando papelera…'],
   ['Trash is empty.', 'La papelera está vacía.'],
