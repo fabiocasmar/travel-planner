@@ -4177,7 +4177,16 @@ for (const engine of [chromium, webkit]) test(engine.name() + ' device days reop
   assert.deepEqual((await read()).pending, queued.pending);
   proxy.disconnected = false;
   await page.getByRole('button', { name: 'Sync now' }).tap();
-  await page.getByText('Visits confirmed', { exact: true }).waitFor();
+  // The reader may wait for up to 8 seconds for access and 20 more
+  // for the original write. Keep one tap and the exact receipt checks.
+  try {
+    await page.getByText('Visits confirmed', { exact: true }).waitFor({ timeout: 30000 });
+  } catch (error) {
+    const saved = await read();
+    const status = await page.locator('#message').innerText();
+    throw new Error('Receipt status ' + status + ', sealed ' + Boolean(saved?.sealed)
+      + ', pending ' + Boolean(saved?.pending), { cause: error });
+  }
   assert.equal((await read()).pending, null);
   assert.equal((await read()).sealed, false);
   assert.equal(await page.getByText(waiting, { exact: true }).count(), 0);
@@ -4812,6 +4821,9 @@ for (const [engine, timezoneId, instant] of [
   await page.getByRole('link', { name: 'Open saved days' }).waitFor();
   proxy.disconnected = true;
   await page.goto(proxy.origin + '/');
+  // A dropped socket can leave the browser online. Let the reader finish
+  // its eight-second access check before timing the stop assertions.
+  await page.locator('#reader #mobile-today').waitFor({ timeout: 12000 });
   await check();
   assert.equal((await load()).visitFacts.length, 1);
 });
