@@ -300,12 +300,16 @@ function moveFields() {
 // Exact shares are created dynamically. Clear their accessible error
 // state just like any other field, including when the split is changed.
 panel.addEventListener('input', ({ target }) => {
-  if (!draft?.invalidField) return;
+  if (!draft?.invalidField && !draft?.splitError) return;
   const changedSplit = target.name === 'split' && draft.invalidField.startsWith('exact-');
-  if (draft.invalidField !== target.name && !changedSplit) return;
+  const changedGroup = draft.splitError && /^(?:equal-|exact-|amount$|split$|benefits-|payerId$|reimburse$)/.test(target.name);
+  if (draft.invalidField !== target.name && !changedSplit && !changedGroup) return;
   draft.invalidField = draft.error = '';
-  target.removeAttribute('aria-invalid');
-  target.removeAttribute('aria-describedby');
+  draft.splitError = false;
+  for (const control of panel.querySelectorAll('[aria-describedby="draft-error"]')) {
+    control.removeAttribute('aria-invalid');
+    control.removeAttribute('aria-describedby');
+  }
   byId('draft-error')?.remove();
 });
 

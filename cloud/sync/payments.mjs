@@ -189,28 +189,42 @@ export function renderExpense(panel, { state, draft, client, input, stale, waiti
   } else {
     edit(panel, trip, draft, input);
     controls.append(button('Review expense', async () => {
-      function reject(field, message) {
+      function reject(field, message, group = false) {
+        draft.splitError = group;
         draft.invalidField = field;
         draft.error = message;
         refresh();
       }
       draft.invalidField = '';
+      draft.splitError = false;
+      let total;
       if (!draft.description.trim()) return reject('description', 'Please complete this field.');
       try {
-        if (draft.invalidSeparator || !parseAmount(decimalInput(draft.amount), trip.currency)) throw new TypeError();
+        total = parseAmount(decimalInput(draft.amount), trip.currency);
+        if (draft.invalidSeparator || !total) throw new TypeError();
       } catch {
         return reject('amount', 'Check the amount and currency.');
       }
+      if (draft.split === 'equal' && !draft.equal.size) {
+        const first = trip.travelers[0];
+        return reject(first ? 'equal-' + first.id : 'split', 'Choose at least one traveler to share the cost.', true);
+      }
       if (draft.split === 'exact') {
+        let allocated = 0, first;
         for (const { id } of trip.travelers) {
           const value = draft.exact.get(id);
           if (!value?.trim()) continue;
           try {
             if (draft.invalidShares.has(id)) throw new TypeError();
-            parseAmount(decimalInput(value), trip.currency);
+            first ??= id;
+            allocated += parseAmount(decimalInput(value), trip.currency);
           } catch {
             return reject('exact-' + id, 'Check the amount, shares, beneficiaries and payment details.');
           }
+        }
+        if (allocated !== total) {
+          first ??= trip.travelers[0]?.id;
+          return reject(first ? 'exact-' + first : 'split', 'The shares must add up to the total paid.', true);
         }
       }
       if (!draft.payerId) return reject('payerId', 'Choose who paid.');
@@ -226,9 +240,11 @@ export function renderExpense(panel, { state, draft, client, input, stale, waiti
         } else draft.review = (await client.reviewExpense(input)).operation;
       } catch (error) {
         if (error.status === 409) draft.conflict = true;
-        else draft.error = offline || error.status === 422
-          ? 'Check the amount, shares, beneficiaries and payment details.'
-          : 'Could not review this payment. Check the connection and try again.';
+        else {
+          draft.splitError = offline || error.status === 422;
+          draft.error = draft.splitError ? 'Check the amount, shares, beneficiaries and payment details.'
+            : 'Could not review this payment. Check the connection and try again.';
+        }
       } finally {
         draft.loading = false;
         refresh();
