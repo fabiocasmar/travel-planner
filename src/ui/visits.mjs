@@ -27,6 +27,7 @@ function guardedEditor(title, submit, fields, warnings, save, watch) {
   const acknowledgement = checkbox(t('Confirm change'), 'confirmed');
   acknowledgement.querySelector('input').setAttribute('aria-describedby', alert.id);
   const notice = el('div', null, 'wide');
+  notice.hidden = true;
   notice.append(alert, acknowledgement);
   const form = editor(title, submit, [...fields, notice], data => {
     if (warnings(data) && !data.confirmed) throw new Error(t('Review and confirm the change first.'));
@@ -35,8 +36,10 @@ function guardedEditor(title, submit, fields, warnings, save, watch) {
   function refresh(event) {
     if (event?.target === form.elements.confirmed) return;
     const warning = warnings(Object.fromEntries(new FormData(form)));
-    alert.textContent = warning;
-    notice.hidden = !warning;
+    if (alert.textContent !== warning) {
+      notice.hidden = !warning;
+      alert.textContent = warning;
+    }
     form.elements.confirmed.required = Boolean(warning);
     form.elements.confirmed.checked = false;
   }

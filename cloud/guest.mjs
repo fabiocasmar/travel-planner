@@ -7,7 +7,10 @@ let status = 'Checking invitations…';
 const actions = new Map();
 function redraw() {
   message.textContent = t(status);
-  for (const [button, label] of actions) button.textContent = t(label);
+  for (const [button, { label, title }] of actions) {
+    button.textContent = t(label);
+    button.setAttribute('aria-label', button.textContent + ' · ' + title);
+  }
 }
 function show(key) {
   status = key;
@@ -51,9 +54,7 @@ async function start() {
     name.textContent = title;
     const button = document.createElement('button');
     button.className = 'primary';
-    actions.set(button, role === 'editor' ? 'Open to edit' : 'View trip');
-    name.id = 'invitation-' + actions.size;
-    button.setAttribute('aria-describedby', name.id);
+    actions.set(button, { label: role === 'editor' ? 'Open to edit' : 'View trip', title });
     button.onclick = () => open(tripId, button);
     row.append(name, button);
     list.append(row);

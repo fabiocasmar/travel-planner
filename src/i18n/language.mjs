@@ -118,8 +118,8 @@ function constraintMessage(input) {
 }
 
 export function installLanguage(messages, redraw) {
-  // Keep native English and unsupported constraints intact. Clear only
-  // our own translations on input or when changing language.
+  // Keep detailed native English when the browser matches the UI. Other
+  // locales need explicit English prompts too. Only clear our own errors.
   const translated = new WeakSet();
   let serial = 0;
   const errors = new WeakMap();
@@ -139,7 +139,8 @@ export function installLanguage(messages, redraw) {
   document.addEventListener('invalid', event => {
     const input = event.target;
     if (!input.validity) return;
-    if (current === 'es' && !input.validity.customError) {
+    const nativeEnglish = current === 'en' && /^en(?:-|$)/i.test(navigator.language);
+    if (!nativeEnglish && !input.validity.customError) {
       const prompt = constraintMessage(input);
       if (prompt) {
         input.setCustomValidity(prompt);
@@ -262,7 +263,8 @@ export function feedback(message) {
   if (late) return t('Late for ') + late[1] + t(' by ') + late[2] + t(' min.');
   for (const prefix of ['Enter the travel mode and minutes to ', 'Enter a duration for ', 'Check opening hours for ',
     'Confirm accessibility for ', 'This activity overlaps ', 'Late return by ', 'What would you allow for one meal in ',
-    'Each lunch uses your estimate in ', 'Add dated rates to compare in ']) {
+    'Each lunch uses your estimate in ', 'Add dated rates to compare in ',
+    'Planned pace · ', 'Estimated travel time · ']) {
     if (message.startsWith(prefix)) return t(prefix) + message.slice(prefix.length);
   }
   const different = ' differs from the reference.';

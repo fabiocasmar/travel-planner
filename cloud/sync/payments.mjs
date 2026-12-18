@@ -247,7 +247,7 @@ export function renderExpense(panel, { state, draft, client, input, stale, waiti
         }
       } finally {
         draft.loading = false;
-        refresh();
+        refresh(true);
       }
     }, true));
   }
