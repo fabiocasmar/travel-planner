@@ -206,8 +206,9 @@ function optionSummary(trip, option) {
 
 function replanInputs(trip, day) {
   const active = upcomingVisits(trip, day);
-  const flexible = stop => !stop.fixed && !activeReservation(trip, stop.visitId)
-    && !stopRules(trip, stop.visitId).breakMinutes;
+  const available = stop => !stop.fixed && !activeReservation(trip, stop.visitId);
+  // Skipping would remove a protected break. Insertion keeps it in the route check.
+  const flexible = stop => available(stop) && !stopRules(trip, stop.visitId).breakMinutes;
   const { startTime, timeZone } = dayRules(trip, day);
   const zone = timeZone || active[0]?.timeZone;
   let start = startTime ?? '';
@@ -219,7 +220,7 @@ function replanInputs(trip, day) {
   return {
     date: day.date, zone, start, startTime, routeRevision: trip.routeRevision, finished: active.length === 0,
     targets: active.filter(flexible).map(asOption),
-    replacements: [['', t('Skip without a replacement')], ...pendingVisits(trip).filter(flexible).map(asOption)],
+    replacements: [['', t('Skip without a replacement')], ...pendingVisits(trip).filter(available).map(asOption)],
   };
 }
 

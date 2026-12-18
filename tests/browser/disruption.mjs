@@ -21,7 +21,8 @@ function evening(substitute) {
   if (substitute) {
     plan = addVisit(plan, dayId, { name: 'Workshop', durationMinutes: 10, timeZone: 'UTC', mode: 'walking', estimateMinor: 500 });
     const id = plan.days[0].visits.at(-1).visitId;
-    plan = configureRoute(postponeVisit(plan, id), { stops: [{ visitId: id, alwaysOpen: true }],
+    if (substitute !== 'scheduled') plan = postponeVisit(plan, id);
+    plan = configureRoute(plan, { stops: [{ visitId: id, alwaysOpen: true }],
       legs: [leg(lookout, id, 5), leg(id, dinner, substitute === 'missing' ? null : 5),
         ...(substitute === 'bridge' ? [leg(lookout, dinner, null), leg(null, dinner, null)] : [])] });
   }
@@ -192,6 +193,73 @@ for (const [engine, lang] of [[chromium, 'en'], [webkit, 'es']]) test('unavailab
   assert.deepEqual(await saved(), before);
   assert.deepEqual(errors, []);
 });
+
+for (const [engine, rest, reason] of [[chromium, 15, 'cancel'], [chromium, 90, 'cancel'], [webkit, 90, 'rain']]) {
+  test('a Pending replacement with protected rest must fit before dinner · ' + reason + ' · ' + rest, async t => {
+    const { page, book, tap, saved, errors, review } = await openDay(t, engine, { substitute: 'scheduled' });
+    const workshop = (await saved()).days[0].visits.find(stop => stop.name === 'Workshop').visitId;
+    const row = page.locator('li[data-visit-id="' + workshop + '"]');
+    await row.getByRole('button', { name: 'Stop details' }).tap();
+    await page.getByLabel('Protected rest after (min)').fill(String(rest));
+    await tap('Save stop details');
+    await row.getByText(new RegExp(rest + ' min rest')).waitFor();
+
+    // The break protects a scheduled stop against being skipped.
+    await tap('Replan this day');
+    const dialog = page.getByRole('dialog', { name: /^(Replan this day|Replanificar el día)$/ });
+    await dialog.locator('select[name=reason]').selectOption(reason);
+    assert.doesNotMatch(await dialog.getByLabel('Affected stop').innerText(), /Workshop|Dinner|Gallery/);
+    await tap('Close');
+    await page.locator('button[aria-describedby="activity-' + workshop + '"]').filter({ hasText: 'Postpone' }).tap();
+    await tap('Save for later');
+    await page.getByRole('button', { name: 'Where else does it fit?' }).waitFor();
+    const before = await saved();
+    assert.deepEqual(before.pendingVisits.map(stop => stop.visitId), [workshop]);
+    const rule = trip => trip.routeData.stops.find(stop => stop.visitId === workshop);
+    assert.equal(rule(before).breakMinutes, rest);
+
+    const spanish = reason === 'rain';
+    if (spanish) await page.locator('#language').selectOption('es');
+    await tap(spanish ? 'Replanificar el día' : 'Replan this day');
+    await dialog.locator('select[name=reason]').selectOption(reason);
+    await dialog.locator('select[name=target]').selectOption(book);
+    if (spanish) await dialog.getByLabel('Está lloviendo en esta parada').check();
+    const picker = dialog.getByLabel(spanish ? 'Sustitución desde Pendientes' : 'Replacement from Pending');
+    assert.ok(await picker.isVisible(), 'A saved break hid the only Pending replacement');
+    await picker.selectOption({ label: 'Workshop' });
+    await tap(spanish ? 'Comparar opciones' : 'Compare options');
+    assert.equal(await picker.inputValue(), workshop);
+    if (rest === 90) {
+      const text = await dialog.innerText();
+      assert.match(text, spanish ? /Llegada tarde a Dinner/ : /Late for Dinner/);
+      assert.doesNotMatch(text, /From Pending · Workshop|De Pendientes · Workshop/);
+      await dialog.getByRole('button', { name: spanish ? 'Revisar opción 1' : 'Review option 1' }).waitFor();
+      await tap(spanish ? 'Cerrar' : 'Close');
+      if (spanish) await page.locator('#language').selectOption('en');
+      assert.deepEqual(await saved(), before);
+    } else {
+      await tap('Review option 1');
+      await review.getByText('From Pending · Workshop', { exact: true }).waitFor();
+      assert.match(await review.innerText(), /15 min rest/);
+      await tap('Approve changes');
+      await dialog.waitFor({ state: 'detached' });
+      const after = await saved();
+      assert.deepEqual(after.days[0].visits.map(stop => stop.name), ['Gallery', 'Lookout', 'Workshop', 'Dinner']);
+      assert.deepEqual(after.pendingVisits.map(stop => stop.visitId), [book]);
+      assert.deepEqual(rule(after), rule(before));
+      assert.deepEqual(after.reservations, before.reservations);
+      assert.deepEqual(after.visitFacts, before.visitFacts);
+      assert.deepEqual(after.expenses, before.expenses);
+      await tap('Undo approved change');
+      await tap('Undo approval');
+      await page.getByRole('button', { name: 'Undo approval' }).waitFor({ state: 'detached' });
+      const restored = await saved();
+      assert.deepEqual(restored.pendingVisits, before.pendingVisits);
+      assert.deepEqual(rule(restored), rule(before));
+    }
+    assert.deepEqual(errors, []);
+  });
+}
 
 for (const substitute of ['direct', 'bridge']) test('a replacement from Pending preserves finished stops and undo · ' + substitute, async t => {
   const { page, book, dialog, review, tap, saved, errors } = await openDay(t, chromium, { substitute });
