@@ -3,7 +3,8 @@ import { site } from './site.mjs';
 import { reconciliationTools } from './reconciliation.mjs';
 import { addExpense, expenseCategories, parseAmount } from '../domain/trips.mjs';
 import {
-  allocationsOf, correctExpense, ledgerSummary, setPersonalBudgets, sharedFund, splitEqually,
+  allocationsOf, correctExpense, groupBalances, ledgerSummary, recordSettlement, reverseSettlement,
+  setPersonalBudgets, sharedFund, splitEqually,
 } from '../domain/ledger.mjs';
 import { button, decimal, editor, el, field, money, select } from './controls.mjs';
 
@@ -209,9 +210,66 @@ export function renderLedger(trip, day, save) {
     ledger.append(el('small', t('Shared fund · Paid ') + money(totals.sharedPaidMinor, currency)
       + t(' · Allocated ') + money(totals.sharedSpentMinor, currency)));
   }
-  for (const debt of totals.debts) {
-    ledger.append(el('p', names.get(debt.fromId) + t(' owes ') + names.get(debt.toId) + ' ' + money(debt.amountMinor, currency)));
+  if (trip.expenses.some(item => item.reimburse) || trip.settlements?.length) {
+    ledger.append(settlementPanel(trip, totals, save));
   }
   ledger.append(button(t('Personal budgets'), () => budgetsForm(trip, day, save), 'quiet'));
   return ledger;
+}
+
+function settlementPanel(trip, totals, save) {
+  const { currency } = trip;
+  const { accounts, plan } = groupBalances(trip, totals);
+  const names = new Map(trip.participants.map(({ id, name }, index) =>
+    [id, t('Traveler ') + (index + 1) + (name ? ' · ' + name : '')]));
+  const panel = el('section', null, 'settlements');
+  const amount = value => money(value, currency);
+  const instruction = t('Record only repayments already made. No money will be sent. Trip spending stays unchanged.');
+  panel.append(el('h3', t('Group balances · {0}', currency)),
+    el('small', t('Tracked shares include refunds and recorded settlements.')));
+  for (const { id, balanceMinor } of accounts) {
+    const status = balanceMinor > 0 ? t('Receives {0}', amount(balanceMinor))
+      : balanceMinor < 0 ? t('Pays {0}', amount(-balanceMinor)) : t('Even');
+    panel.append(el('small', names.get(id) + ' · ' + status));
+  }
+  if (!plan.length) panel.append(el('p', t('All tracked balances are settled.')));
+  else panel.append(el('h3', t('Settlement plan')), el('small', instruction));
+  for (const item of plan) {
+    const line = t('{0} owes {1} · {2}', names.get(item.fromId), names.get(item.toId), amount(item.amountMinor));
+    const row = el('div', null, 'row');
+    const record = button(t('Record settlement'), () => {
+      const settlementId = crypto.randomUUID();
+      editor(t('Record settlement'), t('Confirm settlement'), [
+        el('p', line, 'wide'),
+        field(t('Settlement amount'), 'amount', decimal(item.amountMinor, currency), { inputMode: 'decimal', required: true }),
+        el('p', instruction, 'wide'),
+      ], data => {
+        const amountMinor = parseAmount(data.amount, currency);
+        if (!amountMinor || amountMinor > item.amountMinor) {
+          throw new TypeError('Enter a positive amount within the outstanding balance.');
+        }
+        return save(recordSettlement(trip, { ...item, amountMinor, settlementId, currency }));
+      });
+    }, 'quiet');
+    record.setAttribute('aria-label', t('Record settlement · {0}', line));
+    row.append(el('strong', line), record);
+    panel.append(row);
+  }
+  if (trip.settlements?.length) panel.append(el('h3', t('Settlement history')));
+  for (const [index, item] of (trip.settlements ?? []).entries()) {
+    const line = t('{0} paid {1} · {2}', names.get(item.fromId), names.get(item.toId), amount(item.amountMinor));
+    const row = el('div', null, 'row');
+    row.append(el('span', line));
+    if (item.reversed) row.append(el('small', t('Reversed')));
+    else {
+      const reverse = button(t('Reverse settlement'), () => editor(t('Reverse settlement'), t('Confirm reversal'), [
+        el('p', line, 'wide'),
+        el('p', t('This restores the balance. No money will be sent. Trip spending stays unchanged.'), 'wide'),
+      ], () => save(reverseSettlement(trip, item.settlementId))), 'quiet');
+      reverse.setAttribute('aria-label', t('Reverse settlement · {0} · {1}', index + 1, line));
+      row.append(reverse);
+    }
+    panel.append(row);
+  }
+  return panel;
 }

@@ -45,7 +45,7 @@ export function sharedCopy(trip) {
 // undo snapshot uses the same day partitions as the active route.
 const fields = [
   ['day', 'days', 'dayId'], ['pending', 'pendingVisits', 'visitId'],
-  ['expense', 'expenses', 'expenseId'], ['fact', 'visitFacts', 'visitId'],
+  ['expense', 'expenses', 'expenseId'], ['settlement', 'settlements', 'settlementId'], ['fact', 'visitFacts', 'visitId'],
   ['reserved', 'reservations', 'reservationId'], ['receipt', 'proposalReceipts', 'key'],
   ['commitment', 'forecastSettings.items', 'itemId'],
   ['earlierDay', 'proposalUndo.previous.days', 'dayId'],

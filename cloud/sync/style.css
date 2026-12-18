@@ -51,6 +51,9 @@ article .line { margin-top: 8px; }
 .spending-summary h2 { font-size: 19px; }
 .payment-details p { justify-content: space-between; }
 
+.spending-summary h2:not(:first-child) { margin-top: 16px; }
+.spending-summary .line { margin-top: 8px; overflow-wrap: anywhere; }
+
 input::placeholder { color: #566a64; opacity: 1; }
 :focus-visible { outline: 3px solid #a34314; outline-offset: 3px; }
 :where(button, select, input, textarea, summary, [tabindex], a) { scroll-margin-block: 12px; }

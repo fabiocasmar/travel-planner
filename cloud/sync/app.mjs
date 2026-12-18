@@ -1,4 +1,4 @@
-import { calendarDate, feedback, money, t, watchValues } from './i18n/language.mjs';
+import { calendarDate, decimalInput, decimalText, feedback, money, t, watchValues } from './i18n/language.mjs';
 import { baseOf, createSyncClient } from './client.mjs';
 import { parseAmount, sharedPayment } from './money.mjs';
 import { expenseDraft, paymentDetails, refreshAmounts, renderExpense, spendingSummary } from './payments.mjs';
@@ -11,7 +11,7 @@ let state, draft, client;
 
 export function refreshLanguage() {
   if (!state) return;
-  if (draft?.type === 'expense') refreshAmounts(draft);
+  if (draft?.type === 'expense' || draft?.type === 'settlement') refreshAmounts(draft);
   // Extension labels update in place. Only the sync client should decide
   // whether suspended owner panels can resume after an access check.
   render();
@@ -76,7 +76,9 @@ function clearDraft() {
 // The plan is rebuilt when a draft opens or a watch delivers a new
 // revision. Match actions by record identity even after a rename or move.
 const openers = new Map();
-const keyFor = fields => fields.type + ':' + (fields.visitId ?? fields.dayId ?? '');
+const keyFor = fields => fields.type + ':' + (fields.type === 'settlement'
+  ? fields.entry.fromId + ':' + fields.entry.toId
+  : fields.visitId ?? fields.dayId ?? fields.settlementId ?? '');
 function trigger(label, fields, name) {
   const button = action(label, () => begin(fields), name);
   openers.set(keyFor(fields), button);
@@ -513,6 +515,35 @@ function renderDraft() {
         return { type, visitId, actualDate };
       };
       break;
+    case 'settlement':
+    case 'reverseSettlement': {
+      if (state.role !== 'owner') return clearDraft();
+      const reverse = type === 'reverseSettlement';
+      panel.append(el('p', draft.line()));
+      if (!reverse) {
+        const amount = input(t('Settlement amount'), 'amount');
+        amount.inputMode = 'decimal';
+        amount.addEventListener('input', () => {
+          draft.invalidSeparator = amount.value.includes(decimalText('.') === ',' ? '.' : ',');
+        });
+      }
+      panel.append(el('small', reverse
+        ? t('This restores the balance. No money will be sent. Trip spending stays unchanged.')
+        : t('Record only repayments already made. No money will be sent. Trip spending stays unchanged.')));
+      label = reverse ? t('Confirm reversal') : t('Confirm settlement');
+      save = () => {
+        const { settlementId, entry } = draft;
+        if (reverse) return { type, settlementId };
+        const { currency } = state.trip;
+        if (draft.invalidSeparator) throw new TypeError('Check the settlement amount and currency.');
+        const amountMinor = parseAmount(decimalInput(draft.amount), currency);
+        if (!amountMinor || amountMinor > entry.amountMinor) {
+          throw new TypeError('Enter a positive amount within the outstanding balance.');
+        }
+        return { type, settlement: { ...entry, settlementId, currency, amountMinor } };
+      };
+      break;
+    }
     case 'undo':
       panel.append(el('p', t('Restore the earlier route and keep later visit records and payments.')));
       panel.append(el('small', t('Visits to keep · ') + state.trip.visitFacts.length
@@ -535,7 +566,9 @@ function renderDraft() {
     const message = latest ? t(' Latest name · ') + latest.name : '';
     panel.append(el('p', t('The shared plan changed. Your draft has been kept.') + message, 'notice'));
     const done = state.trip.visitFacts.some(fact => fact.visitId === visitId);
-    if (type === 'undo') {
+    if (type === 'settlement' || type === 'reverseSettlement') {
+      panel.append(el('small', t('Cancel this draft and review the latest balances.')));
+    } else if (type === 'undo') {
       const { trip } = state;
       // A later route can have its own undo, even one of the same kind.
       if (base.currentVersionId !== trip.currentVersionId || base.routeRevision !== trip.routeRevision
@@ -573,7 +606,7 @@ function renderDraft() {
       void client.apply(save(), base);
     } catch (error) {
       reportDraftError(draft, error.message);
-      draft.invalidField = type === 'complete' ? 'actualDate' : 'name';
+      draft.invalidField = type === 'complete' ? 'actualDate' : type === 'settlement' ? 'amount' : 'name';
       renderDraft();
       panel.querySelector('[aria-invalid]')?.focus();
     }
@@ -796,7 +829,9 @@ function renderPage() {
     summary.append(el('small', person ? t('Your traveler · ') + t('Traveler ') + person.number
       + (person.name ? ' · ' + person.name : '') : t('Your traveler is unresolved.')));
   }
-  if (trip.spending && trip.currency) summary.append(spendingSummary(trip));
+  if (trip.spending && trip.currency) summary.append(spendingSummary(trip, {
+    owner: role === 'owner', trigger: phase === 'confirmed' && !state.pending && !draft ? trigger : null,
+  }));
   const scenario = trip.selectedScenario;
   if (scenario) summary.append(el('small', t('Scenario ') + scenario.scenarioId + ' · ' + scenario.revisionId));
   const editable = role !== 'viewer' && !state.pending && !draft;

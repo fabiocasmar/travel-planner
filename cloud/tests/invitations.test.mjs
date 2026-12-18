@@ -199,6 +199,20 @@ test('shared spending explains the scope of balances independently of private re
   assert.match(caption, /owner.*before settling/i);
 });
 
+test('the shared owner caption distinguishes gross totals from settlement balances', async t => {
+  const { page } = await fixture(t);
+  const caption = await page.evaluate(async () => {
+    const { spendingSummary } = await import('/shared/payments.mjs');
+    const summary = spendingSummary({ currency: 'EUR', travelers: [], spending: {
+      paidMinor: 2500, knownMinor: 2800, incomplete: false, accounts: [], debts: [],
+    } }, { owner: true });
+    return summary.querySelector('small').textContent;
+  });
+  assert.match(caption, /paid and forecast totals.*before refunds/i);
+  assert.match(caption, /group balances include refunds and recorded settlements/i);
+  assert.doesNotMatch(caption, /check with the owner/i);
+});
+
 test('a duplicate invite keeps proposed rights for review in Change access without an extra write', async t => {
   const { page, button, mount, reply, calls } = await fixture(t);
   await mount(owner);

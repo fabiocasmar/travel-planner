@@ -1,7 +1,7 @@
 import { validateReconciliation } from './receipts.mjs';
 import { validateTasks } from './checklist.mjs';
 import { validateRouteData } from './route-data.mjs';
-import { validateReservations } from './reserved-stops.mjs';
+import { netExpenses, validateReservations } from './reserved-stops.mjs';
 import { paymentTargets, validateForecastSettings } from './forecast.mjs';
 import { normalizeMode } from './transport.mjs';
 import { requiredText, requireFields, validateId } from './validation.mjs';
@@ -98,6 +98,37 @@ const extraExpenseFields = ['category', 'allocations', 'beneficiaryIds', 'reimbu
 
 export function allocationsOf(expense) {
   return expense.allocations ?? [{ budgetOwnerId: expense.budgetOwnerId, amountMinor: expense.amountMinor }];
+}
+
+export function trackedDebts(expenses) {
+  const debts = [];
+  for (const expense of expenses) {
+    if (!expense.reimburse) continue;
+    for (const { budgetOwnerId, amountMinor } of allocationsOf(expense)) {
+      if (budgetOwnerId !== expense.payerId && amountMinor) {
+        debts.push({ fromId: budgetOwnerId, toId: expense.payerId, amountMinor });
+      }
+    }
+  }
+  return debts;
+}
+
+// A positive balance is money to receive. Accumulate exactly before
+// narrowing so a valid large payment can be offset by a repayment.
+export function balanceAccounts(trip, debts) {
+  const byId = new Map(trip.participants.map(({ id }) => [id, 0n]));
+  function transfer({ fromId, toId, amountMinor }, sign) {
+    const amount = BigInt(amountMinor) * sign;
+    byId.set(fromId, byId.get(fromId) - amount);
+    byId.set(toId, byId.get(toId) + amount);
+  }
+  for (const debt of debts) transfer(debt, 1n);
+  for (const item of trip.settlements ?? []) if (!item.reversed) transfer(item, -1n);
+  return Array.from(byId, ([id, minor]) => {
+    const balanceMinor = Number(minor);
+    check(Number.isSafeInteger(balanceMinor), 'Balance is too large.');
+    return { id, balanceMinor };
+  });
 }
 
 function validatePayment(expense, people) {
@@ -216,7 +247,7 @@ export function validateTrip(trip) {
   requireFields(trip, [
     'tripId', 'revision', 'title', 'destinations', 'startDate', 'endDate', 'currency', 'budgetMinor',
     'participants', 'days', 'expenses', 'currentVersionId', 'routeRevision', 'factsRevision',
-    ...present(trip, ['visitFacts', 'pendingVisits', 'routeUndo', 'planning', 'forecastSettings', 'routeData', 'proposalUndo', 'proposalReceipts', 'reservations', 'checklist', 'wrapUp', 'selectedScenario', 'reconciliation']),
+    ...present(trip, ['visitFacts', 'pendingVisits', 'routeUndo', 'planning', 'forecastSettings', 'routeData', 'proposalUndo', 'proposalReceipts', 'reservations', 'checklist', 'wrapUp', 'selectedScenario', 'reconciliation', 'settlements']),
   ]);
   if (Object.hasOwn(trip, 'selectedScenario')) {
     requireFields(trip.selectedScenario, ['scenarioId', 'revisionId']);
@@ -317,6 +348,20 @@ export function validateTrip(trip) {
       register, midnight, dayIds, visits, people, payments, targets: paymentTargets(trip),
     });
   }
+  if ('settlements' in trip) {
+    check(Array.isArray(trip.settlements));
+    // Later refunds and corrected expenses can change the direction of a
+    // balance. Validate historical records independently of today's debts.
+    for (const item of trip.settlements) {
+      requireFields(item, ['settlementId', 'currency', 'fromId', 'toId', 'amountMinor', 'reversed']);
+      register(item.settlementId);
+      check(people.has(item.fromId) && people.has(item.toId) && item.fromId !== item.toId,
+        'Keep both travelers linked to this settlement.');
+      check(trip.currency && item.currency === trip.currency && nonnegative(item.amountMinor)
+        && item.amountMinor > 0 && typeof item.reversed === 'boolean', 'Check the settlement amount and currency.');
+    }
+    balanceAccounts(trip, trackedDebts(netExpenses(trip)));
+  }
   validateReconciliation(trip, { register, midnight, dayIds, people, payments, sharedFund });
   validateTasks(trip, register);
   validateForecastSettings(trip);
@@ -346,7 +391,7 @@ function updateParticipants(trip, input) {
   const old = trip.participants;
   const names = (input.length ? input : ['']).map(name => label(name, 100));
   const byPosition = () => names.map((name, i) => ({ ...old[i], id: old[i]?.id ?? newId(), name }));
-  if (!trip.expenses.length && !trip.reconciliation?.length && !trip.reservations?.length && !trip.checklist?.some(t => t.ownerId) && old.every(person => person.budgetMinor == null)) return byPosition();
+  if (!trip.expenses.length && !trip.settlements?.length && !trip.reconciliation?.length && !trip.reservations?.length && !trip.checklist?.some(t => t.ownerId) && old.every(person => person.budgetMinor == null)) return byPosition();
 
   const key = name => name.trim().normalize().toLowerCase();
   const before = old.map(person => key(person.name));

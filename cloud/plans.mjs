@@ -9,7 +9,7 @@ import { confirmVisit, editVisit, moveVisit, undoRoute, visitWarnings } from '..
 import { approveProposal, previewProposal, undoProposal } from '../src/domain/proposals.mjs';
 import { approveDelay, delayReport, delaySettings } from './shared-delay.mjs';
 import { activeReservation } from '../src/domain/reserved-stops.mjs';
-import { allocationsOf, ledgerSummary, reviewSharedExpense } from '../src/domain/ledger.mjs';
+import { allocationsOf, groupBalances, ledgerSummary, recordSettlement, reverseSettlement, reviewSharedExpense } from '../src/domain/ledger.mjs';
 import { forecast, paymentTargets } from '../src/domain/forecast.mjs';
 import { tripLegs } from '../src/domain/routes.mjs';
 import { pendingVisits } from '../src/domain/visits.mjs';
@@ -214,10 +214,8 @@ function checkDelayAccess(trip, permissions, query) {
   checkProtectedDetails(canUseReservationTiming(trip, permissions.reservations, day));
 }
 
-// Use the same gross amounts for shared receipts, shares, debts and totals.
-// The private ledger alone includes reservation refunds. Even reservation
-// access grants only timing and status, so this projection never varies by
-// the presence of a private adjustment.
+// Reimbursements in the shared ledger offset opposite payments between
+// the same two people. They never reveal private refunds or settlements.
 function netDebts(debts) {
   const pairs = new Map();
   for (const { fromId, toId, amountMinor } of debts) {
@@ -232,7 +230,9 @@ function netDebts(debts) {
   }));
 }
 
-function spendingView(trip) {
+// Paid and forecast totals are gross for everyone. Only the owner can
+// see group balances adjusted for private refunds and repayments.
+function spendingView(trip, owner) {
   const { currency, selectedScenario } = trip;
   const travelers = travelerChoices(trip.participants);
   const expenses = trip.expenses.map(item => {
@@ -261,7 +261,13 @@ function spendingView(trip) {
     if (eligible.has(target)) expense.plannedItemId = target;
   }
   const report = forecast(visible, { legs });
+  // Guests can estimate obligations from their visible charges only. Even
+  // the presence of a private refund or settlement stays out of that view.
+  const history = owner && trip.settlements?.length;
+  const tracked = expenses.some(item => item.reimburse) || history;
+  const balances = tracked && (owner ? groupBalances(trip) : groupBalances({ participants: travelers }, ledger));
   return {
+    ...(tracked && { balances }), ...(history && { settlements: trip.settlements }),
     currency, selectedScenario: selectedScenario ?? null, travelers, expenses,
     spending: {
       paidMinor: ledger.spentMinor, knownMinor: report.knownMinor, incomplete: report.incomplete,
@@ -292,7 +298,7 @@ export function sharedView(trip, role, permissions) {
           fixed: Boolean(fixed || (bookings && activeReservation(trip, visitId))) })),
     })),
     visitFacts: visitFacts.map(({ visitId, actualDate }) => ({ visitId, actualDate })),
-    ...(spending && spendingView(trip)),
+    ...(spending && spendingView(trip, role === 'owner')),
     ...(bookings && { reservations: (trip.reservations ?? []).map(({ dayId, visitId, status, date, time, timeZone }) =>
       ({ dayId, visitId, name: names.get(visitId), status, date, time, timeZone })) }),
   };
@@ -387,6 +393,12 @@ async function applyOperation(trip, op, scope) {
     case 'complete':
       fields(op, ['visitId', 'actualDate']);
       return confirmVisit(trip, op.visitId, { actualDate: op.actualDate });
+    case 'settlement':
+      fields(op, ['settlement']);
+      return recordSettlement(trip, op.settlement);
+    case 'reverseSettlement':
+      fields(op, ['settlementId']);
+      return reverseSettlement(trip, op.settlementId);
     case 'expense': {
       fields(op, ['dayId', 'expense', 'assignment', 'review']);
       const { dayId, expense, assignment } = op;
@@ -545,6 +557,7 @@ export async function applySharedRequest(scope, input, contention) {
   const request = structuredClone(input);
   requireFields(request, ['key', 'base', 'operation']);
   const { type, visit, changes } = request.operation ?? {};
+  if (type === 'settlement' || type === 'reverseSettlement') check(scope.role === 'owner', 'Trip access denied.');
   if (type === 'expense' || (type === 'add' && Object.hasOwn(visit ?? {}, 'estimateMinor'))
       || (type === 'edit' && Object.hasOwn(changes ?? {}, 'estimateMinor'))) {
     check(scope.permissions.spending, 'Trip access denied.');

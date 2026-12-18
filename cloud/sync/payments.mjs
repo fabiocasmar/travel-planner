@@ -1,4 +1,4 @@
-import { bindText, decimalInput, decimalText, money, t } from './i18n/language.mjs';
+import { bindText, decimal, decimalInput, decimalText, money, t } from './i18n/language.mjs';
 
 // Only the shared spending projection enters these controls. Neither account
 // names nor travel order establish who paid. A review never writes a payment.
@@ -48,7 +48,7 @@ export function paymentDetails(trip, item) {
   return details;
 }
 
-export function spendingSummary(trip) {
+export function spendingSummary(trip, { owner = false, trigger } = {}) {
   const name = labels(trip);
   const data = trip.spending;
   const amount = value => money(value, trip.currency);
@@ -56,7 +56,9 @@ export function spendingSummary(trip) {
   view.append(el('h2', () => t('Shared spending')),
     el('p', () => t('Paid · {0}', amount(data.paidMinor))),
     el('p', () => t(data.incomplete ? 'Forecast so far · {0}' : 'Forecast · {0}', amount(data.knownMinor))),
-    el('small', () => t('Payments are shown before refunds. The forecast adds route estimates. Check with the owner before settling.')));
+    el('small', () => owner
+      ? t('Paid and forecast totals are before refunds. Group balances include refunds and recorded settlements.')
+      : t('Payments are shown before refunds. The forecast adds route estimates. Check with the owner before settling.')));
   const people = el('details');
   people.append(el('summary', () => t('Paid and spent by traveler')));
   const row = ({ id, paidMinor, spentMinor }) => people.append(el('small',
@@ -66,8 +68,43 @@ export function spendingSummary(trip) {
     row({ id: fund, paidMinor: data.sharedPaidMinor, spentMinor: data.sharedSpentMinor });
   }
   view.append(people);
-  for (const { fromId, toId, amountMinor } of data.debts) {
-    view.append(el('small', () => t('{0} owes {1} · {2}', name(fromId), name(toId), amount(amountMinor))));
+  if (trip.balances) {
+    view.append(el('h2', () => t(owner ? 'Group balances · {0}' : 'Estimated balances · {0}', trip.currency)));
+    if (!owner) view.append(el('small', () => t('Estimate before refunds and settlements. Only the owner can confirm balances.')));
+    for (const { id, balanceMinor } of trip.balances.accounts) {
+      view.append(el('small', () => name(id) + ' · ' + (balanceMinor > 0 ? t('Receives {0}', amount(balanceMinor))
+        : balanceMinor < 0 ? t('Pays {0}', amount(-balanceMinor)) : t('Even'))));
+    }
+    if (!trip.balances.plan.length) {
+      view.append(el('p', () => owner ? t('All tracked balances are settled.') : t('No estimated balance.')));
+    } else if (owner) view.append(el('h2', t('Settlement plan')));
+  }
+  for (const entry of trip.balances?.plan ?? data.debts) {
+    const line = () => t('{0} owes {1} · {2}', name(entry.fromId), name(entry.toId), amount(entry.amountMinor));
+    const row = el('div', null, 'line');
+    row.append(el('strong', line));
+    if (owner && trigger && trip.balances) {
+      row.append(trigger(t('Record settlement'), {
+        type: 'settlement', title: () => t('Record settlement'), entry, line,
+        amount: decimal(entry.amountMinor, trip.currency), settlementId: crypto.randomUUID(),
+      }, t('Record settlement · {0}', line())));
+    }
+    view.append(row);
+  }
+  if (owner && trip.settlements?.length) {
+    view.append(el('h2', t('Settlement history')));
+    for (const [index, item] of trip.settlements.entries()) {
+      const row = el('div', null, 'line');
+      const line = () => t('{0} paid {1} · {2}', name(item.fromId), name(item.toId), amount(item.amountMinor));
+      row.append(el('span', line));
+      if (item.reversed) row.append(el('small', t('Reversed')));
+      else if (trigger) {
+        row.append(trigger(t('Reverse settlement'), {
+          type: 'reverseSettlement', title: () => t('Reverse settlement'), settlementId: item.settlementId, line,
+        }, t('Reverse settlement · {0} · {1}', index + 1, line())));
+      }
+      view.append(row);
+    }
   }
   return view;
 }
@@ -104,7 +141,7 @@ export function refreshAmounts(draft) {
     return /^\d+[.,]\d*$/.test(trimmed) ? decimalText(trimmed.replace(',', '.')) : value;
   };
   if (!draft.invalidSeparator) draft.amount = convert(draft.amount);
-  for (const [id, value] of draft.exact) if (!draft.invalidShares.has(id)) draft.exact.set(id, convert(value));
+  for (const [id, value] of draft.exact ?? []) if (!draft.invalidShares.has(id)) draft.exact.set(id, convert(value));
 }
 
 function edit(panel, trip, draft, input) {
