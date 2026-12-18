@@ -14,7 +14,7 @@ function toggle(label, name, checked = false) {
 
 // The ledger assigns a deposit and its balance to the same item. Show both
 // charges under one choice and preserve the original IDs when editing a link.
-export function paymentPicker(trip, current) {
+export function paymentPicker(trip, current, prefix = '') {
   const panel = el('div', null, 'wide');
   const targets = paymentTargets(trip);
   const balances = new Map(trip.expenses.filter(e => e.depositId).map(e => [e.depositId, e]));
@@ -37,7 +37,7 @@ export function paymentPicker(trip, current) {
       if (linked && !existing.length) {
         panel.append(el('small', t('Already linked · ') + detail));
       } else {
-        const name = 'payment-' + entry.expenseId;
+        const name = prefix + 'payment-' + entry.expenseId;
         choices.set(name, existing.length ? existing : ids);
         panel.append(toggle(detail, name, !!linked));
       }

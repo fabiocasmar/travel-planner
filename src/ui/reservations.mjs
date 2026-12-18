@@ -3,6 +3,7 @@ import { site } from './site.mjs';
 import {
   recordRefund, removeReservation, reservationConflict, reservationPayment, saveReservation,
 } from '../domain/reservations.mjs';
+import { importBookings } from './import-reservations.mjs';
 import { pasteConfirmation, paymentPicker, providerTools, reminderControls } from './provider-review.mjs';
 import { parseAmount } from '../domain/trips.mjs';
 import { button, decimal, editor, el, field, money, select } from './controls.mjs';
@@ -120,6 +121,9 @@ export function renderReservations(trip, day, save) {
   }
   else if (!records.length) details.append(el('p', t('Choose a day with an activity to link a reservation.')));
 
+  if (trip.currency && scheduled.length) {
+    details.append(button(t('Import reservations'), () => importBookings(trip, persist)));
+  }
   reminderControls(trip, details, persist);
   const price = n => money(n, trip.currency);
   for (const record of records) {
