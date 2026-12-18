@@ -7,6 +7,14 @@ import { verifyEvidence, readEvidence } from '../scripts/release-evidence.mjs';
 import { verify } from '../scripts/verify.mjs';
 import { decision, fixture, hash, manifest, sha, synthetic } from './release-fixture.mjs';
 
+test('both installation entry points keep the two flat archives separate', () => {
+  for (const name of ['README.md', 'RELEASE_NOTES.md']) {
+    const text = readFileSync(new URL('../' + name, import.meta.url), 'utf8').replace(/\s+/g, ' ');
+    assert.match(text, /each ZIP into its own new empty directory/i);
+    assert.match(text, /no enclosing folder/i);
+  }
+});
+
 test('the release checklist keeps the issue locator independent of private repository accounts', () => {
   const checklist = readFileSync(new URL('../docs/release-checklist.md', import.meta.url), 'utf8');
   assert.ok(/issue 150/i.test(checklist));

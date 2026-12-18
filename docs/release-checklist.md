@@ -172,6 +172,14 @@ and the packages. It also verifies the built default `dist/` and scans full
 local history. The strict release command additionally runs ordinary
 verification and blocks on unresolved Git identity metadata.
 
+Strict test reports show relative file names and counts for failures,
+skips and unfinished tests. The report identifies the run with or
+without examples. Keep detailed failure diagnostics local. Reproduce
+an affected test under the pinned Node version and use
+`npm run test:without-examples` for the reduced build. Keep test runner
+flags out of `NODE_OPTIONS` for strict verification. The verifier supplies
+its own reporter and retains ordinary runtime options.
+
 ```sh
 npm run check:release < "${trusted_digest_file:?}"
 npm run verify:release < "${trusted_digest_file:?}"

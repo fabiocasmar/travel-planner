@@ -48,12 +48,61 @@ function fixture(t, overrides = {}) {
   const git = (...args) => execFileSync('git', args, { cwd: root, stdio: 'pipe' });
   git('init', '-q');
   git('add', '.');
-  const run = (strict = true) => spawnSync(process.execPath, ['scripts/verify.mjs', ...(strict ? ['--release'] : [])], {
+  const run = (strict = true, nodeOptions = '') => spawnSync(process.execPath, ['scripts/verify.mjs', ...(strict ? ['--release'] : [])], {
     cwd: root, encoding: 'utf8', input: 'private-placeholder',
-    env: { PATH: process.env.PATH, HOME: root, TEMP: root, npm_config_offline: 'true', npm_config_audit: 'false' },
+    env: { PATH: process.env.PATH, HOME: root, TEMP: root, npm_config_offline: 'true', npm_config_audit: 'false', NODE_OPTIONS: nodeOptions },
   });
   return { root, put, run, pass, unit, browser, example };
 }
+
+test('a failed release check names only the relative file and counts', t => {
+  const sample = fixture(t);
+  sample.put(sample.unit, sample.pass + `test('hidden-case', () => {
+    console.log('hidden-output');
+    console.error('hidden-diagnostic');
+    throw new Error('hidden-reason');
+  });`);
+  const result = sample.run();
+  assert.equal(result.status, 1);
+  const output = result.stdout + result.stderr;
+  assert.match(output, /tests\/a\.test\.mjs .*1 failed/);
+  assert.doesNotMatch(output, /hidden-|private-placeholder|Synthetic gate reached/);
+  assert.ok(!output.includes(sample.root));
+});
+
+test('nested failures identify the file without revealing the temporary checkout', t => {
+  const sample = fixture(t);
+  sample.put(sample.browser, sample.pass +
+    "import { existsSync } from 'node:fs'; if (!existsSync('examples')) test('hidden-name', () => { throw new Error('hidden-reason'); });");
+  const result = sample.run();
+  assert.equal(result.status, 1);
+  const output = result.stdout + result.stderr;
+  assert.match(output, /tests\/browser\/b\.mjs .*1 failed/);
+  assert.match(output, /without examples/i);
+  assert.doesNotMatch(output, /hidden-|private-placeholder|Synthetic gate reached|planner-outcomes-|\.product-check-/);
+});
+
+test('nested skips identify the file without revealing its annotations', t => {
+  const sample = fixture(t);
+  sample.put(sample.browser, sample.pass +
+    "import { existsSync } from 'node:fs'; if (!existsSync('examples')) test.skip('hidden-skip');");
+  const result = sample.run();
+  assert.equal(result.status, 1);
+  const output = result.stdout + result.stderr;
+  assert.match(output, /tests\/browser\/b\.mjs .*1 skipped/);
+  assert.match(output, /without examples/i);
+  assert.doesNotMatch(output, /hidden-skip|private-placeholder|Synthetic gate reached/);
+});
+
+test('release verification retains runtime options and refuses conflicting test options', t => {
+  const sample = fixture(t);
+  sample.put(sample.unit, sample.pass +
+    "test('runtime flags', () => { if (!process.env.NODE_OPTIONS.includes('--no-warnings')) throw new Error(); });");
+  assert.equal(sample.run(true, '--no-warnings').status, 0);
+  const bad = sample.run(true, '--no-warnings --test-reporter=spec');
+  assert.equal(bad.status, 1);
+  assert.doesNotMatch(bad.stdout + bad.stderr, /Synthetic gate reached|private-placeholder/);
+});
 
 test('the release CLI runs real file reports, including both suites without examples', t => {
   const { put, run, unit, pass } = fixture(t);

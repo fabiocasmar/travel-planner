@@ -8,8 +8,9 @@ import { npmCommand } from './npm-command.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const npm = (...args) => execFileSync(...npmCommand(args), { cwd: root, stdio: 'inherit' });
 
+const incomplete = 'Incomplete test results. Every release suite and test file must run and pass.';
 function requireResults(condition) {
-  if (!condition) throw new Error('Incomplete test results. Every release suite and test file must run and pass.');
+  if (!condition) throw new Error(incomplete);
 }
 
 function releaseTests(...args) {
@@ -19,7 +20,12 @@ function releaseTests(...args) {
     // The no-example script invokes two more npm commands in its own
     // copy. Each must run the same reporter. Keep the evidence digest
     // on standard input for the final release check.
-    const env = { ...process.env, NODE_OPTIONS: '--test-reporter=./scripts/release-test-reporter.mjs',
+    const inherited = process.env.NODE_OPTIONS ?? '';
+    // Keep operator runtime settings. A second reporter or test filter
+    // could change which cases run or expose raw failure diagnostics.
+    requireResults(!inherited.includes('--test'));
+    const reporter = '--test-reporter=./scripts/release-test-reporter.mjs';
+    const env = { ...process.env, NODE_OPTIONS: [inherited, reporter].filter(Boolean).join(' '),
       PLANNER_TEST_RESULTS: path };
     execFileSync(...npmCommand(args), { cwd: root, stdio: ['ignore', 'inherit', 'inherit'], env });
     return readFileSync(path, 'utf8').trimEnd().split('\n').map(line => JSON.parse(line));
@@ -85,5 +91,11 @@ export function verify(args, invoke) {
 if (import.meta.main ?? process.argv[1] === fileURLToPath(import.meta.url)) {
   const version = readFileSync(new URL('../.nvmrc', import.meta.url), 'utf8').trim();
   if (process.versions.node !== version) throw new Error('Use Node.js ' + version + ' for verification.');
-  verify(process.argv.slice(2));
+  try {
+    verify(process.argv.slice(2));
+  } catch (error) {
+    if (error.message !== incomplete) throw error;
+    console.error(incomplete);
+    process.exitCode = 1;
+  }
 }

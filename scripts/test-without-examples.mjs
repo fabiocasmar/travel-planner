@@ -11,7 +11,7 @@ import { npmCommand } from './npm-command.mjs';
 // Only copy tracked project inputs, never rename or delete a user's examples.
 const root = fileURLToPath(new URL('../', import.meta.url));
 const files = execFileSync('git', [
-  'ls-files', '-z', '--', 'LICENSE', 'README.md', '.nvmrc', 'package*.json', 'cloud/package-lock.json',
+  'ls-files', '-z', '--', 'LICENSE', 'README.md', 'RELEASE_NOTES.md', '.nvmrc', 'package*.json', 'cloud/package-lock.json',
   'cloud/rehearsal/archive.mjs', 'cloud/records.mjs', 'docs', 'issues', 'scripts', 'src', 'tests',
 ], { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean);
 const copy = mkdtempSync(join(root, '.product-check-'));
@@ -42,6 +42,12 @@ try {
   assert.deepEqual(assets(), plain);
   assert.equal(existsSync(join(copy, 'examples')), false);
   console.log('Product tests passed without examples. The fallback build matches the default build.');
+} catch (error) {
+  if (!process.env.PLANNER_TEST_RESULTS) throw error;
+  // The strict reporter already prints the test file and counts. A
+  // child process stack would include the temporary checkout path.
+  console.error('Verification without examples failed. Check the reported test files and package inputs.');
+  process.exitCode = 1;
 } finally {
   rmSync(copy, { recursive: true, force: true });
 }

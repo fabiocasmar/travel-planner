@@ -10,9 +10,11 @@ no claim that every roadmap item has shipped.
 - [Open the standalone client](README.md#open-the-local-client) for an
   offline browser planner. Choose the standard ZIP or the separate optional
   example ZIP with three [reviewed templates](docs/community-templates.md).
-  The [guided demo](docs/demo.md) is a separate build. Extract the
-  complete ZIP folder, keep its MIT notice and open
-  `index.html`. The package contains no hosting or sign-in configuration.
+  Extract each ZIP into its own new empty directory. The files have no
+  enclosing folder. Never combine the two versions or overwrite another
+  installation. Keep the MIT notice with the other files and open
+  `index.html` inside the new directory. The [guided demo](docs/demo.md)
+  is a separate build. Neither ZIP contains hosting or sign-in settings.
 - [Install the private planner](docs/private-installation.md) for Google
   sign-in, a private owner library and permission-checked collaboration.
   Follow the [backup and rollback procedure](docs/private-installation.md#choose-the-recovery-source)

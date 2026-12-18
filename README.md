@@ -104,9 +104,12 @@ deletes trips directly.
 
 ## Open the local client
 
-If you already have a trusted build, keep its files together and open
-**`dist/index.html`** in Chromium. To build from source, use Node.js 24.14.0
-and npm in the repository root.
+For a trusted private archive, extract each ZIP into its own new empty
+directory. The files have no enclosing folder. Keep the standard and
+example versions separate so that neither overwrites the other. Open
+**`index.html`** in the extracted directory in Chromium.
+
+To build from source, use Node.js 24.14.0 and npm in the repository root.
 
 ```sh
 npm ci
