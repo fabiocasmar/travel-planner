@@ -46,7 +46,12 @@ export async function confirmTemplateAccess(verify, target) {
   }
 }
 
+let reviewStatusId = 0;
+
 export function templateReviewButton(label, verify, review, style) {
+  const status = el('small', '', 'template-review-status wide');
+  status.role = 'status';
+  status.id = 'template-review-status-' + ++reviewStatusId;
   const error = el('p', '', 'error wide');
   error.role = 'alert';
   error.hidden = true;
@@ -54,18 +59,36 @@ export function templateReviewButton(label, verify, review, style) {
     if (open.ariaBusy === 'true') return;
     open.ariaBusy = 'true';
     error.hidden = true;
+    open.removeAttribute('aria-describedby');
+    status.textContent = '';
+    // A click on plain text can blur the button without choosing another
+    // task. Remember an intervening control even if its dialog later closes.
+    const parent = open.closest('dialog[open]');
+    const neutral = target => target === open || target === document.body || target === parent;
+    let moved = false;
+    const track = event => { if (!neutral(event.target)) moved = true; };
+    document.addEventListener('focusin', track, true);
     try {
       await confirmTemplateAccess(verify, open);
-      if (document.activeElement === open) review();
+      const otherDialog = [...document.querySelectorAll('dialog[open]')].some(dialog => dialog !== parent);
+      if (moved || !neutral(document.activeElement) || otherDialog || document.hidden) {
+        status.textContent = t('Review paused. Choose {0} again to check access and continue.', label);
+        open.setAttribute('aria-describedby', status.id);
+        return;
+      }
+      // The editor restores focus to the active element on cancellation.
+      open.focus({ preventScroll: true });
+      review();
     } catch (cause) {
       error.textContent = feedback(cause.message);
       error.hidden = false;
       if (document.activeElement === open) error.scrollIntoView({ block: 'nearest' });
     } finally {
+      document.removeEventListener('focusin', track, true);
       open.removeAttribute('aria-busy');
     }
   }, style);
-  return [open, error];
+  return [open, status, error];
 }
 
 function reviewExport(trip, verify) {
