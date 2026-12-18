@@ -933,3 +933,30 @@ test('constraint messages preserve native English detail and explain Spanish ste
   assert.equal(await task.evaluate(validate), planner['Enter a value of at least {0}.'].replace('{0}', '21/04/2030 11:24'));
   assert.equal(writes().length, 0);
 });
+
+test('Spanish private copy validation blocks a contact link and accepts a date range before sending', async t => {
+  const { page, url, click, field, button, errors } = await setup(t);
+  const attempts = [];
+  await page.route('**/planner/api', route => {
+    const body = route.request().postDataJSON();
+    if (body.action !== 'duplicate') return route.fallback();
+    attempts.push(body.options.title);
+    return route.abort();
+  });
+  await page.goto(url);
+  await button('Duplicate trip').waitFor();
+  await page.locator('#language').selectOption('es');
+  await click(planner['Duplicate trip']);
+  const name = field(planner['Copy name']);
+  const alert = page.getByRole('dialog').getByRole('alert');
+  await name.fill('https://example.invalid/');
+  await click(planner['Create private copy']);
+  assert.equal(await alert.innerText(), planner['Remove contact or booking details from the copy name.']);
+  assert.deepEqual(attempts, []);
+  const title = 'Café 2032-03-01 - 2032-03-08';
+  await name.fill(title);
+  await click(planner['Create private copy']);
+  await alert.filter({ hasText: planner['No response confirming your copy. Retry here with the same choices, or check My trips and Trash.'] }).waitFor();
+  assert.deepEqual(attempts, [title]);
+  assert.deepEqual(errors, []);
+});

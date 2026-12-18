@@ -114,6 +114,8 @@ function duplicateForm(trip, duplicate) {
       ? t('If saving is interrupted, retry here with the same choices. Check My trips and Trash before reopening this dialog to start a new copy.')
       : t('If saving is interrupted, check My trips before trying again. Use a different name for another copy.'), 'wide'),
   ], async data => {
+    const selected = options(data);
+    inspectDuplicate(trip, selected);
     const grid = form.querySelector('.fields');
     // The shared editor locks submit, Cancel and Escape synchronously.
     // Keep the progress message outside the inert fields during the write.
@@ -122,7 +124,7 @@ function duplicateForm(trip, duplicate) {
     progress.textContent = t('Creating private copy…');
     progress.scrollIntoView({ block: 'nearest' });
     try {
-      await duplicate(options(data), () => form.isConnected && form.closest('dialog')?.open);
+      await duplicate(selected, () => form.isConnected && form.closest('dialog')?.open);
     } finally {
       progress.hidden = true;
       progress.textContent = '';
