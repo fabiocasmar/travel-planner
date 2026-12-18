@@ -85,7 +85,7 @@
           if (record.paused !== paused && navigator.locks) {
             localStorage.setItem(key, JSON.stringify({ ...record, paused }));
           }
-          return report(paused, false);
+          return report(paused === 'permissions' ? paused : 'signin', false);
         };
         if (navigator.locks) await navigator.locks.request(key, pause);
         else pause();
