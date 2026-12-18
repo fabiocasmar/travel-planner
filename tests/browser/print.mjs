@@ -304,3 +304,62 @@ test('shared print tracks changed days and optional sections without stealing fo
   assert.ok(!(await payments.isChecked()));
   assert.ok(!(await dialog.getByLabel('Trip title').isChecked()));
 });
+
+test('owner print retires the preview and output when access changes without navigation', async t => {
+  const { root, dist } = workspace(t);
+  await buildClient(root);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ offline: true });
+  page.setDefaultTimeout(3500);
+  await page.goto(pathToFileURL(join(dist, 'index.html')).href);
+  const click = name => page.getByRole('button', { name, exact: true }).click();
+  await click('Create my trip');
+  await page.getByLabel('Trip name').fill('Private print title');
+  await page.getByLabel('Start date').fill('2034-08-01');
+  await page.getByLabel('End date').fill('2034-08-03');
+  await click('Create trip');
+  const open = page.locator('#print-itinerary');
+  await open.waitFor();
+  const preview = page.locator('dialog.itinerary-preview');
+  await page.evaluate(() => {
+    const create = window.open;
+    window.attempts = 0;
+    window.open = (...args) => {
+      window.attempts++;
+      const child = create(...args);
+      child.print = () => {};
+      return child;
+    };
+  });
+  for (const [selector, property] of [['main', 'access-restricted'], ['#workspace', 'inert'],
+    ['#workspace', 'hidden'], ['#print-itinerary', 'disabled']]) {
+    await open.click();
+    const title = preview.getByLabel('Trip title');
+    assert.equal(await title.isChecked(), false);
+    await title.check();
+    // Native modal blocking and unrelated DOM changes must allow printing.
+    await page.locator('main').evaluate(main => main.classList.toggle('unrelated'));
+    const [output] = await Promise.all([page.waitForEvent('popup'), click('Print or save PDF')]);
+    assert.match(await output.content(), /Private print title/);
+    const target = page.locator(selector);
+    await target.evaluate((node, key) => {
+      if (key === 'access-restricted') node.classList.add(key);
+      else node[key] = true;
+    }, property);
+    assert.equal(await preview.count(), 0, property);
+    if (!output.isClosed()) await output.waitForEvent('close');
+    await open.evaluate(button => button.click());
+    assert.equal(await preview.count(), 0, property);
+    await target.evaluate((node, key) => {
+      if (key === 'access-restricted') node.classList.remove(key);
+      else node[key] = false;
+    }, property);
+  }
+  assert.equal(await page.evaluate(() => window.attempts), 4);
+  await open.click();
+  assert.equal(await preview.getByLabel('Trip title').isChecked(), false);
+  await page.keyboard.press('Escape');
+  await preview.waitFor({ state: 'detached' });
+  assert.ok(await open.evaluate(node => node === document.activeElement));
+});

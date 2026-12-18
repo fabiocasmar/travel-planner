@@ -73,8 +73,9 @@ export function familyEnabled(preferences) {
   return preferences?.familySuggestions === true && !/^adults?( only)?$/i.test(preferences.ageRanges);
 }
 
-// Never treat an old, future-dated or mismatched entry as current.
-export function weatherReport(stop, entry, preferences, now) {
+// Freshness, local period and measurements belong to the current reading.
+// A forecast may reuse only the owner's choices saved for this stop.
+export function weatherReport(stop, entry, preferences, now, saved) {
   validateWeather(entry);
   const checkedLocal = localClock(entry.checkedAt, stop.timeZone);
   const local = localClock(now, stop.timeZone);
@@ -86,7 +87,8 @@ export function weatherReport(stop, entry, preferences, now) {
     return { checkedLocal, fresh: false };
   }
 
-  const { feelsLike, wind, rain, packed, period } = entry;
+  const { feelsLike, wind, rain, period } = entry;
+  const { packed, breaks, accessible, children, usePreferences } = saved ? validateWeather(saved) : entry;
   const daytime = period === 'morning' || period === 'afternoon';
   const outfit = [feelsLike < 18 || (!daytime && feelsLike < 22) ? 'Warm layer' : 'Light top'];
   if (feelsLike < 10) outfit.push('Warm coat');
@@ -94,17 +96,17 @@ export function weatherReport(stop, entry, preferences, now) {
   else if (wind >= 20) outfit.push('Windbreaker');
   else if (daytime && feelsLike >= 24) outfit.push('Sun hat');
 
-  const prefs = entry.usePreferences ? preferences : {};
+  const prefs = usePreferences ? preferences : {};
   const reminders = [];
-  if (entry.accessible || prefs.accessibility) reminders.push('Check step-free access and seating at each break.');
-  if (entry.children && familyEnabled(prefs)) reminders.push('Bring a spare layer for children.');
+  if (accessible || prefs.accessibility) reminders.push('Check step-free access and seating at each break.');
+  if (children && familyEnabled(prefs)) reminders.push('Bring a spare layer for children.');
   for (const [key, label] of [
     ['pace', 'Pace'], ['accessibility', 'Access'], ['restWindows', 'Rest'], ['packing', 'Packing'],
     ['weatherComfort', 'Weather comfort'],
   ]) {
     if (prefs[key]) reminders.push(label + ' · ' + prefs[key]);
   }
-  const slow = entry.breaks || prefs.restWindows || wind >= 30 || rain >= 60 || feelsLike < 5 || feelsLike >= 30;
+  const slow = breaks || prefs.restWindows || wind >= 30 || rain >= 60 || feelsLike < 5 || feelsLike >= 30;
   return {
     fresh: true, checkedLocal, wear: outfit.filter(item => packed.includes(item)),
     consider: outfit.filter(item => !packed.includes(item)), reminders,
