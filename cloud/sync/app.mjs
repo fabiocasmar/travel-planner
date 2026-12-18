@@ -8,8 +8,9 @@ let state, draft, client;
 
 export function refreshLanguage() {
   if (!state) return;
-  if (draft?.type === 'expense' && !draft.invalidSeparator && /^\d+[.,]\d*$/.test(draft.amount)) {
-    draft.amount = decimalText(draft.amount.replace(',', '.'));
+  if (draft?.type === 'expense' && !draft.invalidSeparator) {
+    const value = draft.amount.trim();
+    if (/^\d+[.,]\d*$/.test(value)) draft.amount = decimalText(value.replace(',', '.'));
   }
   // Extension labels update in place. Only the sync client should decide
   // whether suspended owner panels can resume after an access check.
