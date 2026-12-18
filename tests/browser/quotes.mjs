@@ -87,7 +87,7 @@ test('offline quote tracking updates only an approved scenario estimate and reje
   await click('Resume');
   await click('Review estimate');
   await click('Cancel');
-  await click('Done');
+  await click('Close', tracker);
   await card.getByText(/Flights.*400.00/).waitFor();
   await click('Track prices');
   await click('Review estimate');
@@ -96,7 +96,7 @@ test('offline quote tracking updates only an approved scenario estimate and reje
   await click('Record failed check');
   await tracker.getByText(/Check failed/).waitFor();
   await tracker.getByText(/Last successful check.*2020-06-02/).waitFor();
-  await click('Done');
+  await click('Close', tracker);
   await card.getByText(/Flights.*300.00/).waitFor();
   await page.reload();
   await click('Looking ahead');
@@ -106,7 +106,7 @@ test('offline quote tracking updates only an approved scenario estimate and reje
   await click('Delete monitor');
   await click('Delete price history');
   await tracker.getByText(/No monitors/).waitFor();
-  await click('Done');
+  await click('Close', tracker);
   await click('Promote');
   await click('Create independent trip');
   await page.getByRole('heading', { name: 'Quick break' }).waitFor();

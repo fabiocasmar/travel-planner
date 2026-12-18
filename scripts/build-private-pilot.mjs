@@ -16,6 +16,7 @@ const files = [
     'access', 'files', 'pilot-host', 'pilot-login', 'pilot-runtime', 'pilot-sessions', 'plans',
     'private-host', 'manifest', 'records', 'remote-grants', 'remote-mcp', 'shared-delay', 'sync-handler',
   ]),
+  ...modules('src/i18n', ['language', 'shared', 'domain', 'pilot']),
   ...modules('src/domain', [
     'brief', 'checklist', 'delay', 'exchange', 'forecast', 'ledger', 'mcp-grant', 'preferences',
     'proposals', 'receipts', 'recovery', 'reserved-stops', 'route-data', 'routes', 'transport',
@@ -32,7 +33,7 @@ const runtime = {
 // Keep the browser's original path, including the slash on /shared/. The
 // host serves the offline UI stub. No static assets or query selectors.
 const routes = [
-  { src: '^/(?:shared/(?:(?:app|client|start|offline-ui)[.]mjs|style[.]css)?)?$',
+  { src: '^/(?:shared/(?:(?:app|client|start|offline-ui|i18n/(?:language|shared|domain))[.]mjs|style[.]css)?)?$',
     methods: ['GET'], caseSensitive: true, dest: '/pilot' },
   { src: '^/(?:session|logout|shared/api)$', methods: ['POST'], caseSensitive: true, dest: '/pilot' },
 ];
@@ -74,7 +75,7 @@ export function buildPrivatePilot(directory, { remote = false, google = false, p
     if (remote) inputs.push('cloud/pilot-consent.mjs', 'cloud/sync/remote-chat.mjs');
     if (google) inputs.push('cloud/google-login.mjs', 'cloud/google-roster.mjs', 'cloud/sync/invitations.mjs');
     if (planner) inputs.push('cloud/guest.html', ...modules('cloud', ['guest', 'workspace', 'library', 'trash', 'options', 'outings']),
-      ...modules('src/domain', ['wishlist', 'shortlist', 'scenarios', 'quotes', 'weather']));
+      ...modules('src/domain', ['wishlist', 'shortlist', 'scenarios', 'quotes', 'weather', 'ideas', 'copy-template', 'template']));
     for (const name of inputs) {
       const source = join(root, name);
       if (realpathSync(source) !== source) throw new Error('Linked pilot input.');
@@ -114,7 +115,9 @@ export function buildPrivatePilot(directory, { remote = false, google = false, p
         if (!text || privateCategories(text).length) throw new Error('Invalid planner asset.');
         writeFileSync(join(target, name), text, { flag: 'wx' });
       }
+      config.crons = [{ path: '/planner/expire-trash', schedule: '0 6 * * *' }];
       config.routes.push(
+        { src: '^/planner/expire-trash$', methods: ['GET'], caseSensitive: true, dest: '/pilot' },
         { src: '^/planner/(?:(?:app|guest)[.]js|styles[.]css|(?:icon|landscape)[.]svg)?$',
           methods: ['GET'], caseSensitive: true, dest: '/pilot' },
         { src: '^/planner/api$', methods: ['POST'], caseSensitive: true, dest: '/pilot' },

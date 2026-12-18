@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test, { after } from 'node:test';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
-import { FieldValue, getFirestore } from 'firebase-admin/firestore';
+import { FieldValue, getFirestore, Transaction } from 'firebase-admin/firestore';
 import { createTrip, createVisit, fromBackup, toBackup, updateTrip } from '../../src/domain/trips.mjs';
 import { emptyShortlist, upsertCandidate } from '../../src/domain/shortlist.mjs';
 import { emptyScenarios, upsertScenario } from '../../src/domain/scenarios.mjs';
@@ -260,7 +260,7 @@ test('one cold list repairs a legacy card and sweeps expired Trash after all Fir
   await db.doc('tripAccess/' + pilot.tripId).update({ summary: FieldValue.delete() });
   const legacy = await save(createTrip({ title: 'Summer', destinations: ['Harbor'] }));
   const registry = db.doc('tripAccess/' + legacy.tripId);
-  await registry.update({ 'summary.destinations': FieldValue.delete() });
+  await registry.update({ 'summary.destinations': FieldValue.delete(), 'summary.openTasks': FieldValue.delete() });
   await send(remove(await create('Expired')));
   advance(day);
   await send(remove(await create('Live')));
@@ -269,6 +269,7 @@ test('one cold list repairs a legacy card and sweeps expired Trash after all Fir
   assert.equal(list.trips.find(row => row.tripId === pilot.tripId).title, pilot.title);
   assert.deepEqual(list.trips.find(row => row.tripId === legacy.tripId).destinations, ['Harbor']);
   assert.deepEqual((await registry.get()).get('summary.destinations'), ['Harbor']);
+  assert.equal((await registry.get()).get('summary.openTasks'), 0);
   const remaining = await items.get();
   assert.deepEqual(remaining.docs.map(doc => doc.get('title')), ['Live']);
   const marker = db.doc('plannerManifests/' + uid);
@@ -342,3 +343,31 @@ for (const compressed of [true, false]) {
     await assert.rejects(send({ action: 'load', tripId: trip.tripId }), /denied/);
   });
 }
+
+test('restore and delete serialize the last-entry expiry marker and My trips sweeps the surviving copy', async t => {
+  const { send, create, items, uid, now, advance } = await fixture();
+  const a = await create('Back');
+  const b = await create('Removed');
+  await send(remove(a));
+  const [{ trashId }] = (await send(trash)).entries;
+  const marker = db.doc('plannerManifests/' + uid);
+  const reads = new WeakSet();
+  const { get, set } = Transaction.prototype;
+  t.mock.method(Transaction.prototype, 'get', function (ref, ...rest) {
+    if (ref.path === marker.path) reads.add(this);
+    return get.call(this, ref, ...rest);
+  });
+  t.mock.method(Transaction.prototype, 'set', function (ref, data, ...rest) {
+    if (ref.path === marker.path && Object.hasOwn(data, 'trashExpiresAt')) {
+      assert.ok(reads.has(this), 'expiry writes require a marker read in the same transaction');
+    }
+    return set.call(this, ref, data, ...rest);
+  });
+  await Promise.all([send(restore(trashId)), send(remove(b))]);
+  assert.equal((await marker.get()).get('trashExpiresAt'), now() + 30 * day);
+  assert.equal((await items.get()).size, 1);
+  advance(30 * day);
+  await send({ action: 'list' });
+  assert.ok((await items.get()).empty);
+  assert.equal((await marker.get()).get('trashExpiresAt'), null);
+});

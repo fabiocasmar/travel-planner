@@ -6,6 +6,9 @@ import { sharedView, createCloudTrips, travelerVersion } from './plans.mjs';
 import { digest } from './records.mjs';
 
 const assets = new Map([
+  ['/shared/i18n/language.mjs', ['../../src/i18n/language.mjs', 'text/javascript']],
+  ['/shared/i18n/shared.mjs', ['../../src/i18n/shared.mjs', 'text/javascript']],
+  ['/shared/i18n/domain.mjs', ['../../src/i18n/domain.mjs', 'text/javascript']],
   ['/shared/offline.mjs', ['offline.mjs', 'text/javascript']],
   ['/shared/offline-ui.mjs', ['offline-ui.mjs', 'text/javascript']],
   ['/shared/offline-worker.mjs', ['offline-worker.mjs', 'text/javascript']],
@@ -126,12 +129,12 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
     const identity = await session(req);
     check(identity?.token && identity.tripId, 401);
     const { token, tripId } = identity;
-    return access.withTrip(token, tripId, 'read', ({ uid, db, trip, role, membershipVersion }) => {
+    return access.withTrip(token, tripId, 'read', ({ uid, db, trip, role, membershipVersion, tripRevision }) => {
       check(identity.membershipVersion === undefined || identity.membershipVersion === membershipVersion, 401);
       const scope = digest([uid, tripId, membershipVersion]);
       check(expected === undefined || expected === scope, 403);
       const registry = db.collection('tripAccess').doc(tripId);
-      return { token, tripId, role, scope, trip, membershipVersion, member: registry.collection('members').doc(uid),
+      return { token, tripId, role, scope, trip, tripRevision, membershipVersion, member: registry.collection('members').doc(uid),
         guest: canInvite && role !== 'owner' ? registry.collection('googleGuests').doc(uid) : null };
     });
   }
@@ -156,9 +159,15 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
         requireFields(input, ['revision', 'role', ...(linked ? ['travelerVersion'] : [])]);
         if (linked) check(context.guest && typeof input.travelerVersion === 'string'
           && /^[a-f0-9]{64}$/.test(input.travelerVersion));
+        // Both required authorization reads already include the trip marker.
+        // A delayed or lost listener callback must not hide an intervening edit.
+        const changed = current => current.role !== input.role
+          || (Number.isSafeInteger(current.tripRevision) && current.tripRevision !== input.revision);
+        if (changed(context)) return { changed: true };
         const hint = await watch(res, context, input);
-        if (!res.destroyed) await authorize(req, scope);
-        return hint;
+        if (res.destroyed) return hint;
+        const fresh = await authorize(req, scope);
+        return { changed: hint.changed || changed(fresh) };
       }
       case 'delay':
         check(role !== 'viewer', 403);

@@ -62,9 +62,15 @@ The check respects any existing retry deadline. An expired session or a
 revoked membership clears the view and the optional saved day. Closing the
 tab still discards in-memory changes.
 
-If the server restores the trip with view-only access, a pending edit
-shows **Change rejected**. The page removes the edit from the queue and
-updates the saved day to view-only. Check the latest plan to see whether
+The hosted server binds each session to the membership version. A role
+change replaces that version. An old read or watch receives a denial
+even if the same person still has view access through a new invitation.
+The tab shows **Access ended** and clears its copy. Sign in again for
+the new permissions. An interrupted edit never crosses this boundary.
+
+For adapters that support a view-only downgrade within the same scope,
+a pending edit shows **Change rejected**. The page removes the edit from the queue and
+updates the saved day to view-only. Offline controls and permitted private files remain available. Check the latest plan to see whether
 an earlier attempt reached the server.
 
 ### Reopen a move after the plan changes
@@ -165,8 +171,10 @@ const shared = createSyncHandler({ origin, access, session, signOut });
   payments, pending names and visit dates without personal profiles, private
   notes, provider references or undo snapshots.
 - Firestore listeners on the marker and membership document wake one waiting
-  request per page. A 15-second timeout renews the session check. The listener
-  sends only a change hint. A new authorized read returns the actual plan.
+  request per page. A 15-second timeout renews the session check. Both
+  authorization checks compare the revision already read from the marker,
+  so a missed notification still yields a change hint at renewal. A new
+  authorized read returns the actual plan.
   Disconnecting or hiding the page cancels the wait. A visible page resumes
   with one scoped read before any replay and a single listener. A pending
   request keeps its original key and base revision. Only its own response
@@ -207,7 +215,7 @@ for an existing proposal. Reconnecting cannot extend a grant.
 ## Local evidence
 
 With Node from `.nvmrc`, Java 21, both dependency sets and the matching
-Chromium installed, run `npm run test:cloud`. The [integration suite](../cloud/tests/sync.test.mjs)
+Chromium and WebKit installed, run `npm run test:cloud`. The [integration suite](../cloud/tests/sync.test.mjs)
 uses separate 360-pixel Chromium contexts, disposable host sessions and
 Firestore emulator transactions. It checks live changes, viewer restrictions,
 conflicting drafts, concurrent approvals, an obsolete file, lost acknowledgements,
