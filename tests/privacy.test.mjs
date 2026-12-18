@@ -263,3 +263,101 @@ test('a similar comment never exempts other offline reader versions from booking
   assert.match(result.stderr, /history .*: booking/);
   assert.doesNotMatch(result.stderr, /derived lock/);
 });
+
+// Build raw objects to keep the stored byte sequences independent of the
+// machine locale. The email is synthetic and uses the required relay.
+function rawCommit({ cwd, git }, body, headers = [], author = Buffer.from('Fixture')) {
+  const source = name => git('rev-parse', name).toString().trim();
+  const identity = Buffer.from(' <' + ['fixture', 'users.noreply.github.com'].join('@') + '> 1700000000 +0000');
+  const data = Buffer.concat([
+    Buffer.from('tree ' + source('HEAD^{tree}') + '\nparent ' + source('HEAD') + '\nauthor '),
+    author, identity, Buffer.from('\ncommitter Fixture'), identity,
+    Buffer.from([...headers, '', ''].map(line => '\n' + line).join('')),
+    body,
+  ]);
+  const commit = execFileSync('git', ['hash-object', '-t', 'commit', '--literally', '-w', '--stdin'],
+    { cwd, input: data, stdio: 'pipe' }).toString().trim();
+  git('update-ref', 'HEAD', commit);
+  return commit.slice(0, 8);
+}
+
+test('declared legacy commit messages and names pass without changing the source or metadata review', t => {
+  const repo = fixture(t);
+  const name = Buffer.from('Café', 'latin1');
+  rawCommit(repo, Buffer.from('Plain message'), ['encoding ISO-8859-1'], name);
+  rawCommit(repo, Buffer.from('Café\n', 'latin1'), ['encoding ISO-8859-1']);
+  rawCommit(repo, Buffer.from('Clean \x96 note', 'latin1'), ['encoding Windows-1252']);
+  rawCommit(repo, Buffer.from('Ordinary UTF-8 · Café'), ['encoding UTF-8']);
+  const head = repo.git('rev-parse', 'HEAD');
+  for (const args of [[], ['--metadata']]) {
+    const result = repo.scan(...args);
+    assert.equal(result.status, 0);
+    assert.equal(result.stderr.length, 0);
+    assert.deepEqual(repo.git('rev-parse', 'HEAD'), head);
+  }
+});
+
+test('legacy message decoding finds a credential separated by nonbreaking spaces without printing the text', t => {
+  const repo = fixture(t);
+  const marker = 'synthetic-legacy-value';
+  const body = ['Café\npass', 'word\u00a0=\u00a0"', marker, '"'].join('');
+  const id = rawCommit(repo, Buffer.from(body, 'latin1'), ['encoding ISO-8859-1']);
+  repo.git('commit', '--allow-empty', '-qm', 'Later revision');
+  for (const args of [[], ['--metadata']]) {
+    const { status, stdout, stderr } = repo.scan(...args);
+    assert.equal(status, 1);
+    assert.ok(stderr.includes('history ' + id + ': credential'));
+    assert.ok(!stderr.includes('binary file'));
+    assert.ok(![marker, 'Café', 'pass' + 'word'].some(text => (stdout + stderr).includes(text)));
+  }
+});
+
+test('undecodable, unsupported and ambiguous commit messages fail privately with their own scope', t => {
+  const repo = fixture(t);
+  const malformed = Buffer.from([0xC3, 0x28]);
+  const text = Buffer.from('Private example sentence');
+  const cases = [
+    [malformed, [], 'binary file'],
+    [malformed, ['encoding UTF-8'], 'binary file'],
+    [Buffer.from('Café'), ['encoding US-ASCII'], 'binary file'],
+    [text, ['encoding unrecognized-charset'], 'unsupported commit encoding'],
+    [text, ['encoding ISO-8859-1', 'encoding UTF-8'], 'ambiguous commit encoding'],
+    [text, ['encoding UTF-8', 'encoding UTF-8'], 'ambiguous commit encoding'],
+    [text, ['encoding UTF-8\n continuation'], 'ambiguous commit encoding'],
+    [text, ['encoding UTF-16LE'], 'unsupported commit encoding'],
+    [Buffer.from([0x81]), ['encoding Shift_JIS'], 'binary file'],
+    [Buffer.from('broken\0message'), ['encoding ISO-8859-1'], 'binary file'],
+  ];
+  const expected = cases.map(([body, fields, category]) => 'history ' + rawCommit(repo, body, fields) + ': ' + category);
+  const result = repo.scan('--metadata');
+  assert.equal(result.status, 1);
+  for (const finding of expected) assert.ok(result.stderr.includes(finding), finding);
+  for (const item of ['unrecognized-charset', 'Private example sentence', 'continuation', 'broken']) {
+    assert.ok(!(result.stdout + result.stderr).includes(item));
+  }
+});
+
+test('a Latin-1 commit keeps the embedded signed tag in UTF-8 and ignores its internal encoding text', t => {
+  const repo = fixture(t);
+  const target = repo.git('rev-parse', 'HEAD').toString().trim();
+  const relay = ['fixture', 'users.noreply.github.com'].join('@');
+  const tag = ['object ' + target, 'type commit', 'tag archived', 'tagger Fixture <' + relay + '> 1700000000 +0000',
+    '', 'encoding UTF-8', ['pass', 'word\u00a0=\u00a0"synthetic-tag-value"'].join(''),
+    '-----BEGIN SSH SIGNATURE-----', 'ZmFrZQ==', '-----END SSH SIGNATURE-----'];
+  rawCommit(repo, Buffer.from('Café', 'latin1'), ['encoding ISO-8859-1', 'mergetag ' + tag.join('\n ')]);
+  const result = repo.scan('--metadata');
+  assert.equal(result.status, 1);
+  assert.ok(result.stderr.includes('tag: credential'));
+  assert.ok(!result.stderr.includes('ambiguous commit encoding'));
+  assert.ok(!(result.stdout + result.stderr).includes('synthetic-tag-value'));
+});
+
+test('a legacy declaration cannot hide a sensitive pattern also readable as UTF-8', t => {
+  const repo = fixture(t);
+  const body = Buffer.from(['pass', 'word\u00a0=\u00a0"synthetic-dual-value"'].join(''));
+  const id = rawCommit(repo, body, ['encoding ISO-8859-1']);
+  const result = repo.scan('--metadata');
+  assert.equal(result.status, 1);
+  assert.ok(result.stderr.includes('history ' + id + ': credential'));
+  assert.ok(!(result.stdout + result.stderr).includes('synthetic-dual-value'));
+});
