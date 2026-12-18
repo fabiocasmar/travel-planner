@@ -1708,3 +1708,40 @@ test('poll navigation protects a pending close and a draft, then releases the di
   assert.equal(page.url(), next);
   assert.deepEqual(errors, []);
 });
+
+test('a poll opening rechecked after a conflict retries the same request after an unknown result', async t => {
+  const { page, url, trip, click, field, errors } = await setup(t);
+  const opens = [];
+  let loads = 0;
+  await page.route('**/planner/api', async route => {
+    const { action, input } = route.request().postDataJSON();
+    if (action !== 'poll') return route.fallback();
+    const poll = { ...ownerVote(), mine: null, counts: [0, 0], leaders: [] };
+    if (input.op === 'load') {
+      loads++;
+      return route.fulfill({ json: { poll: opens.length === 2 ? poll : null, tripRevision: trip.revision + loads - 1 } });
+    }
+    opens.push(input);
+    if (opens.length === 1) return route.fulfill({ status: 409 });
+    if (opens.length === 2) return route.fulfill({ status: 503 });
+    return route.fulfill({ json: { poll } });
+  });
+  await page.goto(url);
+  await click('Group poll');
+  await click('New poll');
+  await field('Option 1').fill('Bay');
+  await field('Option 2').fill('Lake');
+  await page.getByRole('checkbox', { name: /choices are safe/ }).check();
+  await click('Open poll');
+  await page.getByText(/Your options are still here/).waitFor();
+  await click('Open poll');
+  await page.getByText(/No confirmation/).waitFor();
+  await click('Open poll');
+  const panel = page.locator('#group-poll');
+  await panel.locator('[role=alert]:visible, input[type=radio]').first().waitFor();
+  assert.equal(loads, 2);
+  assert.deepEqual(opens.map(row => row.expectedRevision), [trip.revision, trip.revision + 1, trip.revision + 1]);
+  assert.deepEqual(opens[2], opens[1]);
+  await panel.getByText('Poll opened.', { exact: true }).waitFor();
+  assert.deepEqual(errors, []);
+});
