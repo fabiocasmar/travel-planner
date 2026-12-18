@@ -30,7 +30,7 @@ for (const spending of [false, true]) for (const reservations of [false, true]) 
       expenses: [{ dayId: 'day', expenseId: 'paid', description: 'Ticket', amountMinor: 300,
         payerId: 'paying', budgetOwnerId: 'paying' }],
       reservations: [{ dayId: 'day', visitId: 'visit', time: '10:30', status: 'confirmed',
-        amountMinor: 1275, providerReference: 'Private reference', attendeeIds: ['Private guest'], refunds: [] }],
+        amountMinor: 1275, providerReference: 'Private reference', attendeeIds: ['Private guest'], refunds: [], paymentIds: [] }],
       visitFacts: [{ visitId: 'visit', actualDate: '2032-02-29', note: 'Private reflection' }],
     };
     for (const role of ['viewer', 'editor']) {

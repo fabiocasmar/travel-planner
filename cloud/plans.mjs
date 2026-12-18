@@ -9,7 +9,7 @@ import { approveProposal, previewProposal, undoProposal } from '../src/domain/pr
 import { approveDelay, delayReport, delaySettings } from './shared-delay.mjs';
 import { activeReservation } from '../src/domain/reserved-stops.mjs';
 import { allocationsOf, ledgerSummary, reviewSharedExpense } from '../src/domain/ledger.mjs';
-import { forecast } from '../src/domain/forecast.mjs';
+import { forecast, paymentTargets } from '../src/domain/forecast.mjs';
 import { tripLegs } from '../src/domain/routes.mjs';
 import { pendingVisits } from '../src/domain/visits.mjs';
 import { checkTrip, digest, joinTrip, sharedCopy, splitTrip } from './records.mjs';
@@ -175,17 +175,25 @@ function spendingView(trip) {
       ...(beneficiaryIds && { beneficiaryIds: [...beneficiaryIds] }) };
   });
   const ledger = ledgerSummary({ participants: travelers, expenses });
-  // Preserve links to paid visits and deposits to avoid double counting.
-  // Personal budgets, manual commitments and closed days stay private.
+  // Resolve deposits, reservations and commitments using the owner's
+  // records. Only links to public itinerary items enter this calculation.
+  // No target IDs are sent in the payment rows above.
   const visible = {
     currency, startDate: trip.startDate, routeData: trip.routeData,
     days: trip.days.map(({ dayId, date, visits }) => ({ dayId, date, visits:
       visits.map(({ visitId, mode, estimateMinor }) => ({ visitId, mode, estimateMinor })) })),
     visitFacts: trip.visitFacts?.map(({ visitId }) => ({ visitId })),
-    expenses: trip.expenses.map(({ expenseId, dayId, amountMinor, plannedItemId, depositId }) =>
-      ({ expenseId, dayId, amountMinor, plannedItemId, depositId })),
+    expenses: trip.expenses.map(({ expenseId, dayId, amountMinor }) => ({ expenseId, dayId, amountMinor })),
   };
-  const report = forecast(visible, { legs: tripLegs(visible) });
+  const legs = tripLegs(visible);
+  const eligible = new Set([...visible.days.flatMap(day => day.visits.map(visit => visit.visitId)),
+    ...legs.map(leg => leg.legId)]);
+  const targets = paymentTargets(trip);
+  for (const expense of visible.expenses) {
+    const target = targets.get(expense.expenseId);
+    if (eligible.has(target)) expense.plannedItemId = target;
+  }
+  const report = forecast(visible, { legs });
   return {
     currency, selectedScenario: selectedScenario ?? null, travelers, expenses,
     spending: {
