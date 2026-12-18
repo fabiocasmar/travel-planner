@@ -160,6 +160,17 @@ function checkProtectedDetails(allowed) {
     { status: 422, code: 'protected' });
 }
 
+// Moving even an unbooked stop recalculates the schedule on both days.
+// Gate those inputs before computing any impact, including on approval.
+function checkMoveAccess(trip, scope, move) {
+  if (scope.role === 'owner' || scope.permissions.reservations || !move) return;
+  for (const day of trip.days) {
+    if (day.dayId === move.dayId || day.visits.some(v => v.visitId === move.visitId)) {
+      checkProtectedDetails(canUseReservationTiming(trip, false, day));
+    }
+  }
+}
+
 function checkDelayAccess(trip, permissions, query) {
   const day = trip.days.find(day => day.dayId === query?.dayId);
   check(day, 'Choose a day on this trip.');
@@ -217,10 +228,8 @@ function movePreview(impact, revision, { permissions }) {
   if (replayed) return { proposal, replayed };
   const { knownDeltaMinor, deltaMinor, incomplete } = impact.forecast;
   const route = ({ order, visits }) => ({ order, visits: visits.map(({ name }) => ({ name })) });
-  const messages = values => permissions.reservations ? values : values.map(text =>
-    /reservation|booking/i.test(text) ? 'A protected stop prevents this change.' : text);
   return {
-    kind: 'shared-move', revision, proposal, replayed, blockers: messages(blockers), warnings: messages(warnings),
+    kind: 'shared-move', revision, proposal, replayed, blockers, warnings,
     ...(permissions.spending && { forecast: { knownDeltaMinor, deltaMinor, incomplete } }),
     days: impact.days.map(({ offset, before, after }) => ({ offset, before: route(before), after: route(after) })),
   };
@@ -230,6 +239,7 @@ async function applyOperation(trip, op, scope) {
   switch (op?.type) {
     case 'move':
       fields(op, ['visitId', 'dayId'], ['index', 'confirmed']);
+      checkMoveAccess(trip, scope, op);
       return moveVisit(trip, op.visitId, op.dayId, { index: op.index, confirmed: op.confirmed });
     case 'edit':
       fields(op, ['visitId', 'changes'], ['confirmed']);
@@ -272,6 +282,7 @@ async function applyOperation(trip, op, scope) {
       // Trusted MCP callers already hold the full preview. Browser approvals
       // must reproduce the same visible impact in this transaction.
       if (preview?.kind === 'shared-move') {
+        checkMoveAccess(trip, scope, preview.proposal?.operations?.[0]);
         const impact = await previewProposal(trip, preview.proposal, options);
         check(digest(movePreview(impact, trip.revision, scope)) === digest(preview), 'Trip changed. Review a fresh preview.');
         preview = impact;
@@ -319,6 +330,7 @@ export function createCloudTrips(access) {
         check(scope.role === 'owner' || (proposal?.operations?.length === 1
           && proposal.operations[0]?.type === 'moveVisit'), 'Trip access denied.');
         const { value } = await readSharedPlan(scope);
+        checkMoveAccess(value, scope, proposal?.operations?.[0]);
         const impact = await previewProposal(value, proposal, { canEdit: true, now: Date.now() });
         return proposal.operations.length === 1 && proposal.operations[0].type === 'moveVisit'
           ? movePreview(impact, value.revision, scope) : impact;

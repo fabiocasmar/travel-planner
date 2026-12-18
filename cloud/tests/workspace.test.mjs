@@ -1253,12 +1253,13 @@ for (const action of ['Restore trip', 'Delete forever']) {
   });
 }
 
-async function guestTrip(owner, title) {
-  const plan = createTrip({ title, currency: 'EUR', startDate: '2032-02-28', endDate: '2032-02-29',
+async function guestTrip(owner, title, extraDay = false) {
+  const plan = createTrip({ title, currency: 'EUR', startDate: '2032-02-28', endDate: extraDay ? '2032-03-01' : '2032-02-29',
     planning: { stage: 'Planning', notes: 'Private notebook', timeWindow: '', archived: false } });
   const [day] = plan.days;
   let trip = addVisit(plan, day.dayId, { name: 'Pier', note: 'Personal visit', time: '10:00', timeZone: 'UTC', durationMinutes: 10 });
   trip = addVisit(trip, day.dayId, { name: 'Park', estimateMinor: 100 });
+  if (extraDay) trip = addVisit(trip, plan.days[1].dayId, { name: 'Beach' });
   const visitId = trip.days[0].visits[0].visitId;
   trip = saveReservation(trip, {
     visitId, dayId: day.dayId, date: day.date, time: '11:30', timeZone: 'UTC',
@@ -1273,7 +1274,7 @@ test('permissions differ across two invitations and enforce scoped reads, edits,
   const { client, ownerUid, guest, advance } = await setup(t);
   const owner = client(), other = client();
   await owner.login(ownerUid);
-  const a = await guestTrip(owner, 'East'), b = await guestTrip(owner, 'West');
+  const a = await guestTrip(owner, 'East', true), b = await guestTrip(owner, 'West');
   const email = address(guest), route = { spending: false, reservations: false };
   const manage = (trip, input) => owner.json({ action: 'invitations', tripId: trip.tripId, input });
   const invite = (trip, role, permissions) => manage(trip, { action: 'invite', email, role, permissions });
@@ -1307,13 +1308,25 @@ test('permissions differ across two invitations and enforce scoped reads, edits,
   for (const action of ['load', 'private', 'trash', 'invitations', 'export', 'duplicate']) {
     assert.equal((await other.api({ action, tripId: a.tripId })).status, 403);
   }
-  const proposal = makeProposal(a, [{ type: 'moveVisit', visitId: a.days[0].visits[1].visitId, dayId: a.days[1].dayId }], 'walk');
+  const moveTo = (visit, day) => makeProposal(a, [{ type: 'moveVisit', visitId: visit.visitId, dayId: day.dayId }], 'walk');
+  const [booked, clear, last] = a.days;
+  for (const plan of [moveTo(booked.visits[0], clear), moveTo(booked.visits[1], clear), moveTo(clear.visits[0], booked)]) {
+    const preview = { kind: 'shared-move', proposal: plan };
+    for (const [action, input] of [['preview', plan], ['apply', { key: randomUUID(), base: baseOf(a),
+      operation: { type: 'approve', preview } }]]) {
+      const denied = await send(action, initial.scope, input);
+      assert.equal(denied.status, 422);
+      assert.deepEqual(await denied.json(), { reason: 'protected' });
+    }
+  }
+  assert.deepEqual(await data(), initial);
+  const proposal = moveTo(clear.visits[0], last);
   const move = await data('preview', initial.scope, proposal);
   noSpending(move);
   const changed = await data('apply', initial.scope, { key: randomUUID(), base: baseOf(a),
     operation: { type: 'approve', preview: move } });
   noSpending(changed);
-  assert.equal(changed.trip.days[1].visits[0].name, 'Park');
+  assert.equal(changed.trip.days[2].visits[0].name, 'Beach');
   await select(b);
   assert.equal((await send('load', initial.scope)).status, 403);
   const reservations = await data();
