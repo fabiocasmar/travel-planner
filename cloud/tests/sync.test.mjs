@@ -2648,3 +2648,19 @@ test('invalid proposal files expose one translated error through background revi
   assert.equal(await file.getAttribute('aria-describedby'), 'shared-proposal-error');
   assert.equal((await plans.load('host', trip.tripId)).trip.revision, trip.revision + 1);
 });
+
+test('renaming a stop cannot drop an unpriced leg on a protected day', async t => {
+  const local = dinnerTrip();
+  for (const leg of local.routeData.legs) leg.estimateMinor = null;
+  const { trip, post } = await fixture(t, { local });
+  const grant = await access.issueInvitation('host', trip.tripId, { recipientUid: 'partner', role: 'editor' });
+  await access.redeemInvitation('partner', trip.tripId, grant.code);
+  const { scope } = await (await post('partner', { action: 'load' })).json();
+  const { visitId } = trip.days[0].visits.find(visit => visit.name === 'Lookout');
+  const input = { base: baseOf(trip), key: 'protected-rename',
+    operation: { type: 'edit', visitId, changes: { name: 'Overlook' } } };
+  const result = await post('partner', { action: 'apply', scope, input });
+  assert.equal(result.status, 422);
+  assert.deepEqual(await result.json(), { reason: 'protected' });
+  assert.deepEqual((await plans.load('host', trip.tripId)).trip, trip);
+});
