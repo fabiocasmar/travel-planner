@@ -165,7 +165,11 @@ publication check still fails for those identities.
 
 - Refresh the authorized refs and check that the checkout has complete history.
   The scanner includes local ref names, annotated tag messages, tagger names
-  and raw tagger email policy. It also scans files in direct tree refs and
+  and raw tagger email policy. It checks the original tag embedded in a
+  merge commit even after the corresponding tag ref is removed. A tag
+  present in both locations contributes only one identity advisory.
+  This scan does not validate cryptographic signatures. Review other
+  nonstandard commit headers manually. It also scans files in direct tree refs and
   individual blob refs outside the commit graph. Review names
   and commit, branch and tag context manually too.
 - Review repository settings, descriptions, topics, releases and assets, issue
