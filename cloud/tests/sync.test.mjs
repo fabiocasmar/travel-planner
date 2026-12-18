@@ -546,7 +546,7 @@ test('opt in to one day, restart without a network, replay one completion and cl
     '/shared/', '/shared/app.mjs', '/shared/client.mjs', '/shared/i18n/domain.mjs', '/shared/i18n/language.mjs',
     '/shared/i18n/shared.mjs', '/shared/itinerary.mjs', '/shared/money.mjs', '/shared/offline-ui.mjs', '/shared/offline.mjs', '/shared/payments.mjs', '/shared/start.mjs', '/shared/style.css', '/shared/transport.mjs',
   ]);
-  assert.ok(!shell.some(file => /api|private|files/.test(file)));
+  assert.ok(!shell.some(file => /api|private|files|activity[.]mjs/.test(file)));
   await a.context.setOffline(true);
   await a.page.close();
   const reopen = async () => {
@@ -1303,6 +1303,7 @@ test('a changed role and missing features remove suspended owner panels', async 
   });
   await visibility(page, false);
   await text('editor');
+  await page.getByRole('button', { name: 'Change history' }).waitFor();
   assert.equal(await page.locator('#extensions input, #extensions button').count(), 0);
 });
 
@@ -2217,6 +2218,134 @@ test('a protected venue change keeps the itinerary editor signed in and the draf
   assert.deepEqual(next.routeData.legs, trip.routeData.legs);
   assert.deepEqual(next.reservations, trip.reservations);
 });
+
+async function olderActivity(t) {
+  const { trip, phone } = await fixture(t);
+  const { tripId } = trip;
+  let latest = trip;
+  const rename = async () => {
+    latest = (await plans.apply('host', tripId, {
+      key: 'rename-' + latest.revision, base: baseOf(latest),
+      operation: { type: 'edit', visitId: trip.days[0].visits[0].visitId, changes: { name: 'Stop ' + latest.revision } },
+    })).trip;
+  };
+  for (let i = 0; i < 9; i++) await rename();
+  const { page, tap, text, fill } = await phone('partner');
+  await tap('Change history');
+  const panel = page.getByRole('region', { name: 'Trip history' });
+  const filter = panel.getByLabel('Filter changes');
+  await filter.selectOption('itinerary');
+  await panel.getByText('Revision 10 · Owner').waitFor();
+  return { page, panel, filter, tap, text, fill, rename };
+}
+
+test('live changes preserve an older activity history page, filter and focus through remote edits and a local save', async t => {
+  const { page, panel, filter, tap, text, fill, rename } = await olderActivity(t);
+  await tap('Older changes');
+  await panel.getByText('Revision 2 · Owner').waitFor();
+  await filter.focus();
+  const previous = await panel.innerText();
+  await rename();
+  await text('Revision 11');
+  assert.equal(await panel.count(), 1);
+  assert.equal(await filter.inputValue(), 'itinerary');
+  assert.ok(await filter.evaluate(node => node === document.activeElement));
+  assert.equal(await panel.innerText(), previous);
+  await tap('Rename Gallery');
+  await fill('Activity name', 'Updated gallery');
+  await tap('Save activity');
+  await text('Revision 12');
+  assert.equal(await panel.innerText(), previous);
+  await tap('Latest changes');
+  await panel.getByText('Revision 12 · Editor').waitFor();
+  assert.equal(await filter.inputValue(), 'itinerary');
+  await visibility(page, true);
+  assert.equal(await panel.count(), 0);
+  await visibility(page, false);
+  await text('Confirmed');
+  assert.equal(await panel.count(), 0);
+});
+
+test('an expired history page recovers at the latest entries of the same topic', async t => {
+  const { page, panel, filter, tap } = await olderActivity(t);
+  const seen = [];
+  await page.route('**/shared/api', async route => {
+    if (sharedAction(route.request()) === 'history') {
+      const { input } = route.request().postDataJSON();
+      seen.push(input.topic);
+      if (input.before) return route.fulfill({ status: 409, json: {} });
+    }
+    return route.continue();
+  });
+  await tap('Older changes');
+  await panel.getByText('History unavailable. Reload the latest changes.').waitFor();
+  await tap('Latest changes');
+  await panel.getByText('Revision 10 · Owner').waitFor();
+  assert.equal(await filter.inputValue(), 'itinerary');
+  assert.deepEqual(seen, ['itinerary', 'itinerary']);
+});
+
+test('a delayed activity history response keeps focus with the draft and cannot outlive revocation', { timeout: 20000 }, async t => {
+  const { trip, phone } = await fixture(t);
+  const { page, tap, text, fill } = await phone('partner');
+  const gate = () => ({ arrived: Promise.withResolvers(), release: Promise.withResolvers(), sent: Promise.withResolvers() });
+  let current = gate();
+  await page.route('**/shared/api', async route => {
+    if (sharedAction(route.request()) !== 'history') return route.continue();
+    const block = current;
+    const result = await route.fetch();
+    block.arrived.resolve();
+    await block.release.promise;
+    await route.fulfill({ response: result }).catch(() => {});
+    block.sent.resolve();
+  });
+  await tap('Change history');
+  await current.arrived.promise;
+  await plans.apply('host', trip.tripId, {
+    key: 'live-rename', base: baseOf(trip),
+    operation: { type: 'edit', visitId: trip.days[0].visits[0].visitId, changes: { name: 'Harbor' } },
+  });
+  await text('Revision 2');
+  await tap('Rename Gallery');
+  await fill('Activity name', 'Keep this draft');
+  current.release.resolve();
+  const panel = page.getByRole('region', { name: 'Trip history' });
+  await panel.getByText('Revision 1 · Owner').waitFor();
+  assert.ok(await page.getByLabel('Activity name').evaluate(node => node === document.activeElement));
+  await tap('Cancel draft');
+  current = gate();
+  await tap('Latest changes');
+  await current.arrived.promise;
+  await access.revoke('host', trip.tripId, 'partner');
+  await text('Access ended');
+  current.release.resolve();
+  await current.sent.promise;
+  assert.equal(await panel.count(), 0);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Keep this draft|Revision 2 · Owner/);
+});
+
+for (const status of [409, 422, 503]) {
+  test('history keeps its open page and filter after an interrupted save ' + status, async t => {
+    const { page, panel, filter, tap, fill } = await olderActivity(t);
+    await tap('Older changes');
+    await panel.getByText('Revision 2 · Owner').waitFor();
+    const previous = await panel.innerText();
+    await page.route('**/shared/api', route => sharedAction(route.request()) === 'apply'
+      ? route.fulfill({ status, json: {} }) : route.fallback());
+    await tap('Rename Gallery');
+    await fill('Activity name', 'Pending change');
+    const reply = page.waitForResponse(response => sharedAction(response.request()) === 'apply');
+    await tap('Save activity');
+    assert.equal((await reply).status(), status);
+    await page.locator(status === 503 ? '#status' : '#draft')
+      .getByText(status === 503 ? /Pending|waiting|Offline|Retry/i : /plan changed|rejected|latest/i).first().waitFor();
+    assert.equal(await panel.count(), 1);
+    assert.equal(await filter.inputValue(), 'itinerary');
+    assert.equal(await panel.innerText(), previous);
+    await visibility(page, true);
+    assert.equal(await panel.count(), 0);
+  });
+}
 
 test('an owner settlement invalidates an itinerary preview and survives a reviewed edit, replay and undo', async t => {
   const { post, trip } = await fixture(t, { local: threePayments() });
@@ -4251,3 +4380,24 @@ for (const finishHidden of [false, true]) {
     } finally { released.resolve(); }
   });
 }
+
+
+test('canceling an approved schedule preview leaves both histories, revisions and guest undo unchanged', async t => {
+  const { trip, phone } = await fixture(t, { local: scheduleTrip() });
+  const { tripId } = trip;
+  const snapshot = async () => {
+    const history = user => plans.history(user, tripId, { topic: 'all', before: null });
+    const marker = await db.doc('tripAccess/' + tripId).get();
+    return { owner: await history('host'), guest: await history('partner'),
+      revision: (await plans.load('host', tripId)).trip.revision, undo: marker.get('guestUndoRevision') };
+  };
+  const before = await snapshot();
+  const { page, tap } = await phone('partner');
+  await tap('Edit schedule Lookout');
+  await page.getByLabel('Transport').selectOption('cycling');
+  await tap('Review schedule');
+  await page.getByLabel('I reviewed the scheduling warnings.').check();
+  await tap('Cancel draft');
+  await page.getByRole('button', { name: 'Edit schedule Lookout' }).waitFor();
+  assert.deepEqual(await snapshot(), before);
+});

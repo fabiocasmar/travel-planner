@@ -139,6 +139,7 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
   const features = ['privateFiles', 'remoteMcp'].filter(name => typeof extensions[name] === 'function');
   const canInvite = typeof extensions.invitations === 'function';
   const available = new Map(assets);
+  available.set('/shared/activity.mjs', ['activity.mjs', 'text/javascript']);
   available.set(workerPath, ['offline-worker.mjs', 'text/javascript']);
   if (canInvite) available.set('/shared/invitations.mjs', ['invitations.mjs', 'text/javascript']);
   if (features.includes('remoteMcp')) {
@@ -178,6 +179,8 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
     switch (action) {
       case 'load':
         return { ...project(await plans.load(token, tripId, scope, canInvite), scope), features: visible };
+      case 'history':
+        return plans.history(token, tripId, input, scope);
       case 'watch': {
         const linked = input && Object.hasOwn(input, 'travelerVersion');
         requireFields(input, ['revision', 'role', ...(linked ? ['travelerVersion'] : [])]);

@@ -202,6 +202,11 @@ test('a closed approval transaction can recover only an exact live receipt witho
   await native('revoke');
   await assert.rejects(native('approve', input, interrupted));
   assert.equal(edits, 5);
+  const log = await plans.history('guest', tripId, { topic: 'itinerary', before: null });
+  assert.deepEqual(log.entries.map(row => row.revision), [trip.revision + 1, trip.revision]);
+  assert.equal(log.entries[0].author, 'editor');
+  assert.equal(log.entries[0].changes[0].operation, 'approved');
+  assert.doesNotMatch(JSON.stringify(log), /pendingId|key|Harbor|Canary|Private/);
   assert.equal((await plans.load('owner', tripId)).trip.revision, trip.revision + 1);
 });
 

@@ -1,3 +1,4 @@
+import { mountActivity } from '../../cloud/sync/activity.mjs';
 import { owner } from '../i18n/owner.mjs';
 import { shared as messages } from '../i18n/shared.mjs';
 import { bindText, feedback, t } from '../i18n/language.mjs';
@@ -69,7 +70,11 @@ function sharing(container, tripId) {
     client: { extension: (_, input) => request({ action: 'invitations', tripId, input }) },
   });
   controls.append(shared);
-  container.append(controls);
+  const group = el('div', null, 'trip-sharing');
+  const activity = el('div', null, 'history-control');
+  mountActivity(activity, input => request({ action: 'history', tripId, input }));
+  group.append(controls, activity);
+  container.append(group);
 }
 
 export const site = {

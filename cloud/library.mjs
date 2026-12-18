@@ -1,5 +1,6 @@
 // The full planner is available only to the configured owner. Collaborators
 // continue to use the projected day view and its typed edit operations.
+import { historyPage } from './activity.mjs';
 import { clearChangedLinks } from './google-roster.mjs';
 import { duplicateTrip } from '../src/domain/ideas.mjs';
 import { openTaskCount } from '../src/domain/checklist.mjs';
@@ -54,7 +55,7 @@ function references(db, uid, id) {
 
 // Also used for atomic scenario promotion. The caller must already hold
 // the owner's verified transaction. Never adopt orphaned data or access.
-export async function insertTrip({ db, tx, uid }, value, { minimumRevision = 0, requireUnused = false } = {}) {
+export async function insertTrip({ db, tx, uid, now }, value, { minimumRevision = 0, requireUnused = false } = {}) {
   const next = structuredClone(checkTrip(value));
   if (next.revision !== 0) throw new TypeError('Expected a new trip.');
   const { trip, registry, counter, settings, collections } = references(db, uid, next.tripId);
@@ -72,8 +73,9 @@ export async function insertTrip({ db, tx, uid }, value, { minimumRevision = 0, 
     throw new TypeError('Invalid trip revision counter.');
   }
   next.revision = previous + 1;
-  writeSharedPlan({ db, tx, trip, uid, role: 'owner' }, next, null, 'create');
-  tx.create(registry, { ownerUid: uid, summary: tripSummary(next) });
+  const initialRegistry = { ownerUid: uid, summary: tripSummary(next) };
+  writeSharedPlan({ db, tx, trip, uid, role: 'owner', now, initialRegistry }, next, null, minimumRevision ? 'restore' : 'create');
+  tx.create(registry, initialRegistry);
   tx.create(registry.collection('members').doc(uid), { role: 'owner' });
   if (last.exists) tx.delete(counter);
   return next;
@@ -235,6 +237,9 @@ export function createLibrary({ db, access, ownerUid, pilotTripId, now = Date.no
           if (pending?.retry) result.stamp = null;
           return { pilotTripId, ...result };
         });
+      case 'history':
+        requireFields(input, ['action', 'tripId', 'input']);
+        return owner(input.tripId, scope => historyPage(scope, input.input));
       case 'load':
         requireFields(input, ['action', 'tripId']);
         return owner(input.tripId, async scope => ({ trip: (await readSharedPlan(scope)).value }));
@@ -259,8 +264,8 @@ export function createLibrary({ db, access, ownerUid, pilotTripId, now = Date.no
           sameRevision(current.value.revision, expectedRevision);
           checkSettlementEdit(current.value, next);
           next.revision = expectedRevision + 1;
-          await clearChangedLinks(scope, current.value.participants, next.participants);
-          writeSharedPlan(scope, next, current, 'planner');
+          const clearedLinks = await clearChangedLinks(scope, current.value.participants, next.participants);
+          writeSharedPlan({ ...scope, clearedLinks }, next, current, 'planner');
           return { trip: next };
         });
       }

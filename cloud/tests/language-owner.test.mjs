@@ -1160,6 +1160,47 @@ for (const success of [false, true]) {
   });
 }
 
+test('opening and reloading change history binds labels and dates to the active language without an extra read', async t => {
+  const { page, click, url } = await setup(t);
+  const held = Promise.withResolvers();
+  const at = Date.UTC(2035, 1, 8, 19, 25);
+  let reads = 0;
+  await page.route('**/planner/api', async route => {
+    if (route.request().postDataJSON().action !== 'history') return route.fallback();
+    reads++;
+    await held.promise;
+    return route.fulfill({ json: {
+      topics: ['all', 'itinerary', 'spending', 'reservations', 'private'],
+      entries: [{ at, revision: 3, author: 'editor', changes: [
+        { item: 'visit', operation: 'rescheduled', day: 2, number: 1, count: 3 },
+      ] }],
+    } });
+  });
+  await page.goto(url);
+  await page.getByRole('button', { name: 'Change history', exact: true }).waitFor();
+  await page.locator('#language').selectOption('es');
+  await click(planner['Change history']);
+  const panel = page.locator('#trip-history');
+  assert.equal(await panel.locator('h2').textContent(), planner['Trip history']);
+  assert.equal(await panel.locator('[role=status]').textContent(), planner['Loading changes…']);
+  await page.locator('#language').selectOption('en');
+  held.resolve();
+  await panel.getByText('Rescheduled · Day 2 · Stop 1 and 2 more', { exact: true }).waitFor();
+  await page.locator('#language').selectOption('es');
+  const stamp = await page.evaluate(value => new Date(value).toLocaleString('es-ES',
+    { dateStyle: 'medium', timeStyle: 'short' }), at);
+  assert.equal(await panel.locator('time').textContent(), stamp);
+  assert.ok((await panel.innerText()).includes(planner.Rescheduled));
+  assert.equal(await panel.locator('option:checked').textContent(), planner['All changes']);
+  assert.equal(reads, 1);
+  await click(planner['Change history']);
+  await page.locator('#language').selectOption('en');
+  await click('Change history');
+  await panel.getByText('Revision 3 · Editor').waitFor();
+  assert.equal(await panel.locator('h2').textContent(), 'Trip history');
+  assert.equal(reads, 2);
+});
+
 test('the saved language applies to the first library heading while loading, after failure and on retry', async t => {
   const { page, url, click } = await setup(t);
   await page.addInitScript(() => localStorage.setItem('travel-planner:language', 'es'));

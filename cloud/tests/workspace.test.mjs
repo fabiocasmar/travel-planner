@@ -1592,8 +1592,15 @@ test('removing a participant or reusing a position never transfers or resurrects
   const load = async () => (await (await visitor.send('/shared/api', { action: 'load' })).json()).traveler;
   assert.equal((await load()).name, 'First');
   const save = async (current, next) => (await owner.json({ action: 'save', expectedRevision: current.revision, trip: next })).trip;
+  const privateChanges = async () => (await owner.json({ action: 'history', tripId,
+    input: { topic: 'private', before: null } })).entries.filter(row => row.revision !== null);
   const changed = await save(trip, updateTrip(trip, { participants: ['Second'] }));
   assert.equal(changed.participants[0].id, trip.participants[0].id);
+  const firstRemoval = (await privateChanges())[0];
+  assert.equal(firstRemoval.revision, changed.revision);
+  assert.deepEqual(firstRemoval.changes, [
+    { item: 'details', operation: 'edited' }, { item: 'access', operation: 'unlinked' },
+  ]);
   assert.equal(await load(), null);
   const again = await save(changed, { ...trip, revision: changed.revision });
   assert.equal(await load(), null);
@@ -1603,6 +1610,10 @@ test('removing a participant or reusing a position never transfers or resurrects
   assert.equal((await load()).name, 'Second');
   const gone = await save(again, updateTrip(again, { participants: ['First'] }));
   assert.equal(await load(), null);
+  const rows = await privateChanges();
+  assert.deepEqual(rows.map(row => row.revision), [gone.revision, again.revision, changed.revision]);
+  assert.deepEqual(rows[0].changes, firstRemoval.changes);
+  assert.deepEqual(rows[1].changes, [{ item: 'details', operation: 'edited' }]);
   await save(gone, { ...again, revision: gone.revision });
   assert.equal(await load(), null);
 });
@@ -2461,6 +2472,126 @@ for (const role of ['viewer', 'editor']) test('guest preview mirrors the read-on
   assert.ok(await host.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 });
 
+test('two roles in the trip history stay ordered after reload and lose older payment details on a permission downgrade', async t => {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const { client, ownerUid, guest, advance } = await setup(t, assets);
+  const owner = client(), visitor = client();
+  await owner.login(ownerUid);
+  const initial = await guestTrip(owner, 'Weekend');
+  const { tripId } = initial;
+  const email = address(guest);
+  const invite = input => owner.json({ action: 'invitations', tripId, input });
+  const permissions = { spending: true, reservations: false, spendingVersion: 2 };
+  await invite({ action: 'invite', email, role: 'editor', permissions });
+  advance();
+  const login = async () => {
+    assert.equal((await visitor.login(guest)).status, 204);
+    await visitor.json({ action: 'select', tripId });
+    return (await visitor.send('/shared/api', { action: 'load' })).json();
+  };
+  const { scope } = await login();
+  const read = (scope, input = { topic: 'all', before: null }) => visitor.send('/shared/api', { action: 'history', scope, input });
+  assert.equal((await read(undefined)).status, 403);
+  assert.equal((await read(scope, { topic: 'all', before: null, tripId })).status, 422);
+  const query = { action: 'history', tripId, input: { topic: 'private', before: null } };
+  assert.equal((await visitor.api(query)).status, 403);
+  const { members: [{ version }] } = await invite({ action: 'list' });
+  await invite({ action: 'update', email, role: 'editor', permissions, expectedVersion: version });
+  assert.deepEqual((await owner.json(query)).entries.map(entry => entry.changes[0].operation), ['joined', 'invited']);
+
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const phone = () => browser.newPage({ hasTouch: true, viewport: { width: 320, height: 740 } });
+  const planner = await phone(), shared = await phone();
+  const errors = [];
+  for (const tab of [planner, shared]) {
+    tab.setDefaultTimeout(7000);
+    tab.on('pageerror', error => errors.push(error.name));
+  }
+  await routeSession(planner, owner);
+  await routeSession(shared, visitor);
+  const button = (page, name) => page.getByRole('button', { name, exact: true });
+  const panel = page => page.getByRole('region', { name: 'Trip history' });
+  await shared.goto(origin + '/shared/');
+  await button(shared, 'Rename Park').tap();
+  await shared.getByLabel('Activity name').fill('Park renamed');
+  await button(shared, 'Save activity').tap();
+  await button(shared, 'Rename Park renamed').waitFor();
+  let { trip } = await owner.json({ action: 'load', tripId });
+  assert.equal(trip.revision, 2);
+  for (let index = 0; index < 9; index++) {
+    const paid = addExpense(trip, trip.days[0].dayId, { description: 'Unpublished receipt', amountMinor: 565 });
+    trip = (await owner.json({ action: 'save', trip: paid, expectedRevision: trip.revision })).trip;
+  }
+  const before = await (await read(scope)).json();
+  assert.equal(before.entries.length, 8);
+  assert.ok(before.next);
+  assert.doesNotMatch(JSON.stringify(before), /@|Sensitive code|Unpublished|amount|membership|access|private|reservation/i);
+  await planner.goto(origin + '/planner/#trip=' + tripId);
+  for (const page of [planner, shared]) {
+    await page.reload();
+    await button(page, 'Change history').tap();
+    const list = panel(page);
+    await list.getByText('Revision 11 · Owner', { exact: true }).waitFor();
+    assert.equal(await list.locator('time').count(), 8);
+    assert.match(await list.innerText(), /Payment 10/);
+    await button(page, 'Older changes').tap();
+    await list.getByText('Revision 2 · Editor', { exact: true }).waitFor();
+    assert.match(await list.innerText(), /Day 1 · Stop 2/);
+    const olderPage = await list.locator('li > strong').allTextContents();
+    await page.locator('#language').selectOption('es');
+    const translated = page.getByRole('region', { name: sharedMessages['Trip history'] });
+    const editor = sharedMessages['Revision {0} · {1}'].replace('{0}', '2').replace('{1}', sharedMessages.Editor);
+    await translated.getByText(editor, { exact: true }).waitFor();
+    assert.equal(await translated.getByLabel(sharedMessages['Filter changes']).inputValue(), 'all');
+    assert.ok((await translated.innerText()).includes(sharedMessages['Stop {0}'].replace('{0}', '2')));
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.locator('#language').selectOption('en');
+    assert.deepEqual(await list.locator('li > strong').allTextContents(), olderPage);
+    await list.getByLabel('Filter changes').selectOption('itinerary');
+    await list.getByText('Revision 1 · Owner', { exact: true }).waitFor();
+    assert.equal(await list.locator('time').count(), 2);
+    await list.getByLabel('Filter changes').selectOption('spending');
+    await list.getByText('Revision 11 · Owner', { exact: true }).waitFor();
+    assert.doesNotMatch(await list.innerText(), /@|Unpublished|Sensitive code|Ferry ticket|Park renamed|565/);
+    if (page === shared) {
+      await button(shared, 'Older changes').tap();
+      await list.getByText('Revision 3 · Owner').waitFor();
+      const filter = list.getByLabel('Filter changes');
+      await filter.focus();
+      const older = await list.innerText();
+      await owner.json({ action: 'save', trip: { ...trip, title: 'Long weekend' }, expectedRevision: trip.revision });
+      await shared.getByText('Revision 12', { exact: true }).waitFor();
+      assert.equal(await list.innerText(), older);
+      assert.equal(await filter.inputValue(), 'spending');
+      assert.ok(await filter.evaluate(node => node === document.activeElement));
+    }
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+  await invite({ action: 'update', email, expectedVersion: version, role: 'viewer',
+    permissions: { spending: false, reservations: false } });
+  await shared.getByText('Access ended', { exact: true }).waitFor();
+  assert.equal(await panel(shared).count(), 0);
+  assert.ok([401, 403].includes((await read(scope)).status));
+  const restricted = await login();
+  assert.equal(restricted.role, 'viewer');
+  assert.equal((await read(restricted.scope, { topic: 'all', before: before.next })).status, 409);
+  assert.deepEqual((await (await read(restricted.scope, { topic: 'spending', before: null })).json()).entries, []);
+  await shared.reload();
+  await button(shared, 'Change history').tap();
+  await panel(shared).getByText('Revision 2 · Editor', { exact: true }).waitFor();
+  assert.deepEqual(await panel(shared).locator('li > strong').allTextContents(), [
+    'Revision 12 · Owner', 'Revision 2 · Editor', 'Revision 1 · Owner',
+  ]);
+  assert.doesNotMatch(await panel(shared).innerText(), /Payment|spending|access|reservation|private/i);
+  await invite({ action: 'revoke', email });
+  await shared.getByText('Access ended', { exact: true }).waitFor();
+  assert.ok([401, 403].includes((await read(restricted.scope)).status));
+  assert.deepEqual((await owner.json(query)).entries.map(entry => entry.changes[0].operation),
+    ['revoked', 'edited', 'joined', 'invited']);
+  assert.deepEqual(errors, []);
+});
+
 test('the owner can restore a deleted copy after repeating the same choices in another dialog', async t => {
   const { owner, tripId, page, click, bin, open, errors } = await trashPage(t);
   const title = 'Copy of Original trip';
@@ -2658,6 +2789,45 @@ test('expiry after a lost payment reply keeps a manual copy and one committed ex
   const { trip: latest } = await owner.json({ action: 'load', tripId: trip.tripId });
   assert.deepEqual(latest.expenses.map(item => [item.expenseId, item.amountMinor]), [[id, 725]]);
   assert.equal(calls.filter(([action]) => action === 'save').length, 1);
+});
+
+test('one planner revision privately groups only the traveler links it actually cleared', async t => {
+  const { client, ownerUid, guest, outsider, advance } = await setup(t);
+  const owner = client(), visitor = client();
+  await owner.login(ownerUid);
+  const { trip } = await owner.json({ action: 'save', expectedRevision: null,
+    trip: createTrip({ title: 'Weekend', participants: ['First', 'Second', 'Third'] }) });
+  const { tripId } = trip;
+  const manage = input => owner.json({ action: 'invitations', tripId, input });
+  for (const [index, identity] of [guest, outsider].entries()) {
+    const email = address(identity);
+    const listing = await manage({ action: 'invite', email, role: 'viewer' });
+    const member = listing.members.find(row => row.email === email);
+    await manage({ action: 'link', email, participantId: trip.participants[index].id,
+      expectedVersion: member.version, expectedRosterVersion: listing.rosterVersion });
+  }
+  advance();
+  await visitor.login(guest);
+  await visitor.json({ action: 'select', tripId });
+  const { scope } = await (await visitor.send('/shared/api', { action: 'load' })).json();
+  const renamed = updateTrip(trip, { title: 'Day trip', participants: ['A', 'B', 'C'] });
+  const request = { action: 'save', trip: renamed, expectedRevision: trip.revision };
+  const saved = (await owner.json(request)).trip;
+  assert.equal((await owner.api(request)).status, 409);
+  const roster = await manage({ action: 'list' });
+  assert.deepEqual(roster.members.map(row => row.participantId), [null, null]);
+  const input = { topic: 'all', before: null };
+  const history = await owner.json({ action: 'history', tripId, input });
+  const rows = history.entries.filter(entry => entry.revision === saved.revision);
+  assert.equal(rows.length, 1);
+  assert.deepEqual(rows[0].changes, [
+    { item: 'trip', operation: 'edited' }, { item: 'details', operation: 'edited' },
+    { item: 'access', operation: 'unlinked', count: 2 },
+  ]);
+  assert.doesNotMatch(JSON.stringify(history), /First|Second|Third|@|participantId|travelerId/);
+  const visible = await (await visitor.send('/shared/api', { action: 'history', scope, input })).json();
+  assert.deepEqual(visible.entries[0].changes, [{ item: 'trip', operation: 'edited' }]);
+  assert.doesNotMatch(JSON.stringify(visible), /access|unlinked|details|private/);
 });
 
 for (const [role, change, names] of [

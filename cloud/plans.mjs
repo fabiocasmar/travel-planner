@@ -1,5 +1,6 @@
 // This adapter runs behind the trusted application boundary. Never pass a
 // client-supplied role, transaction callback, snapshot replacement or clock.
+import { historyPage, revisionActivity } from './activity.mjs';
 import { openTaskCount } from '../src/domain/checklist.mjs';
 import { invalidate } from './manifest.mjs';
 import { requireFields, validateId } from '../src/domain/validation.mjs';
@@ -47,8 +48,12 @@ export async function readSharedPlan({ tx, trip }) {
 export function tripSummary(value) {
   const { tripId, title, destinations, startDate, endDate, revision, days } = value;
   const { stage, timeWindow, archived } = planningOf(value);
-  return { tripId, title, destinations, startDate, endDate, revision, openTasks: openTaskCount(value), planning: { stage, timeWindow, archived },
+  const summary = { tripId, title, destinations, startDate, endDate, revision, openTasks: openTaskCount(value), planning: { stage, timeWindow, archived },
     days: days.map(({ dayId, date, offset }) => ({ dayId, date, offset })) };
+  // Leave room in the registry for the 32 KiB log, the owner and
+  // Firestore's per-document overhead, including unusually long trips.
+  check(Buffer.byteLength(JSON.stringify(summary)) <= 950000, 'Trip summary exceeds the shared storage limit.');
+  return summary;
 }
 
 export function writeSharedPlan(scope, next, old, operation, sourceHash = null) {
@@ -63,18 +68,21 @@ export function writeSharedPlan(scope, next, old, operation, sourceHash = null) 
   const removed = [...previous.keys()].filter(key => !parts.has(key));
   check(changed.length + removed.length <= 480 && Buffer.byteLength(JSON.stringify(changed)) <= 8000000,
     'This change exceeds the shared transaction limit.');
+  const activity = revisionActivity(scope, next, old?.value, operation);
   invalidate(scope, 'trips');
   const collection = trip.collection('parts');
   for (const [key, row] of changed) tx.set(collection.doc(key), row);
   for (const key of removed) tx.delete(collection.doc(key));
-  if (!old) tx.create(trip, marker(next));
-  else {
+  if (!old) {
+    scope.initialRegistry.activity = activity;
+    tx.create(trip, marker(next));
+  } else {
     tx.set(trip, marker(next));
-    // A private planner save ends every guest inverse, regardless of
-    // what changed. Shared facts and payments can carry a live one forward.
-    tx.update(scope.db.collection('tripAccess').doc(trip.id), {
-      summary: tripSummary(next), guestUndoRevision: scope.keepGuestUndo ? next.revision : null,
-    });
+    // A private planner save ends guest undo even when there is no new
+    // history entry. Keep both fields in the same registry transaction.
+    const registry = { summary: tripSummary(next), guestUndoRevision: scope.keepGuestUndo ? next.revision : null };
+    if (activity !== scope.activity) registry.activity = activity;
+    tx.update(scope.db.collection('tripAccess').doc(trip.id), registry);
   }
   if (!old || old.value.currentVersionId !== next.currentVersionId) {
     tx.create(trip.collection('versions').doc(next.currentVersionId), {
@@ -593,6 +601,13 @@ export function createCloudTrips(access) {
       });
     },
 
+    async history(token, id, input, expectedScope) {
+      return access.withTrip(token, id, 'read', scope => {
+        verifyScope(scope, expectedScope);
+        return historyPage(scope, input);
+      });
+    },
+
     async preview(token, id, proposal, expectedScope) {
       return access.withTrip(token, id, 'read', async scope => {
         verifyScope(scope, expectedScope);
@@ -727,12 +742,16 @@ export async function applySharedRequest(scope, input, contention) {
   }
   next.revision = current.value.revision + 1;
   checkTrip(next);
+  // A same-day move can shift several stops. Keep only the reviewed
+  // target for matching positions in memory after validating the proposal.
+  const edits = type === 'approve' ? request.operation.preview.proposal.operations : [];
+  const reviewedVisitId = edits.length === 1 && edits[0].type === 'moveVisit' ? edits[0].visitId : undefined;
   // Project the new version with the same checks used by load and replay.
   // Its operation is already known, so this requires no read after a write.
   const origin = current.value.currentVersionId === next.currentVersionId ? source : type;
   const showUndo = canUndo(scope, next, origin);
   const keepGuestUndo = Boolean(origin && (next.routeUndo || next.proposalUndo));
-  const result = writeSharedPlan({ ...scope, keepGuestUndo }, next, current, type);
+  const result = writeSharedPlan({ ...scope, reviewedVisitId, keepGuestUndo }, next, current, type);
   if (!showUndo) result.trip = hideUndo(next);
   tx.create(receipt, { hash, revision: next.revision, versionId: next.currentVersionId });
   return result;

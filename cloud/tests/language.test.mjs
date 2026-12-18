@@ -18,7 +18,7 @@ test('hosted controls, sign-in and shared modules have translated message keys',
     [login, ['google-start']],
     [{ ...planner, ...shared, ...owner }, ['../src/ui/hosted', '../src/ui/cloud-usage', '../src/ui/cloud-trash',
       '../src/ui/draft-fields', '../src/ui/drafts', '../src/ui/owner-conflicts']],
-    [shared, ['guest', 'sync/app', 'sync/start', 'sync/offline-ui', 'sync/invitations', 'sync/itinerary', 'sync/payments', 'sync/remote-chat',
+    [shared, ['guest', 'sync/app', 'sync/activity', 'sync/start', 'sync/offline-ui', 'sync/invitations', 'sync/itinerary', 'sync/payments', 'sync/remote-chat',
       '../src/integrations/private-files']],
   ]) {
     for (const [key, translation] of Object.entries(catalog)) {
@@ -112,4 +112,17 @@ test('bound text, accessible labels and placeholders have translations in every 
   const missing = { ...shared };
   delete missing['Travel Planner / Shared trip'];
   await assert.rejects(check('shared trip', trip, missing), /lacks Travel Planner \/ Shared trip/);
+});
+
+test('change history localizes filters, roles, positions, operations and delayed statuses', () => {
+  for (const key of [
+    'All changes', 'Itinerary', 'Spending', 'Reservations', 'Private changes', 'Owner', 'Editor', 'Viewer',
+    'Trip', 'Stop', 'Payment', 'Reservation', 'Stop estimate', 'Visit record', 'Settlement', 'Private details',
+    'Guest access', 'Created', 'Shared', 'Restored', 'Added', 'Removed', 'Edited', 'Moved', 'Completed', 'Reversed',
+    'Approved', 'Undone', 'Rescheduled', 'Invited', 'Joined', 'Revoked', 'Linked traveler', 'Unlinked traveler',
+    'Change history', 'Filter changes', 'Older changes', 'Latest changes', 'Loading changes…', 'Trip history',
+    'Some earlier changes could not be read.', 'History unavailable. Reload the latest changes.',
+    'Newest first. Positions refer to the time of each change. Each filter shows up to 50 entries. Older details can expire separately.',
+    'Day {0} · {1}', 'Pending · {0}', '{0} and {1} more', 'Revision {0} · {1}', 'Access · {0}',
+  ]) assert.ok(shared[key]?.trim(), key);
 });
