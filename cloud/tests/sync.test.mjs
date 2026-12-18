@@ -53,7 +53,7 @@ async function fixture(t, { files = false, invitations, remoteMcp, local = museu
     if (uid !== 'host') {
       const role = uid === 'reader' ? 'viewer' : 'editor';
       const grant = await access.issueInvitation('host', tripId, { recipientUid: uid, role,
-        permissions: { spending: true, reservations: true } });
+        permissions: { spending: true, reservations: true, spendingVersion: 2 } });
       await access.redeemInvitation(uid, tripId, grant.code);
     }
   }
@@ -728,7 +728,7 @@ test('a passed departure or replacement membership invalidates a shared delay ca
   await access.revoke('host', tripId, 'partner');
   assert.equal((await post('partner', { action: 'apply', scope, input })).status, 403);
   const invite = await access.issueInvitation('host', tripId, { recipientUid: 'partner', role: 'editor',
-    permissions: { spending: true, reservations: true } });
+    permissions: { spending: true, reservations: true, spendingVersion: 2 } });
   await access.redeemInvitation('partner', tripId, invite.code);
   const renewed = await load();
   assert.equal((await post('partner', { action: 'apply', scope: renewed.scope, input })).status, 409);
@@ -926,16 +926,17 @@ test('language changes preserve private file selection, retention and a pending 
 test('an incomplete shared sign-out stays visible in both languages after a failed request', async t => {
   const { shared } = await import('../../src/i18n/shared.mjs');
   const { phone, trip } = await fixture(t);
-  const { page, tap } = await phone('partner');
+  const { page } = await phone('partner');
   let exits = 0;
   await page.route('**/shared/api', route => {
     if (route.request().postDataJSON().action !== 'signOut') return route.continue();
     exits++;
     return route.fulfill({ status: 503 });
   });
-  await tap('Sign out');
+  await page.getByRole('button', { name: 'Sign out', exact: true }).press('Enter');
   const warning = 'Sign-out incomplete. Sign out of the host and clear site data on this device.';
   await page.getByText(warning, { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'status');
   for (const language of ['es', 'en', 'es']) {
     await page.locator('#language').selectOption(language);
     assert.equal(await page.locator('#status').innerText(), language === 'es' ? shared[warning] : warning);
@@ -1756,7 +1757,7 @@ test('only the owner can record and reverse a settlement, even on replay or afte
   assert.deepEqual(newer.trip.spending, guest.trip.spending);
   assert.doesNotMatch(JSON.stringify(newer), /first-transfer|settlements|Private entry|refund/i);
   const preview = await access.withTrip('host', trip.tripId, 'owner',
-    scope => previewGuest(scope, 'editor', { spending: true, reservations: true }));
+    scope => previewGuest(scope, 'editor', { spending: true, reservations: true, spendingVersion: 2 }));
   assert.deepEqual(preview.trip, newer.trip);
   const undo = { key: 'reverse-one', base: baseOf(retry.trip), operation: {
     type: 'reverseSettlement', settlementId: settlement.settlementId,
@@ -3039,3 +3040,54 @@ test('renaming a stop cannot drop an unpriced leg on a protected day', async t =
   assert.deepEqual(await result.json(), { reason: 'protected' });
   assert.deepEqual((await plans.load('host', trip.tripId)).trip, trip);
 });
+
+for (const finishHidden of [false, true]) {
+  test('a pending invitation keeps its status through an access check · hidden reply ' + finishHidden, async t => {
+    const entered = Promise.withResolvers(), released = Promise.withResolvers();
+    const { phone } = await fixture(t, {
+      async invitations({ input }) {
+        if (input.action === 'invite') {
+          entered.resolve();
+          await released.promise;
+        }
+        return { members: [] };
+      },
+    });
+    const { page, text, tap, fill } = await phone('host');
+    try {
+      await tap('Manage access');
+      const address = page.getByLabel('Google account email');
+      await fill('Google account email', ['friend','example.invalid'].join('@'));
+      await focused(address);
+      await visibility(page, true);
+      const status = page.locator('#status');
+      await focused(status);
+      await visibility(page, false);
+      await text('Confirmed');
+      await focused(address);
+      await tap('Invite');
+      await entered.promise;
+      const result = page.locator('#extensions .invitations [role=status]');
+      await focused(result);
+      await visibility(page, true);
+      await focused(status);
+      if (finishHidden) {
+        released.resolve();
+        await page.getByText(/Invitation saved/).waitFor({ state: 'attached' });
+      }
+      await visibility(page, false);
+      await text('Confirmed');
+      await focused(result);
+      released.resolve();
+      await page.getByText(/Invitation saved/).waitFor();
+      await focused(result);
+      await address.focus();
+      await visibility(page, true);
+      const language = page.locator('#language');
+      await language.focus();
+      await visibility(page, false);
+      await text('Confirmed');
+      await focused(language);
+    } finally { released.resolve(); }
+  });
+}

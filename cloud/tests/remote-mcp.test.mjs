@@ -682,7 +682,7 @@ async function booked(status, { reservations = false, spending = false, day = 0,
   }
   const { trip } = await library({ uid: 'owner', token: 'owner' },
     { action: 'save', expectedRevision: null, trip: bookedTrip });
-  return invited(trip, 'editor', { spending, reservations });
+  return invited(trip, 'editor', { spending, reservations, ...(spending && { spendingVersion: 2 }) });
 }
 
 test('delegated reads disclose a confirmed stop only within the guest reservation permission', async () => {

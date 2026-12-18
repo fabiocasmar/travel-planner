@@ -214,7 +214,22 @@ function checkDelayAccess(trip, permissions, query) {
   checkProtectedDetails(canUseReservationTiming(trip, permissions.reservations, day));
 }
 
-// Use the same gross amounts for shared receipts, shares, debts and totals.
+// Reimbursements in the shared ledger offset opposite payments between
+// the same two people. They never reveal private refunds or settlements.
+function netDebts(debts) {
+  const pairs = new Map();
+  for (const { fromId, toId, amountMinor } of debts) {
+    const [a, b] = fromId < toId ? [fromId, toId] : [toId, fromId];
+    const key = JSON.stringify([a, b]);
+    const net = (pairs.get(key)?.net ?? 0) + (fromId === a ? amountMinor : -amountMinor);
+    check(Number.isSafeInteger(net));
+    pairs.set(key, { a, b, net });
+  }
+  return [...pairs.values()].filter(pair => pair.net !== 0).map(({ a, b, net }) => ({
+    fromId: net > 0 ? a : b, toId: net > 0 ? b : a, amountMinor: Math.abs(net),
+  }));
+}
+
 // Paid and forecast totals are gross for everyone. Only the owner can
 // see group balances adjusted for private refunds and repayments.
 function spendingView(trip, owner) {
@@ -257,7 +272,7 @@ function spendingView(trip, owner) {
     spending: {
       paidMinor: ledger.spentMinor, knownMinor: report.knownMinor, incomplete: report.incomplete,
       accounts: ledger.participants.map(({ id, paidMinor, spentMinor }) => ({ id, paidMinor, spentMinor })),
-      sharedPaidMinor: ledger.sharedPaidMinor, sharedSpentMinor: ledger.sharedSpentMinor, debts: ledger.debts,
+      sharedPaidMinor: ledger.sharedPaidMinor, sharedSpentMinor: ledger.sharedSpentMinor, debts: netDebts(ledger.debts),
     },
   };
 }
