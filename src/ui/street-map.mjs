@@ -49,7 +49,7 @@ export function mountStreets(container, frame, redraw) {
     label, load);
   section.append(details, stop, message);
   container.append(section);
-  let enabled = false, current, timer, deadline, hasView = false;
+  let enabled = false, current, timer, hasView = false;
   const images = new Map();
   const events = new AbortController();
   function controls() {
@@ -62,8 +62,7 @@ export function mountStreets(container, frame, redraw) {
 
   function cancel() {
     clearTimeout(timer);
-    clearTimeout(deadline);
-    current?.abort();
+    current?.controller.abort();
     current = null;
   }
 
@@ -92,27 +91,35 @@ export function mountStreets(container, frame, redraw) {
 
   // Normal browser HTTP caching applies. Retain decoded images only while
   // on screen. Cancel work on pan and wait for gestures to settle.
-  async function request(addresses, batch) {
+  async function request(batch) {
     if (batch !== current || document.hidden || !container.isConnected) return;
-    deadline = setTimeout(unavailable, 8000);
-    const missing = [...addresses].filter(address => !images.has(address));
+    const { signal } = batch.controller;
+    const missing = [...batch.addresses].filter(address => !images.has(address));
     async function worker() {
-      while (missing.length && !batch.signal.aborted) {
+      while (missing.length && !signal.aborted) {
         const address = missing.shift();
-        const image = await tile(address, batch.signal);
-        if (batch.signal.aborted || !container.isConnected) {
+        // Bound each fetch and decode independently. A slow queue can
+        // finish, but progress on one worker cannot hide a stalled peer.
+        const deadline = setTimeout(() => { if (batch === current) unavailable(); }, 8000);
+        const clear = () => clearTimeout(deadline);
+        signal.addEventListener('abort', clear, { once: true });
+        let image;
+        try { image = await tile(address, signal); }
+        finally {
+          clear();
+          signal.removeEventListener('abort', clear);
+        }
+        if (signal.aborted || !container.isConnected) {
           image.close();
           return;
         }
         images.set(address, image);
+        redraw();
       }
     }
     try {
       await Promise.all([worker(), worker()]);
-      if (batch !== current) return;
-      clearTimeout(deadline);
-      message.textContent = t('Street map active.');
-      redraw();
+      if (batch === current) current = null;
     } catch {
       if (batch === current) unavailable();
     }
@@ -123,10 +130,13 @@ export function mountStreets(container, frame, redraw) {
       hasView = Boolean(view);
       controls();
       if (!enabled) return;
-      cancel();
       const tiles = view ? visibleTiles(view) : [];
       const key = row => [row.zoom, row.column, row.row].join('/');
       const addresses = new Set(tiles.map(key));
+      // Painting a completed tile must not restart either worker or
+      // debounce the same viewport again.
+      if (dragging || (current && (current.addresses.size !== addresses.size
+          || tiles.some(row => !current.addresses.has(key(row)))))) cancel();
       for (const [address, image] of images) {
         if (addresses.has(address)) continue;
         image.close();
@@ -136,14 +146,13 @@ export function mountStreets(container, frame, redraw) {
         const image = images.get(key(row));
         if (image) ctx.drawImage(image, row.x, row.y, row.size, row.size);
       }
-      if (!tiles.length) message.textContent = '';
-      else if (addresses.size !== images.size) {
-        message.textContent = t('Loading street detail…');
-        if (!dragging) {
-          const batch = current = new AbortController();
-          timer = setTimeout(() => request(addresses, batch), 200);
-        }
-      } else message.textContent = t('Street map active.');
+      const missing = addresses.size !== images.size;
+      const status = !tiles.length ? '' : missing ? t('Loading street detail…') : t('Street map active.');
+      if (message.textContent !== status) message.textContent = status;
+      if (missing && !dragging && !current) {
+        const batch = current = { controller: new AbortController(), addresses };
+        timer = setTimeout(() => request(batch), 200);
+      }
     },
     close() {
       cancel();

@@ -39,13 +39,22 @@ function localLayer(ctx, view) {
   ctx.strokeStyle = '#617f802e';
   ctx.lineWidth = 1;
   ctx.stroke();
+}
+
+function regionalLocator(ctx, view, markers) {
   if (view.zoom < 4) return;
   // A small regional locator keeps a close-up inland view recognizable.
   const width = Math.min(126, view.width * .35), height = width * .65;
+  // Leave the scale bar and the full 44 px touch targets plus their
+  // focus outlines clear. On a crowded map the stops take priority.
+  const right = view.width - width - 8, bottom = view.height - height - 8;
+  const position = [[right, 8], [right, bottom], [8, bottom], [8, 42]].find(([left, top]) =>
+    markers.every(({ x, y }) => x + 26 < left || x - 26 > left + width || y + 26 < top || y - 26 > top + height));
+  if (!position) return;
   const locator = width * 2;
   const west = width / 2 - locator * view.x;
   ctx.save();
-  ctx.translate(view.width - width - 8, 8);
+  ctx.translate(...position);
   ctx.beginPath();
   ctx.rect(0, 0, width, height);
   ctx.clip();
@@ -124,7 +133,7 @@ function trace(ctx, pins, view) {
   ctx.setLineDash([]);
 }
 
-export function paintMap(canvas, view, pins, street, dragging) {
+export function paintMap(canvas, view, pins, street, dragging, markers) {
   const ratio = Math.min(2, window.devicePixelRatio || 1);
   canvas.width = Math.round(view.width * ratio);
   canvas.height = Math.round(view.height * ratio);
@@ -133,5 +142,6 @@ export function paintMap(canvas, view, pins, street, dragging) {
   localLayer(ctx, view);
   street?.paint(ctx, view, dragging);
   trace(ctx, pins, view);
+  regionalLocator(ctx, view, markers);
   scaleBar(ctx, view);
 }
