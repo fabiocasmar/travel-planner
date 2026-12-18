@@ -794,7 +794,8 @@ test('an unavailable timing cache cannot block an unsent visit or introduce stal
   store.save(snapshot, ['day0']);
   const key = [...values.keys()].find(k => k !== daysKey);
   const old = values.get(key);
-  assert.doesNotMatch(old, /London|Pier|Tower|visit0|day0/);
+  assert.deepEqual(JSON.parse(old).estimates, [[25, 'Europe/London']]);
+  assert.doesNotMatch(old, /Pier|Tower|visit0|day0/);
   snapshot.trip.revision++;
   store.refresh(snapshot);
   values.set(key, old);
@@ -825,4 +826,47 @@ test('a previous self-hosted single-day reader can reopen a refreshed copy and q
   const current = reopen().read();
   assert.equal(current.snapshot.trip.days[0].visits[0].lead, 26);
   assert.deepEqual(current.pending, pending);
+});
+
+test('an inferred zone never becomes explicit when timing data is missing during review', async () => {
+  for (const loss of ['removed', 'full', 'broken']) {
+    const { store, reopen, storage, snapshot, values } = personalDays();
+    const stop = snapshot.trip.days[0].visits[0];
+    Object.assign(stop, { zone: 'Europe/London', timeZone: '', lead: 14 });
+    const key = daysKey + ':approach';
+    if (loss === 'full') {
+      const write = storage.setItem;
+      storage.setItem = (name, raw) => {
+        if (name === key) throw new Error('Full');
+        write(name, raw);
+      };
+    }
+    store.save(snapshot, ['day0']);
+    store.confirm('visit0', '2038-03-20');
+    const expected = store.read().pending;
+    if (loss === 'removed') values.delete(key);
+    if (loss === 'broken') values.set(key, 'corrupt');
+    const copy = reopen();
+    snapshot.trip.revision++;
+    stop.zone = 'Europe/Paris';
+    const review = {};
+    assert.equal(await reconcileDays(copy, async action => {
+      assert.equal(action, 'load');
+      return snapshot;
+    }, false, false, review), 'conflict');
+    assert.equal(review.offer?.revision, snapshot.trip.revision, loss);
+    assert.equal(JSON.parse(values.get(daysKey)).snapshot.trip.days[0].visits[0].timeZone, '');
+    assert.deepEqual(copy.read().pending, expected);
+    const writes = [];
+    assert.equal(await reconcileDays(copy, async (action, { input }) => {
+      if (action === 'apply') {
+        writes.push(input);
+        snapshot.trip.visitFacts.push(...input.operation.completions);
+        snapshot.trip.revision++;
+      }
+      return snapshot;
+    }, false, false, { approved: review.offer }), 'confirmed');
+    assert.equal(writes.length, 1);
+    assert.deepEqual(writes[0].operation, expected.operation);
+  }
 });

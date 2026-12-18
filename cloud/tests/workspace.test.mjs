@@ -3156,6 +3156,9 @@ test('Today advances an opted-in offline copy and reconnects once without exposi
   await page.getByText('Visits confirmed', { exact: true }).waitFor();
   assert.equal((await load()).revision, 2);
   await card.getByRole('heading', { name: 'Quay' }).waitFor();
+  assert.equal(await page.evaluate(() => navigator.onLine), true);
+  assert.match(await card.innerText(), /Directions are available in the live trip/);
+  assert.doesNotMatch(await card.innerText(), /Reconnect for directions|Google Maps/);
   assert.equal((await load()).visitFacts.length, 1);
   const saved = await page.evaluate(key => localStorage.getItem(key), daysKey);
   assert.doesNotMatch(saved, /Private origin|Owner note|Private code|07:15|:8462\b|Breakfast|amountMinor|Other day/);

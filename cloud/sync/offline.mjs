@@ -134,19 +134,30 @@ function batch(snapshot, key, entries) {
 }
 
 // Older cached readers reject extra fields in the v2 queue. Keep its exact
-// stop shape. Only duration and a flag for inferred time zones need separate
+// stop shape. Only duration and a verified inferred time zone need separate
 // storage. A missing, mismatched or full cache cannot invalidate a visit.
 function dropTiming(storage, key = daysKey) {
   try { storage.removeItem(key + ':approach'); } catch { /* Optional display estimates. */ }
 }
 
+function advisoryZone(value) {
+  if (!value || typeof value !== 'string' || value.length > 100) return null;
+  try { return new Intl.DateTimeFormat('en', { timeZone: value }).resolvedOptions().timeZone; }
+  catch { return null; }
+}
+
+function canonical(value, estimates) {
+  return JSON.stringify(value, (key, data) => key === 'visits' ? data.map(({ lead, zone, ...stop }) => {
+    // Preserve the explicit timeZone field even when an optional estimate
+    // cannot be stored. The queue must remain comparable by older readers.
+    estimates?.push([lead ?? null, advisoryZone(zone)]);
+    return stop;
+  }) : data);
+}
+
 function writeSelection(storage, value, slot = daysKey) {
   const estimates = [];
-  const raw = JSON.stringify(value, (key, data) => key === 'visits' ? data.map(({ lead, zone, ...stop }) => {
-    estimates.push([lead ?? null, Boolean(zone)]);
-    return { ...stop, timeZone: stop.timeZone || zone || '' };
-  }) : data);
-  storage.setItem(slot, raw);
+  storage.setItem(slot, canonical(value, estimates));
   if (!estimates.some(([lead, inferred]) => lead !== null || inferred)) return dropTiming(storage, slot);
   try {
     storage.setItem(slot + ':approach', JSON.stringify({
@@ -163,14 +174,12 @@ function addTiming(storage, value, slot = daysKey) {
     const visits = value.snapshot.trip.days.flatMap(day => day.visits);
     const { estimates } = saved;
     if (!Array.isArray(estimates) || estimates.length !== visits.length || !estimates.every(row =>
-      Array.isArray(row) && row.length === 2 && typeof row[1] === 'boolean'
+      Array.isArray(row) && row.length === 2 && (row[1] === null || typeof row[1] === 'string')
       && (row[0] === null || (counter(row[0]) && row[0] <= 1440)))) return;
     visits.forEach((stop, i) => {
       const [lead, inferred] = estimates[i];
-      if (inferred && stop.timeZone) {
-        stop.zone = stop.timeZone;
-        stop.timeZone = '';
-      }
+      const zone = advisoryZone(inferred);
+      if (zone && !stop.timeZone) stop.zone = zone;
       if (lead !== null) stop.lead = lead;
     });
   } catch { /* An unavailable estimate must never block an existing queue. */ }
@@ -243,7 +252,9 @@ export function deviceDays(storage, clock = Date.now) {
     // Compare the full queue, not just its key. A second tab can append
     // another visit while the first tab is checking its connection.
     replace(expected, next) {
-      if (JSON.stringify(read()) !== JSON.stringify(expected)) return false;
+      // An advisory entry can disappear between sealing and the receipt.
+      // Compare every authoritative field, including all queued operations.
+      if (canonical(read()) !== canonical(expected)) return false;
       if (!next) clear();
       else write(next);
       return true;

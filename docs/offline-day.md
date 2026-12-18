@@ -84,9 +84,11 @@ show an itinerary estimate. Check live booking times before leaving.
 The copy contains no departure origin, fare or reservation record.
 Timing estimates use an optional entry alongside the saved copy so an
 older reader can still open the original visit queue. The entry holds
-durations, flags for inferred zones, a revision and a local selection
-identifier or save time. It contains no names, places or time zone text.
-A missing or unreadable estimate never deletes a pending visit.
+durations, validated route time zones, a revision and a local selection
+identifier or save time. It contains no trip or stop names, street
+addresses or coordinates.
+A missing or unreadable estimate never deletes a pending visit or
+blocks review of a route-only edit. Open the live trip for directions.
 
 A late stop remains available for two hours after its scheduled start
 if the local date changes. **Yesterday** identifies the previous date.

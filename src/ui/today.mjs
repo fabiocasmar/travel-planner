@@ -100,7 +100,7 @@ export function todayCard(trip, { complete, weather, offline = false, queued = f
       leave.textContent = guidance(plan);
       conditions.textContent = weather?.(plan, now) || t('Weather unavailable in this view.');
       notice.textContent = !plan.stop.location?.trim() ? t('Location missing. Directions unavailable.')
-        : t('Reconnect for directions.');
+        : trip.offlineDay ? t('Directions are available in the live trip.') : t('Reconnect for directions.');
     }
     timer = setTimeout(refresh, 60000 - now % 60000 + 10);
   }
