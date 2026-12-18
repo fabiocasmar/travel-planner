@@ -119,6 +119,9 @@ export function mountPoll(container, { role, request, trip, applied }) {
       if ([401, 403].includes(cause.status)) {
         render();
         report('Poll access ended. Reopen the trip.');
+      } else if ((cause.status === 409 && input.replaceInvalid)
+          || (cause.status === 422 && input.op === 'load' && recheckOpening)) {
+        report('The poll or trip changed. Copy your options before reopening the trip.');
       } else if (cause.status === 409 && input.op === 'open') {
         recheckOpening = true;
         report('Your options are still here. Try opening again to check the latest revision, or cancel to see the current poll.');
@@ -127,6 +130,11 @@ export function mountPoll(container, { role, request, trip, applied }) {
         report(applied && (input.op === 'preview' || input.op === 'apply')
           ? 'The poll or trip changed. Reopen the trip and review the outcome again.'
           : 'The poll or trip changed. Refresh the poll or reopen the trip.');
+      } else if (cause.status === 422 && input.op === 'load') {
+        render();
+        if (owner) body.append(button('Replace unreadable poll', () => create(null, true)));
+        report(owner ? 'This poll cannot be read. You can replace it or try refreshing.'
+          : 'This poll cannot be read. Ask the owner to replace it.');
       } else if (cause.status === 422) {
         report(input.op === 'open' ? 'Use distinct public options without contact or booking details.'
           : 'Check the selected option or day. Refresh the poll before trying again.');
@@ -136,11 +144,13 @@ export function mountPoll(container, { role, request, trip, applied }) {
     }
   }
   function load() {
+    recheckOpening = false;
     lock(false);
     void send({ op: 'load' }, show);
   }
 
-  function create(previous) {
+  function create(previous, replacing = false) {
+    error.hidden = true;
     bindText(status, () => '');
     recheckOpening = false;
     const topic = select('Poll topic', [...topics].map(([value, key]) => [value, () => t(key)]));
@@ -163,12 +173,15 @@ export function mountPoll(container, { role, request, trip, applied }) {
     add();
     add();
     const share = choice('checkbox', node('span', 'These choices are safe to share with everyone on this trip.'));
+    const replace = replacing && choice('checkbox', node('span',
+      'I understand that replacing this unreadable poll deletes its votes and results.'));
     const key = crypto.randomUUID();
     let opening;
     const open = button('Open poll', () => {
       const labels = fields.map(field => field.value.trim()).filter(Boolean);
       if (labels.length < 2) return report('Enter at least two options.', fields.find(field => !field.value.trim()));
       if (!share.input.checked) return report('Confirm that everyone can see these choices.', share.input);
+      if (replace && !replace.input.checked) return report('Confirm that the unreadable poll can be deleted.', replace.input);
       const publish = () => {
         // The server identifies an opening by the entire request. After
         // an unknown result retry it exactly, even if a watch has advanced.
@@ -176,7 +189,7 @@ export function mountPoll(container, { role, request, trip, applied }) {
         const kind = topic.menu.value;
         if (!opening || recheckOpening || opening.kind !== kind || opening.labels.length !== labels.length
             || labels.some((label, index) => label !== opening.labels[index])) {
-          opening = { op: 'open', previous: previous?.id ?? null, key, kind,
+          opening = { op: 'open', previous: previous?.id ?? null, key, kind, ...(replacing && { replaceInvalid: true }),
             expectedRevision: Math.max(trip().revision, openRevision), labels, confirmed: true };
         }
         recheckOpening = false;
@@ -193,15 +206,17 @@ export function mountPoll(container, { role, request, trip, applied }) {
       });
     }, true);
     const changed = () => editing(topic.menu.selectedIndex !== 0 || share.input.checked
-      || fields.some(field => field.value !== ''));
+      || (replace && replace.input.checked) || fields.some(field => field.value !== ''));
     share.input.onchange = changed;
+    if (replace) replace.input.onchange = changed;
     options.oninput = topic.menu.onchange = () => {
       share.input.checked = false;
+      if (replace) replace.input.checked = false;
       changed();
     };
     render(node('p', 'Enter two to eight public names. Keep private prices, contacts, links and booking details out.'),
       ...(previous ? [node('p', 'Opening another poll replaces these results. It does not undo an applied decision.', 'notice')] : []),
-      topic.wrapper, options, more, share.wrapper, open, button('Cancel', () => load()));
+      topic.wrapper, options, more, share.wrapper, ...(replace ? [replace.wrapper] : []), open, button('Cancel', () => load()));
     refresh.hidden = true;
     fields[0].focus();
   }

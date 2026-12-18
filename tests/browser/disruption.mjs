@@ -22,7 +22,8 @@ function evening(substitute) {
     plan = addVisit(plan, dayId, { name: 'Workshop', durationMinutes: 10, timeZone: 'UTC', mode: 'walking', estimateMinor: 500 });
     const id = plan.days[0].visits.at(-1).visitId;
     plan = configureRoute(postponeVisit(plan, id), { stops: [{ visitId: id, alwaysOpen: true }],
-      legs: [leg(lookout, id, 5), leg(id, dinner, substitute === 'missing' ? null : 5)] });
+      legs: [leg(lookout, id, 5), leg(id, dinner, substitute === 'missing' ? null : 5),
+        ...(substitute === 'bridge' ? [leg(lookout, dinner, null), leg(null, dinner, null)] : [])] });
   }
   return { trip: plan, book };
 }
@@ -112,7 +113,8 @@ for (const engine of [chromium, webkit]) test(engine.name() + ' offline day repl
   await tap('Approve changes');
   await dialog.waitFor({ state: 'detached' });
   const approved = await saved();
-  assert.ok(approved.pendingVisits.some(row => row.visitId === book));
+  assert.deepEqual(approved.pendingVisits.map(row => row.visitId), [book]);
+  assert.deepEqual(approved.days[0].visits.map(row => row.name), ['Gallery', 'Lookout', 'Dinner']);
   assert.deepEqual(approved.expenses, initial.expenses);
   assert.deepEqual(approved.reservations, initial.reservations);
   await tap('Undo approved change');
@@ -191,8 +193,8 @@ for (const [engine, lang] of [[chromium, 'en'], [webkit, 'es']]) test('unavailab
   assert.deepEqual(errors, []);
 });
 
-test('a replacement from Pending shows the day cost and remains reversible without moving finished stops', async t => {
-  const { page, book, dialog, review, tap, saved, errors } = await openDay(t, chromium, { substitute: true });
+for (const substitute of ['direct', 'bridge']) test('a replacement from Pending preserves finished stops and undo · ' + substitute, async t => {
+  const { page, book, dialog, review, tap, saved, errors } = await openDay(t, chromium, { substitute });
   const before = await saved();
   await tap('Replan this day');
   await dialog.getByRole('combobox', { name: 'Disruption', exact: true }).selectOption('cancel');
@@ -200,6 +202,7 @@ test('a replacement from Pending shows the day cost and remains reversible witho
   await dialog.getByLabel('Replacement from Pending').selectOption({ label: 'Workshop' });
   await tap('Compare options');
   assert.match(await dialog.innerText(), /From Pending · Workshop/);
+  assert.doesNotMatch(await dialog.innerText(), /No verified time for Workshop|Enter the travel mode and minutes to Dinner/);
   assert.match(await dialog.innerText(), /Day forecast.*→/);
   await tap('Review option 1');
   await review.getByText('From Pending · Workshop', { exact: true }).waitFor();
