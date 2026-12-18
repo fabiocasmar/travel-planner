@@ -145,7 +145,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     throw new Error('Usage: node scripts/build-private-pilot.mjs [--with-remote] [--with-google] [--with-planner]');
   }
   console.log(relative(root, buildPrivatePilot(root, {
-    planner: options.includes('--with-planner') ? await buildClient(root, { hosted: true }) : undefined,
+    planner: options.includes('--with-planner') ? await buildClient(root, { hosted: true, write: false }) : undefined,
     remote: options.includes('--with-remote'), google: options.includes('--with-google'),
   })));
 }
