@@ -143,9 +143,15 @@ test('Today shows an overnight departure before midnight and enables completion 
   await panel.getByRole('heading', { name: 'Garden' }).waitFor();
 });
 
-test('Today keeps the previous night’s stop available after local midnight and records the new date', async t => {
-  const trip = tour('2030-03-02');
+for (const missingZone of [false, true]) test('Today records the previous night’s stop after midnight ' +
+  (missingZone ? 'before an unresolved local stop' : 'before an empty day'), async t => {
+  let trip = tour('2030-03-02');
   trip.days[0].visits[2].time = '23:30';
+  if (missingZone) {
+    const { dayId } = trip.days[1];
+    trip = addVisit(trip, dayId, { name: 'Hill', time: '08:00' });
+    trip = addVisit(trip, dayId, { name: 'Cafe', time: '09:00', timeZone: 'Europe/Paris' });
+  }
   const { root, dist } = workspace(t);
   await buildClient(root);
   const browser = await chromium.launch();
@@ -163,7 +169,8 @@ test('Today keeps the previous night’s stop available after local midnight and
   await picker.selectOption('1');
   assert.match(await panel.innerText(), /Yesterday.*23:30.*40 min late/s);
   await panel.getByRole('button', { name: 'Mark visited' }).tap();
-  await panel.getByText('No stops scheduled for today.', { exact: true }).waitFor();
+  await panel.getByText(missingZone ? 'Set a time zone to check the departure.' : 'No stops scheduled for today.',
+    { exact: true }).waitFor();
   assert.equal(await picker.inputValue(), '1');
   const [file] = await Promise.all([page.waitForEvent('download'),
     page.getByRole('button', { name: 'Download backup', exact: true }).tap()]);
