@@ -3353,13 +3353,14 @@ async function forecastClient(t, engine, serve, missing = false) {
     await panel.getByRole('checkbox', { name: 'Allow one request to Open-Meteo' }).check();
     await tap('Get forecast');
   };
-  const manual = async () => {
+  const manual = async (hours = 0) => {
     await tap('Add weather');
+    await page.getByLabel('Forecast age (hours)').fill(String(hours));
     await page.getByLabel('Feels like (°C)').fill('24');
     await page.getByLabel('Wind (km/h)').fill('5');
     await page.getByLabel('Rain chance (%)').fill('10');
     await page.getByRole('button', { name: 'Save weather', exact: true }).tap();
-    await panel.getByText('Fresh manual entry', { exact: true }).waitFor();
+    await panel.getByText(hours >= 6 ? 'Last saved weather' : 'Fresh manual entry', { exact: true }).waitFor();
   };
   return { owner, trip, page, panel, forecast, tap, allow, manual, requests, errors, home };
 }
@@ -3424,6 +3425,35 @@ for (const engine of [chromium, webkit]) test(engine.name() + ' weather consent 
   assert.equal(requests.length, 1);
 });
 
+for (const engine of [chromium, webkit]) test(engine.name() + ' weather consent uses a fresh forecast for clothing only while manual advice is stale', async t => {
+  const { page, panel, forecast, requests, errors, owner, trip, tap, allow, manual } =
+    await forecastClient(t, engine, forecastResponse);
+  await manual(12);
+  await allow();
+  await forecast.getByText(/Fetched 0 min ago/).waitFor();
+  assert.match(await forecast.innerText(), /Warm coat/);
+  assert.match(await forecast.innerText(), /slower pace/);
+  assert.doesNotMatch(await forecast.innerText(), /Manual entry takes priority/);
+  assert.match(await panel.innerText(), /Last saved weather/);
+  await tap('Update weather');
+  await page.getByLabel('Forecast age (hours)').fill('5.99');
+  await page.getByRole('button', { name: 'Save weather', exact: true }).tap();
+  await panel.getByText('Fresh manual entry', { exact: true }).waitFor();
+  assert.match(await forecast.innerText(), /Manual entry takes priority/);
+  assert.doesNotMatch(await forecast.innerText(), /Warm coat|slower pace/);
+  await page.clock.fastForward(40000);
+  await panel.getByText('Last saved weather', { exact: true }).waitFor();
+  assert.match(await forecast.innerText(), /Warm coat/);
+  assert.match(await forecast.innerText(), /Rain shell/);
+  assert.doesNotMatch(await forecast.innerText(), /Manual entry takes priority/);
+  const stored = (await owner.json({ action: 'private' })).entries;
+  assert.equal(stored.length, 1);
+  assert.equal(stored[0].value[0].entry.feelsLike, 24);
+  assert.equal((await owner.json({ action: 'load', tripId: trip.tripId })).trip.revision, trip.revision);
+  assert.equal(requests.length, 1);
+  assert.deepEqual(errors, []);
+});
+
 test('weather consent cancellation aborts an outstanding request and ignores its response', async t => {
   const hold = Promise.withResolvers();
   const { forecast, tap, allow, requests, panel, errors } = await forecastClient(t, chromium, async route => {
@@ -3461,7 +3491,8 @@ test('weather consent expiry hides advice without polling and manual input recov
 
 test('weather consent never sends or borrows a forecast without saved coordinates', async t => {
   const { panel, requests } = await forecastClient(t, chromium, route => route.abort(), true);
-  await panel.getByText(/Add a date, coordinates and a time zone/).waitFor();
+  assert.match(await panel.innerText(), /Add coordinates/);
+  assert.doesNotMatch(await panel.innerText(), /time zone|Add a date/);
   assert.equal(await panel.getByRole('button', { name: 'Review forecast request' }).count(), 0);
   assert.equal(requests.length, 0);
 });
