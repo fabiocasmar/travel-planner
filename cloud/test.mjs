@@ -4,9 +4,10 @@ import { spawn } from 'node:child_process';
 import { rehearsal } from './rehearsal/checkouts.mjs';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
+import { isDeepStrictEqual } from 'node:util';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -25,6 +26,7 @@ async function install() {
     if (!verified(readFileSync(jar))) throw new Error('Unexpected Firestore emulator checksum.');
     return;
   }
+  if (rollback) throw new Error('Prepare the verified emulator cache before the offline rollback rehearsal.');
   const download = await fetch('https://storage.googleapis.com/firebase-preview-drop/emulator/' + artifact,
     { redirect: 'error', signal: AbortSignal.timeout(120000) });
   if (!download.ok) throw new Error('Could not download the Firestore emulator.');
@@ -41,7 +43,10 @@ async function install() {
 }
 
 const rollback = rehearsal(root, process.argv.slice(2));
-if (rollback) console.log('Previous, candidate and rollback', rollback.before, rollback.after, rollback.before);
+if (rollback) {
+  console.log('Previous, candidate and rollback', rollback.before, rollback.after, rollback.before);
+  console.log('Previous and candidate trees', rollback.beforeTree, rollback.afterTree);
+}
 await install();
 const socket = createServer();
 socket.listen(0, host);
@@ -51,8 +56,9 @@ socket.close();
 await once(socket, 'close');
 
 const endpoint = host + ':' + port;
+const isolated = rollback && mkdtempSync(join(tmpdir(), 'planner-recovery-'));
 const env = {
-  PATH: process.env.PATH, HOME: process.env.HOME,
+  PATH: process.env.PATH, HOME: isolated || process.env.HOME,
   ...(rollback && { PLANNER_ROLLBACK_ROOT: rollback.previous }),
   GCLOUD_PROJECT: project, FIRESTORE_EMULATOR_HOST: endpoint,
   FIREBASE_AUTH_EMULATOR_HOST: host + ':1',
@@ -83,8 +89,13 @@ try {
   if (!started) throw new Error('Firestore did not start. Check Java 21 and the rules file.');
   // CI keeps its browser binaries outside HOME. Forward just this path
   // to the test process. Keep the emulator and tests isolated from secrets.
-  const browsers = process.env.PLAYWRIGHT_BROWSERS_PATH;
-  const testEnv = browsers ? { ...env, PLAYWRIGHT_BROWSERS_PATH: browsers } : env;
+  const browsers = !rollback && process.env.PLAYWRIGHT_BROWSERS_PATH;
+  const testEnv = { ...env };
+  if (browsers) testEnv.PLAYWRIGHT_BROWSERS_PATH = browsers;
+  if (rollback) {
+    const { beforeFiles, afterFiles } = rollback;
+    testEnv.PLANNER_ROLLBACK_FILES = JSON.stringify({ beforeFiles, afterFiles });
+  }
   const suite = rollback ? 'cloud/rehearsal/verify.mjs' : 'cloud/tests/*.test.mjs';
   tests = spawn(process.execPath, ['--test', '--test-concurrency=1', '--test-reporter=tap', suite],
     { cwd: root, env: testEnv, stdio: ['ignore', 'pipe', 'inherit'] });
@@ -100,4 +111,8 @@ try {
   const hardStop = setTimeout(() => emulator.kill('SIGKILL'), 5000);
   await stopped;
   clearTimeout(hardStop);
+  if (isolated) rmSync(isolated, { recursive: true, force: true });
+}
+if (rollback && !isDeepStrictEqual(rollback, rehearsal(root, process.argv.slice(2)))) {
+  throw new Error('The tested revisions changed during recovery. Repeat from clean checkouts.');
 }

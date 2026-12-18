@@ -10,7 +10,8 @@ import { fileURLToPath } from 'node:url';
 // Only copy tracked project inputs, never rename or delete a user's examples.
 const root = fileURLToPath(new URL('../', import.meta.url));
 const files = execFileSync('git', [
-  'ls-files', '-z', '--', 'LICENSE', 'README.md', 'package*.json', 'cloud/package-lock.json', 'docs', 'issues', 'scripts', 'src', 'tests',
+  'ls-files', '-z', '--', 'LICENSE', 'README.md', '.nvmrc', 'package*.json', 'cloud/package-lock.json',
+  'cloud/rehearsal/archive.mjs', 'cloud/records.mjs', 'docs', 'issues', 'scripts', 'src', 'tests',
 ], { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean);
 const copy = mkdtempSync(join(root, '.product-check-'));
 const run = (...args) => execFileSync('npm', args, {
