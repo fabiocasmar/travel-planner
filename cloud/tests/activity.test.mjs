@@ -8,7 +8,8 @@ import { threePayments } from '../../tests/settlement-fixture.mjs';
 import { groupBalances, recordSettlement, reverseSettlement } from '../../src/domain/ledger.mjs';
 
 const owner = { role: 'owner', now: () => 17 };
-const guest = (spending, reservations) => ({ role: 'editor', permissions: { spending, reservations } });
+const guest = (spending, reservations) => ({ role: 'editor',
+  permissions: { spending, reservations, ...(spending && { spendingVersion: 2 }) } });
 const page = (activity, scope = owner, topic = 'all', before = null) =>
   historyPage({ ...scope, activity }, { topic, before });
 const items = result => result.entries.flatMap(entry => entry.changes.map(change => change.item));
@@ -28,6 +29,10 @@ test('activity history exposes only changed public fields, filtered individually
   assert.doesNotMatch(activity, /@|secret|16:30|:700\b|hidden-key|Not for export|visitId|provider|dayId|token|password/);
   assert.deepEqual(items(page(activity, guest(false, false))), ['visit']);
   assert.deepEqual(items(page(activity, guest(true, false))).sort(), ['payment', 'visit']);
+  const legacy = { role: 'editor', permissions: { spending: true, reservations: true } };
+  assert.deepEqual(items(page(activity, legacy)).sort(), ['reservationRecord', 'visit']);
+  assert.deepEqual(page(activity, legacy, 'spending').entries, []);
+  assert.deepEqual(page(activity, legacy).topics, ['all', 'itinerary', 'reservations']);
   assert.deepEqual(items(page(activity, guest(false, true))).sort(), ['reservationRecord', 'visit']);
   assert.deepEqual(items(page(activity, guest(true, true))).sort(), ['payment', 'reservationRecord', 'visit']);
   assert.deepEqual(items(page(activity, guest(false, false), 'spending')), []);

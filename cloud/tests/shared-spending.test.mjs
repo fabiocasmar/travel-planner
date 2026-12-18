@@ -162,3 +162,15 @@ test('a linked deposit and its balance reduce a visible estimate only once', () 
   assert.equal(summary.spending.paidMinor, 10000);
   assert.equal(summary.spending.knownMinor, 10000);
 });
+
+test('opposite reimbursements between two travelers net to one direction', () => {
+  const trip = createTrip({ title: 'Gallery', participants: ['River', 'Sky'], currency: 'EUR',
+    startDate: '2030-03-01', endDate: '2030-03-01' });
+  const [river, sky] = trip.participants;
+  const pay = (source, payerId, amountMinor) => addExpense(source, trip.days[0].dayId,
+    { description: 'Museum', payerId, amountMinor, reimburse: true,
+      allocations: [river, sky].map(person => ({ budgetOwnerId: person.id, amountMinor: amountMinor / 2 })) });
+  const paid = pay(pay(trip, river.id, 3000), sky.id, 2000);
+  assert.deepEqual(view(paid).spending.debts, [{ fromId: sky.id, toId: river.id, amountMinor: 500 }]);
+  assert.deepEqual(view(pay(paid, sky.id, 1000)).spending.debts, []);
+});

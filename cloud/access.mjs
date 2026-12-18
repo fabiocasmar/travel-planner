@@ -16,16 +16,27 @@ function requireAccess(valid) {
 // Old role-only invitations retain their itinerary role. Optional visibility
 // must be granted explicitly, with a complete pair of boolean choices.
 export function guestPermissions(value = { spending: false, reservations: false }) {
-  requireFields(value, ['spending', 'reservations']);
+  requireFields(value, ['spending', 'reservations', ...(value?.spending === true ? ['spendingVersion'] : [])]);
   const { spending, reservations } = value;
   if (typeof spending !== 'boolean' || typeof reservations !== 'boolean') throw new TypeError('Invalid guest permissions.');
-  return { spending, reservations };
+  if (spending && value.spendingVersion !== 2) throw new TypeError('Review spending access.');
+  return { spending, reservations, ...(spending && { spendingVersion: 2 }) };
+}
+
+// Existing grants covered basic receipts only. They must not silently
+// expose other people's allocations, debts or estimates after an upgrade.
+export function readGuestPermissions(value) {
+  if (value?.spending === true && !Object.hasOwn(value, 'spendingVersion')) {
+    requireFields(value, ['spending', 'reservations']);
+    return guestPermissions({ spending: false, reservations: value.reservations });
+  }
+  return guestPermissions(value);
 }
 
 // A malformed stored membership is an authorization failure. Keep input
 // validation errors distinct for owners entering new invitation choices.
 function storedPermissions(value) {
-  try { return guestPermissions(value); }
+  try { return readGuestPermissions(value); }
   catch (error) {
     if (!(error instanceof TypeError)) throw error;
     requireAccess(false);
@@ -166,7 +177,7 @@ function adapter(app, verifyIdToken, now) {
         && Number.isSafeInteger(offer.expiresAt) && offer.expiresAt > now()
         && /^[0-9a-f]{64}$/.test(offer.digest)
         && timingSafeEqual(digest(tripId, uid, code), Buffer.from(offer.digest, 'hex')));
-      const optional = offer.permissions === undefined ? {} : { permissions: guestPermissions(offer.permissions) };
+      const optional = offer.permissions === undefined ? {} : { permissions: readGuestPermissions(offer.permissions) };
       tx.set(member, { role: offer.role, ...optional });
       tx.delete(invitation);
       recordAccess({ db, tx, trip, role: offer.role, now, activity: access.get('activity') }, 'joined');
