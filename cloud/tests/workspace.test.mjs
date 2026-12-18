@@ -3593,6 +3593,90 @@ test('weather consent cannot retry after one minute when the browser cannot read
   assert.equal(requests.length, 1);
 });
 
+for (const [engine, state, leave, nested] of [
+  [chromium, 'pending', 'library', false], [webkit, 'fresh', 'library', false],
+  [chromium, 'pending', 'library', true], [webkit, 'pending', 'language', true],
+  [chromium, 'fresh', 'language', true], [webkit, 'fresh', 'library', true],
+  [chromium, 'limited', 'library', true],
+]) {
+  test(engine.name() + ' weather consent releases a ' + state + ' forecast on ' + leave
+    + ' navigation · nested ' + nested, async t => {
+    const held = Promise.withResolvers();
+    t.after(() => held.resolve());
+    const { page, owner, trip, panel, forecast, allow, requests, errors } = await forecastClient(t, engine, async route => {
+      if (state === 'pending') await held.promise;
+      if (state === 'limited') return route.fulfill({ status: 429, headers: forecastHeaders, body: '' });
+      await forecastResponse(route).catch(() => {});
+    });
+    const review = forecast.getByRole('button', { name: 'Review forecast request' });
+    await review.waitFor();
+    if (nested) {
+      // A layout wrapper can be removed with its panel still attached.
+      await panel.locator('summary').tap();
+      await page.waitForFunction(() => !document.querySelector('#trip-weather .forecast-request button'));
+      await panel.evaluate(node => {
+        const wrapper = document.createElement('section');
+        node.before(wrapper);
+        wrapper.append(node);
+      });
+      await panel.locator('summary').tap();
+      await review.waitFor();
+    }
+    const old = await forecast.elementHandle();
+    await page.evaluate(() => {
+      const request = window.fetch;
+      window.fetch = (url, options) => {
+        if (String(url).startsWith('https://api.open-meteo.com/')) window.forecastSignal = options.signal;
+        return request(url, options);
+      };
+    });
+    await allow();
+    if (state === 'pending') await forecast.getByRole('button', { name: 'Revoke consent' }).waitFor();
+    if (state === 'fresh') await forecast.getByText(/Fetched 0 min ago/).waitFor();
+    if (state === 'limited') await forecast.getByText(/request limit/).waitFor();
+    assert.equal(await page.evaluate(() => window.forecastSignal.aborted), false);
+    if (leave === 'library') {
+      await page.getByRole('button', { name: 'My trips', exact: true }).tap();
+      await page.getByRole('button', { name: trip.title, exact: true }).waitFor();
+    } else await page.locator('#language').selectOption('es');
+    assert.equal(await old.evaluate(node => node.isConnected), false);
+    if (state === 'pending') assert.equal(await page.evaluate(() => window.forecastSignal.reason), 'revoked');
+    const cleared = () => old.evaluate(node => node.querySelector('[role=status]').textContent === ''
+      && !node.querySelector('button, a, input'));
+    assert.ok(await cleared(), 'The old panel must release consent, forecast and cooldown UI immediately');
+    held.resolve();
+    if (leave === 'library') {
+      await page.getByRole('button', { name: trip.title, exact: true }).tap();
+      await page.getByText('Weather & clothing', { exact: true }).tap();
+    } else await page.locator('#language').selectOption('en');
+    await page.clock.fastForward(61000);
+    if (state === 'limited') await forecast.getByText(/request limit/).waitFor();
+    else await review.waitFor();
+    assert.ok(await cleared(), 'A detached timer or late response cannot refill the old panel');
+    assert.doesNotMatch(await forecast.innerText(), /Fetched|Warm coat|Rain shell|Revoke consent/);
+    assert.equal(requests.length, 1);
+    assert.deepEqual((await owner.json({ action: 'load', tripId: trip.tripId })).trip, trip);
+    assert.deepEqual(errors, []);
+  });
+}
+
+for (const engine of [chromium, webkit]) {
+  test(engine.name() + ' weather consent waits fifteen minutes for an exposed malformed Retry-After', async t => {
+    const { page, forecast, allow, requests, errors } = await forecastClient(t, engine, route =>
+      route.fulfill({ status: 429, headers: { ...forecastHeaders, 'Retry-After': '1.5',
+        'Access-Control-Expose-Headers': 'Retry-After' }, body: '' }));
+    await allow();
+    await forecast.getByText(/request limit/).waitFor();
+    const review = forecast.getByRole('button', { name: 'Review forecast request' });
+    await page.clock.fastForward(14 * 60000);
+    assert.equal(await review.count(), 0);
+    await page.clock.fastForward(2 * 60000);
+    await review.waitFor();
+    assert.equal(requests.length, 1);
+    assert.deepEqual(errors, []);
+  });
+}
+
 test('the geographic map requests only visible tiles after explicit consent and drops the street layer on error or disconnect', { timeout: 25000 }, async t => {
   const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
   const { client, ownerUid } = await setup(t, assets);
