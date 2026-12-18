@@ -8886,15 +8886,18 @@ test('hosted template export follows a saved trip and its duplicate with WebKit 
 async function holdTemplateCheck(page, owner) {
   const received = page.waitForRequest(request => request.method() === 'POST' && request.postDataJSON()?.action === 'templateAccess');
   const resume = Promise.withResolvers();
+  let checks = 0;
   await page.route('**/planner/api', async route => {
     const body = route.request().postDataJSON();
     if (body.action !== 'templateAccess') return route.fallback();
+    checks++;
+    if (checks > 1) return route.fallback();
     const response = await owner.api(body);
     const payload = await response.text();
     await resume.promise;
     return route.fulfill({ status: response.status, contentType: 'application/json', body: payload });
   });
-  return { received, resume: resume.resolve };
+  return { received, resume: resume.resolve, checks: () => checks };
 }
 
 test('hosted template export ignores a delayed owner check after switching trips', async t => {
@@ -9014,3 +9017,93 @@ for (const [failure, language, message] of [
     assert.equal((await owner.json({ action: 'list' })).trips.length, 2);
   });
 }
+
+async function pendingTemplateReview(t, { completed = false, engine = chromium, spanish = false, keyboard = false } = {}) {
+  const pilot = await templatePilot(t, 'editor', engine);
+  const { owner, open, button, page, trip } = pilot;
+  if (completed) {
+    await owner.json({ action: 'save', trip: setPlanning(trip, { stage: 'Completed' }), expectedRevision: trip.revision });
+  }
+  const label = key => spanish ? plannerMessages[key] : key;
+  await open();
+  await button('Export template').waitFor();
+  if (spanish) await page.locator('#language').selectOption('es');
+  if (completed) await button(label('Trip summary')).click();
+  const opener = button(label(completed ? 'Download places' : 'Export template'));
+  const review = page.getByRole('dialog', { name: label(completed ? 'Review places' : 'Export template') });
+  const hold = await holdTemplateCheck(page, owner);
+  if (keyboard) await opener.press('Enter');
+  else await opener.click();
+  await hold.received;
+  const element = await opener.elementHandle();
+  const release = async () => {
+    hold.resume();
+    await page.waitForFunction(control => !control.hasAttribute('aria-busy'), element);
+  };
+  return { ...pilot, opener, review, release, checks: hold.checks, label };
+}
+
+for (const completed of [false, true]) {
+  const action = completed ? 'Download places' : 'Export template';
+  test('hosted template export still opens after a background click · ' + action, async t => {
+    const { page, opener, review, release, checks, label } = await pendingTemplateReview(t,
+      { completed, engine: completed ? webkit : chromium, spanish: completed });
+    const background = page.locator(completed ? 'dialog[open] h2' : '#workspace > .summary');
+    await background.click();
+    assert.equal(await opener.evaluate(control => document.activeElement === control), false);
+    await release();
+    assert.equal(await review.count(), 1);
+    await review.getByRole('button', { name: label('Cancel'), exact: true }).click();
+    await page.waitForFunction(control => document.activeElement === control, await opener.elementHandle());
+    assert.equal(checks(), 1);
+  });
+
+  test('hosted template export reports a pause when keyboard focus moves · ' + action, async t => {
+    const { page, opener, review, release, checks, label, button } = await pendingTemplateReview(t,
+      { completed, keyboard: true, spanish: completed });
+    await page.keyboard.press('Shift+Tab');
+    const next = completed ? page.getByLabel(label('Private reflection')) : button('Download backup');
+    const focused = () => next.evaluate(control => control === document.activeElement);
+    assert.ok(await focused());
+    await release();
+    assert.equal(await review.count(), 0);
+    assert.ok(await focused());
+    const status = page.getByRole('status').filter({ hasText: completed ? /Revisión en pausa/ : /Review paused/ });
+    assert.equal(await status.count(), 1);
+    assert.ok(await status.isVisible());
+    assert.ok((await status.innerText()).includes(label(action)));
+    assert.equal(await opener.getAttribute('aria-describedby'), await status.getAttribute('id'));
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Enter');
+    await review.waitFor();
+    assert.equal(checks(), 2);
+  });
+}
+
+test('hosted template export never covers a different editor or reuses a paused authorization', async t => {
+  const { page, opener, review, release, button, switchAccount, downloads } = await pendingTemplateReview(t);
+  await button('Edit trip').click();
+  const editor = page.getByRole('dialog', { name: 'Edit trip' });
+  await editor.waitFor();
+  await release();
+  assert.equal(await review.count(), 0);
+  assert.ok(await editor.evaluate(node => node.contains(document.activeElement)));
+  await editor.getByRole('button', { name: 'Cancel' }).click();
+  await page.getByRole('status').filter({ hasText: /Review paused/ }).waitFor();
+  switchAccount();
+  await opener.press('Enter');
+  await page.getByText(/Reopen the trip with the owner account/).waitFor();
+  assert.equal(await page.getByText(/Review paused/).count(), 0);
+  assert.equal(await review.count(), 0);
+  assert.deepEqual(downloads, []);
+});
+
+test('hosted template export remembers an intervening editor after it closes', async t => {
+  const { page, review, release, button } = await pendingTemplateReview(t);
+  await button('Edit trip').click();
+  await page.getByRole('dialog', { name: 'Edit trip' }).getByRole('button', { name: 'Cancel' }).click();
+  await page.locator('#workspace > .summary').click();
+  await release();
+  assert.equal(await review.count(), 0);
+  await page.getByRole('status').filter({ hasText: /Review paused/ }).waitFor();
+});

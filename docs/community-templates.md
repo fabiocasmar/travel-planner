@@ -30,6 +30,11 @@ stay in the browser. If the connection fails, try again. If the account
 or itinerary changed, reopen the latest trip as its owner and review it
 again. The standalone planner still works without a connection.
 
+If you click plain text while the access check runs, the review still
+opens. If you move to another control or start editing, the planner
+pauses the review and leaves your focus there. Choose **Export template**
+or **Download places** again for a fresh check.
+
 Viewers and editors open a separate shared view without these export
 actions. Someone who can read the itinerary can still copy visible text.
 Sign out and close private tabs before handing over a shared device.
