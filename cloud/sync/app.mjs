@@ -446,14 +446,18 @@ function renderDraft() {
         const { description, amount, invalidSeparator } = current;
         const fresh = expenseDraft(state, dayId, day.offset + 1);
         const sameCurrency = fresh.currency === current.currency;
+        // Participant IDs may be reused by position. Compare the entire
+        // ordered roster, including labels. A blank label could be a
+        // hidden contact changed by another session.
         const unchanged = sameCurrency && current.travelerVersion === fresh.travelerVersion
-          && current.travelerIds.every(id => fresh.travelerIds.includes(id));
-        // A rename or completion does not invalidate traveler identities.
-        // Carry the choices over, never a review or authorization to write.
+          && current.roster.length === fresh.roster.length
+          && current.roster.every(({ id, name }, i) => id === fresh.roster[i].id && name === fresh.roster[i].name
+            && (name || current.base.revision === state.trip.revision));
+        // Even a fresh linked default must not replace an explicit payer.
         const keep = unchanged ? {
           payerId: current.payerId, split: current.split, equal: current.equal, exact: current.exact,
           invalidShares: current.invalidShares, benefits: current.benefits, reimburse: current.reimburse,
-        } : {};
+        } : { payerId: '' };
         draft = { ...fresh, ...keep, base: baseOf(state.trip), description,
           ...(sameCurrency && { amount, invalidSeparator }) };
         renderDraft();

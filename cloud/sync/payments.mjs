@@ -75,7 +75,7 @@ export function spendingSummary(trip) {
 export function expenseDraft({ trip, traveler: link, travelerVersion }, dayId, number) {
   const verified = travelerVersion && link && trip.travelers.some(person => person.id === link.id);
   return { type: 'expense', title: () => t('Add expense for day ') + number, dayId, expenseId: crypto.randomUUID(),
-    currency: trip.currency, travelerIds: trip.travelers.map(person => person.id),
+    currency: trip.currency, roster: trip.travelers.map(({ id, name }) => ({ id, name })),
     description: '', amount: '', payerId: verified ? link.id : '', travelerVersion: travelerVersion ?? null,
     split: 'payer', invalidShares: new Set(), equal: new Set(), exact: new Map(), benefits: new Set(), reimburse: false };
 }
@@ -174,8 +174,14 @@ export function renderExpense(panel, { state, draft, client, input, stale, waiti
   const { trip } = state;
   const offline = state.phase === 'offline';
   const controls = el('div', null, 'line');
-  const changed = stale || draft.travelerVersion !== (state.travelerVersion ?? null);
-  if (changed && !waiting) {
+  const changed = stale || draft.base.revision !== trip.revision || draft.travelerVersion !== (state.travelerVersion ?? null);
+  if (changed) {
+    // A refreshed roster can reuse IDs while a review or receipt is in
+    // flight. Do not display the old assignments under the new labels.
+    if (waiting) {
+      panel.append(el('p', t('Waiting for confirmation…')));
+      return;
+    }
     if (draft.error && draft.rejected) showDraftError();
     panel.append(el('p', t('The trip or traveler link changed. Check the payer and split again.'), 'notice'));
     if (!offline && trip.days.some(day => day.dayId === draft.dayId && day.date)) {
