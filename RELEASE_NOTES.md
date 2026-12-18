@@ -1,9 +1,62 @@
-# Travel Planner v0.1 · Unreleased
+# Travel Planner 1.0.0-rc.1 · Private candidate
 
-This is a private preview. No public build, tag or hosted service is available.
-The source package still carries its development version. See the [startup guide](README.md#open-the-local-client).
+**Release blocked.** The accessibility work in R12 remains deferred.
+The complete private release, deployed journeys and publication review
+are outstanding. This document records the candidate scope and makes
+no claim that every roadmap item has shipped.
 
-## What to try
+## Installation and compatibility
+
+- [Open the standalone client](README.md#open-the-local-client) for an
+  offline browser planner. Choose the standard ZIP or the separate optional
+  example ZIP. Extract the complete folder, keep its MIT notice and open
+  `index.html`. The package contains no hosting or sign-in configuration.
+- [Install the private planner](docs/private-installation.md) for Google
+  sign-in, a private owner library and permission-checked collaboration.
+  Follow the [backup and rollback procedure](docs/private-installation.md#choose-the-recovery-source)
+  before replacing a working installation.
+- [Check the exact packages](docs/release-checklist.md) using the pinned
+  tools and the independently recorded SHA-256 values. The two ZIPs
+  and their private manifest are versioned for inspection only.
+- Read the [support policy](SECURITY.md#support-policy), [attribution](docs/attribution.md)
+  and [privacy checklist](docs/privacy.md). Browser data, exported files
+  and private hosting records stay outside the distribution.
+
+## Candidate highlights
+
+- The English and Spanish planner includes two [walkthroughs](README.md#try-the-walkthroughs)
+  covering a day plan, spending and a private backup.
+- The owner can organize trips, review concurrent edits, recover eligible
+  deleted plans and compare itinerary versions. Verify access after restore.
+- Invitations keep spending and reservation visibility separate. Review
+  payment assignments and reimbursements before saving. Balance and
+  settlement records do not move money.
+- The file client runs without a network. The hosted client and external
+  integrations require separate setup. Optional example data is fictional.
+
+## Public launch decision
+
+**Withheld.** The candidate is private. There is no permission to publish
+the repository, its history, a tag, a public release, either archive,
+hosting configuration, screenshots or any user data. A local check, a
+merged pull request or approval for a private deployment cannot authorize
+public distribution. No release action is automated.
+
+Before reconsidering publication, resolve every predecessor, record all
+ten gates per issue, repeat the independent package and deployment checks,
+and complete the [public review](docs/privacy.md). Record a new, explicit
+owner decision for the exact revision, hashes, destination and allowed
+materials. Leave every other scope private. Retain the MIT notice.
+
+## Historical preview observations
+
+The following observations predate this candidate. They do not satisfy a
+candidate gate. In the [first iPhone session](docs/mobile-pilot/evidence.md#field-report)
+a visitor opened the client, created a trip and reopened it without an
+account or assistance in less than ten minutes. Broader pilot evidence
+remains outstanding.
+
+### Earlier feature trials
 
 - Start a title-only idea, compare destinations or create a dated trip. Switch
   between trips, reuse selected preferences and turn an idea into a dated copy.
@@ -19,7 +72,7 @@ depend on entered values. The planner cannot perform transactions with providers
 The file client never syncs automatically. An optional example is a separate
 build choice.
 
-## Additional features in the development checkout
+### Additional development trials
 
 - Compare [quotes](docs/quotes.md), review [reservation text](docs/provider-review.md)
   or [reconcile a charge](docs/reconciliation.md) locally. You supply the values.
@@ -33,7 +86,7 @@ build choice.
   small screens. See the [first iPhone session](docs/mobile-pilot/evidence.md#field-report)
   for the observed result and outstanding device and accessibility checks.
 
-## Local chat checks
+### Earlier local chat checks
 
 On 2026-12-16 both clients used signed-in accounts with a fictional draft,
 local storage and cloud sync off. Each read a blank idea, compared two
@@ -58,18 +111,3 @@ removing the planner server entry in your MCP client and stopping that client
 process. Reopen the file client for standalone use. Back up the trip before
 switching origins. The same browser profile and port are required to return to
 the loopback copy. Revocation cannot withdraw already shared data.
-
-## Before publication
-
-- [x] Check unassisted startup with a first-time visitor outside the project.
-  The moderator confirmed that the visitor opened the complete browser build
-  on an iPhone, created a trip and reopened it in under ten minutes without
-  an account or assistance. The wider pilot is still in progress.
-- [x] Verify the local CLI and model combinations listed above with consent.
-  Repeat the trial before making claims for other combinations.
-- [ ] Review the [MIT license](LICENSE), [attribution inventory](docs/attribution.md),
-  screenshots and [privacy checklist](docs/privacy.md) on the final candidate.
-  Inspect a clean full clone and both packages. Resolve outstanding historical Git
-  identity findings with the owner. Run `npm run verify:release` before publication.
-- [ ] Obtain explicit owner approval for the release scope and distribution.
-  Tagging, publishing and deployment are separate decisions.

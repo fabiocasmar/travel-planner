@@ -1,0 +1,168 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { crc32 } from 'node:zlib';
+import { privatePackages } from '../../scripts/release-packages.mjs';
+import { sourceCheck } from '../../scripts/release-evidence.mjs';
+import { buildClient } from '../../scripts/build.mjs';
+import { decision, fixture } from '../release-fixture.mjs';
+
+const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+const license = '72e1982d4fe1c2aab4aec962734c85732062539db0ba9e414f9b22bb9d2eabec';
+
+function checkout(t, parent = tmpdir()) {
+  const root = mkdtempSync(join(parent, 'release-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', args, { cwd: root, stdio: 'pipe', encoding: 'utf8' }).trim();
+  for (const entry of ['LICENSE', 'src', 'package.json', 'package-lock.json', 'cloud/package-lock.json',
+    'docs/dependencies.md', 'examples']) cpSync(entry, join(root, entry), { recursive: true });
+  git('init', '-q');
+  git('config', 'user.name', 'Fixture');
+  git('config', 'user.email', ['fixture', 'users.noreply.github.com'].join('@'));
+  git('config', 'commit.gpgsign', 'false');
+  writeFileSync(join(root, '.nvmrc'), process.versions.node);
+  writeFileSync(join(root, '.gitignore'), '.private/\ndist/\n');
+  git('add', '.');
+  git('commit', '-qm', 'Fixture');
+  const before = git('rev-parse', 'HEAD');
+  git('commit', '-qm', 'Candidate', '--allow-empty');
+  return { root, git, before };
+}
+
+test('two immutable private archives exactly match a clean build and contain the pinned MIT notice', async t => {
+  const { root, git } = checkout(t);
+  const { directory, manifest, sha256 } = await privatePackages(root, true);
+  assert.equal(manifest.version, '1.0.0-rc.1');
+  assert.equal(manifest.revision, git('rev-parse', 'HEAD'));
+  assert.equal(manifest.tree, git('rev-parse', 'HEAD^{tree}'));
+  assert.equal(manifest.publicationApproved, false);
+  assert.equal(sha256, digest(readFileSync(join(directory, 'manifest.json'))));
+  assert.equal(manifest.packages.length, 2);
+  assert.equal(readdirSync(directory).length, 3);
+  for (const [index, pkg] of manifest.packages.entries()) {
+    assert.equal(pkg.name, 'travel-planner-1.0.0-rc.1' + (index ? '-example' : '') + '.zip');
+    const zip = readFileSync(join(directory, pkg.name));
+    assert.equal(digest(zip), pkg.sha256);
+    assert.equal(zip.length, pkg.bytes);
+    const raw = await buildClient(root, { withExample: index === 1, write: false });
+    const names = [...raw.keys()].sort();
+    assert.deepEqual(pkg.distribution.files.map(file => file.name), names);
+    let offset = 0;
+    for (const name of names) {
+      const header = zip.subarray(offset);
+      assert.equal(header.readUInt32LE(0), 0x04034b50);
+      assert.equal(header.readUInt16LE(8), 0);
+      const start = 30 + header.readUInt16LE(26) + header.readUInt16LE(28);
+      assert.equal(header.subarray(30, start).toString(), name);
+      const content = header.subarray(start, start + header.readUInt32LE(18));
+      assert.equal(crc32(content), header.readUInt32LE(14));
+      assert.deepEqual(content, Buffer.from(raw.get(name)));
+      if (name === 'LICENSE') assert.equal(digest(content), license);
+      offset += start + content.length;
+    }
+    assert.equal(zip.readUInt32LE(offset), 0x02014b50);
+    assert.equal(zip.readUInt32LE(zip.length - 22), 0x06054b50);
+    assert.equal(zip.readUInt16LE(zip.length - 12), names.length);
+    assert.equal(zip.readUInt32LE(zip.length - 6), offset);
+  }
+  assert.deepEqual((await privatePackages(root, false)).manifest, manifest);
+  await assert.rejects(privatePackages(root, true));
+  assert.equal(git('status', '--porcelain'), '');
+  assert.equal(git('tag'), '');
+});
+
+test('private verification rejects tampered files, forged digests, extra material and links without repairing anything', async t => {
+  const { root } = checkout(t);
+  const { directory, manifest } = await privatePackages(root, true);
+  const file = join(directory, manifest.packages[0].name);
+  const original = readFileSync(file);
+  writeFileSync(file, 'changed');
+  manifest.packages[0].sha256 = digest('changed');
+  writeFileSync(join(directory, 'manifest.json'), JSON.stringify(manifest));
+  await assert.rejects(privatePackages(root, false));
+  assert.equal(readFileSync(file, 'utf8'), 'changed');
+  writeFileSync(file, original);
+  await assert.rejects(privatePackages(root, false));
+  manifest.packages[0].sha256 = digest(original);
+  writeFileSync(join(directory, 'manifest.json'), JSON.stringify(manifest));
+  const extra = join(directory, 'extra.txt');
+  writeFileSync(extra, 'extra');
+  await assert.rejects(privatePackages(root, false));
+  unlinkSync(extra);
+  unlinkSync(file);
+  symlinkSync(manifest.packages[1].name, file);
+  await assert.rejects(privatePackages(root, false));
+});
+
+test('a clean Git checkout still rejects a changed license or missing reviewed example', async t => {
+  const { root, git } = checkout(t);
+  rmSync(join(root, 'examples'), { recursive: true });
+  git('commit', '-qam', 'Missing example');
+  await assert.rejects(privatePackages(root, true));
+  git('restore', '--source=HEAD~1', '--staged', '--worktree', 'examples');
+  writeFileSync(join(root, 'LICENSE'), 'Unreviewed text');
+  git('commit', '-qam', 'Different license');
+  await assert.rejects(privatePackages(root, true));
+});
+
+test('release evidence must point to local commit objects with the reviewed trees and a known rollback', t => {
+  const { root, git, before } = checkout(t);
+  const head = git('rev-parse', 'HEAD');
+  const record = { revision: head, merge: head, tree: git('rev-parse', 'HEAD^{tree}'), gates: { deployment: { rollback: before } } };
+  const inspect = sourceCheck(root, head);
+  inspect(record);
+  for (const field of ['revision', 'tree', 'merge']) assert.throws(() => inspect({ ...record, [field]: 'b'.repeat(40) }));
+  assert.throws(() => inspect({ ...record, gates: { deployment: { rollback: 'a'.repeat(40) } } }));
+  assert.throws(() => sourceCheck(root, before));
+});
+
+test('the local CLI binds a synthetic evidence digest to both packages and rejects altered or extra data', async t => {
+  // Run in a disposable Git repo. Resolve only the installed, locked tools
+  // from the parent checkout, never the parent's refs or evidence.
+  const { root, git, before } = checkout(t, process.cwd());
+  for (const script of ['audit-git', 'build', 'distribution', 'privacy', 'privacy-rules',
+    'release', 'release-evidence', 'release-packages']) {
+    const name = 'scripts/' + script + '.mjs';
+    cpSync(name, join(root, name));
+  }
+  writeFileSync(join(root, 'docs/release-status.json'), JSON.stringify(decision));
+  git('add', 'scripts', 'docs');
+  const data = fixture();
+  let rollback = before;
+  for (const record of data.records) {
+    git('commit', '-qm', 'Synthetic ' + record.id, '--allow-empty');
+    const revision = git('rev-parse', 'HEAD'), tree = git('rev-parse', 'HEAD^{tree}');
+    Object.assign(record, { revision, tree, merge: revision });
+    Object.assign(record.gates.review, { revision, tree });
+    Object.assign(record.gates.pullRequest, { head: revision, approved: revision, merged: revision, mergeTree: tree });
+    Object.assign(record.gates.deployment, { revision, tree, rollback });
+    record.gates.live.revision = revision;
+    rollback = revision;
+  }
+  const command = (action, input = '') => spawnSync(process.execPath, ['scripts/release.mjs', action],
+    { cwd: root, input, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: root } });
+  const pkg = command('package');
+  assert.equal(pkg.status, 0, pkg.stderr);
+  const { directory, manifest, sha256 } = await privatePackages(root, false);
+  await buildClient(root);
+  Object.assign(data, { revision: manifest.revision, tree: manifest.tree, manifest: sha256 });
+  const file = join(root, '.private', 'release-evidence.json');
+  const bytes = JSON.stringify(data) + '\n';
+  writeFileSync(file, bytes, { mode: 0o600 });
+  const result = command('check', digest(bytes));
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Publication remains withheld/);
+  assert.equal(command('check', digest('wrong')).status, 1);
+  const altered = bytes.replace('"failed":0', '"failed":1');
+  writeFileSync(file, altered);
+  assert.equal(command('check', digest(altered)).status, 1);
+  writeFileSync(file, bytes);
+  writeFileSync(join(directory, 'unlisted'), 'extra');
+  assert.equal(command('check', digest(bytes)).status, 1);
+  assert.equal(git('tag'), '');
+  assert.equal(git('status', '--porcelain'), '');
+});

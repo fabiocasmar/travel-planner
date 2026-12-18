@@ -94,7 +94,7 @@ function sourceRevision(root) {
   return revision;
 }
 
-export async function auditDistribution(root, withExample, expectedRevision) {
+export async function auditDistribution(root, withExample, expectedRevision, directory = join(root, 'dist')) {
   const revision = sourceRevision(root);
   if (expectedRevision !== undefined) check(revision === expectedRevision);
   const node = process.versions.node;
@@ -105,7 +105,7 @@ export async function auditDistribution(root, withExample, expectedRevision) {
   if (withExample) check(exampleSha256 === 'fc342dd1c20244e00d968e72df3fd42f843aeaf338a6838d2dde2a5197073780');
   const report = inventory(root);
   check(regular(join(root, 'docs/dependencies.md')).equals(Buffer.from(report)));
-  const result = await inspectDistribution(root, join(root, 'dist'), withExample);
+  const result = await inspectDistribution(root, directory, withExample);
   check(sourceRevision(root) === revision);
   return { ...result, inventorySha256: digest(report), revision, node, esbuild, exampleSha256,
     scope: 'Standalone client only', publicationApproved: false };

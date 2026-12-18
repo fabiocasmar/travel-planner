@@ -402,3 +402,10 @@ select:not(#language, #trip-controls select) {
 }
 label .full-value { order: 1; color: #48675f; font-size: .9375rem; font-weight: 400; }
 .full-value::after { content: attr(data-value); }
+
+#walkthroughs { margin-top: 1rem; padding-block: .375rem; }
+#walkthroughs section { margin: .875rem 0 1.375rem; max-width: 65ch; }
+#walkthroughs h2 { font-size: 1.125rem; }
+#walkthroughs ol { padding-inline-start: 1.5rem; margin: .5rem 0 0; }
+#walkthroughs li { display: list-item; list-style: decimal; padding: .375rem 0; line-height: 1.5; }
+#walkthroughs li::marker { color: var(--green); font-weight: 700; }

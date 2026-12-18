@@ -8,8 +8,9 @@ const npm = (...args) => execFileSync(process.platform === 'win32' ? 'npm.cmd' :
   { cwd: root, stdio: 'inherit' });
 
 export function verify(args, run = npm) {
-  if (args.length && (args.length !== 2 || args[0] !== '--rollback' || !args[1])) {
-    throw new Error('Optional recovery check requires --rollback and one trusted previous checkout.');
+  const release = args.length === 1 && args[0] === '--release';
+  if (args.length && !release && (args.length !== 2 || args[0] !== '--rollback' || !args[1])) {
+    throw new Error('Use --release or --rollback with one trusted previous checkout.');
   }
   run('test');
   run('run', 'test:browser');
@@ -21,7 +22,10 @@ export function verify(args, run = npm) {
   }
   run('run', 'build');
   run('run', 'privacy', '--', 'dist');
-  if (args.length) run('run', 'test:rollback', '--', resolve(args[1]));
+  if (release) {
+    run('run', 'privacy', '--', '--metadata', 'dist');
+    run('run', 'check:release');
+  } else if (args.length) run('run', 'test:rollback', '--', resolve(args[1]));
 }
 
 if (import.meta.main ?? process.argv[1] === fileURLToPath(import.meta.url)) {

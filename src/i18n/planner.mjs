@@ -2,6 +2,15 @@ import { domain } from './domain.mjs';
 
 export const planner = Object.fromEntries([
   ...Object.entries(domain),
+  ["Planner walkthroughs", "Guías del planificador"],
+  ["Plan your first day", "Planifica tu primer día"],
+  ["Choose Create my trip. Enter a name, both dates and a currency, then save.", "Elige Crear mi viaje. Escribe un nombre, añade ambas fechas y una moneda y guarda el viaje."],
+  ["In Itinerary, choose Add activity. Enter a stop and save it.", "En Itinerario, elige Añadir actividad. Introduce una parada y guárdala."],
+  ["In Expenses, choose Add expense. Record a small purchase once and check the total.", "En Gastos, elige Añadir gasto. Registra una compra pequeña una sola vez y comprueba el total."],
+  ["Keep a private copy", "Guarda una copia privada"],
+  ["Open Trip and choose Download backup. Keep the file private. It contains your notes and payments.", "Abre Viaje y elige Descargar copia de seguridad. Mantén el archivo en privado. Contiene tus notas y pagos."],
+  ["In a separate, empty planner, open My trips and choose Restore backup.", "En otro planificador vacío, abre Mis viajes y elige Restaurar copia de seguridad."],
+  ["Check the dates, stops and spending before relying on the copy. Keep the original.", "Revisa las fechas, las paradas y los gastos antes de confiar en la copia. Conserva el original."],
   ["An earlier edit was saved. Reopen this trip from My trips before making another change.", "Se guardó un cambio anterior. Vuelve a abrir este viaje desde Mis viajes antes de realizar otro cambio."],
   ["Retry", "Reintentar"],
   ["Redacted activity names are saved as “Unnamed activity”.", "Los nombres ocultos se guardan como “Unnamed activity” (actividad sin nombre)."],
