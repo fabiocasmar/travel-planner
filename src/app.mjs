@@ -375,8 +375,12 @@ function displaySaved(trip, index, ordinarySave) {
 }
 
 function display(trip, index = 0, redraw = false) {
+  // An inline save can finish while the assistant is open. Its actions
+  // and pending replies still belong to the opener on this trip.
+  const keepSharing = activeTrip?.tripId === trip.tripId
+    && (redraw || document.querySelector('dialog.owner-assistant[open]'));
   activeTrip = trip;
-  const sharing = redraw && workspace.querySelector('.trip-sharing');
+  const sharing = keepSharing && workspace.querySelector('.trip-sharing');
   const focused = sharing && sharing.contains(document.activeElement) ? document.activeElement : null;
   showTrip(workspace, trip, index, {
     sharing,
