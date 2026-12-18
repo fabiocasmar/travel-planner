@@ -1,8 +1,25 @@
-import { clearCollections, library, saved } from './cloud-cache.mjs';
+import { clearCollections, library, pageSession, saved } from './cloud-cache.mjs';
 import { validateId } from '../domain/validation.mjs';
 import { createUsage } from './cloud-usage.mjs';
 
 export const plannerUsage = createUsage();
+
+// Keep the verified role outside the trip. Copying a snapshot or importing
+// a file cannot transfer this page's permission to start an export.
+const ownerSnapshots = new WeakMap();
+function templateAccess(trip) {
+  const source = ownerSnapshots.get(trip);
+  const current = () => source && source.session === pageSession()
+    && source.tripId === trip.tripId && source.revision === trip.revision;
+  if (!current()) return;
+  const active = () => current() && requestedTrip() === source.tripId;
+  return async () => {
+    if (!active()) return false;
+    const result = await request({ action: 'templateAccess', tripId: source.tripId, expectedRevision: source.revision },
+      { deferSignIn: true });
+    return active() && result?.allowed === true && result.tripId === source.tripId && result.revision === source.revision;
+  };
+}
 
 // The independent planner can test cloud storage without shipping the
 // shared reader. Only its versioned storage keys cross this boundary.
@@ -35,6 +52,7 @@ export function signInAgain() {
 // Hosted metadata lives in this page only. Never fall back to local
 // writes when the network or session disappears.
 export async function request(body, { deferSignIn = false } = {}) {
+  const session = pageSession();
   const payload = JSON.stringify(body);
   const signal = AbortSignal.timeout(35000);
   const finish = plannerUsage.begin(new TextEncoder().encode(payload).byteLength);
@@ -48,6 +66,10 @@ export async function request(body, { deferSignIn = false } = {}) {
     if (response.ok) {
       const result = JSON.parse(new TextDecoder().decode(bytes));
       saved(body);
+      if (result?.role === 'owner' && ['load', 'save', 'duplicate'].includes(body.action) && result.trip?.tripId) {
+        const { tripId, revision } = result.trip;
+        if (Number.isSafeInteger(revision) && revision > 0) ownerSnapshots.set(result.trip, { tripId, revision, session });
+      }
       success = true;
       return result;
     }
@@ -132,6 +154,7 @@ export function createTripStorage() {
       pilotTripId = list.pilotTripId;
       return list.trips;
     },
+    templateAccess,
     canDelete: id => Boolean(pilotTripId && pilotTripId !== id),
     loadTrip: async tripId => (await request({ action: 'load', tripId })).trip,
     duplicateTrip: async ({ tripId, revision }, options) =>

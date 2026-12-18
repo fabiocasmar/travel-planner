@@ -1,4 +1,4 @@
-import { t } from '../i18n/language.mjs';
+import { feedback, t } from '../i18n/language.mjs';
 import { communityTemplate, copyTemplate, templateDraft } from '../domain/copy-template.mjs';
 import { button, editor, el, field } from './controls.mjs';
 
@@ -35,7 +35,40 @@ function checkbox(label, checked = false) {
   return { wrapper, control };
 }
 
-function reviewExport(trip) {
+// A different account can sign in while a review is open in another tab.
+// Check both before disclosing the review and before creating a download.
+export async function confirmTemplateAccess(verify, target) {
+  let allowed = false;
+  try { allowed = target.isConnected && await verify?.() === true; }
+  catch { /* Never expose a private server error or use an old decision. */ }
+  if (!allowed || !target.isConnected || target.closest('dialog:not([open])')) {
+    throw new Error(t('Could not verify access to this version. Reopen the trip with the owner account.'));
+  }
+}
+
+export function templateReviewButton(label, verify, review, style) {
+  const error = el('p', '', 'error wide');
+  error.role = 'alert';
+  error.hidden = true;
+  const open = button(label, async () => {
+    if (open.ariaBusy === 'true') return;
+    open.ariaBusy = 'true';
+    error.hidden = true;
+    try {
+      await confirmTemplateAccess(verify, open);
+      if (document.activeElement === open) review();
+    } catch (cause) {
+      error.textContent = feedback(cause.message);
+      error.hidden = false;
+      if (document.activeElement === open) error.scrollIntoView({ block: 'nearest' });
+    } finally {
+      open.removeAttribute('aria-busy');
+    }
+  }, style);
+  return [open, error];
+}
+
+function reviewExport(trip, verify) {
   const draft = templateDraft(trip);
   let problem;
   function clearProblem() {
@@ -101,10 +134,18 @@ function reviewExport(trip) {
   const summary = el('section', null, 'wide template-summary');
   summary.setAttribute('aria-label', t('Included in the file'));
   fields.push(summary, approval.wrapper);
-  const form = editor(t('Export template'), t('Download template'), fields, ({ title, attribution }) => {
+  let edits = 0;
+  const form = editor(t('Export template'), t('Download template'), fields, async ({ title, attribution }) => {
     const days = choices.map(items => items.map(read => read()));
     if (!days.some(day => day.some(Boolean))) throw new Error(t('Include at least one public stop.'));
     const data = communityTemplate(trip, { title, attribution, days }, { reviewed: approval.control.checked });
+    const reviewed = edits;
+    const grid = form.querySelector('.fields');
+    grid.inert = true;
+    try { await confirmTemplateAccess(verify, form); }
+    finally { grid.inert = false; }
+    // An input event queued before the lock can invalidate consent.
+    if (edits !== reviewed || !approval.control.checked) throw new Error(t('Review your selection again.'));
     const file = new Blob([JSON.stringify(data)], { type: 'application/json' });
     if (file.size > 1024 * 1024) throw new Error(t('This itinerary exceeds the template size limit.'));
     const link = el('a');
@@ -129,6 +170,7 @@ function reviewExport(trip) {
     });
   }
   form.oninput = event => {
+    edits++;
     if (event.target === approval.control) return;
     if (event.target === problem?.input) clearProblem();
     approval.control.checked = false;
@@ -137,6 +179,6 @@ function reviewExport(trip) {
   preview();
 }
 
-export function exportTemplateButton(trip) {
-  return button(t('Export template'), () => reviewExport(trip), 'quiet');
+export function exportTemplateButton(trip, verify) {
+  return templateReviewButton(t('Export template'), verify, () => reviewExport(trip, verify), 'quiet');
 }
