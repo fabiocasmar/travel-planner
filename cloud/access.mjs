@@ -65,6 +65,12 @@ function digest(tripId, recipientUid, code) {
   return createHash('sha256').update([tripId, recipientUid, code].join('\0')).digest();
 }
 
+// Only explicit provider decisions establish account withdrawal. Expired
+// credentials and temporary verification failures require a fresh login.
+export function accountRevoked(error) {
+  return ['auth/user-disabled', 'auth/id-token-revoked', 'auth/user-not-found'].includes(error?.code);
+}
+
 function adapter(app, verifyIdToken, now) {
   const db = getFirestore(app);
   async function identify(token) {
@@ -77,10 +83,9 @@ function adapter(app, verifyIdToken, now) {
         && !Object.hasOwn(claims.firebase, 'tenant')
         && (claims.aud === undefined || claims.aud === app.options.projectId));
       return claims.uid;
-    } catch {
-      // An authentication challenge cannot establish that trip access was
-      // withdrawn. Keep the cause private and distinguish it at the edge.
-      throw Object.assign(new Error('Trip access denied.'), { code: 'IDENTITY_UNVERIFIED' });
+    } catch (error) {
+      const code = accountRevoked(error) ? 'IDENTITY_REVOKED' : 'IDENTITY_UNVERIFIED';
+      throw Object.assign(new Error('Trip access denied.'), { code });
     }
   }
 
