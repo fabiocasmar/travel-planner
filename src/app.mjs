@@ -22,8 +22,18 @@ const library = byId('library');
 
 let activeTrip;
 
+// The print command can run before a trip is opened or after access is restricted.
+function printHint() {
+  const control = workspace.querySelector('#print-itinerary');
+  const available = activeTrip && control && !control.closest('[hidden], [inert], .access-restricted');
+  document.body.dataset.printHint = !available ? t('Open a trip with at least one day to print an itinerary.')
+    : control.disabled ? t('Printing requires at least one trip day.')
+    : t('Use Print itinerary to choose what to include.');
+}
+
 // Keep private trip names in the workspace, outside tab titles and history.
 function tabTitle() {
+  printHint();
   document.title = activeTrip ? t('Trip · Travel Planner') : t('My trips · Travel Planner');
 }
 
@@ -52,6 +62,7 @@ function redrawTrip() {
 }
 
 function start(config) {
+  window.addEventListener('beforeprint', printHint);
   installLanguage({ ...planner, ...site.messages }, () => {
     tabTitle();
     if (activeTrip) redrawTrip();
@@ -310,8 +321,8 @@ function display(trip, index = 0, redraw = false) {
     download: kind => downloadTrip(trip.tripId, kind),
   });
   if (redraw) return;
-  tabTitle();
   navigate(trip.title, true);
+  tabTitle();
   site.setTrip?.(trip.tripId);
   // The picker also changes days without calling display. Read it when
   // resolving a conflict, including after a delayed foreground request.

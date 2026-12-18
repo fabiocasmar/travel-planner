@@ -118,3 +118,54 @@ test('a long print preview produces a paginated, selected PDF with no planner ad
   assert.ok(await open.evaluate(node => document.activeElement === node));
   assert.deepEqual(errors, []);
 });
+
+test('direct owner printing stays private and current before opening a trip and after navigation', async t => {
+  const { planner } = await import('../../src/i18n/planner.mjs');
+  const { root, dist } = workspace(t);
+  await buildClient(root);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ offline: true });
+  page.setDefaultTimeout(4000);
+  const fallback = 'Open a trip with at least one day to print an itinerary.';
+  const available = 'Use Print itinerary to choose what to include.';
+  const noDays = 'Printing requires at least one trip day.';
+  const click = name => page.getByRole('button', { name, exact: true }).click();
+  const check = async hint => {
+    const bytes = await page.pdf({ format: 'A4', displayHeaderFooter: true });
+    assert.equal(await page.locator('body').getAttribute('data-print-hint'), hint);
+    const text = spawnSync('pdftotext', ['-', '-'], { input: bytes, encoding: 'utf8' });
+    if (text.error?.code !== 'ENOENT') {
+      assert.equal(text.status, 0);
+      assert.equal(text.stdout.replace(/\s+/g, ' ').trim(), hint);
+    }
+  };
+  await page.goto(pathToFileURL(join(dist, 'index.html')).href);
+  await check(fallback);
+  await click('Save an idea');
+  await page.getByLabel('Trip name').fill('Private idea');
+  await click('Save idea');
+  await page.locator('#print-itinerary').waitFor();
+  assert.ok(await page.locator('#print-itinerary').isDisabled());
+  await check(noDays);
+  await click('My trips');
+  await click('Create my trip');
+  await page.getByLabel('Trip name').fill('Private trip');
+  await page.getByLabel('Start date').fill('2034-08-01');
+  await page.getByLabel('End date').fill('2034-08-03');
+  await click('Create trip');
+  await page.locator('#print-itinerary').waitFor();
+  await check(available);
+  await page.locator('main').evaluate(node => node.classList.add('access-restricted'));
+  await check(fallback);
+  await page.locator('main').evaluate(node => node.classList.remove('access-restricted'));
+  await check(available);
+  await click('My trips');
+  await page.locator('#library').waitFor();
+  await check(fallback);
+  await page.locator('#language').selectOption('es');
+  await check(planner[fallback]);
+  await page.getByRole('button', { name: 'Private idea', exact: true }).click();
+  await page.locator('#print-itinerary').waitFor();
+  await check(planner[noDays]);
+});

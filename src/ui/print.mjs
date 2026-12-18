@@ -272,7 +272,6 @@ export function printButton(trip, current = trip.days[0], session = {}) {
     styleSheet(window, paperStyle + previewStyle);
     styled = true;
   }
-  document.body.dataset.printHint = t('Use Print itinerary to choose what to include.');
   const open = button(t('Print itinerary'), () => preview(trip, current, open, session));
   open.id = 'print-itinerary';
   open.disabled = !trip.days.length;
@@ -305,7 +304,8 @@ export function createSharedPrinter() {
       session.language = locale();
       session.button = printButton(trip, trip.days[0], session);
     }
-    document.body.dataset.printHint = t('Use Print itinerary to choose what to include.');
+    document.body.dataset.printHint = session.button.disabled ? t('Printing requires at least one trip day.')
+      : t('Use Print itinerary to choose what to include.');
     if (session.selection && !session.detach) {
       const current = session;
       queueMicrotask(() => {

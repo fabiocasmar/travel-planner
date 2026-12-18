@@ -489,6 +489,8 @@ export const domain = Object.fromEntries([
   ["Enter a value of at least {0}.", "Introduce un valor de al menos {0}."],
   ["Enter a value of at most {0}.", "Introduce un valor de {0} como máximo."],
   ["Enter a valid web address.", "Introduce una dirección web válida."],
+  ["Open a trip with at least one day to print an itinerary.", "Abre un viaje de al menos un día para imprimir un itinerario."],
+  ["Printing requires at least one trip day.", "Para imprimir, el viaje debe tener al menos un día."],
   ["Print itinerary", "Imprimir itinerario"],
   ["Selections changed. Review this preview before printing.", "Cambió la selección. Revisa la vista previa antes de imprimir."],
   ["Printing is unavailable until trip access is confirmed.", "No se puede imprimir hasta confirmar el acceso al viaje."],
