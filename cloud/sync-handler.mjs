@@ -211,7 +211,7 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
     } catch (error) {
       if (!res.destroyed) {
         res.statusCode = responseStatus(error);
-        res.end('{}');
+        res.end(res.statusCode === 422 && error.code === 'protected' ? JSON.stringify({ reason: 'protected' }) : '{}');
       }
     }
   };

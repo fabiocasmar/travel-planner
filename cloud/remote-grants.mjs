@@ -220,7 +220,9 @@ export function travelerActions(access, clients) {
         fields('fields');
         requireFields(input.fields, ['dates', 'times', 'costs', 'proposals']);
         check(Object.values(input.fields).every(value => typeof value === 'boolean'));
-        check(permitted(ctx, input.fields));
+        if (!permitted(ctx, input.fields)) {
+          throw Object.assign(new Error('Assistant access unavailable.'), { status: 422, code: 'protected' });
+        }
         const selection = { id: randomUUID(), member: ctx.membershipVersion, base: baseOf(ctx.value),
           seed: randomBytes(32).toString('hex'), fields: input.fields, expires: now() + 2 * minute };
         persist(ctx, { ...record, draft: selection });

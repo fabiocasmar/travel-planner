@@ -3,6 +3,7 @@ import { threePayments } from '../../tests/settlement-fixture.mjs';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { pilotCases } from '../../scripts/pilot-fixtures.mjs';
 import { buildClient } from '../../scripts/build.mjs';
 import { exportJWK, generateKeyPair } from 'jose';
 import { createPilotConsent } from '../pilot-consent.mjs';
@@ -1771,4 +1772,55 @@ test('owner settlement actions distinguish duplicate names and repeated amounts 
     }
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   }
+});
+
+for (const role of ['viewer', 'editor']) test('guest preview mirrors the read-only controls for an actual ' + role, async t => {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const { client, ownerUid, guest, advance } = await setup(t, assets);
+  const owner = client(), visitor = client();
+  await owner.login(ownerUid);
+  const { trip } = await owner.json({ action: 'save', expectedRevision: null, trip: pilotCases().dinner });
+  const { tripId } = trip;
+  const email = address(guest);
+  const permissions = { spending: true, reservations: true };
+  await owner.json({ action: 'invitations', tripId, input: { action: 'invite', email, role, permissions } });
+  advance();
+  assert.equal((await visitor.login(guest)).status, 204);
+  await visitor.json({ action: 'select', tripId });
+  if (role === 'editor') {
+    const { scope } = await (await visitor.send('/shared/api', { action: 'load' })).json();
+    const operation = { type: 'edit', visitId: trip.days[0].visits[1].visitId, changes: { name: 'Overlook' } };
+    assert.equal((await visitor.send('/shared/api', { action: 'apply', scope, input: {
+      key: 'rename-preview', base: baseOf(trip), operation,
+    } })).status, 200);
+  }
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const host = await browser.newPage({ viewport: { width: 320, height: 760 } });
+  const page = await browser.newPage();
+  for (const tab of [host, page]) tab.setDefaultTimeout(7000);
+  await routeSession(host, owner);
+  await routeSession(page, visitor);
+  await host.goto(origin + '/planner/#trip=' + tripId);
+  await page.goto(origin + '/shared/');
+  await page.getByRole('heading', { name: trip.title, level: 1 }).waitFor();
+  const click = name => host.getByRole('button', { name, exact: true }).click();
+  await click('Manage access');
+  await click('Change access for ' + email);
+  await click('Preview guest view');
+  const preview = host.getByRole('region', { name: 'Guest preview' });
+  await preview.waitFor();
+  const labels = target => target.locator('button').evaluateAll(nodes =>
+    nodes.map(node => node.getAttribute('aria-label') || node.textContent)
+      .filter(text => /^(Rename |Move |Complete |Add activity|Add expense|Compare after a delay|Undo )/.test(text)).sort());
+  const actual = await labels(page);
+  assert.deepEqual(await labels(preview), actual);
+  assert.equal(await preview.locator('button:enabled, input:enabled').count(), 0);
+  assert.equal(await preview.getByLabel('Review proposal file').count(), role === 'editor' ? 1 : 0);
+  if (role === 'editor') {
+    for (const action of ['Undo last edit', 'Compare after a delay on day 1', 'Add expense for day 1', 'Move Overlook']) {
+      assert.ok(actual.includes(action), action);
+    }
+  } else assert.deepEqual(actual, []);
+  assert.ok(await host.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 });

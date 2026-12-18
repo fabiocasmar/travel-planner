@@ -121,7 +121,8 @@ async function compareDelay() {
     current.report = await client.delay(current.base, current.query);
   } catch (error) {
     current.conflict = error.status === 409;
-    current.error = current.conflict ? 'The plan changed. Check the latest day before comparing again.'
+    current.error = error.protectedDetails ? 'This change affects protected details. Ask the owner to review it.'
+      : current.conflict ? 'The plan changed. Check the latest day before comparing again.'
       : 'Cannot compare. Check the connection, upcoming departure, delay and saved route settings.';
   } finally {
     if (draft === current) {
@@ -542,7 +543,8 @@ export function mountSharedTrip({
       }
       if (draft && next.phase === 'conflict') draft.conflict = true;
       if (draft && next.phase === 'rejected') {
-        draft.error = 'The change was rejected. Check your draft.';
+        draft.error = next.protectedDetails ? 'This change affects protected details. Ask the owner to review it.'
+          : 'The change was rejected. Check your draft.';
         if (draft.type === 'delay' || draft.type === 'expense') draft.conflict = true;
       }
       state = next;

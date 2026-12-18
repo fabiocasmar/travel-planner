@@ -184,7 +184,8 @@ test('a restricted editor cannot restore a fare, including a known zero, or undo
     await assert.rejects(send('route', undo), /Undo is unavailable|access denied/);
     await send('finance', undo);
     assert.equal((await load()).routeData.legs[0].estimateMinor, amount);
-    await assert.rejects(send('route', edit), /access denied/);
+    await assert.rejects(send('route', edit), /protected details/);
+    assert.equal((await load()).routeData.legs[0].estimateMinor, amount);
     await send('finance', { type: 'add', dayId, visit: { name: 'Extra stop', estimateMinor: amount } });
     assert.equal((await plans.load('route', tripId)).trip.undo, null);
     await assert.rejects(send('route', undo), /Undo is unavailable|access denied/);

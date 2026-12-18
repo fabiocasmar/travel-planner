@@ -9,7 +9,7 @@ import { approveProposal, previewProposal, undoProposal } from '../src/domain/pr
 import { approveDelay, delayReport, delaySettings } from './shared-delay.mjs';
 import { activeReservation } from '../src/domain/reserved-stops.mjs';
 import { allocationsOf, groupBalances, ledgerSummary, recordSettlement, reverseSettlement, reviewSharedExpense } from '../src/domain/ledger.mjs';
-import { forecast } from '../src/domain/forecast.mjs';
+import { forecast, paymentTargets } from '../src/domain/forecast.mjs';
 import { tripLegs } from '../src/domain/routes.mjs';
 import { pendingVisits } from '../src/domain/visits.mjs';
 import { checkTrip, digest, joinTrip, sharedCopy, splitTrip } from './records.mjs';
@@ -155,16 +155,22 @@ export function canUseReservationTiming(trip, bookings, day) {
     && (!day || row.dayId === day.dayId || day.visits.some(visit => visit.visitId === row.visitId)));
 }
 
+// The editor still has itinerary access. Reject the affected operation
+// without revealing a hidden amount or treating the membership as revoked.
+function checkProtectedDetails(allowed) {
+  if (!allowed) throw Object.assign(new TypeError('This change affects protected details.'),
+    { status: 422, code: 'protected' });
+}
+
 function checkDelayAccess(trip, permissions, query) {
   const day = trip.days.find(day => day.dayId === query?.dayId);
   check(day, 'Choose a day on this trip.');
-  check(canUseReservationTiming(trip, permissions.reservations, day), 'Trip access denied.');
+  checkProtectedDetails(canUseReservationTiming(trip, permissions.reservations, day));
 }
 
 // Use the same gross amounts for shared receipts, shares, debts and totals.
-// The private ledger alone includes reservation refunds. Even reservation
-// access grants only timing and status, so this projection never varies by
-// the presence of a private adjustment.
+// Paid and forecast totals are gross for everyone. Only the owner can
+// see group balances adjusted for private refunds and repayments.
 function spendingView(trip, owner) {
   const { currency, selectedScenario } = trip;
   const travelers = travelerChoices(trip.participants);
@@ -175,17 +181,25 @@ function spendingView(trip, owner) {
       ...(beneficiaryIds && { beneficiaryIds: [...beneficiaryIds] }) };
   });
   const ledger = ledgerSummary({ participants: travelers, expenses });
-  // Preserve links to paid visits and deposits to avoid double counting.
-  // Personal budgets, manual commitments and closed days stay private.
+  // Resolve deposits, reservations and commitments using the owner's
+  // records. Only links to public itinerary items enter this calculation.
+  // No target IDs are sent in the payment rows above.
   const visible = {
     currency, startDate: trip.startDate, routeData: trip.routeData,
     days: trip.days.map(({ dayId, date, visits }) => ({ dayId, date, visits:
       visits.map(({ visitId, mode, estimateMinor }) => ({ visitId, mode, estimateMinor })) })),
     visitFacts: trip.visitFacts?.map(({ visitId }) => ({ visitId })),
-    expenses: trip.expenses.map(({ expenseId, dayId, amountMinor, plannedItemId, depositId }) =>
-      ({ expenseId, dayId, amountMinor, plannedItemId, depositId })),
+    expenses: trip.expenses.map(({ expenseId, dayId, amountMinor }) => ({ expenseId, dayId, amountMinor })),
   };
-  const report = forecast(visible, { legs: tripLegs(visible) });
+  const legs = tripLegs(visible);
+  const eligible = new Set([...visible.days.flatMap(day => day.visits.map(visit => visit.visitId)),
+    ...legs.map(leg => leg.legId)]);
+  const targets = paymentTargets(trip);
+  for (const expense of visible.expenses) {
+    const target = targets.get(expense.expenseId);
+    if (eligible.has(target)) expense.plannedItemId = target;
+  }
+  const report = forecast(visible, { legs });
   // Guests can estimate obligations from their visible charges only. Even
   // the presence of a private refund or settlement stays out of that view.
   const history = owner && trip.settlements?.length;
@@ -481,7 +495,7 @@ export async function applySharedRequest(scope, input) {
   }
   // A venue edit can remove a priced transfer even without a price field
   // in the request. Check the actual effect before queuing any writes.
-  if (!scope.permissions.spending) check(sameRoutePrices(current.value, next), 'Trip access denied.');
+  if (!scope.permissions.spending) checkProtectedDetails(sameRoutePrices(current.value, next));
   next.revision = current.value.revision + 1;
   checkTrip(next);
   const result = writeSharedPlan(scope, next, current, request.operation.type);
