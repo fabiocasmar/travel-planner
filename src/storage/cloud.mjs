@@ -61,7 +61,6 @@ export async function request(body, { deferSignIn = false } = {}) {
     finish({ received: bytes?.byteLength ?? 0, failed: !success, timedOut });
   }
   if (response.status === 401) {
-    forgetDeviceDays();
     clearCollections();
     const error = new Error('Your session expired. Sign in again.');
     if (deferSignIn) error.status = 401;

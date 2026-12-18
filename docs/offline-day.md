@@ -29,12 +29,19 @@ Clearing site data also removes any unsent changes.
    planner online also checks pending work for the active trip. The
    service verifies the current membership and trip revision. All queued
    visits commit together. An interrupted request freezes the batch so
-   retry can use the same key and payload.
+   retry can use the same key and payload. If sign-in expires, use the
+   original account. The reader hides the copy but keeps its queue
+   within the original 24-hour window. When a different trip is active,
+   choose **Open saved days** and **Return to saved trip**. A verified
+   account or membership mismatch clears the old record. An explicit
+   sign-out discards the queue.
 6. When a conflict appears, open the live trip to check the latest facts.
    The reader does not silently apply visits to a different revision.
    Check each actual date against the live trip before entering any
    remaining visits. **Remove saved days** discards the local queue.
    A request that already reached the server may still have committed.
+   If a retry confirms the visits after the dates changed, the message
+   reports both confirmation and removal of the outdated local copy.
 7. After **Visits confirmed**, check the live trip and choose **Remove
    saved days**. Signing out also removes the copy. If disconnected, sign
    out again when connected to end the host session.

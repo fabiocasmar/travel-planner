@@ -68,9 +68,15 @@ export function dayControls({ t, locale, calendarDate, bindText }, planner = fal
     try {
       if (!store || !navigator.serviceWorker || !window.caches || !navigator.locks) throw new Error();
       saved = store.read();
-      if (saved && (saved.snapshot.scope !== state.scope || saved.snapshot.role !== state.role
-        || saved.snapshot.trip.tripId !== state.trip.tripId)) {
+      if (saved && saved.snapshot.trip.tripId !== state.trip.tripId) {
+        const link = label('a', () => t('Open saved days'));
+        link.href = '/shared/saved.html';
+        panel.append(label('p', () => t('Another trip is selected. Open saved days to resume.')), link);
+        return;
+      }
+      if (saved && (saved.snapshot.scope !== state.scope || saved.snapshot.role !== state.role)) {
         forget();
+        panel.append(label('p', () => t('Access ended. Saved days and unsent visits were removed.')));
         saved = null;
       }
     } catch {
@@ -147,7 +153,7 @@ export function dayControls({ t, locale, calendarDate, bindText }, planner = fal
         changed();
         panel.querySelector('a')?.focus();
       } catch (error) {
-        if ([401, 403].includes(error.status)) forget();
+        if ([401, 403].includes(error.status)) void reconcileDays(store, syncRequest, planner, true);
         bindText(status, () => t('Could not save these days. Check storage and reconnect to the latest trip.'));
         status.focus();
       } finally {
@@ -176,17 +182,22 @@ export function dayControls({ t, locale, calendarDate, bindText }, planner = fal
     onConfirmed(snapshot) {
       let saved;
       try { saved = store?.read(); } catch { return; }
-      if (!saved || saved.snapshot.scope !== snapshot.scope) return;
+      if (!saved) return;
+      if (saved.snapshot.scope !== snapshot.scope) {
+        void reconcileDays(store, syncRequest, planner, true).then(render, render);
+        return;
+      }
       // Use the application's scoped read only as a trigger. A queued
       // confirmation obtains fresh authorization immediately before replay.
-      if (saved.pending && !saved.conflict) {
-        void reconcileDays(store, syncRequest).then(render, render);
+      if (saved.paused || (saved.pending && !saved.conflict)) {
+        void reconcileDays(store, syncRequest, planner).then(render, render);
       }
     },
     onExit(reason) {
       closed = true;
       clearInterval(timer);
-      if (reason === 'signedOut' || reason === 'denied') forget();
+      if (reason === 'signedOut') forget();
+      else if (reason === 'denied' && store) void reconcileDays(store, syncRequest, planner, true).catch(() => {});
     },
   };
 }

@@ -6,6 +6,7 @@ import { calendarDate, installLanguage, locale, t } from './i18n/language.mjs';
 const reader = document.getElementById('reader');
 const message = document.getElementById('message');
 let store, active, syncing = false, status = 'Checking access…';
+const hosted = navigator.serviceWorker?.controller?.scriptURL === new URL('/install-worker.js', location.origin).href;
 const dates = new Map();
 const foreign = saved => location.hash.startsWith('#trip=') && location.hash.slice(6) !== saved.snapshot.trip.tripId;
 try { store = deviceDays(localStorage); } catch { /* Access can be disabled after saving. */ }
@@ -69,11 +70,39 @@ async function signOut() {
   render();
 }
 
+async function returnToSavedTrip(selection) {
+  const saved = read();
+  if (saved?.selection !== selection || syncing) return;
+  try {
+    const response = await fetch('/planner/api', {
+      method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'select', tripId: saved.snapshot.trip.tripId }),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!response.ok) throw new Error();
+    await check(true);
+  } catch {
+    status = 'Reopen the planner and sign in to the saved trip.';
+    render();
+  }
+}
+
 function render() {
   reader.replaceChildren();
   message.textContent = t(status);
   if (document.hidden) return;
   const saved = active && read();
+  if (saved && active === saved.selection && !foreign(saved) && saved.paused) {
+    dates.clear();
+    if (saved.paused === 'different' && hosted) {
+      reader.append(button(t('Return to saved trip'), () => returnToSavedTrip(saved.selection)));
+    }
+    const signIn = element('a', t('Reopen the planner'));
+    signIn.href = hosted ? '/' : '/shared/';
+    reader.append(signIn, button(t('Remove saved days'), () => forget('Saved days removed')));
+    return;
+  }
   if (!saved || active !== saved.selection || foreign(saved)) {
     if (location.hash.startsWith('#trip=')) {
       reader.append(button(t('Try again'), () => location.reload()));
@@ -156,14 +185,18 @@ async function check(focus = false) {
   syncing = true;
   const current = saved.pending;
   let result;
-  try { result = await reconcileDays(store, syncRequest); }
+  try { result = await reconcileDays(store, syncRequest, hosted); }
   catch { result = 'waiting'; }
   syncing = false;
   const latest = read();
-  if (!latest) return forget(result === 'denied' ? 'Access ended. Saved days removed.' : 'Saved days removed');
+  if (!latest) return forget(result === 'denied' ? 'Access ended. Saved days and unsent visits were removed.'
+    : result === 'confirmed-removed' ? 'Visits confirmed. The saved dates changed, so the local copy was removed.'
+    : result === 'removed' ? 'The saved dates changed. The local copy was removed.' : 'Saved days removed');
   if (selection !== latest.selection || foreign(latest)) return check();
   active = selection;
-  status = latest.conflict ? 'The trip changed. Nothing was resubmitted. Check the live trip before recording these visits again.'
+  status = latest.paused === 'signin' ? 'Sign in again to sync saved days. Your queued visits are still on this device.'
+    : latest.paused === 'different' ? 'Another trip is selected. Open saved days to resume.'
+    : latest.conflict ? 'The trip changed. Nothing was resubmitted. Check the live trip before recording these visits again.'
     : result === 'confirmed' ? 'Visits confirmed'
     : result === 'ready' ? 'Saved days checked'
     : current ? 'We could not confirm the queued visits. Retry when connected.'

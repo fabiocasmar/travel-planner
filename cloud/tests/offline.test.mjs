@@ -300,7 +300,7 @@ test('selected days seal one batch after a fresh scope check and recover the exa
   const writes = [], calls = [];
   const server = structuredClone(snapshot);
   async function request(action, { scope, input }) {
-    assert.equal(scope, snapshot.scope);
+    if (action === 'apply') assert.equal(scope, snapshot.scope);
     calls.push(action);
     if (action === 'load') return structuredClone(server);
     writes.push(structuredClone(input));
@@ -349,7 +349,10 @@ test('selected days cannot replay after access loss, a conflicting revision, exp
     });
     assert.equal(count, 1);
     if (issue === 'replace') assert.deepEqual(store.read().snapshot.trip.days.map(d => d.dayId), ['day1']);
-    else if (issue === 'stale' || issue === 429) {
+    else if (issue === 'trip' || issue === 401) {
+      assert.equal(status, issue === 'trip' ? 'different' : 'signin');
+      assert.ok(store.read().pending);
+    } else if (issue === 'stale' || issue === 429) {
       assert.equal(status, issue === 'stale' ? 'conflict' : 'waiting');
       assert.ok(store.read().pending);
     } else assert.equal(store.read(), null);
@@ -368,4 +371,45 @@ test('selected days cannot adopt an old one-day copy or silently discard its que
   assert.equal(original.read(), null);
   assert.equal(values.size, 1);
   assert.equal(store.read().snapshot.trip.days[0].dayId, 'day1');
+});
+
+test('an expired session keeps the sealed visit until the original membership returns', async () => {
+  const { store, snapshot, reopen } = personalDays();
+  store.save(snapshot, ['day0', 'day1']);
+  store.confirm('visit0', '2038-03-20');
+  const pending = store.read().pending;
+  const expired = async action => {
+    if (action === 'load') return snapshot;
+    throw Object.assign(new Error('Sign in'), { status: 401 });
+  };
+  assert.equal(await reconcileDays(store, expired), 'signin');
+  assert.deepEqual(reopen().read().pending, pending);
+  assert.equal(reopen().read().paused, 'signin');
+  assert.equal(await reconcileDays(store, async () => { throw new Error('Unreachable'); }), 'signin');
+  const current = structuredClone(snapshot);
+  current.trip.revision++;
+  current.trip.visitFacts.push(...pending.operation.completions);
+  assert.equal(await reconcileDays(store, async (action, { input }) => {
+    if (action === 'load') return current;
+    assert.deepEqual(input, pending);
+    return { ...current, replayed: true };
+  }), 'confirmed');
+  assert.equal(store.read().pending, null);
+  assert.equal(store.read().paused, undefined);
+});
+
+test('after a lost reply, a confirmed completion survives a subsequent day change with a distinct result', async () => {
+  const { store, snapshot } = personalDays();
+  store.save(snapshot, ['day0', 'day1']);
+  store.confirm('visit0', '2038-03-20');
+  const current = structuredClone(snapshot);
+  assert.equal(await reconcileDays(store, async (action, { input }) => {
+    if (action === 'load') return snapshot;
+    current.trip.visitFacts.push(...input.operation.completions);
+    current.trip.revision += 2;
+    current.trip.days.splice(1, 1);
+    throw new Error('Reply lost');
+  }), 'waiting');
+  assert.equal(await reconcileDays(store, async action => action === 'load' ? current : { ...current, replayed: true }), 'confirmed-removed');
+  assert.equal(store.read(), null);
 });

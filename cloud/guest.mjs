@@ -22,10 +22,7 @@ async function request(input) {
     method: 'POST', cache: 'no-store', redirect: 'error', credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
   });
-  if (response.status === 401) {
-    forgetDeviceDays();
-    location.replace('/');
-  }
+  if (response.status === 401) location.replace('/');
   if (!response.ok) throw new Error();
   return response.json();
 }

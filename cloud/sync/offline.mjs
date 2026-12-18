@@ -137,6 +137,7 @@ export function deviceDays(storage, clock = Date.now) {
       const pending = data.pending ? batch(snapshot, data.pending.key, data.pending.operation.completions) : null;
       check(typeof sealed === 'boolean' && typeof conflict === 'boolean' && (pending || (!sealed && !conflict)));
       const value = { selection, savedAt, snapshot, pending, sealed, conflict };
+      if (['signin', 'different'].includes(data.paused)) value.paused = data.paused;
       check(JSON.stringify(value) === raw);
       return value;
     } catch {
@@ -153,7 +154,7 @@ export function deviceDays(storage, clock = Date.now) {
     },
     confirm(visitId, actualDate, selection) {
       const current = read();
-      check(current && !current.sealed && !current.conflict && (!selection || current.selection === selection));
+      check(current && !current.paused && !current.sealed && !current.conflict && (!selection || current.selection === selection));
       const entries = current.pending?.operation.completions ?? [];
       const pending = batch(current.snapshot, current.pending?.key ?? crypto.randomUUID(), [...entries, { visitId, actualDate }]);
       write({ ...current, pending });
@@ -177,7 +178,7 @@ function sameMember({ snapshot }, result) {
 // The load checks live scope before any write. Replaying a sealed request
 // after a lost reply is safe because the server checks its receipt before
 // comparing the base. Never retry a different payload under the same key.
-export async function reconcileDays(store, request) {
+export async function reconcileDays(store, request, hosted = false, inspectOnly = false) {
   let current = store.read();
   if (!current) return 'removed';
   const { scope, trip } = current.snapshot;
@@ -186,13 +187,42 @@ export async function reconcileDays(store, request) {
     if (latest?.selection === current.selection) store.clear();
     return 'denied';
   };
+  async function pause(reason) {
+    if (hosted) {
+      // A 401 can mean cookie expiry or a revoked active membership.
+      // Probe only the saved scope, without switching the user's trip.
+      try {
+        const response = await fetch('/planner/api', {
+          method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
+          headers: { 'Content-Type': 'application/json', 'X-Planner-Access': 'saved-days' },
+          body: JSON.stringify({ action: 'savedAccess', tripId: trip.tripId, scope, role: current.snapshot.role }),
+          signal: AbortSignal.timeout(8000),
+        });
+        if (response.status === 403) return revoke();
+        if (response.ok && (await response.json()).selected === false) reason = 'different';
+        else reason = 'signin';
+      } catch { reason = 'signin'; }
+    }
+    const latest = store.read();
+    if (latest?.selection !== current.selection) return 'changed';
+    store.replace(latest, { ...latest, paused: reason });
+    return reason;
+  }
   const conflict = () => {
     store.replace(current, { ...current, conflict: true });
     return 'conflict';
   };
   try {
-    let result = await request('load', { scope }, AbortSignal.timeout(8000));
+    let result = await request('load', {}, AbortSignal.timeout(8000));
+    if (result.trip?.tripId !== trip.tripId) return pause('different');
     if (!sameMember(current, result)) return revoke();
+    if (current.paused) {
+      const resumed = { ...current };
+      delete resumed.paused;
+      if (!store.replace(current, resumed)) return 'changed';
+      current = resumed;
+    }
+    if (inspectOnly) return 'ready';
     if (current.conflict) return 'conflict';
     if (current.pending) {
       if (!current.sealed && JSON.stringify(version(trip)) !== JSON.stringify(version(result.trip))) return conflict();
@@ -206,16 +236,17 @@ export async function reconcileDays(store, request) {
     }
     if (result.trip.revision < trip.revision) return 'waiting';
     if (trip.days.some(day => !result.trip.days.some(next => day.dayId === next.dayId && day.date === next.date))) {
-      store.replace(current, null);
-      return 'removed';
+      if (!store.replace(current, null)) return 'changed';
+      return current.pending ? 'confirmed-removed' : 'removed';
     }
     const snapshot = selected(result, trip.days.map(day => day.dayId));
     if (!store.replace(current, { ...current, snapshot, pending: null, sealed: false })) return 'changed';
     return current.pending ? 'confirmed' : 'ready';
   } catch (error) {
-    if ([401, 403].includes(error?.status)) return revoke();
+    if (error?.status === 401) return pause('signin');
+    if (error?.status === 403) return hosted ? pause('signin') : revoke();
     if (current.pending && [400, 409, 422].includes(error?.status)) return conflict();
-    return 'waiting';
+    return current.paused ?? 'waiting';
   }
 }
 
