@@ -89,13 +89,15 @@ export function locateDraft(draft, trip) {
     return { blocked: 'This item was moved, removed or completed.' };
   }
   if (!itemId && insertionExists(draft, trip)) {
-    return { blocked: 'This ' + kind + ' was already saved. Check the saved record before editing again.' };
+    const inserted = activity ? day.visits.find(v => v.visitId === draft.visitId)
+      : trip.expenses.find(e => e.expenseId === draft.expenseId && e.dayId === dayId);
+    return { day, item: inserted, blocked: 'This ' + kind + ' was already saved. Check the saved record before editing again.' };
   }
   if (draft.currency != null && draft.currency !== trip.currency) {
-    return { blocked: 'The currency changed. Check the amounts in a new form.' };
+    return { day, item, blocked: 'The currency changed. Check the amounts in a new form.' };
   }
   if (draft.date != null && day.date !== draft.date) {
-    return { blocked: 'The day changed. Check the date in a new form.' };
+    return { day, item, blocked: 'The day changed. Check the date in a new form.' };
   }
   // Undo can remove all traces of a newly inserted activity. A changed
   // revision and a missing ID cannot distinguish Undo from a failed save.
@@ -105,19 +107,41 @@ export function locateDraft(draft, trip) {
   return { day, item };
 }
 
+const hiddenEdit = 'Edited (saved text hidden)';
+
+// The draft contains snapshots, not a keystroke history. A replacement or
+// deletion can leave saved fragments anywhere, even between two new words.
+// Show additions only when the complete original is accounted for.
+function insertedText(before, value, translate) {
+  if (value.length <= before.length) return translate(hiddenEdit);
+  let additions;
+  if (value.includes(before)) additions = value.replaceAll(before, '…');
+  else {
+    // One insertion in the middle leaves both sides of the original intact.
+    let start = 0;
+    while (start < before.length && before[start] === value[start]) start++;
+    const added = value.length - before.length;
+    let end = before.length;
+    while (end && before[end - 1] === value[end - 1 + added]) end--;
+    // Overlapping matches can splice part of one saved name into another.
+    // Only spaces and list separators are safe to assign to either side.
+    if (end > start || /[^\s,]/u.test(before.slice(end, start))) return translate(hiddenEdit);
+    additions = '…' + value.slice(start, start + added) + '…';
+  }
+  // An insertion may itself repeat a saved name or number. Normalize for
+  // comparison only, keeping genuinely new input in its original spelling.
+  const words = /[\p{L}\p{M}]+|\p{N}+/gu;
+  const key = word => word.normalize('NFKC').toLowerCase();
+  const saved = new Set((before.match(words) ?? []).map(key));
+  return additions.replace(words, word => saved.has(key(word)) ? '…' : word);
+}
+
 function inputText(name, value, before, translate) {
   if (name.endsWith('Id')) return translate('Selection changed');
   if (typeof value === 'boolean') return translate(value ? 'Yes' : 'No');
   if (!value) return translate('Empty');
-  // Omit unchanged people and places even when another list item was
-  // edited. Appending to a saved text field must not copy its old contents.
-  if (before && ['travelers', 'destinations'].includes(name)) {
-    const saved = new Set(before.split(',').map(entry => entry.trim()));
-    return value.split(',').map(entry => saved.has(entry.trim()) ? '…' : entry.trim()).join(', ');
-  }
-  if (before && ['title', 'notes', 'timeWindow', 'note', 'name', 'description', 'location', 'city'].includes(name)) {
-    return value.replaceAll(before, '…');
-  }
+  if (before && ['title', 'notes', 'timeWindow', 'note', 'name', 'description', 'location', 'city',
+    'timeZone', 'travelers', 'destinations'].includes(name)) return insertedText(before, value, translate);
   return value;
 }
 

@@ -8,7 +8,7 @@ import { toBackup } from '../../src/domain/trips.mjs';
 import { workspace } from '../client-fixture.mjs';
 import { pastTrip } from '../history-fixture.mjs';
 
-async function setup(t) {
+async function setup(t, spanish) {
   const { root, dist } = workspace(t);
   await buildClient(root);
   const browser = await chromium.launch();
@@ -24,16 +24,21 @@ async function setup(t) {
   await page.goto(pathToFileURL(join(dist, 'index.html')).href);
   const click = name => page.getByRole('button', { name, exact: true }).click();
   const check = name => page.getByRole('checkbox', { name }).check();
+  const source = pastTrip();
+  if (spanish) source.days[0].visits[2].name = 'Old pier. Café · Save changes';
   await page.locator('#restore-file').setInputFiles({
-    name: 'synthetic.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(toBackup(pastTrip()))),
+    name: 'synthetic.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(toBackup(source))),
   });
   await click('My trips');
   await click('Save an idea');
   await page.getByLabel('Trip name').fill('Next break');
   await click('Save idea');
-  await click('Plan from a brief');
-  await page.getByLabel('Trip brief', { exact: true }).fill('Two days in Bay');
-  const dialog = page.getByRole('dialog', { name: 'Plan from a brief' });
+  const text = key => spanish ? spanish[key] : key;
+  await page.getByRole('heading', { level: 1, name: 'Next break' }).waitFor();
+  if (spanish) await page.locator('#language').selectOption('es');
+  await click(text('Plan from a brief'));
+  await page.getByLabel(text('Trip brief'), { exact: true }).fill('Two days in Bay');
+  const dialog = page.getByRole('dialog', { name: text('Plan from a brief') });
   const result = dialog.locator('[aria-live=polite]');
   async function choose() {
     await click('Choose past trips');
@@ -110,4 +115,31 @@ test('history expiry during a review blocks approval and keeps manual planning a
   await page.getByLabel('Trip name').fill('Still editable');
   await click('Save changes');
   await page.getByRole('heading', { name: 'Still editable' }).waitFor();
+});
+
+test('Spanish brief assumptions translate each accepted history label and reason while retaining names', async t => {
+  const { planner } = await import('../../src/i18n/planner.mjs');
+  const { click, check, result, dialog } = await setup(t, planner);
+  await click(planner['Choose past trips']);
+  await check(/Canary source/);
+  for (const key of ['Typical walking time between confirmed visits', 'Daily spending ranges by currency',
+    'Unvisited place names and cities', 'Activity types from confirmed visits']) await check(planner[key]);
+  await click(planner['Preview history']);
+  await click(planner['Use this summary']);
+  const labels = [planner['Use transit for shorter walks'], planner['Check daily costs before choosing paid activities'],
+    planner['Include a {0} outing'].replace('{0}', planner.art), planner['Add '] + 'Old pier. Café · Save changes'];
+  for (const label of labels) await check(label);
+  await click(planner['Suggest a plan']);
+  await result.getByText(planner.Assumptions, { exact: true }).waitFor();
+  const text = await result.innerText();
+  for (const part of [...labels, planner['Typical estimated walking between confirmed visits was '],
+    planner['under 10 minutes'], planner['Net daily spending on days with recorded costs fell in the range '],
+    planner['The most frequent recognized theme among confirmed activities was '],
+    planner['This place was left unvisited. Add a new flexible stop on day one.']]) assert.ok(text.includes(part), part);
+  assert.doesNotMatch(text, /Use transit|Typical estimated walking|Net daily spending|Include an art outing|This place was left|Private garden|Canary/);
+  await click(planner['Review in planner']);
+  await click(planner.Decline);
+  await click(planner['Revoke history access']);
+  assert.equal(await result.innerText(), '');
+  assert.doesNotMatch(await dialog.innerText(), /Old pier/);
 });

@@ -92,35 +92,60 @@ export function watchValues(container) {
   return refresh;
 }
 
+function constraintMessage(input) {
+  const { validity: problem, type, min, max, step } = input;
+  const numeric = type === 'number' || type === 'range';
+  const bound = value => numeric ? decimalText(value) : calendarDate(value).replace('T', ' ');
+  if (problem.badInput) {
+    if (numeric) return t('Enter a valid number.');
+    if (type === 'time') return t('Enter a valid time.');
+    if (type === 'date') return t('Enter a valid date.');
+    if (type === 'datetime-local') return t('Enter a valid date and time.');
+  }
+  if (problem.valueMissing) return type === 'checkbox' ? t('Select this option to continue.') : t('Please complete this field.');
+  if (problem.tooShort) return t('Use at least {0} characters.', input.minLength);
+  if (problem.tooLong) return t('Use at most {0} characters.', input.maxLength);
+  if (problem.patternMismatch) return input.title ? t('Use the required format. {0}', input.title) : t('Use the required format.');
+  if (problem.rangeUnderflow) return t('Enter a value of at least {0}.', bound(min));
+  if (problem.rangeOverflow) return t('Enter a value of at most {0}.', bound(max));
+  if (problem.stepMismatch && numeric) {
+    const start = min || input.defaultValue || '0';
+    if (Number(step || 1) === 1 && Number.isInteger(Number(start))) return t('Enter a whole number.');
+    return t('Use increments of {0} starting at {1}.', bound(step || '1'), bound(start));
+  }
+  if (problem.typeMismatch && type === 'email') return t('Enter a valid email address.');
+  if (problem.typeMismatch && type === 'url') return t('Enter a valid web address.');
+}
+
 export function installLanguage(messages, redraw) {
-  // Native browser prompts can use a different language than the page.
-  // Clear our prompts on input so browser constraints are always rechecked.
+  // Keep detailed native English when the browser matches the UI. Other
+  // locales need explicit English prompts too. Only clear our own errors.
+  const translated = new WeakSet();
   let serial = 0;
   const errors = new WeakMap();
   function clearPrompt(input) {
     const notice = errors.get(input);
     if (notice) {
-      const prior = input.getAttribute('aria-describedby').split(' ').filter(id => id !== notice.id);
+      const prior = (input.getAttribute('aria-describedby') ?? '').split(' ').filter(id => id && id !== notice.id);
       if (prior.length) input.setAttribute('aria-describedby', prior.join(' '));
       else input.removeAttribute('aria-describedby');
       input.removeAttribute('aria-invalid');
       notice.remove();
       errors.delete(input);
     }
-    if (input.validity?.customError) input.setCustomValidity('');
+    if (translated.delete(input)) input.setCustomValidity('');
   }
   document.addEventListener('input', event => clearPrompt(event.target), true);
-  document.addEventListener('invalid', event => {
-    const input = event.target;
-    const { validity, type, min, max } = input;
-    if (!validity) return;
-    const prompt = validity.valueMissing
-      ? type === 'checkbox' ? t('Select this option to continue.') : t('Please complete this field.')
-      : validity.rangeUnderflow ? t('Enter a value of at least {0}.', calendarDate(min))
-      : validity.rangeOverflow ? t('Enter a value of at most {0}.', calendarDate(max))
-      : type === 'email' ? t('Enter a valid email address.')
-      : type === 'url' ? t('Enter a valid web address.') : t('Check this value.');
-    input.setCustomValidity(prompt);
+  function describeInvalid(input) {
+    if (!input.validity) return;
+    const nativeEnglish = current === 'en' && /^en(?:-|$)/i.test(navigator.language);
+    if (!nativeEnglish && !input.validity.customError) {
+      const prompt = constraintMessage(input);
+      if (prompt) {
+        input.setCustomValidity(prompt);
+        translated.add(input);
+      }
+    }
     // Keep the native prompt and provide the same text to assistive
     // technology after it closes. A label's accessible name stays stable.
     if (!input.closest('dialog, .invitations')) return;
@@ -136,8 +161,9 @@ export function installLanguage(messages, redraw) {
       errors.set(input, notice);
     }
     input.setAttribute('aria-invalid', 'true');
-    notice.textContent = prompt;
-  }, true);
+    notice.textContent = input.validationMessage;
+  }
+  document.addEventListener('invalid', event => describeInvalid(event.target), true);
   const menu = document.createElement('select');
   menu.id = 'language';
   for (const [id, name] of [['en', 'English'], ['es', 'Español']]) {
@@ -160,7 +186,14 @@ export function installLanguage(messages, redraw) {
   }
   function apply(value) {
     chooseLanguage(value, messages);
-    document.querySelectorAll('input, select, textarea').forEach(clearPrompt);
+    for (const input of document.querySelectorAll('input, select, textarea')) {
+      if (translated.delete(input)) input.setCustomValidity('');
+      if (!errors.has(input)) continue;
+      // Preserve the existing description and its ID without firing
+      // another invalid event or opening a second validation bubble.
+      if (input.validity.valid) clearPrompt(input);
+      else describeInvalid(input);
+    }
     menu.value = document.documentElement.lang = current;
     menu.setAttribute('aria-label', t('Language'));
     for (const translate of bindings) translate();
@@ -237,7 +270,8 @@ export function feedback(message) {
   if (late) return t('Late for ') + late[1] + t(' by ') + late[2] + t(' min.');
   for (const prefix of ['Enter the travel mode and minutes to ', 'Enter a duration for ', 'Check opening hours for ',
     'Confirm accessibility for ', 'This activity overlaps ', 'Late return by ', 'What would you allow for one meal in ',
-    'Each lunch uses your estimate in ', 'Add dated rates to compare in ']) {
+    'Each lunch uses your estimate in ', 'Add dated rates to compare in ',
+    'Planned pace · ', 'Estimated travel time · ']) {
     if (message.startsWith(prefix)) return t(prefix) + message.slice(prefix.length);
   }
   const different = ' differs from the reference.';

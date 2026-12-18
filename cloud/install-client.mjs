@@ -172,8 +172,12 @@
     if (invitation && !details.hidden) {
       if (!install.isConnected) details.before(install);
     } else install.remove();
-    const warning = unavailable ? (spanish ? 'No se pudo activar el modo sin conexión. Puedes usar el navegador.'
-      : 'Offline launch is unavailable. You can still use the browser.') : '';
+    const fallback = details.hidden
+      ? (spanish ? 'No se pudo activar el modo sin conexión. Usa la aplicación en línea.'
+        : 'Offline launch is unavailable. Use the app online.')
+      : (spanish ? 'No se pudo activar el modo sin conexión. Puedes usar el navegador.'
+        : 'Offline launch is unavailable. You can still use the browser.');
+    const warning = unavailable ? fallback : '';
     if (status.textContent !== warning) status.textContent = warning;
   }
   addEventListener('beforeinstallprompt', event => {

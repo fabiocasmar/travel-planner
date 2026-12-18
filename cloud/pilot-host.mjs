@@ -6,7 +6,7 @@ import { digest } from './records.mjs';
 import { installPage, installAsset } from './install.mjs';
 import { createPrivateHost } from './private-host.mjs';
 
-const assets = new Set(['', 'style.css', 'start.mjs', 'app.mjs', 'client.mjs', 'offline-ui.mjs',
+const assets = new Set(['', 'style.css', 'start.mjs', 'app.mjs', 'client.mjs', 'money.mjs', 'payments.mjs', 'activity.mjs', 'itinerary.mjs', 'transport.mjs', 'offline-ui.mjs',
   'domain/today.mjs', 'ui/today.mjs',
   'i18n/language.mjs', 'i18n/shared.mjs', 'i18n/domain.mjs']
   .map(file => '/shared/' + file));

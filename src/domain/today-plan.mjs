@@ -31,6 +31,7 @@ export function calendarClock(date, zone) {
       return pad(Math.floor(n / 60)) + ':' + pad(n % 60);
     },
     outside(minute) { return local(minute) < 0 || local(minute) >= 1440; },
+    overrun(minute) { return Math.max(0, -local(minute), local(minute) - 1439); },
   };
   return clock;
 }

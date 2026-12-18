@@ -1,3 +1,5 @@
+import { planner } from '../src/i18n/planner.mjs';
+import { chooseLanguage, feedback, t } from '../src/i18n/language.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { historyPreview, lifetime } from '../src/domain/history.mjs';
@@ -5,6 +7,8 @@ import { createMemoryTripStorage } from '../src/storage/trips.mjs';
 import { createTrip, updateTrip } from '../src/domain/trips.mjs';
 import { createBriefRequest, offlineBrief, proposalFromBrief } from '../src/domain/brief.mjs';
 import { approveProposal, previewProposal } from '../src/domain/proposals.mjs';
+import { confirmVisit } from '../src/domain/visits.mjs';
+import { setPlanning } from '../src/domain/ideas.mjs';
 import { pastTrip } from './history-fixture.mjs';
 
 async function scenario() {
@@ -119,4 +123,48 @@ test('unrelated currencies and a current budget cannot supply a cost suggestion'
   const other = await storage.saveTrip(pastTrip('Other currency', 'JPY'));
   assert.equal(historyPreview(budgeted, [past], ['spending']).grant(storage).choices.length, 0);
   assert.equal(historyPreview(current, [other], ['spending']).grant(storage).choices.length, 0);
+});
+
+test('a confirmed outing generated in Spanish retains its activity theme after changing language', async () => {
+  const { current, storage } = await scenario();
+  for (const theme of ['art', 'history', 'food', 'nature']) {
+    const date = '2030-04-20';
+    const source = createTrip({ title: 'Past outing', startDate: date, endDate: date });
+    const request = createBriefRequest(source, { brief: theme });
+    const reply = offlineBrief(request, key => planner[key]);
+    const proposal = proposalFromBrief(source, request, reply, 'local-plan');
+    const review = { now: Date.now(), canEdit: true };
+    const approved = await approveProposal(source, await previewProposal(source, proposal, review), review);
+    const visited = confirmVisit(approved, approved.days[0].visits[0].visitId, { actualDate: date });
+    const saved = await storage.saveTrip(setPlanning(visited, { stage: 'Completed' }));
+    const preview = historyPreview(current, [saved], ['activities']);
+    assert.deepEqual(preview.summary, { activities: [theme] });
+    assert.ok(preview.grant(storage).choices[0].reason.endsWith(theme + '.'));
+    assert.equal(saved.days[0].visits[0].name, reply.days[0].visits[0].name);
+  }
+});
+
+test('tied activity counts keep one localized first choice in either source order', async () => {
+  const { current, storage, request } = await scenario();
+  const sources = [];
+  for (const [name, currency] of [['gallery', 'EUR'], ['market', 'JPY']]) {
+    const trip = pastTrip('History', currency);
+    trip.days[0].visits[0].name = name;
+    sources.push(await storage.saveTrip(trip));
+  }
+  chooseLanguage('es', planner);
+  for (const [order, expected] of [[sources, ['art', 'food']], [[...sources].reverse(), ['food', 'art']]]) {
+    const preview = historyPreview(current, order, ['pace', 'activities', 'spending']);
+    assert.deepEqual(preview.summary.activities, expected);
+    const grant = preview.grant(storage);
+    const activities = grant.choices.filter(choice => choice.reason.startsWith('The most frequent'));
+    assert.equal(activities.length, 1);
+    assert.ok(activities[0].reason.endsWith(expected[0] + '.'));
+    const output = await grant.suggest(request, grant.choices.map((_, i) => i), t,
+      (label, reason) => feedback(label) + '. ' + feedback(reason));
+    const result = output.assumptions.map(feedback).join(' ');
+    assert.ok(result.includes(planner[expected[0]] + '.'));
+    assert.doesNotMatch(result, /\b(art|food|and)\b|to under/);
+  }
+  chooseLanguage('en', planner);
 });

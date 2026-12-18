@@ -6,6 +6,8 @@ import { normalizeMode } from './transport.mjs';
 import { advanceRoute, validateTrip } from './trips.mjs';
 import { editVisit, pendingVisits, upcomingVisits } from './visits.mjs';
 
+export const routeStatuses = Object.freeze({ blocked: 'blocked', unverified: 'unverified', verified: 'verified' });
+
 export function configureRoute(trip, patch) {
   const next = structuredClone(trip);
   next.routeData = mergeData(next.routeData, patch);
@@ -116,9 +118,18 @@ function checkRoute(ctx, options) {
   if (stops.length && !departure) missing.push('Enter a start time.');
   const start = Math.max(departure ? time(departure) : 0, options.now ? time(options.now) : -Infinity);
   let cursor = start, walking = 0, travel = 0, cost = 0, unknownCost = false, unknownTime = false;
-  function access(item, label) {
+  // A shared review can compare failures by stable stop identity and
+  // severity. Keep these diagnostics out of the returned route and UI.
+  function block(message, kind, targets = [], amount = 1) {
+    blockers.push(message);
+    options.onBlocker?.({ kind, targets, amount });
+  }
+  function access(item, label, visitId) {
     if (!rules.accessible) return;
-    if (item.accessible === false) blockers.push(label + ' is inaccessible.');
+    if (item.accessible === false) {
+      if (visitId) block(label + ' is inaccessible.', 'stopAccess', [visitId]);
+      else block(label + ' is inaccessible.', 'travelAccess', [item.fromId, item.toId]);
+    }
     if (item.accessible == null) missing.push('Confirm accessibility for ' + label + '.');
   }
   function transfer(leg, label) {
@@ -139,11 +150,11 @@ function checkRoute(ctx, options) {
     const { visitId, name, fixed, durationMinutes } = visit;
     const stop = ctx.settings.get(visitId) ?? stopDefaults;
     const record = activeReservation(ctx.trip, visitId);
-    if (record && record.date !== ctx.day.date) blockers.push('The confirmed reservation is on another day.');
+    if (record && record.date !== ctx.day.date) block('The confirmed reservation is on another day.', 'bookingDay', [visitId]);
     const clock = calendar(ctx, visit.timeZone || dayZone);
     const leg = incoming.get(visitId);
     transfer(leg, name);
-    access(stop, name);
+    access(stop, name, visitId);
     const arrival = cursor;
     const scheduled = visit.time ? time(visit.time, clock) : null;
     if (!durationMinutes) {
@@ -156,14 +167,18 @@ function checkRoute(ctx, options) {
     if (fixed) {
       margin = scheduled - stop.bufferMinutes - cursor;
       margins.push(margin);
-      if (margin < 0) blockers.push('Late for ' + name + ' by ' + -margin + ' min.');
+      if (margin < 0) block('Late for ' + name + ' by ' + -margin + ' min.', 'late', [visitId], -margin);
     }
     if (scheduled != null) cursor = Math.max(cursor, scheduled);
     const begin = cursor;
     cursor += durationMinutes ?? 0;
-    if (!stop.alwaysOpen && stop.closes && cursor > time(stop.closes, clock)) blockers.push(name + ' closes too early.');
+    if (!stop.alwaysOpen && stop.closes) {
+      const overtime = cursor - time(stop.closes, clock);
+      if (overtime > 0) block(name + ' closes too early.', 'closed', [visitId], overtime);
+    }
     cursor += stop.breakMinutes;
-    if (clock.outside(begin) || clock.outside(cursor)) blockers.push(name + ' crosses the day boundary.');
+    const overrun = Math.max(clock.overrun(begin), clock.overrun(cursor));
+    if (overrun) block(name + ' crosses the day boundary.', 'boundary', [visitId], overrun);
     timeline.push({
       visitId, number: i + 1, legId: leg?.legId ?? null, name, meal: stop.meal, fixed: Boolean(fixed),
       arrival: clock.display(arrival), start: clock.display(begin), departure: clock.display(cursor),
@@ -172,17 +187,22 @@ function checkRoute(ctx, options) {
     });
   }
   transfer(incoming.get(null), 'the return stop');
-  if (rules.walkingLimit != null && walking > rules.walkingLimit) blockers.push('Daily walking limit exceeded.');
+  if (rules.walkingLimit != null && walking > rules.walkingLimit) {
+    block('Daily walking limit exceeded.', 'walking', [], walking - rules.walkingLimit);
+  }
   if (stops.length && rules.returnBy) {
     if (!rules.returnTo) missing.push('Enter a return location.');
     const margin = time(rules.returnBy) - cursor;
     margins.push(margin);
-    if (margin < 0) blockers.push('Late return by ' + -margin + ' min.');
+    if (margin < 0) block('Late return by ' + -margin + ' min.', 'lateReturn', [], -margin);
   }
-  if (stops.length && rules.returnTo && dayClock.outside(cursor)) blockers.push('Return crosses the day boundary.');
+  if (stops.length && rules.returnTo && dayClock.outside(cursor)) {
+    block('Return crosses the day boundary.', 'returnBoundary', [], dayClock.overrun(cursor));
+  }
   if (!Number.isSafeInteger(cost)) throw new TypeError('Travel estimate is too large.');
   return {
-    order, timeline, legs, blockers, missing, status: blockers.length ? 'blocked' : missing.length ? 'unverified' : 'verified',
+    order, timeline, legs, blockers, missing,
+    status: blockers.length ? routeStatuses.blocked : missing.length ? routeStatuses.unverified : routeStatuses.verified,
     travelMinutes: unknownTravel ? null : travel, walkingMinutes: unknownTravel ? null : walking,
     elapsedMinutes: unknownTime ? null : cursor - start, estimateMinor: unknownCost ? null : cost,
     slackMinutes: unknownTime ? null : margins[0] ?? null, tight: !unknownTime && margins.includes(0),
@@ -205,7 +225,7 @@ function compare(ctx, before, after, fromIndex = 0) {
   return {
     ...after, missing, currentVersionId: ctx.trip.currentVersionId, factsRevision: ctx.trip.factsRevision,
     routeRevision: ctx.trip.routeRevision, dayId: ctx.day.dayId,
-    status: missing.length && after.status === 'verified' ? 'unverified' : after.status,
+    status: missing.length && after.status === 'verified' ? routeStatuses.unverified : after.status,
     slackMinutes: after.elapsedMinutes == null ? null : next?.slackMinutes ?? after.returnSlackMinutes,
     extraTravelMinutes: delta(after.travelMinutes, before.travelMinutes),
     extraWalkingMinutes: delta(after.walkingMinutes, before.walkingMinutes),

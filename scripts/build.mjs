@@ -7,7 +7,7 @@ import { validateTemplate } from '../src/domain/template.mjs';
 
 const modules = [
   'i18n/language.mjs', 'i18n/planner.mjs', 'i18n/domain.mjs',
-  'app.mjs', 'integrations/browser-uuid.mjs', 'domain/validation.mjs', 'domain/template.mjs', 'domain/library.mjs', 'ui/views.mjs',
+  'app.mjs', 'integrations/browser-uuid.mjs', 'domain/validation.mjs', 'domain/money.mjs', 'domain/template.mjs', 'domain/library.mjs', 'ui/views.mjs',
   'storage/trips.mjs', 'integrations/templates.mjs', 'domain/trips.mjs',
   'domain/visits.mjs', 'ui/visits.mjs',
   'domain/calendar.mjs', 'ui/calendar.mjs',
@@ -50,8 +50,9 @@ const hostedAliases = new Map([
 const hostedModules = new Set([
   'i18n/shared.mjs', 'i18n/owner.mjs', 'ui/draft-fields.mjs',
   'storage/cloud-drafts.mjs', 'ui/drafts.mjs', 'ui/owner-conflicts.mjs', 'domain/owner-conflicts.mjs',
-  'storage/cloud-usage.mjs', 'ui/cloud-usage.mjs', 'ui/cloud-trash.mjs', 'storage/cloud-cache.mjs',
-  ...hostedAliases.values(), 'storage/cloud.mjs', 'storage/cloud-private.mjs', '../cloud/sync/invitations.mjs',
+  'storage/cloud-usage.mjs', 'ui/cloud-usage.mjs', 'ui/cloud-trash.mjs', 'ui/itineraries.mjs', 'storage/cloud-cache.mjs',
+  ...hostedAliases.values(), 'storage/cloud.mjs', 'storage/cloud-private.mjs',
+  '../cloud/sync/activity.mjs', '../cloud/sync/invitations.mjs', '../cloud/sync/payments.mjs', '../cloud/sync/itinerary.mjs',
 ]);
 const assets = ['index.html', 'icon.svg', 'landscape.svg', 'styles.css'];
 const example = {
@@ -94,9 +95,14 @@ export async function buildClient(directory, { withExample = false, hosted = fal
       name: 'client-inputs',
       setup(builder) {
         if (hosted) builder.onResolve({ filter: /\.mjs$/ }, ({ importer, path, resolveDir }) => {
+          // The shared endpoint serves this allowlisted module at /shared/transport.mjs.
+          if (importer === join(root, 'cloud/sync/itinerary.mjs') && path === './transport.mjs') {
+            return { path: join(src, 'domain/transport.mjs') };
+          }
           // The invitation module also runs under the shared host, which
           // mounts the same language module at /shared/i18n/language.mjs.
-          if (importer === join(root, 'cloud/sync/invitations.mjs') && path === './i18n/language.mjs') {
+          if (path === './i18n/language.mjs' &&
+              ['invitations', 'payments', 'activity', 'itinerary'].some(name => importer === join(root, 'cloud/sync/' + name + '.mjs'))) {
             return { path: join(src, 'i18n/language.mjs') };
           }
           if (!importer || (!relative(src, importer).split(sep).join('/').startsWith('ui/') && importer !== join(src, 'app.mjs'))) return;
