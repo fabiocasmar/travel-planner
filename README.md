@@ -278,8 +278,10 @@ The saved copy shows its age and revision, expires after 24 hours and excludes
 documents and expenses. Sign out to remove it.
 
 The optional [remote MCP adapter](docs/remote-mcp.md) needs a trusted HTTPS
-host, a separate OAuth issuer and explicit per-trip permission. Browser and
-emulator tests use synthetic identities. Mobile chat access with the owner's
+host, a separate OAuth issuer and explicit per-trip permission. In the
+private planner, the owner can use [Assistant setup](docs/claude-pilot.md#traveler-steps)
+to inspect the outgoing data, review a proposed change and revoke access.
+Browser and emulator tests use synthetic identities. Mobile chat access with the owner's
 computer switched off still requires a hosted trial.
 
 ## Mobile pilot

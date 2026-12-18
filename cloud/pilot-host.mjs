@@ -130,7 +130,7 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
       bindingKey: remote.bindingKey, clients: ['claude-pilot'] },
   });
   const consent = remote?.createConsent({
-    origin, session: async req => {
+    origin, guided: Boolean(workspace), session: async req => {
       const identity = await session(req);
       return !workspace || identity?.uid === workspace.ownerUid ? identity : null;
     }, authorization: planner.authorization, db: remote.db, exchangeKey: remote.exchangeKey, now,

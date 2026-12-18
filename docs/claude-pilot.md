@@ -9,30 +9,54 @@ and the [planner consent boundaries](remote-mcp.md) before testing.
 
 ## Traveler steps
 
-1. On the sign-in page use only the assigned test account. In the shared
-   itinerary choose **Remote chat** and the registered client `claude-pilot`.
-   To test a proposed move, select **Allow proposals**. Leave dates, times
-   and costs off. Choose **Preview chat access**. Inspect the fields and
-   choose **Grant chat access** only if you agree to share them with Claude.
+1. Sign in as the private planner owner and open a fictional trip.
+   Choose **Assistant setup**. The planner checks the HTTPS resource and
+   advertised scopes on its own site. Choose **Use this trip** to select
+   it for this browser, then explicitly select **Claude**. Confirm that
+   you are using your own account, that your client supports remote MCP,
+   OAuth and PKCE S256, and that you want to share the anonymous itinerary.
+   For a proposed move, select **Allow proposals**. Dates, times and
+   estimates each have a separate optional checkbox. Leave all three off
+   for this rehearsal. Choose **Preview chat access**. Inspect the exact
+   initial context. Only if you agree, choose **Grant chat access** within
+   two minutes. Keep the pairing code on screen.
 2. On Claude web open **Customize → Connectors** and add a custom connector.
    Use the planner's exact HTTPS origin followed by `/mcp`. Use OAuth and
    **Your own OAuth client**. The public client ID is `claude-pilot`.
    Leave the secret blank. Only the registered Claude callback works.
    The server does not accept arbitrary client registrations.
-3. Choose **Connect**. In the same browser, confirm **Connect Claude** only
-   for the request you initiated. If the grant is missing, open the planner
-   in that browser and complete step 1. Restart the connection from Claude.
-   Never paste a code, bearer token or planner password into a chat.
+3. Choose **Connect**. Only for a request you started, enter the eight
+   characters from your trip in the planner site's **Connect Claude** form
+   in the same browser. This prevents a different selected trip in another
+   tab from being connected by mistake. For a failed pairing check, reopen
+   the intended trip and confirm its grant. Restart from Claude. Never
+   paste a code, bearer token or planner password into chat.
 4. Use the connector in Claude with a new conversation. Ask it to read the
    fictional itinerary, preview moving the first visit from day one to the
    end of day two and submit one proposal for review. It cannot approve a
-   change. Check the actual visit names and order in the planner before
-   approving. Verify the next revision appears once in the editor session.
+   change. In the owner planner, choose **Check for proposals**, then
+   **Review chat proposal**. Compare both routes and check the warnings.
+   Choose **Decline chat proposal** to leave the itinerary untouched or
+   **Approve chat proposal** to save once and end this grant. Verify the
+   next revision appears once in the editor session.
 5. Reconnect for a fresh grant after any revision change. Repeat with the
    editor changing the itinerary first. The stale proposal must fail. Test
    a lost reply and retry with the same request, then verify a single
    approval. Record client name, version, device type, whether the owner's
    computer was off, and observations without IDs or conversation content.
+6. Grant fresh read-only access and reconnect. Choose **Revoke chat access**
+   once, then verify the client can no longer read. Closing the dialog
+   leaves a grant active. To resume or revoke, open **Assistant setup**,
+   select the same trip and provider and check the current access. The
+   owner can also use **Remote chat** in this trip's shared view.
+
+Access lasts up to 15 minutes. A proposal lasts at most two minutes and
+cannot outlive the relevant credentials. A manual edit or approval ends
+access to that revision. After an uncertain approval, reload the trip and
+check the latest itinerary before requesting anything else. If the site
+or client lacks support, close the dialog and keep planning manually.
+An older single-trip installation without the owner planner uses **Remote
+chat** in the shared itinerary and the existing unpaired consent form.
 
 The Claude service receives the approved projection and may retain it.
 A web connector can be available on a signed-in mobile client. An automated
@@ -73,9 +97,10 @@ node scripts/build-pilot-issuer.mjs
 node scripts/build-private-pilot.mjs --with-remote
 ```
 
-For [Google sign-in](google-sign-in.md), add `--with-google` to both the
-planner build and its anonymous verification command. Leave the issuer
-unchanged. Signing in to Google does not grant Claude access.
+For the [Google owner planner](google-sign-in.md), add both `--with-google`
+and `--with-planner` to the planner build and its anonymous verification
+command. Keep `--with-google` alone for an older single-trip Google pilot.
+Leave the issuer unchanged. Signing in to Google does not grant Claude access.
 
 Inspect each directory. The issuer contains just its runtime module and
 routing configuration. The planner must not contain the signing module.

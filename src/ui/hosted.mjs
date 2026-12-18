@@ -10,6 +10,7 @@ import { loadPrivate, readPrivate, savePrivate } from '../storage/cloud-private.
 import { button, el } from './controls.mjs';
 import { reportError } from './views.mjs';
 import { drafts } from './drafts.mjs';
+import { assistantButton } from './owner-assistant.mjs';
 
 async function signOut(event) {
   const control = event.currentTarget;
@@ -50,7 +51,8 @@ function setup({ home, isEditing }) {
   window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
 }
 
-function sharing(container, tripId) {
+function sharing(container, trip, openTrip) {
+  const { tripId } = trip;
   const controls = el('div', null, 'sharing');
   const shared = button(t('Open shared view'), async () => {
     shared.disabled = true;
@@ -68,7 +70,7 @@ function sharing(container, tripId) {
     state: { phase: 'confirmed', role: 'owner', features: ['invitations'], trip: { tripId } },
     client: { extension: (_, input) => request({ action: 'invitations', tripId, input }) },
   });
-  controls.append(shared);
+  controls.append(shared, assistantButton(trip, openTrip));
   container.append(controls);
 }
 

@@ -166,6 +166,13 @@ function describe(impact, pending, { spending }) {
   };
 }
 
+// A browser can have several grants and switch the active trip in another
+// tab. Pair the OAuth form with the grant seen by the owner. This short
+// check cannot authorize anything without the same signed-in session.
+function pairingCode(grant) {
+  return digest([grant.id, grant.seed]).slice(0, 8).toUpperCase();
+}
+
 export function travelerActions(access, clients) {
   function choose(clientId) {
     check(clients.includes(clientId));
@@ -173,23 +180,37 @@ export function travelerActions(access, clients) {
 
   // Only a trusted authorization server can call this after authenticating the
   // traveler and binding the registered OAuth client. No ID token is exported.
-  async function authorization({ token, tripId, clientId }) {
+  async function authorization({ token, tripId, clientId, pairing }) {
     choose(clientId);
     return access.withTrip(token, tripId, 'read', async scope => {
       const ctx = await open(scope, clientId);
       const grant = ctx.record.active;
       check(valid(ctx, grant));
+      if (grant.personal || pairing !== undefined) {
+        check(grant.personal && ctx.role === 'owner' && pairing === pairingCode(grant));
+      }
       return { sub: ctx.uid, trip_id: tripId, client_id: clientId, grant_id: grant.id,
         scope: grant.fields.proposals ? 'trip:read trip:propose' : 'trip:read' };
     });
   }
 
-  async function extension({ token, tripId, input }) {
+  async function extension({ token, tripId, input, guide }) {
     const { action, clientId } = input;
+    const guided = guide !== undefined;
+    const enforce = (condition, status = 403) => {
+      if (!condition) throw Object.assign(new Error('Assistant access unavailable.'), { status });
+    };
+    const verify = scope => {
+      if (guided) enforce(scope.role === 'owner' && guide === digest([scope.uid, tripId, scope.membershipVersion]));
+    };
     if (action === 'clients') {
       requireFields(input, ['action']);
-      return access.withTrip(token, tripId, 'read', () => ({ clients }));
+      return access.withTrip(token, tripId, 'read', scope => {
+        verify(scope);
+        return { clients, ...(guided && { guided: true }) };
+      });
     }
+    if (guided) enforce(clients.includes(clientId));
     choose(clientId);
     const fields = (...names) => requireFields(input, ['action', 'clientId', ...names]);
     if (action === 'approve') {
@@ -198,6 +219,7 @@ export function travelerActions(access, clients) {
     }
     const permission = ['review', 'approve', 'decline'].includes(action) ? 'edit' : 'consent';
     return access.withTrip(token, tripId, permission, async scope => {
+      verify(scope);
       const ctx = await readGrant(scope, clientId);
       const { record, now, tx, ref } = ctx;
       const { active, draft, approved } = record;
@@ -214,28 +236,40 @@ export function travelerActions(access, clients) {
         // Eligibility for a new grant is separate from the active grant's scope.
         const proposalsAllowed = permitted(ctx, { costs: false, proposals: true });
         return { enabled, proposalsAllowed, expires: enabled ? active.expires : null, proposals: Boolean(enabled && active.fields.proposals),
-          pending: Boolean(enabled && active.pending && active.offer.expires > now()) };
+          pending: Boolean(enabled && active.pending && active.offer.expires > now()),
+          ...(guided && { serverTime: now(), fields: enabled ? active.fields : null,
+            pairing: enabled && active.personal ? pairingCode(active) : null,
+            pendingExpires: enabled && active.pending ? active.offer.expires : null }) };
       }
       if (action === 'preview') {
-        fields('fields');
+        fields('fields', ...(guided ? ['personal', 'itinerary', 'tripId', 'revision'] : []));
+        if (guided) {
+          enforce(input.personal === true && input.itinerary === true && input.tripId === tripId);
+          enforce(input.revision === ctx.value.revision, 409);
+        }
         requireFields(input.fields, ['dates', 'times', 'costs', 'proposals']);
         check(Object.values(input.fields).every(value => typeof value === 'boolean'));
         if (!permitted(ctx, input.fields)) {
           throw Object.assign(new Error('Assistant access unavailable.'), { status: 422, code: 'protected' });
         }
         const selection = { id: randomUUID(), member: ctx.membershipVersion, base: baseOf(ctx.value),
+          ...(guided && { personal: true }),
           seed: randomBytes(32).toString('hex'), fields: input.fields, expires: now() + 2 * minute };
         persist(ctx, { ...record, draft: selection });
-        return { consentId: selection.id, context: session(ctx, selection).context };
+        return { consentId: selection.id, context: session(ctx, selection).context,
+          ...(guided && { serverTime: now(), expires: selection.expires }) };
       }
       if (action === 'grant') {
         fields('consentId');
-        check(valid(ctx, draft) && draft.id === input.consentId);
+        if (guided) enforce(draft?.personal && valid(ctx, draft) && draft.id === input.consentId, 409);
+        else check(valid(ctx, draft) && draft.id === input.consentId);
         const grant = { ...draft, id: randomUUID(), expires: now() + 15 * minute, receipts: [] };
         persist(ctx, { active: grant });
         return { expires: grant.expires };
       }
-      check(authorized(ctx, active) && active.fields.proposals && active.pending);
+      const canReview = authorized(ctx, active) && active.fields.proposals && active.pending;
+      if (guided) enforce(canReview && active.personal && active.offer?.expires > now(), 409);
+      else check(canReview);
       const { pending, offer } = active;
       if (!samePlan(ctx, active)) {
         // Only a matching, unexpired native approval can reveal a revision conflict.
@@ -256,7 +290,8 @@ export function travelerActions(access, clients) {
       check(digest(impact) === pending.impactDigest && offer.expires > now());
       if (action === 'review') {
         fields();
-        return describe(await review(), pending, ctx.permissions);
+        return { ...describe(await review(), pending, ctx.permissions),
+          ...(guided && { serverTime: now(), expires: offer.expires }) };
       }
       check(action === 'approve' && input.pendingId === pending.id && input.impactDigest === pending.impactDigest);
       const result = await applySharedRequest(scope, {
@@ -270,8 +305,10 @@ export function travelerActions(access, clients) {
       // A competing worker may have committed while this transaction closed.
       // Reauthenticate and read the receipt once. Never submit a second write.
       if (action !== 'approve' || error.code !== 3 || error.details !== 'Transaction is invalid or closed.') throw error;
-      return access.withTrip(token, tripId, 'read', async scope =>
-        replayApproval(await readGrant(scope, clientId), input));
+      return access.withTrip(token, tripId, 'read', async scope => {
+        verify(scope);
+        return replayApproval(await readGrant(scope, clientId), input);
+      });
     });
   }
   return { authorization, extension };

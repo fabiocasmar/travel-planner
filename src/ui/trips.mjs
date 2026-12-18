@@ -251,7 +251,7 @@ export function showTrip(container, trip, index, { home, save, duplicate, remove
     index, save, editBudget: () => tripForm(trip, false, next => save(next, index)).elements.budget.focus(),
   }));
   if (sharing) container.append(sharing);
-  else site.sharing?.(container, trip.tripId);
+  else site.sharing?.(container, trip, openTrip);
   if (!day) {
     container.append(settings);
     return;

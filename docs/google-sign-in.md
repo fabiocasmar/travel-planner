@@ -32,8 +32,9 @@ The hosted planner needs a connection. Wait for **Saved to cloud**.
 When you return to an open trip, the editor checks for newer revisions.
 Choose **Reload trip** to see them. The server checks the revision on every
 save. The shared day view at `/shared/` receives live changes.
-Use **Open shared view** on the intended trip to switch it, including before
-connecting remote chat.
+Use **Open shared view** on the intended trip to switch it. To connect a
+personal assistant, choose **Assistant setup** and **Use this trip**.
+Follow the [owner consent and approval guide](claude-pilot.md#traveler-steps).
 Switching changes the selected collaboration for this browser. Reopen any
 older shared tab before using it again. A session lasts at most 30 minutes.
 

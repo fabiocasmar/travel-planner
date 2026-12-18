@@ -17,7 +17,7 @@ test('hosted controls, sign-in and shared modules have translated message keys',
   for (const [catalog, files] of [
     [login, ['google-start']],
     [{ ...planner, ...shared, ...owner }, ['../src/ui/hosted', '../src/ui/cloud-usage', '../src/ui/cloud-trash',
-      '../src/ui/draft-fields', '../src/ui/drafts', '../src/ui/owner-conflicts']],
+      '../src/ui/draft-fields', '../src/ui/drafts', '../src/ui/owner-conflicts', '../src/ui/owner-assistant']],
     [shared, ['guest', 'sync/app', 'sync/start', 'sync/offline-ui', 'sync/invitations', 'sync/remote-chat',
       '../src/integrations/private-files']],
   ]) {
