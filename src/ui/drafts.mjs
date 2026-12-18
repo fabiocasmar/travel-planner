@@ -105,9 +105,9 @@ function open(trip, draft, { day, item }) {
   if (draft.kind === 'expense') expenseForm(trip, day, save, item, draft);
 }
 
-function compare({ read, discard, form, section = el('section'), dismiss, checked }) {
+function compare({ read, discard, form, section = el('section'), dismiss, checked, confirmed }) {
   conflicts.attach({
-    form, section, read, dismiss, checked,
+    form, section, read, dismiss, checked, confirmed,
     discard() {
       discard();
       // The close event runs later. Remove stale inputs before opening
@@ -143,6 +143,7 @@ function watch(target, recovered) {
     };
     if (target.revision) compare({
       read, discard, form,
+      confirmed: () => Boolean(verified),
       checked(latest) {
         if (!unconfirmed) return;
         // A newer revision without this ID is ambiguous. Require explicit
