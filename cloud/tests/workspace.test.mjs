@@ -6004,6 +6004,40 @@ function loopbackAssistant(server, privateKey, remote) {
 
 const ownerFields = { costs: false, proposals: true, dates: false, times: false };
 
+function assertMinimalConsent(context, propose) {
+  // A random base64url alias may contain a word or a currency code.
+  // Check the exact shape instead of searching the serialized preview.
+  const alias = value => {
+    assert.match(value, /^[A-Za-z0-9_-]{43}$/);
+    return value;
+  };
+  const stop = visit => {
+    assert.equal(typeof visit.fixed, 'boolean');
+    return { visitId: alias(visit.visitId), fixed: visit.fixed };
+  };
+  assert.deepEqual(context, {
+    baseRevision: alias(context.baseRevision), access: propose ? 'proposal' : 'read',
+    days: context.days.map((day, offset) => ({
+      dayId: alias(day.dayId), offset, visits: day.visits.map(stop),
+    })),
+    pending: context.pending.map(stop),
+  });
+}
+
+test('minimal consent accepts a currency substring inside an alias but rejects extra data at every level', () => {
+  const visit = { visitId: 'a'.repeat(20) + 'EUR' + 'b'.repeat(20), fixed: false };
+  const day = { dayId: 'c'.repeat(43), offset: 0, visits: [visit] };
+  const minimal = { baseRevision: 'd'.repeat(43), access: 'read', days: [day], pending: [] };
+  assertMinimalConsent(minimal, false);
+  for (const extra of [
+    { currency: 'EUR' },
+    { days: [{ ...day, date: '2035-07-12' }] },
+    { days: [{ ...day, visits: [{ ...visit, name: 'Private note' }] }] },
+    { pending: [{ ...visit, amountMinor: 4500 }] },
+    { pending: [{ visitId: 'Hidden shore', fixed: true }] },
+  ]) assert.throws(() => assertMinimalConsent({ ...minimal, ...extra }, false), assert.AssertionError);
+});
+
 async function guidedTrip(t, { browser = false, disabled = false, secondStop = false } = {}) {
   const assets = browser && await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
   const env = await setup(t, assets || undefined, null, { disabled });
@@ -6046,7 +6080,7 @@ test('guided assistant requires the personal provider, active owner trip and a f
   assert.equal((await command(preview, 'wrong')).status, 403);
   const draft = await (await command(preview)).json();
   const grant = { action: 'grant', clientId, consentId: draft.consentId };
-  assert.doesNotMatch(JSON.stringify(draft.context), /Hidden|Harbor|Private|Gift|2035-07-|11:00|estimateMinor|amountMinor|EUR/);
+  assertMinimalConsent(draft.context, true);
   assert.ok(!JSON.stringify(draft.context).includes(trip.tripId));
   assert.ok(draft.expires > draft.serverTime);
   advance(120001);
@@ -6165,10 +6199,11 @@ async function guidedPhone(t, engine, options = {}) {
     await dialog.locator('pre').waitFor();
     assert.equal(await page.evaluate(() => document.activeElement?.tagName), 'PRE');
     const raw = await dialog.locator('pre').innerText();
-    assert.doesNotMatch(raw, /Hidden|Harbor|Private|Gift|2035-07-|11:00|amountMinor|estimateMinor|EUR/);
+    const context = JSON.parse(raw);
+    assertMinimalConsent(context, propose);
     assert.ok(!raw.includes(env.trip.tripId));
     assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth));
-    return JSON.parse(raw);
+    return context;
   }
   const grant = async () => {
     await tap('Grant chat access');
@@ -8911,3 +8946,71 @@ test('hosted template export cancels if the selection loses approval during a de
   await button('Download template').click();
   assert.equal((await download).suggestedFilename(), 'itinerary-template.json');
 });
+
+for (const [failure, language, message] of [
+  [413, 'en', 'This change is too large. Try a smaller trip or update.'],
+  [422, 'es', 'The planner could not accept this change. Check the details and try again.'],
+  ['dropped request', 'en', 'No response from the planner. Check your connection and reload before trying again.'],
+  ['lost acceptance', 'es', 'No response from the planner. Check your connection and reload before trying again.'],
+]) {
+  test('hosted template copy keeps the save error and retries one identity · ' + failure, async t => {
+    const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+    const { client, ownerUid, tripId } = await setup(t, assets);
+    const owner = client();
+    await owner.login(ownerUid);
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 320, height: 740 }, serviceWorkers: 'block' });
+    page.setDefaultTimeout(6000);
+    const label = key => language === 'en' ? key : plannerMessages[key] ?? sharedMessages[key];
+    const button = key => page.getByRole('button', { name: label(key), exact: true });
+    const saves = [], reads = [], results = [];
+    await routeSession(page, { async send(path, input, ...args) {
+      const send = () => owner.send(path, input, ...args);
+      if (input?.action === 'save') {
+        saves.push(input);
+        if (saves.length === 1 && typeof failure === 'number') return new Response('Private error', { status: failure });
+        if (saves.length === 1 && failure === 'dropped request') throw new Error('Offline');
+        const response = await send();
+        results.push(response.status);
+        if (saves.length === 1 && failure === 'lost acceptance') {
+          await response.text();
+          throw new Error('Reply lost');
+        }
+        return response;
+      }
+      if (input?.action === 'load') {
+        reads.push(input.tripId);
+        if (reads.length === 1 && failure === 'lost acceptance') return new Response('', { status: 404 });
+      }
+      return send();
+    } });
+    await page.goto(origin + '/planner/');
+    await page.locator('#library').waitFor();
+    await page.locator('#language').selectOption(language);
+    const template = { schemaVersion: 3, kind: 'itinerary-template', title: 'Bay walk', attribution: 'Walking group',
+      days: [{ offset: 0, stops: [{ kind: 'visit', name: 'Cliffs', city: 'Coast' }] }] };
+    await page.locator('#template').setInputFiles({ name: 'walk.json', mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(template)) });
+    await button('Use this template').click();
+    const form = page.getByRole('dialog', { name: label('Copy itinerary') });
+    const date = form.getByLabel(label('Start date'));
+    await date.fill('2032-08-04');
+    await button('Create trip').click();
+    const alert = form.getByRole('alert');
+    await alert.waitFor();
+    assert.equal(await alert.innerText(), label(message));
+    assert.equal(await date.inputValue(), '2032-08-04');
+    assert.equal(saves.length, 1);
+    const id = saves[0].trip.tripId;
+    assert.notEqual(id, tripId);
+    assert.deepEqual(reads, typeof failure === 'number' ? [] : [id]);
+    assert.equal((await owner.json({ action: 'list' })).trips.length, failure === 'lost acceptance' ? 2 : 1);
+    await button('Create trip').click();
+    await page.getByRole('heading', { level: 1, name: template.title }).waitFor();
+    assert.equal(new URL(page.url()).hash, '#trip=' + id);
+    assert.deepEqual(saves.map(input => [input.trip.tripId, input.expectedRevision]), [[id, null], [id, null]]);
+    assert.deepEqual(results, failure === 'lost acceptance' ? [200, 409] : [200]);
+    assert.equal((await owner.json({ action: 'list' })).trips.length, 2);
+  });
+}
