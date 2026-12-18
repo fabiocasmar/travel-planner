@@ -106,10 +106,51 @@ function changes(section, draft, latest, { blocked, confirmInsert }, retry) {
 
 let view, editor, banner, restricted, activeRead, sequence = 0;
 
-function restrictView(subject) {
+// Secondary dialogs do not create encrypted drafts. Remember only the
+// starting text of edited controls, in memory, until the control goes away.
+// Never use a saved field label, selected record or file in a manual copy.
+const originalText = new WeakMap();
+document.addEventListener('beforeinput', ({ target }) => {
+  if (target.closest('dialog[open]') && ['text', 'textarea', 'number'].includes(target.type)
+      && !target.readOnly && !target.disabled && !originalText.has(target)) originalText.set(target, target.value);
+}, true);
+
+function showCopy(section, read) {
+  if (!read()) return;
+  const area = Object.assign(el('textarea'), { readOnly: true, rows: 5 });
+  const label = live('label', () => {
+    area.value = read();
+    return t('Your unsaved input');
+  });
+  label.append(area);
+  section.append(live('p', () => t('Select and copy your edits before leaving. Saved details are hidden.')), label);
+}
+
+function expiredDialog(dialog, message) {
+  const edits = [];
+  for (const input of dialog.querySelectorAll('input,textarea')) {
+    if (!originalText.has(input) || input.readOnly || input.disabled) continue;
+    const before = originalText.get(input);
+    if (before === input.value) continue;
+    edits.push({ base: [{ name: 'note', value: before }],
+      fields: [{ name: 'note', label: String(edits.length + 1), value: input.value }] });
+  }
+  restrictView(null, dialog);
+  dialog.removeAttribute('aria-labelledby');
+  dialog.removeAttribute('aria-describedby');
+  const title = live('h2', () => feedback(message));
+  title.role = 'alert';
+  title.tabIndex = -1;
+  dialog.replaceChildren(title);
+  bindText(dialog, () => '', () => t('Unsaved changes'));
+  showCopy(dialog, () => edits.map(edit => unsavedInput(edit, t)).join('\n'));
+  offerSignIn(dialog, dialog);
+  title.focus();
+}
+
+function restrictView(subject, current = subject?.form?.closest('dialog')) {
   // Dialogs occupy the browser's top layer outside the restricted workspace.
   // Retain only the watched form that provides the redacted manual copy.
-  const current = subject?.form?.closest('dialog');
   for (const dialog of document.querySelectorAll('dialog[open]')) {
     if (dialog !== current) dialog.close();
   }
@@ -201,15 +242,15 @@ function render(subject, message) {
   return section;
 }
 
-function offerSignIn(subject, section) {
+function offerSignIn(dialog, section) {
   // Keep one sign-in action available after a stored copy expires or
   // the owner cancels the editor, including after a previous denial.
   const access = restricted;
   const signIn = action(() => t('Sign in again'), signInAgain);
   access.replaceChildren();
-  if (!subject.form) return access.append(signIn);
+  if (!dialog) return access.append(signIn);
   section.append(signIn);
-  subject.form.closest('dialog').addEventListener('close', () => {
+  dialog.addEventListener('close', () => {
     access.append(signIn);
     signIn.focus();
   }, { once: true });
@@ -241,24 +282,17 @@ function checkFailed(subject, message, { offline = false, expired = false, passi
         ...field, label: fieldLabel(field),
         value: field.invalidSeparator ? field.value : displayInput(field.name, field.value),
       }));
-      const copy = () => unsavedInput({ base: format(draft.base), fields: format(draft.fields) }, t);
-      if (copy()) {
-        const area = Object.assign(el('textarea'), { readOnly: true, rows: 5 });
-        const label = live('label', () => {
-          area.value = copy();
-          return t('Your unsaved input');
-        });
-        label.append(area);
-        section.append(live('p', () => t('Select and copy your edits before leaving. Saved details are hidden.')), label);
-      }
+      showCopy(section, () => unsavedInput({ base: format(draft.base), fields: format(draft.fields) }, t));
     } else if (subject.form) subject.form.querySelector('.fields').hidden = false;
   }
-  const unconfirmed = subject?.read().unconfirmed;
+  // Losing connectivity cannot revoke a positive receipt. Denial or
+  // expiry must still clear a verified snapshot before the editor closes.
+  const unconfirmed = subject?.read().unconfirmed && !(offline && !restricted && subject.confirmed?.());
   if (unconfirmed) {
     subject.checked?.();
     section.append(live('p', () => t('The save may have completed. Check the trip before entering it again. Reopening may lose unsaved changes.')));
   }
-  if (expired) return offerSignIn(subject, section);
+  if (expired) return offerSignIn(subject.form?.closest('dialog'), section);
   section.append(action(() => t('Check again'), () => check()));
   if (subject?.form && unconfirmed) section.append(action(() => t('Reopen planner'), () => location.reload()));
 }
@@ -300,10 +334,13 @@ async function check({ reload, discard, revision, plan, selected, consent, denie
       // A form may have opened during this read. Protect its edits even
       // when tab storage is unavailable or another draft owns the slot.
       const open = editor?.form ? editor.form.closest('dialog').open : editor?.section.isConnected;
-      if (!open) return signInAgain();
+      const dialog = document.querySelector('dialog[open]');
+      if (!open && !dialog) return signInAgain();
       view.expired = true;
       banner?.remove();
-      return checkFailed(editor, 'Session expired. Copy your edits before signing in again.', { expired: true });
+      const message = 'Session expired. Copy your edits before signing in again.';
+      if (dialog && !editor?.form) return expiredDialog(dialog, message);
+      return checkFailed(editor, message, { expired: true });
     }
     if (!valid()) return;
     if (passive && dateReview && (error.status === 0 || error.status === 408 || error.status >= 500)) {

@@ -180,12 +180,14 @@ test('two phones update live, keep a conflicting draft, signal stale facts and c
   await b.fill('Activity name', 'My draft');
   await a.fill('Activity name', 'East lookout');
   await a.tap('Save activity');
+  await b.text('Revision 2');
   await b.text('East lookout');
   await b.text('Route changed');
   assert.equal(await b.page.getByLabel('Activity name').inputValue(), 'My draft');
   assert.ok(await b.page.getByRole('button', { name: 'Save activity' }).isDisabled());
   await b.tap('Compare with latest');
   await b.tap('Save activity');
+  await a.text('Revision 3');
   await a.text('My draft');
   await a.tap('Move My draft');
   await b.tap('Move My draft');

@@ -676,3 +676,72 @@ test('a Spanish payment stays locked across repeated Escape and a platform dismi
   assert.equal(writes().length, 1);
   assert.deepEqual((await db.loadTrip(trip.tripId)).expenses.map(e => e.amountMinor), [725]);
 });
+
+for (const change of ['clear', 'replace']) {
+  test('Spanish task expiry offers only edited text and a localized marker on ' + change, async t => {
+    const { page, url, control, click, field, button, writes, storage, errors } = await setup(t);
+    control.draftKey = null;
+    await page.setViewportSize({ width: 320, height: 700 });
+    await page.goto(url);
+    await button('Edit trip').waitFor();
+    const menu = page.locator('#language');
+    await menu.selectOption('es');
+    await page.getByText(planner['Prepare for departure'], { exact: true }).click();
+    await click(planner['Add task']);
+    const text = 'Café · Empty';
+    await field(planner.Task).fill(text);
+    const zone = field(planner['Deadline time zone']);
+    const initial = await zone.inputValue();
+    assert.ok(initial.length > 1);
+    if (change === 'clear') {
+      await zone.selectText();
+      await page.keyboard.press('Backspace');
+    } else await zone.fill(initial.slice(0, -1));
+    await expireLoads(page);
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    const title = page.locator('dialog[open] h2[role=alert]');
+    assert.equal(await title.innerText(), planner[expired]);
+    assert.ok(await title.evaluate(node => node === document.activeElement));
+    const dialog = page.getByRole('dialog', { name: planner['Unsaved changes'] });
+    const copy = dialog.getByRole('textbox', { name: planner['Your unsaved input'] });
+    const marker = change === 'clear' ? 'Empty' : 'Edited (saved text hidden)';
+    assert.equal(await copy.inputValue(), '1 · ' + text + '\n2 · ' + planner[marker]);
+    assert.ok(await copy.evaluate(node => node.readOnly));
+    assert.ok(await dialog.getByText(planner['Select and copy your edits before leaving. Saved details are hidden.']).isVisible());
+    assert.ok(await button(planner['Sign in again']).isVisible());
+    assert.doesNotMatch(await page.locator('body').innerText(), /Harbor|One|Two|Private response/);
+    assert.ok(!(await storage()).includes(text));
+    assert.equal(page.url(), url);
+    if (change === 'clear') {
+      await page.keyboard.press('Escape');
+      await dialog.waitFor({ state: 'hidden' });
+      await menu.selectOption('en');
+      await click('Sign in again');
+    } else await click(planner['Sign in again']);
+    await page.getByText('Sign in', { exact: true }).waitFor();
+    assert.equal(writes().length, 0);
+    assert.deepEqual(errors, []);
+  });
+}
+
+test('a Spanish reload after a confirmed payment cannot revoke its receipt offline', async t => {
+  const { page, url, trip, db, field, click, button, control, writes } = await setup(t);
+  await page.goto(url);
+  await button('Add expense').waitFor();
+  await page.locator('#language').selectOption('es');
+  await click(planner['Add expense']);
+  await field(planner.Description).fill('Harbor fare');
+  await field(planner.Amount).fill('8,75');
+  control.lostAck = true;
+  await click(planner['Save expense']);
+  await page.getByText(planner['This expense was already saved. Check the saved record before editing again.']).waitFor();
+  control.interrupt = true;
+  await click(planner['Discard draft and reload']);
+  await page.getByText(planner['Could not check the latest trip. Check your connection.']).waitFor();
+  assert.ok(await button(planner.Cancel).isEnabled());
+  assert.equal(await button(planner['Reopen planner']).count(), 0);
+  await page.keyboard.press('Escape');
+  await page.locator('#workspace').getByText('Harbor fare', { exact: true }).first().waitFor();
+  assert.equal(writes().length, 1);
+  assert.deepEqual((await db.loadTrip(trip.tripId)).expenses.map(item => item.amountMinor), [875]);
+});
