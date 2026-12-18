@@ -1,22 +1,76 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, globSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const npm = (...args) => execFileSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', args,
-  { cwd: root, stdio: 'inherit' });
+const executable = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+const npm = (...args) => execFileSync(executable, args, { cwd: root, stdio: 'inherit' });
 
-export function verify(args, run = npm) {
+function requireResults(condition) {
+  if (!condition) throw new Error('Incomplete test results. Every release suite and test file must run and pass.');
+}
+
+function releaseTests(...args) {
+  const directory = mkdtempSync(resolve(tmpdir(), 'planner-outcomes-'));
+  const path = resolve(directory, 'results.jsonl');
+  try {
+    // The no-example script invokes two more npm commands in its own
+    // copy. Each must run the same reporter. Keep the evidence digest
+    // on standard input for the final release check.
+    const env = { ...process.env, NODE_OPTIONS: '--test-reporter=./scripts/release-test-reporter.mjs',
+      PLANNER_TEST_RESULTS: path };
+    execFileSync(executable, args, { cwd: root, stdio: ['ignore', 'inherit', 'inherit'], env });
+    return readFileSync(path, 'utf8').trimEnd().split('\n').map(line => JSON.parse(line));
+  } catch {
+    requireResults(false);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+function passed(summary) {
+  requireResults(summary?.success === true && Number.isSafeInteger(summary.tests) && summary.tests > 0
+    && summary.passed === summary.tests && summary.failed === 0 && summary.cancelled === 0
+    && summary.skipped === 0 && summary.todo === 0);
+}
+
+export function verify(args, invoke) {
+  const run = invoke ?? npm;
   const release = args.length === 1 && args[0] === '--release';
   if (args.length && !release && (args.length !== 2 || args[0] !== '--rollback' || !args[1])) {
     throw new Error('Use --release or --rollback with one trusted previous checkout.');
   }
-  run('test');
-  run('run', 'test:browser');
-  run('run', 'test:without-examples');
-  if (existsSync(new URL('../examples/new-york/template.json', import.meta.url))) {
-    run('run', 'test:example');
+  function suites(patterns, ...args) {
+    if (!release) return run(...args);
+    const expected = patterns.map(pattern => new Set(globSync(pattern, { cwd: root })));
+    const reports = (invoke ?? releaseTests)(...args);
+    requireResults(Array.isArray(reports) && reports.length === expected.length);
+    for (const [index, missing] of expected.entries()) {
+      const report = reports[index];
+      passed(report);
+      if (args[1] === 'test:without-examples') requireResults(report.withoutExamples === true);
+      requireResults(Array.isArray(report.files) && report.files.length === missing.size);
+      let count = 0;
+      for (const result of report.files) {
+        passed(result);
+        requireResults(missing.delete(result.file));
+        count += result.passed;
+      }
+      requireResults(!missing.size && count === report.passed);
+    }
+  }
+  const unit = 'tests/*.test.mjs', browser = 'tests/browser/*.mjs';
+  suites([unit], 'test');
+  suites([browser], 'run', 'test:browser');
+  suites([unit, browser], 'run', 'test:without-examples');
+  const examples = existsSync(new URL('../examples/new-york/template.json', import.meta.url));
+  // Both archives are required for a release. Ordinary verification
+  // continues to support a checkout without optional examples.
+  if (release) requireResults(examples);
+  if (examples) {
+    suites(['tests/examples/*.mjs'], 'run', 'test:example');
     run('run', 'build', '--', '--with-example');
     run('run', 'privacy', '--', 'dist');
   }

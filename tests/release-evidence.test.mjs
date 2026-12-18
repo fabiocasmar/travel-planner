@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync, symlinkSync, unlinkSync } from 'node:fs';
+import { chmodSync, globSync, mkdtempSync, rmSync, writeFileSync, symlinkSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -129,12 +129,59 @@ test('a denied source check cannot be interpreted as approval', () => {
   assert.throws(() => verifyEvidence(fixture(), manifest, decision, () => false));
 });
 
+function passingRun(command) {
+  const passed = n => ({ success: true, tests: n, passed: n, failed: 0, cancelled: 0, skipped: 0, todo: 0 });
+  const summary = pattern => {
+    const files = globSync(pattern).map(file => ({ file, ...passed(1) }));
+    return { ...passed(files.length), withoutExamples: command[1] === 'test:without-examples', files };
+  };
+  const name = command[1] ?? command[0];
+  if (name === 'test') return [summary('tests/*.test.mjs')];
+  if (name === 'test:browser') return [summary('tests/browser/*.mjs')];
+  if (name === 'test:example') return [summary('tests/examples/*.mjs')];
+  if (name === 'test:without-examples') return [summary('tests/*.test.mjs'), summary('tests/browser/*.mjs')];
+}
+
 test('strict release verification retains all ordinary checks plus metadata and private evidence', () => {
   const run = args => {
     const calls = [];
-    verify(args, (...command) => calls.push(command));
+    verify(args, (...command) => {
+      calls.push(command);
+      return passingRun(command);
+    });
     return calls;
   };
-  assert.deepEqual(run(['--release']), [...run([]), ['run', 'privacy', '--', '--metadata', 'dist'], ['run', 'check:release']]);
+  const ordinary = run([]);
+  if (ordinary.some(command => command[1] === 'test:example')) {
+    assert.deepEqual(run(['--release']), [...ordinary, ['run', 'privacy', '--', '--metadata', 'dist'], ['run', 'check:release']]);
+  } else assert.throws(() => run(['--release']), /test results/i);
   assert.throws(() => run(['--release', '--publish']));
+});
+
+for (const [failure, change] of [
+  ['skipped', results => { results[0].skipped = 1; }],
+  ['todo', results => { results[1].files[0].todo = 1; }],
+  ['cancelled', results => { results[0].cancelled = 1; }],
+  ['failed', results => { results[1].failed = 1; }],
+  ['missing suite', results => results.pop()],
+  ['wrong example scope', results => { results[1].withoutExamples = false; }],
+  ['duplicate suite', results => results.push(results[0])],
+  ['missing file', results => results[1].files.pop()],
+  ['repeated file', results => { results[0].files[1] = results[0].files[0]; }],
+  ['zero tests', results => { results[0].tests = results[0].passed = 0; }],
+  ['inconsistent count', results => { results[0].tests++; results[0].passed++; }],
+  ['incomplete report', results => { delete results[1].cancelled; }],
+]) test('strict verification stops before private evidence on a nested ' + failure, () => {
+  const calls = [];
+  assert.throws(() => verify(['--release'], (...command) => {
+    calls.push(command);
+    const reports = passingRun(command);
+    if (command[1] === 'test:without-examples') change(reports);
+    return reports;
+  }), /test results/i);
+  assert.deepEqual(calls.at(-1), ['run', 'test:without-examples']);
+});
+
+test('strict verification rejects a zero exit without a result report', () => {
+  assert.throws(() => verify(['--release'], () => undefined), /test results/i);
 });
