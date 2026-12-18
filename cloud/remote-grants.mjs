@@ -36,7 +36,16 @@ function ownerReference({ role, record, uid, trip, clientId, membershipVersion, 
 export async function ownerGrant(scope, clientId, expected) {
   const ctx = await readGrant(scope, clientId);
   const grant = ownerReference(ctx);
-  if (expected === undefined) return { grant };
+  if (expected === undefined) {
+    // The membership check already read the trip revision. Avoid loading
+    // the full plan for absent, expired or superseded grants.
+    const active = ctx.record.active;
+    if (!grant || scope.tripRevision !== active.base?.revision) return { grant: null };
+    ctx.value = (await readSharedPlan(scope)).value;
+    return { grant: valid(ctx, active) ? grant : null };
+  }
+  // A plan edit can end access while the owner is looking at this grant.
+  // Let the owner remove that exact record without reading the new plan.
   if (!grant || expected !== grant) return null;
   scope.tx.delete(ctx.ref);
   return { revoked: true };
@@ -65,7 +74,8 @@ function permitted(ctx, fields) {
 }
 
 function authorized(ctx, item) {
-  return item && item.expires > ctx.now() && item.member === ctx.membershipVersion && permitted(ctx, item.fields);
+  return item && ctx.record.ownerUid === ctx.uid && item.expires > ctx.now()
+    && item.member === ctx.membershipVersion && permitted(ctx, item.fields);
 }
 
 function samePlan(ctx, item) {
