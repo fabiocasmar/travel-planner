@@ -45,11 +45,13 @@ added after signing in, sign out and sign back in with the invited account.
 ## Recover an unfinished form
 
 While creating or editing a trip, activity or expense, wait for **Draft saved
-in this tab** before reloading. If the session expires while you are away,
-returning to the editor hides saved details. Copy **Your unsaved input**
-before choosing **Sign in again**. Keep a manual copy when draft storage is
-blocked or another form holds the tab's draft. A save you start yourself
-can still take you directly to sign-in when the session has expired.
+in this tab** before reloading. The editor hides saved details if it
+detects an expired session when you return to the tab, compare drafts
+or check a payment after a missing reply. Copy **Your unsaved input**
+before choosing **Sign in again**.
+Keep a manual copy when draft storage is blocked or another form holds the
+tab's draft. A save you start yourself can still take you directly to
+sign-in when the session has expired.
 
 Sign in as the same owner in the same tab. Open the original trip if prompted. Choose
 **Recover draft**, check your entries and save. Select profile fields and
@@ -109,7 +111,9 @@ payment or activity, it keeps the original ID and stays open. Choose
 **Check again** after reconnecting. If a later revision is missing the
 record, explicitly discard or reapply your draft. **Reopen planner** loads
 the trip from the server. You may lose unsaved changes if tab recovery is
-unavailable. Check the saved expense before entering another payment.
+unavailable. If the session ends during the check, sign in again after
+copying your changes. Check the saved expense before entering another
+payment. The server may already have accepted the first one.
 
 If an activity may have been saved and then undone in another session,
 review the latest itinerary. Only select **Add this activity again** if

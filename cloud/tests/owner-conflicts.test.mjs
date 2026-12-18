@@ -907,6 +907,17 @@ test('repeated foreground notices preserve keyboard focus, scroll and the existi
   control.interrupt = true;
   await foreground(page);
   await button('Check again').waitFor();
+  assert.ok(await current.evaluate(node => node === document.activeElement));
+  assert.equal(await page.evaluate(() => scrollY), position);
+  assert.ok(await reload.evaluate(node => node.isConnected));
+  assert.ok(await page.getByRole('status').filter({ hasText: /Could not check the latest trip/ }).isVisible());
+  const retry = await button('Check again').elementHandle();
+  await retry.focus();
+  const failure = page.waitForEvent('requestfailed', tripLoad);
+  await foreground(page);
+  await failure;
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.ok(await retry.evaluate(node => node === document.activeElement));
   control.interrupt = false;
   await click('Check again');
   await button('Reload trip').waitFor();
@@ -1301,5 +1312,197 @@ test('paired foreground events share a single in-flight read and a later return 
   await foreground(page);
   await next;
   assert.equal(await count(), 2);
+  assert.equal(writes().length, 0);
+});
+
+async function expectExpiredEditor(page, url, text) {
+  const notice = page.getByText('Session expired. Copy your edits before signing in again.');
+  await notice.or(page.getByText('Sign in', { exact: true })).first().waitFor();
+  assert.equal(page.url(), url);
+  assert.ok(await notice.isVisible());
+  const copy = await copyOfInput(page).inputValue();
+  assert.ok(copy.includes(text));
+  assert.doesNotMatch(copy, /Harbor|One|Two|Private response|2030-|EUR|Other owner/);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Harbor|One|Two|Private response|2030-|EUR|Other owner/);
+  assert.equal(await page.locator('dialog[open] button[type=submit]:visible').count(), 0);
+  assert.equal(await comparison(page).count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'Check again' }).count(), 0);
+  await returnToTab(page);
+  assert.equal(await copyOfInput(page).inputValue(), copy);
+}
+
+for (const action of ['Reapply reviewed changes', 'Discard draft and reload', 'Check again']) {
+  test('an expired conflict read preserves a manual edit during ' + action, async t => {
+    const { page, url, trip, db, control, field, click, writes, clear, errors } = await setup(t);
+    control.draftKey = null;
+    await page.goto(url);
+    await click('Edit trip');
+    const text = 'Keep the picnic plan';
+    await field('Notes').fill(text);
+    const latest = await db.saveTrip(updateTrip(trip, { title: 'Other owner' }), trip.revision);
+    control.denied = action === 'Check again';
+    await foreground(page);
+    if (control.denied) await copyOfInput(page).waitFor();
+    else await comparison(page).waitFor();
+    await expiredReads(page);
+    await click(action);
+    await expectExpiredEditor(page, url, text);
+    if (action === 'Check again') {
+      await click('Cancel');
+      await page.getByRole('dialog').waitFor({ state: 'hidden' });
+      await page.getByRole('button', { name: 'Sign in again' }).waitFor();
+      assert.equal(await page.getByRole('button', { name: 'Reopen planner' }).count(), 0);
+      assert.doesNotMatch(await page.locator('body').innerText(), /Harbor|Other owner|Keep the picnic plan/);
+    }
+    await clear();
+    await click('Sign in again');
+    await page.waitForURL(origin + '/#trip=' + trip.tripId);
+    assert.deepEqual(await db.loadTrip(trip.tripId), latest);
+    assert.equal(writes().length, 0);
+    assert.deepEqual(errors, []);
+  });
+}
+
+for (const action of ['Compare changes', 'Reload trip']) {
+  test('an expired stored comparison keeps a redacted copy during ' + action, async t => {
+    const { page, url, trip, db, field, click, button, saved, storage, writes } = await setup(t);
+    await page.goto(url);
+    await click('Edit trip');
+    const text = 'Bring the tents';
+    await field('Notes').fill(text);
+    await saved();
+    const other = await db.saveTrip(updateTrip(trip, { title: 'Other owner' }), trip.revision);
+    await page.reload();
+    await button('Compare changes').waitFor();
+    if (action === 'Reload trip') {
+      await db.saveTrip(updateTrip(other, { title: 'Other owner update' }), other.revision);
+      await foreground(page);
+      await button('Reload trip').waitFor();
+      await click('Compare changes');
+      await comparison(page).waitFor();
+    }
+    const encrypted = await storage();
+    await expiredReads(page);
+    await click(action);
+    await expectExpiredEditor(page, url, text);
+    assert.equal(await storage(), encrypted);
+    assert.equal(await button('Reopen planner').count(), 0);
+    if (action === 'Reload trip') await click('Discard draft');
+    await click('Sign in again');
+    await page.waitForURL(origin + '/#trip=' + trip.tripId);
+    await page.unroute('**/planner/api');
+    await page.goto(url);
+    await button('Edit trip').waitFor();
+    if (action === 'Reload trip') assert.equal(await button('Compare changes').count(), 0);
+    else {
+      await click('Compare changes');
+      await comparison(page).getByText(text).waitFor();
+    }
+    assert.equal(writes().length, 0);
+  });
+}
+
+for (const recoverable of [false, true]) {
+  test('an expired payment confirmation keeps the uncertain insert locked ' +
+    (recoverable ? 'with an encrypted draft' : 'without tab storage'), async t => {
+    const { page, url, trip, db, control, field, click, button, storage, writes, errors } = await setup(t);
+    if (!recoverable) control.draftKey = null;
+    await page.goto(url);
+    await click('Add expense');
+    const text = 'Tram ticket';
+    await field('Description').fill(text);
+    await field('Amount').fill('6.25');
+    control.lostAck = true;
+    await expiredReads(page);
+    await click('Save expense');
+    await expectExpiredEditor(page, url, text);
+    assert.ok(await button('Cancel').isDisabled());
+    await page.keyboard.press('Escape');
+    assert.ok(await button('Sign in again').isVisible());
+    assert.equal(await button('Reopen planner').count(), 0);
+    await page.getByText(/save may have completed/).waitFor();
+    const id = writes()[0].trip.expenses[0].expenseId;
+    assert.ok(!(await storage()).includes(id));
+    assert.ok(!(await copyOfInput(page).inputValue()).includes(id));
+    await click('Sign in again');
+    await page.waitForURL(origin + '/#trip=' + trip.tripId);
+    await page.unroute('**/planner/api');
+    await page.goto(url);
+    await page.locator('#workspace').getByText(text, { exact: true }).first().waitFor();
+    if (recoverable) {
+      // The same uncertainty survives a second expiry while comparing the stored draft.
+      await expiredReads(page);
+      await click('Compare changes');
+      await expectExpiredEditor(page, url, text);
+      assert.ok(await page.getByText(/save may have completed/).isVisible());
+      await click('Sign in again');
+      await page.waitForURL(origin + '/#trip=' + trip.tripId);
+      await page.unroute('**/planner/api');
+      await page.goto(url);
+      await click('Compare changes');
+      await page.getByText(/already saved/).waitFor();
+      assert.equal(await button('Reapply reviewed changes').count(), 0);
+    } else assert.equal(await button('Recover draft').count(), 0);
+    assert.equal(writes().length, 1);
+    assert.deepEqual((await db.loadTrip(trip.tripId)).expenses.map(e => e.expenseId), [id]);
+    assert.deepEqual(errors, []);
+  });
+}
+
+test('an expired reload with no open comparison still returns directly to sign-in', async t => {
+  const { page, url, trip, db, button, click, writes } = await setup(t);
+  await page.goto(url);
+  await button('Edit trip').waitFor();
+  await db.saveTrip(updateTrip(trip, { title: 'Other owner' }), trip.revision);
+  await foreground(page);
+  await button('Reload trip').waitFor();
+  await expiredReads(page);
+  await click('Reload trip');
+  await page.waitForURL(origin + '/#trip=' + trip.tripId);
+  assert.equal(writes().length, 0);
+});
+
+test('a first foreground failure leaves the active day control in view and recovers on return', async t => {
+  const { page, url, field, button, control, writes } = await setup(t);
+  await page.goto(url);
+  const day = field('Trip day');
+  await day.focus();
+  await day.evaluate(node => node.scrollIntoView({ block: 'center' }));
+  const inView = () => day.evaluate(node => {
+    const { top, bottom } = node.getBoundingClientRect();
+    return document.activeElement === node && top >= 0 && bottom <= innerHeight;
+  });
+  assert.ok(await inView());
+  control.interrupt = true;
+  await foreground(page);
+  await button('Check again').waitFor();
+  assert.ok(await inView());
+  assert.ok(await page.getByRole('status').filter({ hasText: /Could not check/ }).isVisible());
+  control.interrupt = false;
+  await foreground(page);
+  await button('Check again').waitFor({ state: 'hidden' });
+  assert.ok(await inView());
+  assert.equal(writes().length, 0);
+});
+
+test('an expired reload protects a form opened while the explicit read was pending', async t => {
+  const { page, url, control, trip, db, click, button, field, writes } = await setup(t);
+  control.draftKey = null;
+  await page.goto(url);
+  await button('Edit trip').waitFor();
+  await db.saveTrip(updateTrip(trip, { title: 'Other owner' }), trip.revision);
+  await foreground(page);
+  await button('Reload trip').waitFor();
+  const hold = Promise.withResolvers();
+  await expiredReads(page, hold.promise);
+  const request = page.waitForRequest(tripLoad);
+  const text = 'Local lunch plan';
+  try {
+    await click('Reload trip');
+    await request;
+    await click('Add activity');
+    await field('Activity name').fill(text);
+  } finally { hold.resolve(); }
+  await expectExpiredEditor(page, url, text);
   assert.equal(writes().length, 0);
 });

@@ -123,7 +123,7 @@ function restrictView(subject) {
     main.classList.add('access-restricted');
     restricted = el('div', null, 'access-notice');
     // An unverified insert needs this action inside its locked dialog.
-    if (!subject?.form || !subject.read().unconfirmed) {
+    if (!view.expired && (!subject?.form || !subject.read().unconfirmed)) {
       restricted.append(button('Reopen planner', () => location.reload()));
     }
     main.append(restricted);
@@ -167,12 +167,35 @@ function reset(context) {
   view = context?.trip ? { ...context, revision: context.trip.revision } : null;
 }
 
-function render(subject, message, notice = false) {
-  const section = subject?.section ?? (banner ??= el('section', null, 'panel'));
-  if (!subject) {
-    section.toggleAttribute('data-reload', notice);
-    if (!section.isConnected) document.getElementById('page-heading').after(section);
-  } else if (subject.form) {
+function tripBanner() {
+  banner ??= el('section', null, 'panel owner-conflict');
+  if (!banner.isConnected) document.getElementById('page-heading').after(banner);
+  return banner;
+}
+
+// A passive read can change what the action does while the reader is using
+// it. Keep the same button and live region through failures and recovery.
+function notice(message, reload) {
+  const section = tripBanner();
+  const label = reload ? 'Reload trip' : 'Check again';
+  let title = section.querySelector('[role=status]');
+  if (!title) {
+    title = el('h3');
+    title.role = 'status';
+    section.replaceChildren(title, button(label, () => check({ reload: section.hasAttribute('data-reload') })));
+  } else {
+    if (section.hasAttribute('data-reload') === reload) return;
+    const action = section.querySelector('button');
+    action.textContent = label;
+    action.setAttribute('aria-label', label);
+  }
+  section.toggleAttribute('data-reload', reload);
+  title.textContent = message;
+}
+
+function render(subject, message) {
+  const section = subject?.section ?? tripBanner();
+  if (subject?.form) {
     const grid = subject.form.querySelector('.fields');
     grid.before(section);
     grid.hidden = subject.form.querySelector('button[type=submit]').hidden = true;
@@ -180,13 +203,27 @@ function render(subject, message, notice = false) {
   section.classList.add('owner-conflict');
   const title = el('h3', message);
   title.tabIndex = -1;
-  if (notice) title.role = 'status';
   section.replaceChildren(title);
-  if (!notice) title.focus();
+  title.focus();
   return section;
 }
 
-function checkFailed(subject, message, { offline = false, expired = false } = {}) {
+function offerSignIn(subject, section) {
+  // Keep one sign-in action available after a stored copy expires or
+  // the owner cancels the editor, including after a previous denial.
+  const access = restricted;
+  const signIn = button('Sign in again', signInAgain);
+  access.replaceChildren();
+  if (!subject.form) return access.append(signIn);
+  section.append(signIn);
+  subject.form.closest('dialog').addEventListener('close', () => {
+    access.append(signIn);
+    signIn.focus();
+  }, { once: true });
+}
+
+function checkFailed(subject, message, { offline = false, expired = false, passive = false } = {}) {
+  if (!subject && offline && passive) return notice(message, false);
   if (!offline) restrictView(subject);
   const section = render(subject, message);
   if (subject) {
@@ -204,12 +241,14 @@ function checkFailed(subject, message, { offline = false, expired = false } = {}
       }
     } else if (subject.form) subject.form.querySelector('.fields').hidden = false;
   }
-  section.append(expired ? button('Sign in again', signInAgain) : button('Check again', () => check()));
-  if (subject?.form && subject.read().unconfirmed) {
-    subject.checked();
+  const unconfirmed = subject?.read().unconfirmed;
+  if (unconfirmed) {
+    subject.checked?.();
     section.append(el('p', 'The save may have completed. Check the trip before entering it again. Reopening may lose unsaved changes.'));
-    if (!expired) section.append(button('Reopen planner', () => location.reload()));
   }
+  if (expired) return offerSignIn(subject, section);
+  section.append(button('Check again', () => check()));
+  if (subject?.form && unconfirmed) section.append(button('Reopen planner', () => location.reload()));
 }
 
 function review(subject, trip) {
@@ -240,7 +279,7 @@ async function check({ reload, discard, revision, plan, selected, consent, denie
   let latest;
   activeRead = run;
   try {
-    latest = (await request({ action: 'load', tripId: trip.tripId }, { deferSignIn: passive })).trip;
+    latest = (await request({ action: 'load', tripId: trip.tripId }, { deferSignIn: true })).trip;
   } catch (error) {
     if (error.status === 401 && activeRead === run) {
       // A form may have opened during this read. Protect its edits even
@@ -254,7 +293,7 @@ async function check({ reload, discard, revision, plan, selected, consent, denie
     if (!valid()) return;
     dateReview?.close();
     return checkFailed(subject, error.status === 403 ? 'Access denied. Check your account.'
-      : 'Could not check the latest trip. Check your connection.', { offline: error.status !== 403 });
+      : 'Could not check the latest trip. Check your connection.', { offline: error.status !== 403, passive });
   } finally {
     if (activeRead === run) activeRead = undefined;
   }
@@ -274,12 +313,7 @@ async function check({ reload, discard, revision, plan, selected, consent, denie
   }
   if (!subject) {
     if (trip.revision === latest.revision) return banner?.remove();
-    // This notice always reloads the latest revision. Keep the existing
-    // control and the reader's position across repeated foreground checks.
-    if (banner?.isConnected && banner.hasAttribute('data-reload')) return;
-    const section = render(null, 'Trip changed. Reload to see the latest edits.', true);
-    section.append(button('Reload trip', () => check({ reload: true })));
-    return;
+    return notice('Trip changed. Reload to see the latest edits.', true);
   }
   const draft = subject.read();
   if (latest.revision === draft.revision) {
