@@ -129,10 +129,13 @@ for an example and the limits of the comparison.
 Choose **Replan this day** for a delay, rain, fatigue or a canceled
 activity. Check the local departure and extra minutes. For rain, keep
 the requested forecast open, use a current manual entry or confirm that
-you see rain. Choose a flexible stop and optionally a replacement from
-**Pending**. Compare the walking, time, day cost, protected stops and
-visits to defer. **Review option** opens the proposed changes without
-saving them. Only **Approve changes** changes the itinerary. **Undo
+you see rain. A saved manual entry takes priority. Update or remove an
+outdated entry in **Weather & clothing** before using the open forecast.
+Choose a flexible stop and optionally a replacement from **Pending**.
+If the replacement cannot fit, check the listed times or missing travel
+details. Verified options to skip the stop remain available.
+Compare the walking, time, day cost, protected stops and visits to defer.
+**Review option** opens the proposed changes without saving them. Only **Approve changes** changes the itinerary. **Undo
 approved change** restores the previous route and keeps later payments.
 See [day replanning](docs/validation/r28.md) for limits and examples.
 

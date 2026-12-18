@@ -26,6 +26,8 @@ export const planner = Object.fromEntries([
   ["Replacement from Pending","Sustitución desde Pendientes"],
   ["Skip without a replacement","Omitir sin sustituir"],
   ["Use a forecast with at least 40% rain or confirm what you see. No forecast request is sent.","Usa un pronóstico con al menos un 40% de lluvia o confirma lo que ves. No se solicitará un pronóstico."],
+  ["No verified time for {0} on this day.","No se pudo verificar un horario para {0} en este día."],
+  ["Manual weather is outdated. Update or remove it in Weather & clothing to use a fresh rain forecast, or confirm that you see rain.","El pronóstico manual está desactualizado. Actualízalo o elimínalo en Tiempo y ropa para usar un pronóstico de lluvia vigente, o confirma que está lloviendo."],
   ["No verified alternative for this request. Check the route times and protected stops.","No hay alternativas verificadas para esta solicitud. Revisa los tiempos de la ruta y las paradas protegidas."],
   ["Review option {0}","Revisar opción {0}"],
   ["Option {0}","Opción {0}"],

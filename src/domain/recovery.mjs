@@ -191,7 +191,7 @@ export function recoverySnapshot(trip, candidate, { now, confirmAdjustment = fal
 export function replacementForDay(trip, dayId, visitId, now) {
   const result = searchRecovery(trip, visitId, { now, preference: 'walking', dayId });
   const slot = result.verified.find(item => item.dayId === dayId);
-  if (!slot) return null;
+  if (!slot) return { rejected: result.rejected };
   const pending = trip.pendingVisits.find(visit => visit.visitId === visitId);
   return { trip: proposed(trip, pending, slot), index: slot.index };
 }

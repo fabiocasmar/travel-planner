@@ -208,6 +208,7 @@ export function delaySnapshot(trip, op, now) {
 
 const stalePlan = 'This replan changed. Compare the day again.';
 const weatherNeeded = 'Use a fresh rain forecast for this stop or confirm that you see rain.';
+const outdatedManual = 'Manual weather is outdated. Update or remove it in Weather & clothing to use a fresh rain forecast, or confirm that you see rain.';
 
 export function validateDisruptionOperation(op) {
   requireFields(op, ['type', 'dayId', 'startTime', 'skipIds', 'move']);
@@ -227,10 +228,12 @@ function currentRain(trip, day, query) {
   if (query.observed === true) return { source: 'observed' };
   const stop = weatherStops(trip, day).find(item => item.visitId === query.visitId);
   const { source, entry, stop: saved, expiresAt } = query.weather ?? {};
-  check(stop && saved && canonical(stop) === canonical(saved) && entry && entry.rain >= 40
-    && (source === 'manual' || (source === 'online' && Number.isSafeInteger(expiresAt)
-      && expiresAt > query.now && expiresAt <= entry.checkedAt + 3600000))
-    && weatherReport(stop, entry, {}, query.now).fresh, weatherNeeded);
+  check(stop && saved && canonical(stop) === canonical(saved) && entry, weatherNeeded);
+  // The saved override still takes priority when the forecast panel is
+  // open. Never silently switch sources at review or approval time.
+  check(weatherReport(stop, entry, {}, query.now).fresh, source === 'manual' ? outdatedManual : weatherNeeded);
+  check(entry.rain >= 40 && (source === 'manual' || (source === 'online' && Number.isSafeInteger(expiresAt)
+    && expiresAt > query.now && expiresAt <= entry.checkedAt + 3600000)), weatherNeeded);
   return { source, rain: entry.rain, checkedAt: entry.checkedAt, period: entry.period,
     expiresAt: source === 'online' ? expiresAt : entry.checkedAt + 21600000 };
 }
@@ -288,14 +291,15 @@ function disruptionChoices(trip, dayId, query) {
   const ctx = disruptedContext(trip, dayId, query);
   const { day, active, flexible, protectedStops, targeted, zone, startTime, departure, replacement, proof, weather } = ctx;
   const original = validateRoute(trip, day, { startTime });
-  const choices = [], blockers = new Set();
+  const choices = [], blockers = new Set(), replacementBlockers = new Set();
   const rules = dayRules(trip, day);
   const beforeLegs = tripLegs(trip);
   const attempted = new Set();
   function consider(draft, skipped, move = null) {
     const route = validateRoute(draft, draft.days[day.offset]);
     if (route.status !== 'verified') {
-      for (const issue of [...route.blockers, ...route.missing]) blockers.add(issue);
+      const problems = move ? replacementBlockers : blockers;
+      for (const issue of [...route.blockers, ...route.missing]) problems.add(issue);
       return;
     }
     if (query.reason === 'fatigue' && original.walkingMinutes != null && route.walkingMinutes > original.walkingMinutes) return;
@@ -313,7 +317,12 @@ function disruptionChoices(trip, dayId, query) {
     if (rows.length < active.length) consider(draft, skipped);
     if (replacement && rows.length === 1) {
       const result = replacementForDay(draft, dayId, replacement.visitId, departure);
-      if (result) consider(result.trip, skipped, { visitId: replacement.visitId, index: result.index });
+      if (result.trip) consider(result.trip, skipped, { visitId: replacement.visitId, index: result.index });
+      else {
+        for (const slot of result.rejected) {
+          for (const issue of [...slot.blockers, ...slot.missing]) replacementBlockers.add(issue);
+        }
+      }
     }
   }
   if (targeted) {
@@ -331,7 +340,8 @@ function disruptionChoices(trip, dayId, query) {
   choices.sort((a, b) => Number(Boolean(b.replacement)) - Number(Boolean(a.replacement))
     || (shorter ? a.route.walkingMinutes - b.route.walkingMinutes : 0)
     || a.skipped.length - b.skipped.length || a.route.elapsedMinutes - b.route.elapsedMinutes);
-  return { proof, weather, zone, startTime, protected: protectedStops, original, choices, blockers: [...blockers] };
+  return { proof, weather, zone, startTime, protected: protectedStops, original, choices,
+    blockers: [...blockers], replacementBlockers: [...replacementBlockers] };
 }
 
 export function compareDisruption(trip, dayId, query) {

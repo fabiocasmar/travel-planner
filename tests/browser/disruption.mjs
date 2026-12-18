@@ -22,7 +22,7 @@ function evening(substitute) {
     plan = addVisit(plan, dayId, { name: 'Workshop', durationMinutes: 10, timeZone: 'UTC', mode: 'walking', estimateMinor: 500 });
     const id = plan.days[0].visits.at(-1).visitId;
     plan = configureRoute(postponeVisit(plan, id), { stops: [{ visitId: id, alwaysOpen: true }],
-      legs: [leg(lookout, id, 5), leg(id, dinner, 5)] });
+      legs: [leg(lookout, id, 5), leg(id, dinner, substitute === 'missing' ? null : 5)] });
   }
   return { trip: plan, book };
 }
@@ -147,7 +147,41 @@ test('an expired manual weather reading blocks approval even when the original r
   await review.getByText(/fresh rain forecast/).waitFor();
   await tap('Decline');
   await tap('Close');
+  await page.locator('#language').selectOption('es');
+  await tap('Replanificar el día');
+  await page.locator('dialog select[name=reason]').selectOption('rain');
+  await page.locator('dialog select[name=target]').selectOption(book);
+  await tap('Comparar opciones');
+  assert.match(await page.getByRole('dialog').innerText(), /pronóstico manual está desactualizado.*Tiempo y ropa/);
+  await tap('Cerrar');
+  await page.locator('#language').selectOption('en');
   assert.deepEqual(await saved(), initial);
+  assert.deepEqual(errors, []);
+});
+
+for (const [engine, lang] of [[chromium, 'en'], [webkit, 'es']]) test('unavailable replacement explains the missing transfer without hiding skip options · ' + lang, async t => {
+  const { page, tap, book, saved, errors } = await openDay(t, engine, { substitute: 'missing' });
+  const before = await saved();
+  const spanish = lang === 'es';
+  if (spanish) await page.locator('#language').selectOption('es');
+  await tap(spanish ? 'Replanificar el día' : 'Replan this day');
+  const dialog = page.getByRole('dialog');
+  await dialog.locator('select[name=reason]').selectOption('cancel');
+  await dialog.locator('select[name=target]').selectOption(book);
+  const replacement = dialog.locator('select[name=replacement]');
+  await replacement.selectOption({ label: 'Workshop' });
+  await tap(spanish ? 'Comparar opciones' : 'Compare options');
+  const text = await dialog.innerText();
+  assert.match(text, spanish ? /No se pudo verificar un horario para Workshop/ : /No verified time for Workshop/);
+  assert.match(text, spanish ? /Indica el medio de transporte y los minutos hasta Dinner/ : /Enter the travel mode and minutes to Dinner/);
+  assert.doesNotMatch(text, /No verified alternative|No hay alternativas verificadas|Private table/);
+  await dialog.getByRole('button', { name: spanish ? 'Revisar opción 1' : 'Review option 1' }).waitFor();
+  await replacement.selectOption('');
+  await tap(spanish ? 'Comparar opciones' : 'Compare options');
+  assert.doesNotMatch(await dialog.innerText(), /Enter the travel mode|Indica el medio de transporte/);
+  await tap(spanish ? 'Cerrar' : 'Close');
+  if (spanish) await page.locator('#language').selectOption('en');
+  assert.deepEqual(await saved(), before);
   assert.deepEqual(errors, []);
 });
 

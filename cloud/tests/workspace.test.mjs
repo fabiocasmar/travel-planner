@@ -2457,12 +2457,30 @@ test('disrupted day on the private planner uses one requested forecast, rechecks
   const review = page.getByRole('dialog', { name: 'Review changes' });
   await open();
   await page.getByText('Weather & clothing', { exact: true }).tap();
+  await tap('Add weather');
+  for (const [name, value] of [['age', '7'], ['temperature', '10'], ['wind', '20'], ['rain', '5']]) {
+    await page.locator('dialog input[name=' + name + ']').fill(value);
+  }
+  await tap('Save weather');
+  await page.getByText('Last saved weather', { exact: true }).waitFor();
   await tap('Review forecast request');
   assert.match(await page.locator('body').innerText(), /use the forecast to compare routes/);
   assert.equal(urls.length, 0);
   await page.getByLabel('Allow one request to Open-Meteo').check();
   await tap('Get forecast');
   await page.getByText(/Fetched 0 min ago/).waitFor();
+  await tap('Replan this day');
+  await dialog.getByRole('combobox', { name: 'Disruption', exact: true }).selectOption('rain');
+  await dialog.getByLabel('Affected stop').selectOption(book);
+  await dialog.getByLabel('Extra time (min)').fill('50');
+  await tap('Compare options');
+  await dialog.getByText(/Manual weather is outdated.*Update or remove/).waitFor();
+  assert.equal(await dialog.getByRole('button', { name: /^Review option/ }).count(), 0);
+  await tap('Close');
+  await tap('Remove weather');
+  await tap('Confirm removal');
+  await page.getByRole('button', { name: 'Add weather' }).waitFor();
+  assert.equal(urls.length, 1);
   await tap('Replan this day');
   await dialog.getByRole('combobox', { name: 'Disruption', exact: true }).selectOption('rain');
   await dialog.getByLabel('Affected stop').selectOption(book);

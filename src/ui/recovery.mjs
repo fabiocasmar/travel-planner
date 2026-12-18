@@ -277,7 +277,12 @@ function replanDay(trip, day, review, readWeather) {
       const input = query();
       const report = compareDisruption(trip, day.dayId, input);
       results.append(reasonFor(report, input));
-      if (!report.options.length || (input.replacementId && !report.options.some(row => row.replacement))) {
+      if (input.replacementId && !report.options.some(row => row.replacement)) {
+        const name = replacement.lastChild.selectedOptions[0].textContent;
+        results.append(el('p', t('No verified time for {0} on this day.', name)));
+        for (const issue of report.replacementBlockers) results.append(el('small', feedback(issue)));
+      }
+      if (!report.options.length) {
         results.append(el('p', t('No verified alternative for this request. Check the route times and protected stops.')));
         for (const issue of report.blockers) results.append(el('small', feedback(issue)));
       }

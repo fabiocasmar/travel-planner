@@ -94,6 +94,16 @@ test('delay and fatigue rank only feasible alternatives and never shorten breaks
   assert.throws(() => compareDisruption(trip, dayId, { ...clock, reason: 'delay', baseTime: '23:50' }));
 });
 
+test('an outdated manual override explains how to use a fresh rain forecast or confirm observed rain', () => {
+  const { trip, query, dayId } = rainCase();
+  for (const patch of [{ checkedAt: now - 21600000, rain: 0 }, { period: 'morning' }]) {
+    const weather = { ...query.weather, entry: { ...query.weather.entry, ...patch } };
+    assert.throws(() => compareDisruption(trip, dayId, { ...query, weather }), /Manual weather is outdated.*Update or remove.*fresh rain forecast/);
+    const rain = compareDisruption(trip, dayId, { ...query, weather, observed: true });
+    assert.equal(rain.weather.source, 'observed');
+  }
+});
+
 test('stale, mismatched, forgotten and superseded weather never authorizes the previous plan', async () => {
   const { trip, query, dayId, lookout } = rainCase();
   const report = compareDisruption(trip, dayId, query);
@@ -135,7 +145,17 @@ test('a cancellation can use an explicitly selected verified pending replacement
   forged.operation.skipIds.push(dinner);
   await assert.rejects(previewProposal(trip, action(trip, forged), access));
   const noLegs = configureRoute(trip, { legs: [leg(alternate, dinner, null)] });
-  assert.ok(!compareDisruption(noLegs, dayId, query).options.some(item => item.replacement));
+  const missing = compareDisruption(noLegs, dayId, query);
+  assert.ok(missing.options.length && !missing.options.some(item => item.replacement));
+  assert.deepEqual(missing.blockers, []);
+  assert.ok(missing.replacementBlockers.includes('Enter the travel mode and minutes to Dinner.'));
+  assert.deepEqual(missing.replacementBlockers, [...new Set(missing.replacementBlockers)]);
+  const closed = configureRoute(trip, {
+    stops: [{ visitId: alternate, alwaysOpen: false, opens: '10:00', closes: '14:00' }],
+  });
+  assert.ok(compareDisruption(closed, dayId, query).replacementBlockers.includes('Workshop closes too early.'));
+  assert.deepEqual(report.replacementBlockers, []);
+  assert.deepEqual(compareDisruption(noLegs, dayId, { ...query, replacementId: '' }).replacementBlockers, []);
 });
 
 test('an empty itinerary cannot be offered as a verified alternative to a sole canceled stop', () => {
