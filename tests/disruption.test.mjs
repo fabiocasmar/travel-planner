@@ -273,3 +273,22 @@ test('fresh manual weather below the rain threshold explains its priority withou
   const weather = { ...query.weather, entry: { ...query.weather.entry, rain: 40 } };
   assert.equal(compareDisruption(trip, dayId, { ...query, weather }).weather.rain, 40);
 });
+
+test('a finished day reports no unfinished stops when its zone came from visits', () => {
+  const { trip, dayId, dinner } = gallery();
+  let updated = configureRoute(trip, { days: [{ dayId, timeZone: null }] });
+  const [day] = updated.days;
+  const query = { ...clock, reason: 'delay' };
+  assert.equal(dayRules(updated, day).timeZone, null);
+  assert.equal(compareDisruption(updated, dayId, query).zone, 'UTC');
+  for (const visit of upcomingVisits(updated, day)) {
+    if (visit.visitId !== dinner) updated = confirmVisit(updated, visit.visitId, { actualDate: day.date });
+  }
+  // A protected booking is still unfinished, even without flexible targets.
+  assert.equal(compareDisruption(updated, dayId, query).protected[0].visitId, dinner);
+  updated = confirmVisit(updated, dinner, { actualDate: day.date });
+  for (const reason of ['delay', 'cancel', 'rain', 'fatigue']) {
+    assert.throws(() => compareDisruption(updated, dayId, { ...query, reason }),
+      { message: 'This day has no unfinished stops.' });
+  }
+});

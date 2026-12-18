@@ -217,7 +217,7 @@ function replanInputs(trip, day) {
   } catch { /* The comparison will ask for a supported time zone. */ }
   const asOption = stop => [stop.visitId, stop.name];
   return {
-    date: day.date, zone, start, startTime, routeRevision: trip.routeRevision,
+    date: day.date, zone, start, startTime, routeRevision: trip.routeRevision, finished: active.length === 0,
     targets: active.filter(flexible).map(asOption),
     replacements: [['', t('Skip without a replacement')], ...pendingVisits(trip).filter(flexible).map(asOption)],
   };
@@ -281,7 +281,9 @@ function replanDay(trip, day, review, readWeather) {
     return Boolean(id) && select.selectedOptions[0]?.text !== name;
   }
   function refresh(next) {
-    const scheduleChanged = next.date !== inputs.date || next.zone !== inputs.zone || next.startTime !== inputs.startTime;
+    // A visit-derived zone disappears when the last stop is completed.
+    const scheduleChanged = !next.finished &&
+      (next.date !== inputs.date || next.zone !== inputs.zone || next.startTime !== inputs.startTime);
     const targetChanged = refreshChoices(affected, next.targets);
     const replacementChanged = refreshChoices(replacement, next.replacements);
     const observationChanged = observed.lastChild.checked && next.routeRevision !== inputs.routeRevision;
@@ -289,7 +291,8 @@ function replanDay(trip, day, review, readWeather) {
     inputs = next;
     showDate();
     showControls();
-    if (scheduleChanged || targetChanged || replacementChanged || observationChanged) observed.lastChild.checked = false;
+    if (next.finished || scheduleChanged || targetChanged || replacementChanged || observationChanged) observed.lastChild.checked = false;
+    if (next.finished) throw new Error(t('This day has no unfinished stops.'));
     if (scheduleChanged) throw new Error(t('The day changed. Check the date and local time before comparing again.'));
     if (affected.isConnected && (targetChanged || replacementChanged || observationChanged)) {
       throw new Error(t('The route changed. Check the affected stop and replacement before comparing again.'));
