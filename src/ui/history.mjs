@@ -3,6 +3,14 @@ import { historyPreview, insights, lifetime } from '../domain/history.mjs';
 import { planningOf } from '../domain/trips.mjs';
 import { button, el } from './controls.mjs';
 
+function suggestionLabel(label) {
+  return label.startsWith('Add ') ? t('Add ') + label.slice(4) : feedback(label);
+}
+
+export function historyAssumption(label, reason) {
+  return suggestionLabel(label) + '. ' + feedback(reason);
+}
+
 function option(container, text, reason) {
   const label = el('label', null, 'choice');
   const input = el('input');
@@ -105,7 +113,7 @@ export function historyControls(trip, storage, invalidate, report) {
     details.append(el('summary', t('Shared with this offline brief')), el('pre', JSON.stringify(scope.summary, null, 2), 'notes'));
     panel.replaceChildren(details, el('h3', t('Suggestions from selected trips')),
       el('p', t('Check only the suggestions you want. Leave the rest out. Editing your brief clears these choices.')));
-    inputs = grant.choices.map(({ label, reason }) => option(panel, label.startsWith('Add ') ? t('Add ') + label.slice(4) : feedback(label), feedback(reason)));
+    inputs = grant.choices.map(({ label, reason }) => option(panel, suggestionLabel(label), feedback(reason)));
     if (!inputs.length) panel.append(el('p', t('No matching suggestions for this trip.')));
     panel.append(button(t('Revoke history access'), () => reset(t('History access revoked.')), 'quiet danger'));
   }

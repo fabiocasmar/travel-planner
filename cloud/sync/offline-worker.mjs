@@ -30,6 +30,17 @@ self.addEventListener('activate', event => {
   })());
 });
 
+self.addEventListener('message', event => {
+  const port = event.ports[0];
+  if (event.data !== 'shared-shell-version' || !port) return;
+  event.waitUntil((async () => {
+    // Missing dependencies make the shell unusable even with a cached
+    // home page. A readiness check must never create a missing cache.
+    const files = await Promise.all([...assets.keys()].map(url => caches.match(url, { cacheName })));
+    port.postMessage(files.every(Boolean) ? shell.version : null);
+  })());
+});
+
 self.addEventListener('fetch', event => {
   const { request } = event;
   if (request.method !== 'GET' || !assets.has(request.url)) return;

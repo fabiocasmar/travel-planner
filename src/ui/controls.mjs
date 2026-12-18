@@ -40,18 +40,22 @@ export function select(label, name, options, value) {
 let descriptionId = 0;
 
 function returnFocus(opener, section) {
-  if (opener?.isConnected && opener !== document.body && opener.getClientRects().length) return opener;
+  // An externally dismissed dialog may still be saving. Its opener
+  // can remain mounted but disabled until that particular write settles.
+  const available = node => node?.isConnected && node !== document.body && node.getClientRects().length
+    && !node.matches(':disabled, [aria-disabled=true]') && !node.closest('[inert]');
+  if (available(opener)) return opener;
   // A successful edit rebuilds the active day. Use the same record and
   // action, never an array index or a possibly repeated, user-entered name.
   const key = opener?.getAttribute('aria-describedby');
   const label = opener?.getAttribute('aria-label');
   if (key && label) {
     const control = [...document.querySelectorAll('#workspace button[aria-describedby]')].find(item =>
-      item.getAttribute('aria-describedby') === key && item.getAttribute('aria-label') === label && !item.hidden);
+      item.getAttribute('aria-describedby') === key && item.getAttribute('aria-label') === label && available(item));
     if (control) return control;
   }
   const replacement = opener?.id ? document.getElementById(opener.id) : null;
-  if (replacement?.getClientRects().length) return replacement;
+  if (available(replacement)) return replacement;
   return (section && document.getElementById(section)) || document.querySelector('main h1');
 }
 

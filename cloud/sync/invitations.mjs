@@ -175,6 +175,7 @@ export function mountInvitations(container, { client, state }) {
       content.replaceChildren();
       const edit = role.value === 'editor';
       bindText(hint, () => [edit ? t('Can edit the itinerary.') : t('Can view the itinerary.'),
+        edit && !reservations.checked && t('Editors see which days allow schedule changes. Restrictions may suggest a private commitment.'),
         spending.checked && (edit ? t('Can see spending and add payments.') : t('Can see spending.')),
         reservations.checked && t('Can view reservation times and status.')].filter(Boolean).join(' '));
     }
@@ -249,6 +250,8 @@ export function mountInvitations(container, { client, state }) {
     }
     for (const day of trip.days) {
       view.append(el('h3', () => [t('Day ') + (day.offset + 1), calendarDate(day.date)].filter(Boolean).join(' · ')));
+      if (day.scheduleEditable === false) view.append(el('small', () => t('Schedule changes are unavailable on this day.')));
+      const target = trip.days.some(d => d.dayId !== day.dayId && d.scheduleEditable !== false);
       const reorder = day.visits.filter(visit => !trip.visitFacts.some(fact => fact.visitId === visit.visitId)).length > 1;
       for (const visit of day.visits) {
         const fact = trip.visitFacts.find(item => item.visitId === visit.visitId);
@@ -260,7 +263,7 @@ export function mountInvitations(container, { client, state }) {
             const tools = el('div');
             tools.className = 'line';
             tools.append(sample('Rename', 'Rename ', visit.name));
-            if ((trip.days.length > 1 || reorder) && !visit.fixed) tools.append(sample('Move', 'Move ', visit.name));
+            if (day.scheduleEditable !== false && (target || reorder) && !visit.fixed) tools.append(sample('Move', 'Move ', visit.name));
             if (day.date) tools.append(sample('Complete', 'Complete ', visit.name));
             view.append(tools);
           }

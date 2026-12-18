@@ -174,6 +174,14 @@ function checkMoveAccess(trip, scope, move) {
   }
 }
 
+function checkVisitAccess(trip, scope, operation, fields) {
+  // The phone endpoint accepts only a name. Direct service callers can
+  // submit more fields and must pass the same checks as a schedule move.
+  if (Object.keys(fields).some(key => key !== 'name' && key !== 'estimateMinor')) {
+    checkMoveAccess(trip, scope, operation);
+  }
+}
+
 function checkDelayAccess(trip, permissions, query) {
   const day = trip.days.find(day => day.dayId === query?.dayId);
   check(day, 'Choose a day on this trip.');
@@ -242,6 +250,7 @@ export function sharedView(trip, role, permissions) {
     pendingVisits: pendingVisits(trip).map(visit => visit.name),
     days: days.map(day => ({
       dayId: day.dayId, offset: day.offset, date: day.date,
+      ...(role === 'editor' && { scheduleEditable: canUseReservationTiming(trip, bookings, day) }),
       delay: role !== 'viewer' && canUseReservationTiming(trip, bookings, day) ? delaySettings(trip, day) : null,
       visits: day.visits.map(({ visitId, name, location, city, timeZone, time, durationMinutes, mode, fixed }) =>
         ({ visitId, name, location, city, timeZone, time, durationMinutes, mode,
@@ -328,10 +337,12 @@ async function applyOperation(trip, op, scope) {
     case 'edit':
       fields(op, ['visitId', 'changes'], ['confirmed']);
       validateVisitInput(op.changes);
+      checkVisitAccess(trip, scope, op, op.changes);
       return editVisit(trip, op.visitId, op.changes, { confirmed: op.confirmed });
     case 'add': {
       fields(op, ['dayId', 'visit'], ['confirmed']);
       validateVisitInput(op.visit);
+      checkVisitAccess(trip, scope, op, op.visit);
       const next = addVisit(trip, op.dayId, op.visit);
       const visit = next.days.find(day => day.dayId === op.dayId).visits.at(-1);
       const warning = visitWarnings(trip, op.dayId, visit);

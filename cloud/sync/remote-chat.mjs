@@ -44,9 +44,12 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
   const message = el('p');
   message.role = 'status';
   const select = el('select');
-  const clientLabel = el('label', () => t('Chat client'));
+  let sequence = 0, previewClient;
+  const clientLabel = el('label', () => {
+    if (previewClient != null) select.value = previewClient;
+    return t('Chat client');
+  });
   clientLabel.append(select);
-  let sequence = 0;
   let proposalsAllowed = false;
   const command = (action, input = {}) => client.extension('remoteMcp', { action, clientId: select.value, ...input });
   const unavailable = () => t('Chat unavailable or access ended. Continue planning manually below. Refresh to check the latest trip.');
@@ -63,7 +66,7 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
         ? () => t('These choices affect protected details. Review the available chat permissions.') : unavailable);
     } finally {
       if (token === sequence) {
-        select.disabled = false;
+        select.disabled = previewClient != null;
         for (const button of panel.querySelectorAll('button')) button.disabled = false;
       }
     }
@@ -75,6 +78,7 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
   }
 
   function setup() {
+    previewClient = undefined;
     body.replaceChildren(el('p', () => t('Read access includes day order, temporary visit IDs and fixed status. Names, addresses, notes and payments stay out of chat.')));
     const fields = {};
     for (const [name, label] of [
@@ -93,11 +97,16 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
     if (!proposalsAllowed) body.append(el('small', () => t('You can grant read access. Proposals are unavailable with your current access.')));
     body.append(button(() => t('Preview chat access'), async () => {
       const choices = Object.fromEntries(Object.entries(fields).map(([key, input]) => [key, !input.disabled && input.checked]));
-      const draft = await command('preview', { fields: choices });
-      body.replaceChildren(el('strong', () => t('Outgoing context for ') + select.value), el('pre', JSON.stringify(draft.context, null, 2)),
+      const clientId = select.value;
+      const draft = await command('preview', { clientId, fields: choices });
+      // The consent belongs to the previewed client. A translated heading
+      // or a browser restoring the select must never retarget the grant.
+      previewClient = select.value = clientId;
+      body.replaceChildren(el('strong', () => t('Outgoing context for ') + clientId), el('pre', JSON.stringify(draft.context, null, 2)),
         el('p', () => t('Access lasts up to 15 minutes or until the trip changes. The client can retain shared data. Only you can approve a proposal here.')),
         button(() => t('Grant chat access'), async () => {
-          await command('grant', { consentId: draft.consentId });
+          select.value = clientId;
+          await command('grant', { clientId, consentId: draft.consentId });
           await status();
         }), button(() => t('Cancel'), setup));
     }));
@@ -140,8 +149,11 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
   }
 
   async function status() {
-    const result = await command('status');
+    const clientId = previewClient ?? select.value;
+    const result = await command('status', { clientId });
     if (!panel.isConnected) return;
+    select.value = clientId;
+    previewClient = undefined;
     proposalsAllowed = state.role !== 'viewer' && result.proposalsAllowed === true;
     onStatus(result);
     if (!result.enabled) return setup();
@@ -152,10 +164,14 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
     body.append(revoke());
   }
 
-  select.onchange = () => run(async () => {
-    body.replaceChildren();
-    await status();
-  });
+  select.onchange = () => {
+    if (previewClient != null) select.value = previewClient;
+    if (select.disabled) return;
+    return run(async () => {
+      body.replaceChildren();
+      await status();
+    });
+  };
   panel.append(el('h2', () => t('Remote chat')), message, clientLabel, body);
   container.append(panel);
   void run(async () => {
