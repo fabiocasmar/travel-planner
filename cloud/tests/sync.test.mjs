@@ -1159,9 +1159,16 @@ test('restricted delay reports require reservation visibility and redact cost di
   assert.doesNotMatch(JSON.stringify(report), /forecast|incomplete|deltaMinor|Not a shared reference|providerReference/i);
   const no = await restrict(false);
   assert.equal(no.trip.days[0].delay, null);
-  assert.equal((await post('partner', { action: 'delay', scope: no.scope, input: { base, query } })).status, 403);
+  const denied = await post('partner', { action: 'delay', scope: no.scope, input: { base, query } });
+  assert.equal(denied.status, 422);
+  assert.deepEqual(await denied.json(), { reason: 'protected' });
   const operation = { type: 'approveDelay', candidateId: report.options[0].candidateId, query };
-  assert.equal((await post('partner', { action: 'apply', scope: no.scope, input: { base, operation, key: 'delay' } })).status, 403);
+  assert.equal((await post('partner', { action: 'apply', scope: no.scope, input: { base, operation, key: 'delay' } })).status, 422);
+  const add = { type: 'add', dayId: trip.days[0].dayId, visit: { name: 'Overlook' } };
+  const saved = await post('partner', { action: 'apply', scope: no.scope,
+    input: { base, operation: add, key: 'continue-planning' } });
+  assert.equal(saved.status, 200);
+  assert.equal((await saved.json()).trip.days[0].visits.at(-1).name, 'Overlook');
 });
 
 test('an itinerary-only editor can review a delay around an ordinary fixed stop without cost access', async t => {
@@ -1389,8 +1396,8 @@ test('another day’s booking permits a scoped delay preview and approval withou
   const apply = query => post('partner', { action: 'apply', scope, input: { key: 'allowed-day',
     operation: { type: 'approveDelay', candidateId, query }, base } });
   const protectedDay = { ...query, dayId: last.dayId };
-  assert.equal((await compare(protectedDay)).status, 403);
-  assert.equal((await apply(protectedDay)).status, 403);
+  assert.equal((await compare(protectedDay)).status, 422);
+  assert.equal((await apply(protectedDay)).status, 422);
   for (const replayed of [false, true]) {
     const result = await apply(query);
     assert.equal(result.status, 200);
@@ -1445,8 +1452,8 @@ for (const action of ['compare', 'approve', 'replay']) {
       assert.equal(stale.status, 409);
       assert.doesNotMatch(await stale.text(), /reservation|Not a shared reference/i);
     }
-    assert.equal((await compare(baseOf(updated))).status, 403);
-    assert.equal((await apply({ ...request, key: 'fresh', base: baseOf(updated) })).status, 403);
+    assert.equal((await compare(baseOf(updated))).status, 422);
+    assert.equal((await apply({ ...request, key: 'fresh', base: baseOf(updated) })).status, 422);
     assert.deepEqual((await plans.load('host', tripId)).trip, updated);
     const receipts = await db.collection('trips').doc(tripId).collection('requests').get();
     assert.equal(receipts.size, action === 'replay' ? 1 : 0);
@@ -1458,3 +1465,27 @@ for (const action of ['compare', 'approve', 'replay']) {
     assert.equal((await apply(request)).status, 403);
   });
 }
+
+test('a protected venue change keeps the itinerary editor signed in and the draft available', async t => {
+  const { trip, phone } = await fixture(t, { local: dinnerTrip() });
+  const grant = await access.issueInvitation('host', trip.tripId, { recipientUid: 'partner', role: 'editor' });
+  await access.redeemInvitation('partner', trip.tripId, grant.code);
+  const { page, tap, fill } = await phone('partner');
+  await tap('Rename Lookout');
+  await fill('Activity name', 'Overlook');
+  const reply = page.waitForResponse(response => response.url().endsWith('/shared/api')
+    && response.request().postDataJSON()?.action === 'apply');
+  await tap('Save activity');
+  assert.equal((await reply).status(), 422);
+  await page.getByText(/affects protected details/i).waitFor();
+  assert.equal(await page.getByLabel('Activity name').inputValue(), 'Overlook');
+  assert.doesNotMatch(await page.locator('body').innerText(), /Access ended|Not a shared reference|19:30 UTC/);
+  await tap('Cancel draft');
+  await tap('Add activity for day 2');
+  await fill('Activity name', 'Walk');
+  await tap('Save activity');
+  await page.getByText('Walk', { exact: true }).first().waitFor();
+  const next = (await plans.load('host', trip.tripId)).trip;
+  assert.deepEqual(next.routeData.legs, trip.routeData.legs);
+  assert.deepEqual(next.reservations, trip.reservations);
+});
