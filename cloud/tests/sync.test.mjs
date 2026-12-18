@@ -52,7 +52,7 @@ async function fixture(t, { files = false, invitations, remoteMcp, local = museu
     if (uid !== 'host') {
       const role = uid === 'reader' ? 'viewer' : 'editor';
       const grant = await access.issueInvitation('host', tripId, { recipientUid: uid, role,
-        permissions: { spending: true, reservations: true } });
+        permissions: { spending: true, reservations: true, spendingVersion: 2 } });
       await access.redeemInvitation(uid, tripId, grant.code);
     }
   }
@@ -727,7 +727,7 @@ test('a passed departure or replacement membership invalidates a shared delay ca
   await access.revoke('host', tripId, 'partner');
   assert.equal((await post('partner', { action: 'apply', scope, input })).status, 403);
   const invite = await access.issueInvitation('host', tripId, { recipientUid: 'partner', role: 'editor',
-    permissions: { spending: true, reservations: true } });
+    permissions: { spending: true, reservations: true, spendingVersion: 2 } });
   await access.redeemInvitation('partner', tripId, invite.code);
   const renewed = await load();
   assert.equal((await post('partner', { action: 'apply', scope: renewed.scope, input })).status, 409);

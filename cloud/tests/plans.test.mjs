@@ -112,7 +112,7 @@ async function paymentRace() {
   const { trip } = await plans.migrate('owner', outline());
   const { tripId } = trip;
   const invitation = await access.issueInvitation('owner', tripId, { recipientUid: 'payer', role: 'editor',
-    permissions: { spending: true, reservations: false } });
+    permissions: { spending: true, reservations: false, spendingVersion: 2 } });
   await access.redeemInvitation('payer', tripId, invitation.code);
   const base = baseOf(trip);
   const { operation } = await plans.reviewExpense('payer', tripId, { base, dayId: trip.days[0].dayId, travelerVersion: null,
@@ -284,7 +284,8 @@ test('a restricted editor cannot restore a fare, including a known zero, or undo
     const { tripId } = trip;
     for (const recipientUid of ['finance', 'route']) {
       const grant = await access.issueInvitation('owner', tripId, { recipientUid, role: 'editor',
-        permissions: { spending: recipientUid === 'finance', reservations: false } });
+        permissions: { spending: recipientUid === 'finance', reservations: false,
+          ...(recipientUid === 'finance' && { spendingVersion: 2 }) } });
       await access.redeemInvitation(recipientUid, tripId, grant.code);
     }
     const load = async () => (await plans.load('owner', tripId)).trip;
@@ -342,7 +343,7 @@ test('competing trip approvals wait for a fresh revision without blocking anothe
   const { trip: other } = await plans.migrate('owner', outline());
   const original = await ledger();
   const grant = await access.issueInvitation('owner', tripId, { recipientUid: 'other', role: 'editor',
-    permissions: { spending: true, reservations: true } });
+    permissions: { spending: true, reservations: true, spendingVersion: 2 } });
   await access.redeemInvitation('other', tripId, grant.code);
   const move = makeProposal(original, [{ type: 'moveVisit', visitId: original.days[0].visits[0].visitId,
     dayId: original.days[1].dayId }], 'visit');

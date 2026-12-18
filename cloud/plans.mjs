@@ -218,6 +218,20 @@ function checkDelayAccess(trip, permissions, query) {
 // The private ledger alone includes reservation refunds. Even reservation
 // access grants only timing and status, so this projection never varies by
 // the presence of a private adjustment.
+function netDebts(debts) {
+  const pairs = new Map();
+  for (const { fromId, toId, amountMinor } of debts) {
+    const [a, b] = fromId < toId ? [fromId, toId] : [toId, fromId];
+    const key = JSON.stringify([a, b]);
+    const net = (pairs.get(key)?.net ?? 0) + (fromId === a ? amountMinor : -amountMinor);
+    check(Number.isSafeInteger(net));
+    pairs.set(key, { a, b, net });
+  }
+  return [...pairs.values()].filter(pair => pair.net !== 0).map(({ a, b, net }) => ({
+    fromId: net > 0 ? a : b, toId: net > 0 ? b : a, amountMinor: Math.abs(net),
+  }));
+}
+
 function spendingView(trip) {
   const { currency, selectedScenario } = trip;
   const travelers = travelerChoices(trip.participants);
@@ -252,7 +266,7 @@ function spendingView(trip) {
     spending: {
       paidMinor: ledger.spentMinor, knownMinor: report.knownMinor, incomplete: report.incomplete,
       accounts: ledger.participants.map(({ id, paidMinor, spentMinor }) => ({ id, paidMinor, spentMinor })),
-      sharedPaidMinor: ledger.sharedPaidMinor, sharedSpentMinor: ledger.sharedSpentMinor, debts: ledger.debts,
+      sharedPaidMinor: ledger.sharedPaidMinor, sharedSpentMinor: ledger.sharedSpentMinor, debts: netDebts(ledger.debts),
     },
   };
 }

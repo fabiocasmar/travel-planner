@@ -15,15 +15,18 @@ service cloud.firestore {
     function validPermissions(grant) {
       return !('permissions' in grant)
         || (grant.permissions is map
-            && grant.permissions.keys().hasOnly(['spending', 'reservations'])
-            && grant.permissions.spending is bool && grant.permissions.reservations is bool);
+            && grant.permissions.keys().hasOnly(['spending', 'reservations', 'spendingVersion'])
+            && grant.permissions.spending is bool && grant.permissions.reservations is bool
+            && (!('spendingVersion' in grant.permissions)
+                || (grant.permissions.spending == true && grant.permissions.spendingVersion == 2)));
     }
     // Firestore returns whole documents. The shared API still projects
     // revisions for every member when this marker also contains a scenario.
     function visibleMarker(grant) {
       return (resource.data.get('activeScenarioId', null) == null
               && resource.data.get('activeScenarioRevisionId', null) == null)
-        || ('permissions' in grant && grant.permissions.spending == true);
+        || ('permissions' in grant && grant.permissions.spending == true
+            && grant.permissions.get('spendingVersion', 0) == 2);
     }
     function member(tripId) {
       let access = /databases/$(database)/documents/tripAccess/$(tripId);
