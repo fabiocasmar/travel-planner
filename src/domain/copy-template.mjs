@@ -33,7 +33,7 @@ export function copyTemplate(input, { startDate, title, destination, participant
 // Build an allowlist from the schedule, never a clone of a trip or backup.
 // Flag recognizable private labels as blanks so they can be replaced locally.
 function reviewer(trip, preclear) {
-  const words = value => value.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  const words = value => value.normalize('NFKC').replace(/[\u00ad\u200c\u200d]/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
   const labels = new Set([
     ...trip.participants.map(person => person.name),
     ...(trip.reservations ?? []).map(item => item.providerReference),
