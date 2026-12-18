@@ -679,6 +679,10 @@ function itinerary(day, editable) {
 
 let suspendedFocus;
 
+function availableControl(node) {
+  return node?.isConnected && !node.disabled && !node.closest('[hidden],[inert]');
+}
+
 function render() {
   const focused = document.activeElement;
   const status = byId('status');
@@ -695,11 +699,11 @@ function render() {
   openers.clear();
   readingTargets.clear();
   renderPage();
-  if (focused.isConnected && !resume) return;
+  if (!resume && availableControl(focused)) return;
   const { key, id, field, start, end, direction } = target;
   const match = key ? openers.get(key) : id ? byId(id)
     : field && [...panel.querySelectorAll('input,select')].find(item => item.name === field);
-  if (match && !match.disabled && !match.closest('[hidden],[inert]')) {
+  if (availableControl(match)) {
     match.focus({ preventScroll: true });
     if (field && start != null) match.setSelectionRange(start, end, direction);
     return;

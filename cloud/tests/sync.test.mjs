@@ -901,16 +901,17 @@ test('language changes preserve private file selection, retention and a pending 
 test('an incomplete shared sign-out stays visible in both languages after a failed request', async t => {
   const { shared } = await import('../../src/i18n/shared.mjs');
   const { phone, trip } = await fixture(t);
-  const { page, tap } = await phone('partner');
+  const { page } = await phone('partner');
   let exits = 0;
   await page.route('**/shared/api', route => {
     if (route.request().postDataJSON().action !== 'signOut') return route.continue();
     exits++;
     return route.fulfill({ status: 503 });
   });
-  await tap('Sign out');
+  await page.getByRole('button', { name: 'Sign out', exact: true }).press('Enter');
   const warning = 'Sign-out incomplete. Sign out of the host and clear site data on this device.';
   await page.getByText(warning, { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'status');
   for (const language of ['es', 'en', 'es']) {
     await page.locator('#language').selectOption(language);
     assert.equal(await page.locator('#status').innerText(), language === 'es' ? shared[warning] : warning);
