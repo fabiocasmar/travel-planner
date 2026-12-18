@@ -26,8 +26,9 @@ Open **Install Travel Planner** on the sign-in page or in **My trips**.
 On iPhone, use Safari’s Share menu, choose **Add to Home Screen** and
 turn on **Open as Web App** if shown. When Chrome offers installation,
 **Install app** appears above the guide. You can also check the browser
-menu. If a message says offline launch is unavailable, the guide still
-works and you can use the planner online.
+menu. When offline launch is unavailable, you can keep using the planner
+online. The browser keeps the guide visible. An installed app hides the
+guide and explains that it needs a connection.
 
 Launch Travel Planner from the new icon and sign in when prompted.
 The icon opens the planner home page. Keep individual invitation links

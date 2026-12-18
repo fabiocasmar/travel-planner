@@ -179,6 +179,13 @@ for (const engine of [chromium, webkit]) {
     assert.match(await status.innerText(), /No se pudo activar/);
     await page.getByText('Instalar Travel Planner', { exact: true }).click();
     assert.match(await page.locator('details').innerText(), /Safari.*Compartir/);
+    await page.evaluate(() => window.dispatchEvent(new Event('appinstalled')));
+    assert.ok(await summary.isHidden());
+    assert.match(await status.innerText(), /Usa la aplicación en línea/);
+    await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
+    await page.reload();
+    assert.ok(await summary.isHidden());
+    assert.equal(await status.innerText(), 'Offline launch is unavailable. Use the app online.');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     assert.deepEqual(errors, []);
   });
