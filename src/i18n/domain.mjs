@@ -260,6 +260,8 @@ export const domain = Object.fromEntries([
   ["Cycling", "Bicicleta"],
   ["Daily spending ranges by currency", "Intervalos de gasto diario por moneda"],
   ["Daily walking limit exceeded.", "Se superó el límite diario a pie."],
+  ["Enter walking minutes to check the daily walking limit.", "Indica los minutos a pie para comprobar el límite diario."],
+  ["Enter walking minutes for each transfer to compare walking times.", "Indica los minutos a pie de cada traslado para comparar los tiempos de caminata."],
   ["Day is outside this trip.", "El día no forma parte de este viaje."],
   ["Departure airports", "Aeropuertos de salida"],
   ["Departure city", "Ciudad de salida"],

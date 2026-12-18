@@ -8,6 +8,8 @@ export const planner = Object.fromEntries([
   ["No reservation is canceled. Skipped stops go to Pending.","No se cancela ninguna reserva. Las paradas omitidas pasan a Pendientes."],
   ["Extra time before departure · {0} min","Tiempo adicional antes de salir · {0} min"],
   ["Less walking first. All protected breaks stay in place.","Primero las opciones con menos caminata. Se mantienen los descansos protegidos."],
+  ["Walking time on the original route is unknown.","Se desconoce el tiempo a pie de la ruta original."],
+  ["Walking time unknown","Tiempo a pie desconocido"],
   ["Observed rain","Lluvia observada"],
   ["Manual weather","Clima ingresado manualmente"],
   ["{0} · {1}% rain","{0} · {1}% de lluvia"],
