@@ -294,6 +294,9 @@ function savedAfterNavigation(saved, completedPanel) {
 
 async function save(next, index = 0, selected = {}, reuseExisting = false) {
   const current = navigation;
+  // A later warning can have identical text. Only clear the message
+  // that was already visible when this save started.
+  const previousError = byId('error').firstChild;
   let trip;
   storageStatus(() => t('Saving…'), true);
   try {
@@ -320,7 +323,7 @@ async function save(next, index = 0, selected = {}, reuseExisting = false) {
   // The write belongs to its source, but the new view owns focus and status.
   site.drafts?.committed(trip.tripId);
   if (current === navigation) {
-    displaySaved(trip, index);
+    displaySaved(trip, index, { previousError });
     storageStatus(() => site.saved);
   } else savedAfterNavigation(trip);
   if (Object.keys(selected).length) {
@@ -351,13 +354,22 @@ async function downloadTrip(id, kind) {
 
 // Keep a live poll and its pinned review through an inline save. A full
 // navigation or an explicit reload must mount fresh controls instead.
-function displaySaved(trip, index) {
+function displaySaved(trip, index, ordinarySave) {
   if (activeTrip?.tripId !== trip.tripId || !workspace.querySelector('#group-poll:not([hidden])')) {
     return display(trip, index);
   }
   display(trip, index, true);
   byId('newer-save').hidden = true;
-  document.querySelector('h1').textContent = trip.title;
+  const heading = document.querySelector('h1');
+  heading.textContent = trip.title;
+  // A poll application restores its own focus and status. A normal
+  // inline save may have removed the focused control during the redraw.
+  if (ordinarySave) {
+    if (ordinarySave.previousError?.isConnected) reportError('');
+    if (document.activeElement === document.body || !document.activeElement?.isConnected) {
+      heading.focus({ preventScroll: true });
+    }
+  }
   tabTitle();
   offerDraft(trip);
 }
