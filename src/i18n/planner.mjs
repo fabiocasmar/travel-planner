@@ -1,6 +1,23 @@
 import { domain } from './domain.mjs';
 
 export const planner = Object.fromEntries([
+  ["Import reservations","Importar reservas"],
+  ["Calendar times use this device’s time zone rules. Embedded offsets and rules are ignored. Verify each local time and deadline.", "Las horas del calendario usan las reglas de zona horaria de este dispositivo. Se ignoran los desfases y las reglas del archivo. Verifica cada hora local y plazo de cancelación."],
+  ["Booking file","Archivo de reservas"],
+  ["Read file","Leer archivo"],
+  ["Review up to 20 confirmed bookings locally. The original file stays on this device.","Revisa hasta 20 reservas confirmadas en este dispositivo. El archivo original se queda aquí."],
+  ["Choose a UTF-8 .txt or .ics file up to 64 KiB. Use dated activities and explicit time zones.","Elige un archivo .txt o .ics en UTF-8 de hasta 64 KiB. Usa actividades con fecha y zona horaria explícita."],
+  ["For text, use Activity, Date (YYYY-MM-DD), Time (HH:MM), Time zone, Currency, Total, Deposit, Penalty and Cancel by. Separate entries with --- on its own line.","En texto usa las etiquetas Activity, Date (AAAA-MM-DD), Time (HH:MM), Time zone, Currency, Total, Deposit, Penalty y Cancel by. Separa las reservas con --- en una línea aparte."],
+  ["Include entry {0}","Incluir reserva {0}"],
+  ["No cancellation deadline supplied.","No se indica la fecha límite de cancelación."],
+  ["Already reserved or repeated in this file.","Ya hay una reserva o está repetida en este archivo."],
+  ["No available activity on this date.","No hay actividades disponibles para esta fecha."],
+  ["Choose an activity","Elige una actividad"],
+  ["Review selection","Revisar selección"],
+  ["Review reservations","Revisar reservas"],
+  ["Save selected reservations","Guardar reservas seleccionadas"],
+  ["Choose entries and check the linked activities and charges. No payment or provider action will occur.","Elige las reservas y revisa las actividades y los cargos asociados. No se harán pagos ni gestiones con el proveedor."],
+  ["Review your selection again.","Vuelve a revisar tu selección."],
   ...Object.entries(domain),
   ["Confirmed visit", "Visita confirmada"],
   ["Reflection only", "Solo reflexión"],

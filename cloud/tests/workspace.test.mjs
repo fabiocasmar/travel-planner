@@ -1,4 +1,5 @@
 import { owner as ownerMessages } from '../../src/i18n/owner.mjs';
+import { exportHeader } from '../../tests/import-calendar-fixture.mjs';
 import { planner as plannerMessages } from '../../src/i18n/planner.mjs';
 import assert from 'node:assert/strict';
 import { redactedRecap } from '../../src/domain/travel-stats.mjs';
@@ -8672,6 +8673,105 @@ for (const outcome of ['accepted', 'rejected', 'lost approval', 'revoke failed',
     await page.getByText('Harbor museum', { exact: true }).first().waitFor();
   });
 }
+
+for (const source of ['same day', 'UTC', 'named zone']) test('Spanish booking import keeps raw calendar data off the host and recovers one save after a lost reply · '
+  + source, async t => {
+  const crossing = source !== 'same day';
+  const named = source === 'named zone';
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const { client, ownerUid } = await setup(t, assets);
+  const owner = client();
+  await owner.login(ownerUid);
+  let plan = createTrip({ title: 'Bay', startDate: '2031-04-18', endDate: '2031-04-19',
+    participants: ['River'], currency: 'USD' });
+  const target = crossing ? 1 : 0;
+  const name = crossing ? 'Café, North' : 'Ridge';
+  plan = addVisit(plan, plan.days[target].dayId, { name, time: crossing ? '00:30' : '11:00',
+    timeZone: crossing ? 'Europe/Madrid' : 'UTC' });
+  plan = addVisit(plan, plan.days[1 - target].dayId, { name: 'Harbor', time: '11:00', timeZone: 'UTC' });
+  const { trip } = await owner.json({ action: 'save', trip: plan, expectedRevision: null });
+  const calendar = ['BEGIN:VCALENDAR', 'VERSION:2.0', ...(named ? exportHeader : ['PRODID:-//Example//Test//EN']),
+    ...[name, 'Harbor'].flatMap((label, index) => ['BEGIN:VEVENT', 'SUMMARY:' + label.replace(',', '\\,'),
+      'UID:private-fixture-' + index, 'DTSTAMP:20300101T100000Z',
+      named && !index ? 'DTSTART;VALUE=DATE-TIME;TZID="America/New_York":20310418T183000'
+        : 'DTSTART:' + (crossing && !index ? '20310418T223000Z' : '203104' + (crossing ? 18 : 18 + index) + 'T110000Z'),
+      'STATUS:CONFIRMED', 'LOCATION:Private file content', ...(named ? ['DURATION:PT90M'] : []),
+      'DESCRIPTION:Total: USD 12.50\\nDeposit: USD 0\\nPenalty: USD 0\\nGuests: River'
+        + (crossing && !index ? '\\nCancel by: 2031-04-17 ' + (named ? '18:15' : '22:15Z') : ''), 'END:VEVENT']),
+    'END:VCALENDAR'].join('\r\n');
+  const bytes = Buffer.from(calendar);
+  const split = bytes.indexOf('é') + 1;
+  const buffer = crossing ? Buffer.concat([bytes.subarray(0, split), Buffer.from('\r\n '), bytes.subarray(split)]) : bytes;
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 375, height: 810 }, timezoneId: 'Pacific/Auckland' });
+  page.setDefaultTimeout(5000);
+  const writes = [], requests = [];
+  page.on('request', request => requests.push([request.url(), request.postData()]));
+  await routeSession(page, owner, (data, response) => {
+    if (data?.action !== 'save') return false;
+    writes.push({ data, status: response.status });
+    return writes.length === 1;
+  });
+  const url = origin + '/planner/#trip=' + trip.tripId;
+  const click = name => page.getByRole('button', { name, exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  const read = async () => {
+    await page.locator('#language').selectOption('es');
+    await page.getByText('Reservas', { exact: true }).click();
+    await click('Importar reservas');
+    await page.getByLabel('Archivo de reservas').setInputFiles({ name: 'private-fixture.ics',
+      mimeType: 'text/calendar', buffer });
+    await click('Leer archivo');
+    const include = page.getByLabel('Incluir reserva 1');
+    await include.or(dialog.getByRole('alert')).first().waitFor();
+    assert.ok(await include.isVisible(), 'A timed export should reach the reservation review');
+    if (named) {
+      await dialog.getByText(plannerMessages['Calendar times use this device’s time zone rules. Embedded offsets and rules are ignored. Verify each local time and deadline.'], { exact: true }).waitFor();
+      assert.doesNotMatch(await dialog.innerText(), /Private calendar label|VTIMEZONE|RRULE/);
+    }
+  };
+  await page.goto(url);
+  await read();
+  await page.getByLabel('Incluir reserva 1').check();
+  assert.equal(await page.getByLabel('Coste total').first().inputValue(), '12,50');
+  await click('Revisar selección');
+  if (named) {
+    const preview = await dialog.getByRole('status').innerText();
+    assert.match(preview, /19\/04\/2031 · 00:30 · Europe\/Madrid/);
+    assert.match(preview, /18\/04\/2031 00:15 Europe\/Madrid/);
+  }
+  await page.getByRole('checkbox', { name: /Verifiqué con el proveedor la fecha/ }).check();
+  assert.equal(writes.length, 0);
+  await click('Guardar reservas seleccionadas');
+  await dialog.getByRole('alert').waitFor();
+  assert.equal(writes[0].status, 200);
+  const verified = dialog.locator('[name=verified]');
+  const submit = dialog.locator('button[type=submit]');
+  assert.ok(await verified.isChecked() && await submit.isEnabled());
+  await verified.uncheck();
+  assert.ok(await submit.isDisabled());
+  await verified.check();
+  assert.ok(await submit.isEnabled());
+  await click('Guardar reservas seleccionadas');
+  await page.waitForFunction(() => document.querySelector('dialog [role=alert]') && !document.querySelector('dialog button[type=submit]').disabled);
+  assert.equal(writes.length, 2);
+  assert.equal(writes[1].status, 409);
+  assert.deepEqual(writes[1].data.trip.reservations, writes[0].data.trip.reservations);
+  await page.reload();
+  await read();
+  assert.ok(await page.getByLabel('Incluir reserva 1').isDisabled());
+  assert.ok(!await page.getByLabel('Incluir reserva 2').isChecked());
+  const { trip: loaded } = await owner.json({ action: 'load', tripId: trip.tripId });
+  assert.equal(loaded.reservations.length, 1);
+  assert.equal(loaded.reservations[0].amountMinor, 1250);
+  const saved = loaded.reservations[0];
+  assert.equal(saved.visitId, trip.days[target].visits[0].visitId);
+  if (crossing) assert.deepEqual([saved.date, saved.time, saved.timeZone, saved.deadline],
+    ['2031-04-19', '00:30', 'Europe/Madrid', '2031-04-18T00:15']);
+  assert.ok(requests.every(([url]) => new URL(url).origin === origin));
+  assert.doesNotMatch(JSON.stringify([requests, loaded]), /private-fixture|Private file content|Private calendar label|BEGIN:VCALENDAR|PRODID|DESCRIPTION:Total|VTIMEZONE|TZOFFSET|RRULE/);
+});
 
 test('an unreadable poll has a private, explicit owner replacement path on mobile', async t => {
   const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
