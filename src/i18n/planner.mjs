@@ -2,6 +2,7 @@ import { domain } from './domain.mjs';
 
 export const planner = Object.fromEntries([
   ["Import reservations","Importar reservas"],
+  ["Calendar times use this device’s time zone rules. Embedded offsets and rules are ignored. Verify each local time and deadline.", "Las horas del calendario usan las reglas de zona horaria de este dispositivo. Se ignoran los desfases y las reglas del archivo. Verifica cada hora local y plazo de cancelación."],
   ["Booking file","Archivo de reservas"],
   ["Read file","Leer archivo"],
   ["Review up to 20 confirmed bookings locally. The original file stays on this device.","Revisa hasta 20 reservas confirmadas en este dispositivo. El archivo original se queda aquí."],
@@ -65,6 +66,8 @@ export const planner = Object.fromEntries([
   ["Edit entry", "Editar entrada"],
   ["Add entry", "Añadir entrada"],
   ["Delete entry", "Eliminar entrada"],
+  ["Remove this entry dated {0}?", "¿Eliminar esta entrada del {0}?"],
+  ["Code {0} excluded from country totals", "El código {0} no se incluye en el total de países"],
   ["Remove this entry dated {0} and its favorite mark?", "¿Eliminar esta entrada del {0} y la marca de favorita?"],
   ["Visit no longer confirmed on this date.", "La visita ya no está confirmada para esta fecha."],
   ["Show reflection", "Mostrar reflexión"],

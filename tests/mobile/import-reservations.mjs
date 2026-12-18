@@ -6,6 +6,7 @@ import { chromium, webkit } from 'playwright-core';
 import { buildClient } from '../../scripts/build.mjs';
 import { focused } from '../accessibility.mjs';
 import { planner } from '../../src/i18n/planner.mjs';
+import { exportHeader } from '../import-calendar-fixture.mjs';
 import { workspace } from '../client-fixture.mjs';
 import { createTrip, addVisit, toBackup } from '../../src/domain/trips.mjs';
 
@@ -277,8 +278,9 @@ for (const [engine, language] of [[chromium, 'es'], [webkit, 'en']]) {
     ]);
     await page.locator('#language').selectOption(language);
     await page.getByText(text('Reservations'), { exact: true }).click();
-    const calendar = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VEVENT', 'SUMMARY:Show',
-      'DTSTART;TZID=America/New_York:20310418T183000',
+    const calendar = ['BEGIN:VCALENDAR', 'VERSION:2.0', ...exportHeader, 'BEGIN:VEVENT',
+      'SUMMARY;LANGUAGE=en:Show', 'UID:sample-ticket', 'DTSTAMP:20300101T100000Z',
+      'DTSTART;TZID="America/New_York":20310418T183000', 'DURATION:PT45M',
       'DESCRIPTION:Guests: River\\nTotal: USD 5\\nDeposit: USD 0\\nPenalty: USD 0\\nCancel by: 2031-04-17 18:15',
       'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
     const plain = ['Activity: Night', 'Date: 2031-04-19', 'Time: 02:45', 'Time zone: UTC', 'Guests: River',
@@ -289,10 +291,19 @@ for (const [engine, language] of [[chromium, 'es'], [webkit, 'en']]) {
       ['night.txt', plain, 'Night', 18, '22:45', 'America/New_York', '21:45'],
     ]) {
       await button(text('Import reservations')).click();
+      if (name.endsWith('.ics')) {
+        await dialog.getByLabel(text('Booking file')).setInputFiles({ name, mimeType: 'text/calendar',
+          buffer: Buffer.from(value.replace('END:VTIMEZONE', 'TZURL:https://example.invalid/zone\r\nEND:VTIMEZONE')) });
+        await button(text('Read file')).click();
+        await focused(dialog.getByRole('alert'));
+        assert.equal(await dialog.getByRole('alert').innerText(), text('Use single timed events. Remove recurring events, alarms, links, attachments and unsupported calendar properties or parameters.'));
+      }
       await dialog.getByLabel(text('Booking file')).setInputFiles({ name, buffer: Buffer.from(value),
         mimeType: name.endsWith('.ics') ? 'text/calendar' : 'text/plain' });
       await button(text('Read file')).click();
       await dialog.locator('[name=entry-0-selected]').check();
+      const warning = dialog.getByText(text('Calendar times use this device’s time zone rules. Embedded offsets and rules are ignored. Verify each local time and deadline.'), { exact: true });
+      assert.equal(await warning.count(), name.endsWith('.ics') ? 1 : 0);
       const options = dialog.locator('[name=entry-0-visit]');
       assert.equal(await options.locator('option:checked').innerText(), activity);
       assert.equal(await options.locator('option').count(), 2);
