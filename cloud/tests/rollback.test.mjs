@@ -17,8 +17,10 @@ function checkout(t, tag) {
   for (const name of ['firebase-admin', 'jose']) {
     const folder = join(root, 'cloud/node_modules', name);
     mkdirSync(folder, { recursive: true });
-    writeFileSync(join(folder, 'package.json'), '{}');
+    writeFileSync(join(folder, 'package.json'), JSON.stringify({ version: '1.0.0' }));
   }
+  const packages = Object.fromEntries(['firebase-admin', 'jose'].map(name => ['node_modules/' + name, { version: '1.0.0' }]));
+  writeFileSync(join(root, 'cloud/package-lock.json'), JSON.stringify({ packages }));
   writeFileSync(join(root, '.gitignore'), 'node_modules/\n');
   writeFileSync(join(root, 'cloud/private-host.mjs'), 'throw new Error("Do not execute preflight fixtures");');
   const commit = rules => {
@@ -27,7 +29,7 @@ function checkout(t, tag) {
     git('commit', '-qm', tag);
     return git('rev-parse', 'HEAD');
   };
-  return { root, commit, revision: commit('initial') };
+  return { root, git, commit, revision: commit('initial') };
 }
 
 test('the normal emulator run never chooses a rollback target implicitly', () => {
@@ -39,8 +41,11 @@ test('the normal emulator run never chooses a rollback target implicitly', () =>
 
 test('rollback requires clean, distinct server checkouts under the same rules', t => {
   const first = checkout(t, 'baseline'), next = checkout(t, 'candidate');
+  writeFileSync(join(next.root, 'cloud/private-host.mjs'), '// New release');
+  next.revision = next.commit('initial');
   const select = previous => rehearsal(next.root, ['--rollback', previous]);
-  assert.deepEqual(select(first.root), { previous: first.root, before: first.revision, after: next.revision });
+  assert.deepEqual(select(first.root), { previous: first.root, before: first.revision, after: next.revision,
+    beforeTree: first.git('rev-parse', 'HEAD^{tree}'), afterTree: next.git('rev-parse', 'HEAD^{tree}') });
   assert.throws(() => select(next.root), /different commits/);
   first.commit('changed');
   assert.throws(() => select(first.root), /changed Firestore rules/);
@@ -48,4 +53,14 @@ test('rollback requires clean, distinct server checkouts under the same rules', 
   assert.throws(() => select(first.root), /clean checkout/);
   rmSync(join(next.root, 'cloud/node_modules/jose'), { recursive: true });
   assert.throws(() => select(next.root), /locked cloud dependencies/);
+});
+
+test('different commit labels alone do not establish rollback, and installed server packages must match the lock', t => {
+  const first = checkout(t, 'baseline'), next = checkout(t, 'empty update');
+  const verify = () => rehearsal(next.root, ['--rollback', first.root]);
+  assert.throws(verify, /different trees/);
+  writeFileSync(join(next.root, 'cloud/private-host.mjs'), '// New release');
+  next.commit('initial');
+  writeFileSync(join(first.root, 'cloud/node_modules/firebase-admin/package.json'), '{"version":"2.0.0"}');
+  assert.throws(verify, /locked cloud dependencies/);
 });

@@ -1,5 +1,6 @@
 // Each phase runs in a fresh Node process, from the selected release root.
-// Only the disposable emulator and a small synthetic receipt cross restarts.
+// Synthetic fixtures cross restarts through private pipes and the emulator.
+import { rehearseOwner } from './owner.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
@@ -13,9 +14,10 @@ const projectId = process.env.GCLOUD_PROJECT;
 assert.equal(projectId, 'demo-planner-test');
 assert.match(process.env.FIRESTORE_EMULATOR_HOST, /^127\.0\.0\.1:\d+$/);
 const stage = process.argv[2];
-assert.ok(['seed', 'upgrade', 'rollback'].includes(stage));
+assert.ok(['seed', 'upgrade', 'interrupt', 'restore', 'rollback'].includes(stage));
 const state = JSON.parse(readFileSync(0, 'utf8'));
 const local = path => pathToFileURL(join(process.cwd(), path));
+const { getFirestore } = createRequire(local('cloud/package.json'))('firebase-admin/firestore');
 const { initializeApp, deleteApp } = createRequire(local('cloud/package.json'))('firebase-admin/app');
 const { createEmulatorAccess } = await import(local('cloud/access.mjs'));
 const { createPrivateHost } = await import(local('cloud/private-host.mjs'));
@@ -54,7 +56,9 @@ try {
     cookies[token] = 'trial=' + randomUUID();
     sessions.set(cookies[token], { token, tripId });
   }
-  const request = async (user, body = { action: 'load' }, status = 200) => {
+  const request = async (user, body = { action: 'load' }, status = 200, selected = tripId) => {
+    const session = sessions.get(cookies[user]);
+    if (session) session.tripId = selected;
     const response = await fetch(origin + '/shared/api', {
       method: 'POST', headers: { origin, cookie: cookies[user] ?? '', 'content-type': 'application/json' },
       body: JSON.stringify(body), signal: AbortSignal.timeout(10000),
@@ -104,7 +108,6 @@ try {
     const added = await apply({ key: 'add', base: baseOf(paid.trip),
       operation: { type: 'add', dayId, visit: { name: 'Museum' } } });
     const { createLibrary } = await import(local('cloud/library.mjs'));
-    const { getFirestore } = createRequire(local('cloud/package.json'))('firebase-admin/firestore');
     const library = createLibrary({ db: getFirestore(app), access, ownerUid: 'owner', pilotTripId: tripId });
     const call = input => library({ uid: 'owner', token: 'owner' }, { ...input, tripId });
     const { versions: [{ id }] } = await call({ action: 'itineraries' });
@@ -137,6 +140,7 @@ try {
     await request('editor', files(editor.scope, { op: 'download', fileId: state.fileId }), 503);
     assert.equal((await fetch(origin + '/privateFiles/' + state.fileId)).status, 404);
   }
+  await rehearseOwner({ stage, state, local, access, request, db: getFirestore(app) });
   if (stage === 'rollback') {
     // The old build must recognize a lost acknowledgement from the newer one.
     const retry = await apply(state.payment);

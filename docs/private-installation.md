@@ -70,47 +70,107 @@ does not clear that requirement.
 
 ### Rehearse a rollback between two commits
 
-For an application-only rollback, use two **trusted, reviewed** checkouts.
-The command executes server code from both. Never run it against a fork
-or unknown directory. Install locked dependencies in each checkout and
-keep their runtime files clean. The regular emulator suite needs only one
-checkout. An independent maintainer can repeat the following from a full
-clone after step 1.
+Run this trial before a release. Choose two **trusted, reviewed** checkouts.
+Both will execute server code. Never accept a path from a web request, a
+fork or untrusted automation. Install both locked cloud dependency sets.
+Use the pinned Node version, Java 21 and the checksum-verified emulator
+cache from the cloud tests in step 1. The rehearsal will stop if that cache
+is absent. It has no URL, credentials, backup path or live project input.
+
+The example uses the earlier activity-history server, before itinerary
+restore. For an actual release substitute the exact known-good revision.
+Start from the candidate root. Use an unused private directory for the
+earlier checkout or pass an existing clean checkout to the last command.
 
 ```sh
 previous=../planner-before
-git worktree add --detach "$previous" 6901df5633effc90a8a9ffc28017d3e6127a3f0f
+git worktree add --detach "$previous" e7735f14632bb7665cade141810f97eb35424751
 npm ci --prefix "$previous/cloud" --ignore-scripts --no-audit --no-fund
 npm run test:rollback -- "$previous"
 ```
 
-The example uses a reviewed baseline from before shared delay approval and
-rate-limit recovery. For an actual upgrade, use the exact previous revision
-that the operator intends to restore. Use a fresh directory for the worktree
-or pass an existing clean checkout directly to the last command. The
-preflight rejects identical commits, missing cloud dependencies and
-different Firestore rules. A rules change needs a separate migration trial.
+To include the ordinary package and browser verification first, use
+`npm run verify -- --rollback "$previous"`. Without that option the regular
+verification never chooses a previous release. The rehearsal requires
+different commits and Git trees, clean runtime files, matching server
+dependency versions for each checkout's lock and identical Firestore rules.
+A change to the rules needs a separate migration and permissions trial.
 
-Record both printed commit IDs. Expect three successful phases and zero
-skips. The [driver](../cloud/rehearsal/verify.mjs) starts a fresh Node
-process and loopback HTTP handler per phase. Each uses the selected
-checkout's host, adapter and dependencies against one temporary emulator.
+Record both commit IDs and both tree IDs. Require five successful phases,
+zero skips and a successful exit. The [driver](../cloud/rehearsal/verify.mjs)
+starts a new Node process and HTTP server on loopback for each phase.
+The selected checkout supplies the actual host, library, access adapter,
+backup reader and dependencies. All phases use one disposable Firestore
+emulator, isolated home directory, simulated verified identities and
+synthetic records. No live authentication or hosting is tested.
 
-1. **Seed** — the previous server creates a fictional itinerary and admits
-   one editor. Anonymous and uninvited reads fail.
-2. **Upgrade** — the candidate records one completed visit and one EUR 12
-   purchase, then saves an owner recovery copy. Verify the owner can read
-   it, the editor cannot download it and there is no public file URL.
-3. **Rollback** — the previous server reads the candidate's revision, visit
-   and expense IDs, dates and total. It validates the recovery copy and
-   retries the original payment request without a second charge. Revoking
-   the editor and signing out the owner must end access.
+| Phase | Required evidence |
+| --- | --- |
+| Seed | The previous build creates a pilot and two other owner trips. An invited editor has explicit access. Anonymous and uninvited pilot reads fail. |
+| Upgrade | The candidate completes a visit, records one EUR 12 payment, restores a prior itinerary and leaves the new stop pending. The editor cannot read the private recovery file. The owner backs up both other trips through the version 1 format. |
+| Interrupt | Truncated bytes and a newer trip schema fail validation. The test deletes and purges **only its own two synthetic sources**. The first restore commits without using the response. An exception aborts the second transaction before commit. Exactly one restored trip exists. |
+| Restore | A fresh candidate process checks the first trip, inserts only the missing one and rejects duplicate inserts and stale writes. Old access and pending invitations fail. A new viewer invitation for one trip grants less access than the old editor had. |
+| Rollback | The earlier build opens the recovered library, verifies trip contents, refunds, settlement and access, and reads the candidate's pilot changes. Retrying the exact pilot payment returns its original receipt. The editor loses pilot access on revocation. Owner sign-out ends access. |
 
-Stop on any failure. Inspect the reported phase using synthetic data.
-The emulator is discarded at exit. This check changes no live traffic,
-copies no production data and uses no provider credentials. A pass covers
-these operations and the chosen revisions only. Keep the independent
-installation, real account and phone results in the field checklist below.
+A failure blocks rollback. Investigate the reported phase with disposable
+data. Do not print child-process output or archive contents. The runner
+passes synthetic state in memory through private pipes and discards the
+emulator at exit. The source trees are checked again before success. Keep
+the independent installation, account and device trials separate.
+
+### Choose the recovery source
+
+| Source | What comes back | Limits and losses |
+| --- | --- | --- |
+| **Trip → Download backup** | One saved trip with stable IDs, days, visits and completion facts, private notes and tasks, expenses, allocations, refunds, settlements and supported reservation fields | Unencrypted JSON. Provider references and cancellation intentions are omitted. Import resets the storage revision and normalizes travel modes. |
+| **My trips → Trash → Restore trip** | An eligible hosted deletion, including retained trip settings and comparisons | Recovery expires after 30 days or immediate permanent removal. It is not an independent backup. A matching active ID blocks recovery. |
+| [Private recovery file](private-files.md) | The saved shared plan and its supported financial records | At most 256 KiB. Private notes, checklists and other owner-only fields are excluded. Download it before deleting the trip. |
+
+A portable trip backup excludes unsaved work, browser drafts, account
+settings, profile, preferences, comparisons, weather, operator settings,
+wishlist, private uploads, server history, receipt records for shared API
+requests and access grants. Keep separate copies of any required excluded
+material. Confirm cancellations with the provider independently. Do not
+infer provider action from restored planning data.
+
+The [fixture archive](../cloud/rehearsal/archive.mjs) groups ordinary trip
+backups only for this test. It is capped at 1,000,000 bytes and checks each
+trip against a separate ordered record of IDs, revisions and the full
+archive's SHA-256 digest. This detects accidental damage. A replaced
+archive and replaced digest cannot establish authenticity. The grouped
+format is never an application import or a database snapshot.
+
+### Restore an owner's trips safely
+
+1. Pause writes and reconcile pending edits and payments. Confirm the
+   owner, source release and destination independently. Download **one
+   backup per saved trip**. Record each ID, revision, currency, payment
+   count and total in a protected inventory. Keep the inventory and
+   digests separately from the backups. For an individual file, run
+   `shasum -a 256 < "$private_backup"` privately and compare the result
+   before opening the file. Use only trusted, protected originals.
+2. Keep the originals intact. Use a fresh isolated planner profile or an
+   empty, separately authorized owner installation. Preserve the pilot
+   anchor and its owner binding. Never purge a source to make room for a
+   restore. Validate every file in isolation through **My trips → Restore
+   backup** before moving a library. An unknown schema, missing trip,
+   checksum mismatch or invalid amount is a stop. Recover a verified copy
+   or use a compatible build. Do not edit the schema number.
+3. Restore one trip at a time. If interrupted, reopen the destination and
+   compare every ID and payment with the inventory before continuing.
+   Check dates, pending and completed visits, allocations, refunds,
+   settlements and attached tasks. Reconcile any differences separately.
+   Leave matching copies in place and restore only missing records. A
+   duplicate ID must not overwrite an active trip. Never replay a payment
+   based only on a missing response.
+4. Keep restored trips owner-only. Verify that old links, pending codes,
+   sessions and chat grants fail in the recovered installation. Retire
+   access at the old installation separately. A backup cannot revoke it.
+   Reinvite approved people explicitly with the minimum necessary scope.
+   Start new sessions and recheck denials before resuming edits.
+5. For an application rollback, keep the current data and follow
+   [the rollback procedure](#5-roll-back-and-clean-up). Keep the service
+   read-only if the previous release cannot read any current record.
 
 ## 2. Prepare the personal projects
 
@@ -405,11 +465,9 @@ for accessibility, task times and the traveler workflows.
 ## 5. Roll back and clean up
 
 1. Pause edits and reconcile any pending work. Record the deployed revision
-   and rules version. If private files are enabled and the backup fits the
-   256 KiB limit, download an [owner recovery copy](private-files.md) and
-   verify it in a fresh local profile. Otherwise verify the operator's private
-   database backup in isolation before switching versions. Preserve any
-   required private files separately. Keep backups out of the software.
+   and rules version. Verify the [owner backups and loss inventory](#choose-the-recovery-source)
+   in isolation before switching versions. Preserve required private files
+   separately. Keep backups out of the software.
 2. While the controls are still available, revoke each planner chat grant
    and end external client sessions. Sign out of the shared page. Invalidate
    any remaining sessions directly at the host, including accounts that
