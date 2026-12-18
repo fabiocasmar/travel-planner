@@ -1892,7 +1892,7 @@ for (const language of ['en', 'es']) {
     await focused(button(label('Rename ') + 'Lookout'));
     await activate(label('Add expense for day ') + '1');
     await focused(field('Description'));
-    await activate(label('Save expense'));
+    await activate(label('Review expense'));
     await focused(field('Description'));
     const required = label('Please complete this field.');
     if (language === 'es') assert.ok(required && required !== 'Please complete this field.');
