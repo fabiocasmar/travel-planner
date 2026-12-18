@@ -31,6 +31,23 @@ function setup({ home }) {
   const label = () => t('Sign out');
   const exit = bindText(button(label(), signOut, 'quiet'), label, label);
   document.querySelector('.mode').replaceChildren(usageButton(plannerUsage), exit);
+  // Editing the fragment of an already open link does not reload the page.
+  // Reuse the authorized library load and preserve any open editor.
+  window.addEventListener('hashchange', event => {
+    if (event.newURL !== location.href || (location.hash && !location.hash.startsWith('#trip='))) return;
+    const requested = requestedTrip();
+    const workspace = document.getElementById('workspace');
+    const current = workspace.dataset.active;
+    if (requested && requested === current) return;
+    const editing = document.querySelector('dialog[open]') || workspace.querySelector('.sharing input[type=email]')?.value
+      || [...workspace.querySelectorAll('.leg input[type=url]')].some(input => input.value !== input.defaultValue);
+    if (editing) {
+      site.setTrip(current);
+      reportError(() => t('Finish or cancel your edits before opening a different trip link.'));
+      return;
+    }
+    void home(requested);
+  });
   // Do not restore a signed-out account's data from back/forward cache.
   window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
 }

@@ -118,9 +118,9 @@ function beginNavigation() {
   return arriving;
 }
 
-const copyNotices = [];
+const deferredNotices = [];
 function afterNavigation(notify) {
-  if (arriving) copyNotices.push(notify);
+  if (arriving) deferredNotices.push(notify);
   else notify();
 }
 function arrived(current) {
@@ -128,7 +128,7 @@ function arrived(current) {
   arriving = 0;
   // Publishing an outcome earlier would let navigate clear it or render a
   // list captured before the write while private settings were loading.
-  for (const notify of copyNotices.splice(0)) notify();
+  for (const notify of deferredNotices.splice(0)) notify();
 }
 
 function renderLibrary(trips) {
@@ -168,7 +168,9 @@ async function home(requested) {
   // trip, no redraw should offer its editor again, especially after delete.
   if (activeTrip) {
     clearWorkspace();
-    site.setTrip?.(null);
+    // Keep a pasted destination through a reload while the authorized
+    // library and private settings are still loading.
+    site.setTrip?.(typeof requested === 'string' ? requested : null);
     document.querySelector('h1').textContent = t('My trips');
   }
   storageStatus(() => site.loading ?? '');
@@ -235,11 +237,11 @@ async function save(next, index = 0, selected = {}, reuseExisting = false) {
       try { saved = await storage.loadTrip(next.tripId); }
       catch (cause) { error = cause; }
       if (saved) {
+        site.drafts?.committed(saved.tripId);
         if (current === navigation) {
-          site.drafts?.committed(saved.tripId);
           display(saved);
           storageStatus(() => site.saved);
-        } else await refreshVisibleLibrary(() => site.readError);
+        } else afterNavigation(() => void refreshVisibleLibrary(() => site.readError));
         return;
       }
     }
@@ -249,12 +251,12 @@ async function save(next, index = 0, selected = {}, reuseExisting = false) {
   }
   // An inline edit can complete during My trips or after another trip opens.
   // The write belongs to its source, but the new view owns focus and status.
+  site.drafts?.committed(trip.tripId);
   if (current === navigation) {
-    site.drafts?.committed(trip.tripId);
     display(trip, index);
     storageStatus(() => site.saved);
   } else {
-    await refreshVisibleLibrary(() => site.readError);
+    afterNavigation(() => void refreshVisibleLibrary(() => site.readError));
   }
   if (Object.keys(selected).length) {
     try {
