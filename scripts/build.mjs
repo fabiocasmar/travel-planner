@@ -57,6 +57,7 @@ const hostedModules = new Set([
   'storage/cloud-drafts.mjs', 'ui/drafts.mjs', 'ui/owner-conflicts.mjs', 'domain/owner-conflicts.mjs',
   'storage/cloud-usage.mjs', 'ui/cloud-usage.mjs', 'ui/cloud-trash.mjs', 'ui/itineraries.mjs', 'ui/hosted-weather.mjs', 'storage/cloud-cache.mjs',
   ...hostedAliases.values(), 'storage/cloud.mjs', 'storage/cloud-private.mjs',
+  '../cloud/sync/offline.mjs',
   '../cloud/sync/activity.mjs', '../cloud/sync/polls.mjs', '../cloud/sync/invitations.mjs', '../cloud/sync/payments.mjs', '../cloud/sync/itinerary.mjs',
 ]);
 const assets = ['index.html', 'icon.svg', 'landscape.svg', 'styles.css'];

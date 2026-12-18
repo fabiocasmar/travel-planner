@@ -60,9 +60,8 @@ export function mountPoll(container, { role, request, trip, applied }) {
       load();
     } else {
       generation++;
-      body.replaceChildren();
       error.hidden = true;
-      refreshValues();
+      render();
     }
   });
   toggle.setAttribute('aria-controls', panel.id);
@@ -71,7 +70,11 @@ export function mountPoll(container, { role, request, trip, applied }) {
   container.append(toggle, panel);
 
   let generation = 0, openRevision = 0, recheckOpening = false;
+  function editing(value) {
+    panel.toggleAttribute('data-editing', value);
+  }
   function render(...children) {
+    editing(false);
     body.replaceChildren(...children);
     refresh.hidden = false;
     refreshValues();
@@ -82,6 +85,7 @@ export function mountPoll(container, { role, request, trip, applied }) {
     target.focus();
   }
   function lock(busy, writing = false) {
+    panel.toggleAttribute('data-writing', busy && writing);
     toggle.disabled = busy && writing;
     body.disabled = refresh.disabled = busy;
     panel.setAttribute('aria-busy', String(busy));
@@ -137,6 +141,7 @@ export function mountPoll(container, { role, request, trip, applied }) {
   }
 
   function create(previous) {
+    bindText(status, () => '');
     recheckOpening = false;
     const topic = select('Poll topic', [...topics].map(([value, key]) => [value, () => t(key)]));
     const options = node('div');
@@ -178,8 +183,13 @@ export function mountPoll(container, { role, request, trip, applied }) {
         publish();
       });
     }, true);
-    const reset = () => { share.input.checked = false; };
-    options.oninput = topic.menu.onchange = reset;
+    const changed = () => editing(topic.menu.selectedIndex !== 0 || share.input.checked
+      || fields.some(field => field.value !== ''));
+    share.input.onchange = changed;
+    options.oninput = topic.menu.onchange = () => {
+      share.input.checked = false;
+      changed();
+    };
     render(node('p', 'Enter two to eight public names. Keep private prices, contacts, links and booking details out.'),
       ...(previous ? [node('p', 'Opening another poll replaces these results. It does not undo an applied decision.', 'notice')] : []),
       topic.wrapper, options, more, share.wrapper, open, button('Cancel', () => load()));
@@ -206,6 +216,7 @@ export function mountPoll(container, { role, request, trip, applied }) {
       }, true);
       render(node('h3', 'Review outcome'), node('p', effect),
         node('p', 'This saves a new trip revision. It will not book anything or record a payment.'), cancel, confirm);
+      editing(true);
       if (panel.contains(document.activeElement) || document.activeElement === document.body) cancel.focus();
     });
   }
@@ -237,6 +248,7 @@ export function mountPoll(container, { role, request, trip, applied }) {
           const { wrapper, input } = choice('radio', text);
           input.name = 'poll-choice';
           input.checked = mine === index;
+          input.onchange = () => editing(index !== mine);
           radios.push(input);
           row.append(wrapper);
         } else row.append(text);
@@ -260,7 +272,7 @@ export function mountPoll(container, { role, request, trip, applied }) {
             button('Close poll', () => void send({ op: 'close', id }, show, 'Voting closed.')));
         }
       } else if (poll.status === 'applied') {
-        body.append(node('p', () => t('Applied in revision {0}.', poll.appliedRevision)));
+        bindText(status, () => t('Applied in revision {0}.', poll.appliedRevision));
       } else if (leaders.length !== 1) {
         body.append(node('p', 'No winner. The owner can open another poll.'));
       } else if (owner) {
@@ -269,6 +281,7 @@ export function mountPoll(container, { role, request, trip, applied }) {
         if (kind !== 'destination' && days.length) {
           picker = select('Add to day', days.map(day => [day.dayId, () =>
             t('Day {0}', day.offset + 1) + (day.date ? ' · ' + calendarDate(day.date) : '')]));
+          picker.menu.onchange = () => editing(picker.menu.selectedIndex !== 0);
           body.append(picker.wrapper);
         }
         body.append(button('Review outcome', () => review(poll, picker?.menu.value ?? null), true));
