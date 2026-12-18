@@ -14,13 +14,15 @@ function checkout(t, tag) {
   git('config', 'user.name', 'Fixture');
   git('config', 'user.email', ['fixture', 'users.noreply.github.com'].join('@'));
   git('config', 'commit.gpgsign', 'false');
-  for (const name of ['firebase-admin', 'jose']) {
+  const installed = ['firebase-admin', 'jose', '@google-cloud/firestore', 'firebase-admin/node_modules/google-gax'];
+  for (const name of installed) {
     const folder = join(root, 'cloud/node_modules', name);
     mkdirSync(folder, { recursive: true });
-    writeFileSync(join(folder, 'package.json'), JSON.stringify({ version: '1.0.0' }));
+    writeFileSync(join(folder, 'package.json'), JSON.stringify({ name: name.split('node_modules/').at(-1), version: '1.0.0' }));
   }
-  const packages = Object.fromEntries(['firebase-admin', 'jose'].map(name => ['node_modules/' + name, { version: '1.0.0' }]));
+  const packages = Object.fromEntries(installed.map(name => ['node_modules/' + name, { version: '1.0.0' }]));
   writeFileSync(join(root, 'cloud/package-lock.json'), JSON.stringify({ packages }));
+  writeFileSync(join(root, 'cloud/node_modules/.package-lock.json'), JSON.stringify({ packages }));
   writeFileSync(join(root, '.gitignore'), 'node_modules/\n');
   writeFileSync(join(root, 'cloud/private-host.mjs'), 'throw new Error("Do not execute preflight fixtures");');
   const commit = rules => {
@@ -63,4 +65,31 @@ test('different commit labels alone do not establish rollback, and installed ser
   next.commit('initial');
   writeFileSync(join(first.root, 'cloud/node_modules/firebase-admin/package.json'), '{"version":"2.0.0"}');
   assert.throws(verify, /locked cloud dependencies/);
+});
+
+test('each checkout independently verifies real scoped and nested packages even with an unchanged hidden lock', t => {
+  const old = checkout(t, 'old'), next = checkout(t, 'next');
+  writeFileSync(join(next.root, 'cloud/private-host.mjs'), '// Changed');
+  next.commit('initial');
+  const run = () => rehearsal(next.root, ['--rollback', old.root]);
+  for (const { root } of [old, next]) {
+    const modules = join(root, 'cloud/node_modules');
+    const file = join(modules, '@google-cloud/firestore/package.json');
+    const update = (name, version) => writeFileSync(file, JSON.stringify({ name, version }));
+    update('@google-cloud/firestore', '1.0.1');
+    assert.throws(run, /locked cloud dependencies/);
+    update('different', '1.0.0');
+    assert.throws(run, /locked cloud dependencies/);
+    update('@google-cloud/firestore', '1.0.0');
+    const nested = join(modules, 'firebase-admin/node_modules/google-gax/package.json');
+    rmSync(nested);
+    assert.throws(run, /locked cloud dependencies/);
+    writeFileSync(nested, JSON.stringify({ name: 'google-gax', version: '1.0.0' }));
+    const extra = join(modules, 'firebase-admin/node_modules/@google-cloud/firestore');
+    mkdirSync(extra, { recursive: true });
+    writeFileSync(join(extra, 'package.json'), JSON.stringify({ name: '@google-cloud/firestore', version: '1.0.0' }));
+    assert.throws(run, /locked cloud dependencies/);
+    rmSync(join(modules, 'firebase-admin/node_modules/@google-cloud'), { recursive: true });
+    assert.equal(run().before, old.revision);
+  }
 });

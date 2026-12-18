@@ -1,6 +1,40 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
+
+// Compare the actual package directories, including nested dependencies.
+// npm's hidden lock can survive a manual edit or a partially copied install.
+function checkPackages(cloud) {
+  const read = path => {
+    const file = join(cloud, path);
+    if (!lstatSync(file).isFile()) throw new Error();
+    return JSON.parse(readFileSync(file, 'utf8'));
+  };
+  const lock = read('package-lock.json').packages;
+  if (!lock['node_modules/firebase-admin'] || !lock['node_modules/jose']) throw new Error();
+  const missing = new Set(Object.keys(lock).filter(Boolean));
+  function inspect(folder, scope = '') {
+    const directory = join(cloud, folder);
+    if (!lstatSync(directory).isDirectory()) throw new Error();
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      if (entry.name.startsWith('.')) continue;
+      if (!entry.isDirectory()) throw new Error();
+      const path = folder + '/' + entry.name;
+      if (!scope && entry.name.startsWith('@')) {
+        inspect(path, entry.name + '/');
+        continue;
+      }
+      if (!missing.delete(path)) throw new Error();
+      const installed = read(path + '/package.json');
+      const pinned = lock[path];
+      if (typeof pinned.version !== 'string' || !pinned.version || installed.version !== pinned.version
+        || installed.name !== (pinned.name ?? scope + entry.name)) throw new Error();
+      if (existsSync(join(cloud, path, 'node_modules'))) inspect(path + '/node_modules');
+    }
+  }
+  inspect('node_modules');
+  if (missing.size) throw new Error();
+}
 
 function version(directory) {
   const git = (...args) => execFileSync('git', ['--no-replace-objects', '--no-optional-locks', ...args],
@@ -10,13 +44,8 @@ function version(directory) {
       || !existsSync(join(directory, 'cloud/private-host.mjs'))) {
     throw new Error('Prepare a clean checkout with the locked cloud dependencies.');
   }
-  const read = name => JSON.parse(readFileSync(join(directory, 'cloud', name), 'utf8'));
   try {
-    const locked = read('package-lock.json').packages;
-    for (const pkg of ['node_modules/firebase-admin', 'node_modules/jose']) {
-      const actual = read(pkg + '/package.json').version;
-      if (!actual || actual !== locked[pkg].version) throw new Error();
-    }
+    checkPackages(join(directory, 'cloud'));
   } catch {
     throw new Error('Install the locked cloud dependencies in each checkout.');
   }

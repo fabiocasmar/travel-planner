@@ -75,13 +75,10 @@ async function verifyLibrary({ local, access, request, stage, state }, call, cop
     await request('editor', { action: 'load', scope: previous.scope }, 403, tripId);
     await request('outsider', undefined, 403, tripId);
     await assert.rejects(access.redeemInvitation('outsider', tripId, previous.code), /denied/);
-    if (stage === 'restore' || index === 1) await request('editor', undefined, 403, tripId);
+    if (index === 1) await request('editor', undefined, 403, tripId);
     if (index === 0) {
-      if (stage === 'restore') {
-        const grant = await access.issueInvitation('owner', tripId, { recipientUid: 'editor', role: 'viewer' });
-        await access.redeemInvitation('editor', tripId, grant.code);
-      }
-      const viewer = await request('editor', undefined, 200, tripId);
+      const viewer = await request('editor', { action: 'load', scope: recovery.scopeAfter }, 200, tripId);
+      assert.equal(viewer.scope, recovery.scopeAfter);
       assert.notEqual(viewer.scope, previous.scope);
       assert.equal(viewer.role, 'viewer');
       assert.equal(viewer.trip.expenses, undefined);
@@ -169,6 +166,15 @@ export async function rehearseOwner(context) {
     const incompatible = JSON.stringify(future);
     assert.throws(() => unpack(incompatible, { ...ticket,
       sha256: createHash('sha256').update(incompatible).digest('hex') }), /Unsupported/);
+    // A scope binds the member, trip and membership revision. Prove that
+    // the previous host's value is accepted before invalidating it. Keep the
+    // same cookie and session object throughout deletion and re-enrollment.
+    const guest = (scope, status) => request('editor', { action: 'load', scope }, status, ids[0]);
+    const editor = await guest(recovery.guests[0].scope, 200);
+    assert.equal(editor.role, 'editor');
+    assert.equal(editor.scope, recovery.guests[0].scope);
+    recovery.scopeBefore = editor.scope;
+    await guest(randomUUID(), 403);
     for (const { tripId, revision } of ticket.records) {
       await call({ action: 'delete', tripId, expectedRevision: revision });
       const { entries } = await call({ action: 'trash' });
@@ -190,6 +196,19 @@ export async function rehearseOwner(context) {
     const remaining = await inventory();
     assert.deepEqual(remaining.map(row => row.tripId), [ids[0]]);
     recovery.committed = remaining.length;
+    // Both the original scope and a fresh read must fail before a new grant.
+    await guest(editor.scope, 403);
+    await guest(undefined, 403);
+    const { trip } = await call({ action: 'load', tripId: ids[0] });
+    assert.deepEqual(trip, { ...copies[0], revision: ticket.records[0].revision + 1 });
+    const grant = await access.issueInvitation('owner', ids[0], { recipientUid: 'editor', role: 'viewer' });
+    await access.redeemInvitation('editor', ids[0], grant.code);
+    const viewer = await guest(undefined, 200);
+    assert.equal(viewer.role, 'viewer');
+    assert.notEqual(viewer.scope, editor.scope);
+    await guest(editor.scope, 403);
+    await guest(viewer.scope, 200);
+    recovery.scopeAfter = viewer.scope;
     return;
   }
   if (stage === 'restore') {

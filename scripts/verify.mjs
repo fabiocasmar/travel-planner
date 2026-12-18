@@ -6,8 +6,6 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const npm = (...args) => execFileSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', args,
   { cwd: root, stdio: 'inherit' });
-const version = readFileSync(new URL('../.nvmrc', import.meta.url), 'utf8').trim();
-if (process.versions.node !== version) throw new Error('Use Node.js ' + version + ' for verification.');
 
 export function verify(args, run = npm) {
   if (args.length && (args.length !== 2 || args[0] !== '--rollback' || !args[1])) {
@@ -26,4 +24,8 @@ export function verify(args, run = npm) {
   if (args.length) run('run', 'test:rollback', '--', resolve(args[1]));
 }
 
-if (import.meta.main) verify(process.argv.slice(2));
+if (import.meta.main ?? process.argv[1] === fileURLToPath(import.meta.url)) {
+  const version = readFileSync(new URL('../.nvmrc', import.meta.url), 'utf8').trim();
+  if (process.versions.node !== version) throw new Error('Use Node.js ' + version + ' for verification.');
+  verify(process.argv.slice(2));
+}

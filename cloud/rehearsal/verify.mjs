@@ -14,7 +14,12 @@ test('the previous server reopens the restored library without replaying payment
         cwd, input, encoding: 'utf8', timeout: 45000, maxBuffer: 2_000_000, stdio: 'pipe',
       });
       const { recovery } = JSON.parse(input);
-      if (name === 'interrupt') assert.equal(recovery.committed, 1);
+      if (name === 'interrupt') {
+        assert.equal(recovery.committed, 1);
+        assert.equal(recovery.scopeBefore, recovery.guests[0].scope);
+        assert.match(recovery.scopeAfter, /^[0-9a-f]{64}$/);
+        assert.notEqual(recovery.scopeAfter, recovery.scopeBefore);
+      }
       if (name === 'restore' || name === 'rollback') {
         assert.equal(recovery.committed, 2);
         assert.equal(recovery.checked, name);

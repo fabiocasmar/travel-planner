@@ -92,9 +92,13 @@ npm run test:rollback -- "$previous"
 To include the ordinary package and browser verification first, use
 `npm run verify -- --rollback "$previous"`. Without that option the regular
 verification never chooses a previous release. The rehearsal requires
-different commits and Git trees, clean runtime files, matching server
-dependency versions for each checkout's lock and identical Firestore rules.
-A change to the rules needs a separate migration and permissions trial.
+different commits and Git trees, clean runtime files and identical Firestore
+rules. A rules change needs a separate migration and permissions trial.
+In each checkout it compares installed cloud package paths, names and
+versions to that checkout's lock, including scoped and nested packages.
+Install the entire lock, including development and optional dependencies.
+The comparison does not authenticate package contents. Start from trusted
+installs and keep both checkouts unchanged during the trial.
 
 Record both commit IDs and both tree IDs. Require five successful phases,
 zero skips and a successful exit. The [driver](../cloud/rehearsal/verify.mjs)
@@ -108,8 +112,8 @@ synthetic records. No live authentication or hosting is tested.
 | --- | --- |
 | Seed | The previous build creates a pilot and two other owner trips. An invited editor has explicit access. Anonymous and uninvited pilot reads fail. |
 | Upgrade | The candidate completes a visit, records one EUR 12 payment, restores a prior itinerary and leaves the new stop pending. The editor cannot read the private recovery file. The owner backs up both other trips through the version 1 format. |
-| Interrupt | Truncated bytes and a newer trip schema fail validation. The test deletes and purges **only its own two synthetic sources**. The first restore commits without using the response. An exception aborts the second transaction before commit. Exactly one restored trip exists. |
-| Restore | A fresh candidate process checks the first trip, inserts only the missing one and rejects duplicate inserts and stale writes. Old access and pending invitations fail. A new viewer invitation for one trip grants less access than the old editor had. |
+| Interrupt | Truncated bytes and a newer trip schema fail validation. The test deletes and purges **only its own two synthetic sources**. The first restore commits without using the response. An exception aborts the second transaction before commit. Exactly one restored trip exists. Its former editor loses access in the same session. After checking the recovered record, the owner grants viewer access. |
+| Restore | A fresh candidate process checks the first trip, inserts only the missing one and rejects duplicate inserts and stale writes. Old access and pending invitations fail. Only the new restricted viewer scope works for the former editor on the first trip. |
 | Rollback | The earlier build opens the recovered library, verifies trip contents, refunds, settlement and access, and reads the candidate's pilot changes. Retrying the exact pilot payment returns its original receipt. The editor loses pilot access on revocation. Owner sign-out ends access. |
 
 A failure blocks rollback. Investigate the reported phase with disposable
