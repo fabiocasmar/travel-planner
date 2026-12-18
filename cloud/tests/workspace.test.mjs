@@ -4684,13 +4684,28 @@ for (const entry of ['owner', 'guest', 'shared', 'reader']) test('sign-out revie
   assert.match(prompts[0], /unsent visits/);
   assert.deepEqual(await read(), saved);
   assert.equal((await proxy.identity.send('/shared/api', { action: 'load' })).status, 200);
+  // Change the stored record at the confirmation boundary. This reproduces
+  // another tab sealing the batch even when the browser pauses sibling tabs
+  // for a native prompt. Both prompts and the warning use real dialogs.
   await page.evaluate(key => {
-    const current = JSON.parse(localStorage.getItem(key));
-    localStorage.setItem(key, JSON.stringify({ ...current, sealed: true }));
+    const confirm = window.confirm;
+    window.confirm = message => {
+      window.confirm = confirm;
+      const accepted = confirm.call(window, message);
+      const current = JSON.parse(localStorage.getItem(key));
+      localStorage.setItem(key, JSON.stringify({ ...current, sealed: true }));
+      return accepted;
+    };
   }, daysKey);
   await signOut.click();
-  assert.equal(prompts.length, 2);
-  assert.match(prompts[1], /already be saved/);
+  assert.equal(prompts.length, 3);
+  assert.match(prompts[1], /unsent visits/);
+  assert.match(prompts[2], /Still signed in.*another tab.*sign out again/);
+  assert.deepEqual(await read(), { ...saved, sealed: true });
+  assert.equal((await proxy.identity.send('/shared/api', { action: 'load' })).status, 200);
+  await signOut.click();
+  assert.equal(prompts.length, 4);
+  assert.match(prompts[3], /already be saved/);
   if (['owner', 'guest'].includes(entry)) await page.waitForURL(proxy.origin + '/');
   else await page.getByText('Signed out', { exact: true }).waitFor();
   assert.equal(await read(), null);
