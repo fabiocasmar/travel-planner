@@ -306,7 +306,15 @@ test('an invalid invitation stays described across language changes without shif
   const form = page.locator('.sharing form');
   const field = form.locator('input[type=email]');
   const controls = form.locator('input[type=email], select, button.primary');
-  const row = () => controls.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().bottom));
+  // Native validation may scroll the form into view. Compare field
+  // placement within the grid. The action row follows the new message.
+  const row = () => controls.evaluateAll(nodes => {
+    const form = nodes[0].form.getBoundingClientRect();
+    return nodes.map(node => {
+      const rect = node.getBoundingClientRect();
+      return [rect.left - form.left, rect.width, rect.bottom - form.top];
+    });
+  });
   await field.fill('missing');
   const before = await row();
   assert.equal(before.length, 3);
@@ -314,7 +322,17 @@ test('an invalid invitation stays described across language changes without shif
   await button('Invite').click();
   const notice = form.locator('.field-error');
   await notice.waitFor();
-  assert.deepEqual(await row(), before);
+  const after = await row();
+  assert.equal(before[0][2], before[1][2]);
+  assert.deepEqual(after.slice(0, 2), before.slice(0, 2));
+  assert.deepEqual(after[2].slice(0, 2), before[2].slice(0, 2));
+  assert.ok(await notice.evaluate(node => {
+    const note = node.getBoundingClientRect();
+    const form = node.closest('form');
+    return note.top >= form.querySelector('input[type=email]').getBoundingClientRect().bottom
+      && note.bottom <= form.querySelector('.access-choices').getBoundingClientRect().top
+      && note.bottom < form.querySelector('button.primary').getBoundingClientRect().top;
+  }));
   const link = await field.getAttribute('aria-describedby');
   assert.ok(link.includes(await notice.getAttribute('id')));
   for (const language of ['es', 'en']) {
