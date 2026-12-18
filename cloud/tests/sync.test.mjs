@@ -1409,6 +1409,7 @@ test('another day’s booking permits a scoped delay preview and approval withou
   const { scope, trip: view } = await (await post('partner', { action: 'load' })).json();
   const allowed = value => value.days.map(day => Boolean(day.delay));
   assert.deepEqual(allowed(view), [true, true, false]);
+  assert.deepEqual(view.days.map(day => day.scheduleEditable), [true, true, false]);
   const preview = await access.withTrip('host', trip.tripId, 'owner', ctx =>
     previewGuest(ctx, 'editor', { spending: false, reservations: false }));
   assert.deepEqual(preview.trip, view);
@@ -1417,6 +1418,12 @@ test('another day’s booking permits a scoped delay preview and approval withou
   const { page } = await phone('partner');
   assert.deepEqual(await page.getByRole('button', { name: /Compare after a delay/ }).allTextContents(),
     ['Compare after a delay', 'Compare after a delay']);
+  assert.equal(await page.getByRole('button', { name: 'Move Garden' }).count(), 0);
+  await page.getByText('Schedule changes are unavailable on this day.', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Move Lookout' }).click();
+  const targets = page.getByRole('combobox', { name: 'Move to day' });
+  assert.deepEqual(await targets.locator('option').allTextContents(), ['Day 1', 'Day 2']);
+  await page.getByRole('button', { name: 'Cancel draft', exact: true }).click();
   const base = baseOf(trip);
   const query = { dayId: trip.days[0].dayId, baseTime: '17:20', delayMinutes: 50 };
   const compare = query => post('partner', { action: 'delay', scope, input: { base, query } });
