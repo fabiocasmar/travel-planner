@@ -3225,3 +3225,31 @@ for (const status of [401, 403]) test('absent selection after a failed first sav
   assert.equal(await page.locator('.device-days').getByRole('status').count(), 0);
   assert.doesNotMatch(await page.locator('.device-days').innerText(), /dates changed|local copy was removed/);
 });
+
+for (const count of [1, 2]) test('saved count agrees in English and Spanish on both offline surfaces · ' + count, async t => {
+  const proxy = {};
+  await deviceCase(t, proxy);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 700 } });
+  page.setDefaultTimeout(6000);
+  await page.goto(proxy.origin + '/shared/');
+  await page.getByText('Keep days on this device', { exact: true }).click();
+  await page.getByRole('checkbox', { name: /^Day 1 ·/ }).check();
+  if (count === 2) await page.getByRole('checkbox', { name: /^Day 2 ·/ }).check();
+  await page.getByRole('button', { name: 'Save selected days' }).click();
+  const english = count === 1 ? /^1 saved day · \d+ min ago · Expires .+/ : /^2 saved days · \d+ min ago · Expires .+/;
+  const spanish = count === 1 ? /^1 día guardado · Hace \d+ min · Vence el .+/ : /^2 días guardados · Hace \d+ min · Vence el .+/;
+  const age = page.locator('.device-days small').first();
+  await page.getByRole('link', { name: 'Open saved days' }).waitFor();
+  assert.match(await age.innerText(), english);
+  await page.locator('#language').selectOption('es');
+  assert.match(await age.innerText(), spanish);
+  proxy.disconnected = true;
+  await page.goto(proxy.origin + '/shared/saved.html');
+  const saved = page.locator('#saved-age');
+  await saved.waitFor();
+  assert.match(await saved.innerText(), spanish);
+  await page.locator('#language').selectOption('en');
+  assert.match(await saved.innerText(), english);
+});
