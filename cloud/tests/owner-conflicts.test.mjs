@@ -1622,3 +1622,48 @@ test('an offline review keeps selected changes, focus and the current revision',
   assert.equal(await choice.isChecked(), false);
   assert.equal(writes().length, 0);
 });
+
+test('a failed reload cannot undo a confirmed payment or send the owner back to a stale ledger', async t => {
+  const { page, db, trip, url, click, field, button, control, writes } = await setup(t);
+  await page.goto(url);
+  await click('Add expense');
+  await field('Description').fill('Toll booth');
+  await field('Amount').fill('9');
+  control.lostAck = true;
+  await click('Save expense');
+  await page.getByText(/already saved/).waitFor();
+  assert.ok(await button('Cancel').isEnabled());
+  control.interrupt = true;
+  await click('Discard draft and reload');
+  await page.getByText(/Could not check the latest trip/).waitFor();
+  assert.ok(await button('Cancel').isEnabled());
+  assert.equal(await button('Reopen planner').count(), 0);
+  assert.doesNotMatch(await page.getByRole('dialog').innerText(), /save may have completed/);
+  await page.keyboard.press('Escape');
+  await page.locator('#workspace').getByText('Toll booth', { exact: true }).first().waitFor();
+  assert.equal(writes().length, 1);
+  assert.equal((await db.loadTrip(trip.tripId)).expenses.length, 1);
+});
+
+test('a passive expiry keeps new text in an open task dialog without the previously saved details', async t => {
+  const { page, url, click, field, button, storage, writes } = await setup(t);
+  await page.goto(url);
+  await page.getByText('Prepare for departure', { exact: true }).click();
+  await click('Add task');
+  await field('Task').fill('Bring the ferry pass');
+  const initial = await field('Deadline time zone').inputValue();
+  await field('Deadline time zone').fill(initial + ' updated');
+  await expiredReads(page);
+  await foreground(page);
+  await button('Sign in again').waitFor({ timeout: 2500 });
+  assert.equal(page.url(), url);
+  assert.equal(await page.getByRole('dialog').count(), 1);
+  const copy = await copyOfInput(page).inputValue();
+  assert.match(copy, /Bring the ferry pass/);
+  assert.ok(!copy.includes(initial));
+  assert.doesNotMatch(await page.locator('body').innerText(), /Harbor|One|Two/);
+  assert.doesNotMatch(await storage(), /Bring the ferry pass/);
+  assert.equal(writes().length, 0);
+  await click('Sign in again');
+  await page.getByText('Sign in', { exact: true }).waitFor();
+});
