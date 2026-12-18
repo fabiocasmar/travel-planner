@@ -1,4 +1,11 @@
 export const domain = Object.fromEntries([
+  ["Another entry lists a different country or region for this visit. Check the entries first.", "Otra entrada indica un país o región diferente para esta visita. Revisa las entradas primero."],
+  ["Check the journal entry and try again.", "Revisa la entrada del diario y vuelve a intentarlo."],
+  ["Use a recognized two-letter country or region code, or leave it blank.", "Usa un código de país o región válido de dos letras o deja el campo vacío."],
+  ["Choose a confirmed visit and its actual date.", "Elige una visita confirmada y la fecha en que tuvo lugar."],
+  ["Choose the journal for this trip.", "Elige el diario de este viaje."],
+  ["Choose different completed trips for your statistics.", "Elige viajes finalizados distintos para tus estadísticas."],
+  ["Combined spending is too large. Choose fewer trips.", "El gasto total es demasiado alto. Elige menos viajes."],
   [" (copy)", " (copia)"],
   [" Fixed stops include ", " Las paradas fijas incluyen "],
   [" Keep these days or move the affected items first.", " Conserva estos días o mueve primero los elementos afectados."],

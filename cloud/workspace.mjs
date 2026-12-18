@@ -7,6 +7,7 @@ import { createGoogleRoster } from './google-roster.mjs';
 import { listTrash } from './trash.mjs';
 import { createLibrary } from './library.mjs';
 import { validateOuting } from './outings.mjs';
+import { journalRequest } from './journal.mjs';
 import { createOptions } from './options.mjs';
 
 function allow(valid) {
@@ -109,6 +110,8 @@ export function createWorkspace({ db, auth, access, ownerUid, tripId, now = Date
       case 'private':
       case 'putPrivate':
         return personal(identity, input);
+      case 'journal':
+        return journalRequest(access, ownerUid, identity, input);
       case 'options':
         return options(identity, input);
       default:

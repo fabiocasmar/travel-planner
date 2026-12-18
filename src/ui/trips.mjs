@@ -2,6 +2,7 @@ import { calendarDate, feedback, t } from '../i18n/language.mjs';
 import { delayButton } from './delay.mjs';
 import { scenariosButton } from './scenarios.mjs';
 import { site } from './site.mjs';
+import { journalButton } from './journal.mjs';
 import { summaryButton } from './wrap-up.mjs';
 import { shortlistButton } from './shortlist.mjs';
 import { calendarButton } from './calendar.mjs';
@@ -227,12 +228,14 @@ export function showTrip(container, trip, index, { home, save, duplicate, remove
   toolbar.append(button(t('My trips'), home, 'quiet back'), button(t('Edit trip'), () => tripForm(trip, false, save)));
   actions.append(
     button(t('Trip preferences'), () => preferences.editTrip(trip.tripId), 'quiet'),
+    journalButton(trip, storage),
     copyAction(container, trip, duplicate),
     calendarButton(trip),
     button(t('Download backup'), () => download('backup'), 'quiet'));
   if (storage.canDelete?.(trip.tripId) !== false) {
     actions.append(button(t('Delete trip'), () => editor(t('Delete trip?'), t('Confirm deletion'), [
       el('p', site.deletion, 'wide'),
+      el('p', t('Deleting this trip also removes its journal. Trip backups exclude journal entries.'), 'wide'),
     ], remove), 'quiet danger'));
   }
   if (trip.planning?.stage === 'Completed') actions.prepend(summaryButton(trip, next => save(next, index), wishlist));

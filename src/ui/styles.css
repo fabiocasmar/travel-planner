@@ -353,3 +353,33 @@ header .mode { margin-left: auto; flex-wrap: wrap; }
   #departures > div { grid-template-columns: minmax(0, 1fr); }
   #departures button { justify-self: start; padding-inline: 0; }
 }
+
+dialog.journal { width: min(94%, 700px); }
+.journal [hidden] { display: none; }
+.journal .actions { justify-content: start; gap: 6px; }
+.journal button { padding-inline: 12px; max-width: 100%; }
+.journal button.secondary[aria-pressed=true] { color: #fff; background: var(--green); }
+.journal small { display: block; color: #475f56; margin-block: 8px; }
+.journal article { border-top: 1px solid var(--line); padding-top: 16px; margin-top: 16px; }
+.journal pre, .journal-note p { white-space: pre-wrap; padding: 14px; background: #faf9f4; border-radius: 12px; }
+.journal-trips { max-height: 34vh; overflow-y: auto; padding: 6px; margin-block: 8px; }
+.journal-report dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.journal-report dl div { display: grid; align-content: start; padding: 14px; background: #eaf1e9; border-radius: 12px; }
+.journal-report dt { font-size: 14px; font-weight: 600; }
+.journal-report dd { margin: 0 0 6px; font: 32px/1 Georgia, serif; grid-row: 1; color: var(--green); }
+.journal-totals { display: grid; background: #fff3e5; padding: 16px; margin-top: 14px; border-radius: 12px; }
+.journal-totals strong + strong { font-size: 22px; font-variant-numeric: tabular-nums; }
+.journal-report li { justify-content: start; flex-wrap: wrap; }
+.journal-report li time { font-size: 14px; font-variant-numeric: tabular-nums; }
+.journal-report li span { margin-left: auto; font-weight: 600; }
+.journal-report ol { margin-bottom: 20px; }
+@media (min-width: 550px) {
+  .journal-report dl:has(:nth-child(5)) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .journal-report dl:not(:has(:nth-child(5))) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (max-width: 480px) {
+  .journal > .actions button { flex: 1 1 auto; }
+}
+@media print {
+  dialog.journal { display: none !important; }
+}
