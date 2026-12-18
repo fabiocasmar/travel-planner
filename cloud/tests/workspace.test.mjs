@@ -45,11 +45,14 @@ async function setup(t, assets = new Map([['index.html', 'Owner planner'], ['app
   const tripId = pilot.tripId;
   let clock = Date.now();
   const now = () => clock;
-  const verify = async uid => ({
-    uid, email: address(uid), email_verified: true, auth_time: Math.floor(clock / 1000),
-    exp: Math.floor(clock / 1000) + 3600,
-    firebase: { sign_in_provider: 'google.com', identities: { 'google.com': [uid] } },
-  });
+  const verify = async uid => {
+    if (browser?.accountError && uid === guest) throw Object.assign(new Error(), { code: browser.accountError });
+    return {
+      uid, email: address(uid), email_verified: true, auth_time: Math.floor(clock / 1000),
+      exp: Math.floor(clock / 1000) + 3600,
+      firebase: { sign_in_provider: 'google.com', identities: { 'google.com': [uid] } },
+    };
+  };
   const auth = { verifyIdToken: verify, getUserByEmail: async email => ({ uid: email === address(outsider) ? outsider : guest, email }) };
   const access = createEmulatorAccess({ app, now, verifyIdToken: async (uid, checkRevoked) => {
     if (browser?.identityUnavailable && uid === guest && checkRevoked) throw new Error('Identity service unavailable');
@@ -5094,4 +5097,54 @@ test('an unconfirmed delivery needs a separate removal decision and keeps its wa
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   assert.deepEqual(await read(), sealed);
   assert.equal((await load()).visitFacts.length, 1);
+});
+
+for (const [entry, code] of [
+  ['login', 'auth/user-disabled'], ['reader', 'auth/id-token-revoked'],
+  ['login', 'auth/id-token-revoked'], ['reader', 'auth/user-disabled'],
+  ['login', 'auth/user-not-found'], ['reader', 'auth/user-not-found'],
+]) test('reader isolation clears days on ' + entry + ' after ' + code, async t => {
+  const { page, proxy, read, load } = await queuedDevice(t);
+  proxy.accountError = code;
+  if (entry === 'reader') await page.getByRole('button', { name: 'Sync now' }).click();
+  else await page.goto(proxy.origin + '/');
+  await page.getByText(/Access ended|Sign in again/).first().waitFor();
+  assert.equal(Boolean(await read()), false);
+  await page.waitForFunction(async () => !await caches.has('travel-planner-reader-v2'));
+  assert.doesNotMatch(await page.locator('body').innerText(), /Seaside|Pier/);
+  assert.deepEqual((await load()).visitFacts ?? [], []);
+});
+
+test('reader isolation login offers sign-in when another trip was selected before expiry', async t => {
+  const { page, proxy, read, saved, advance } = await queuedDevice(t);
+  await page.evaluate(key => {
+    const current = JSON.parse(localStorage.getItem(key));
+    localStorage.setItem(key, JSON.stringify({ ...current, paused: 'elsewhere' }));
+  }, daysKey);
+  advance(31 * 60000);
+  await page.goto(proxy.origin + '/');
+  const status = page.getByText(/Sign in again|Another trip is selected/);
+  await status.waitFor();
+  assert.match(await status.innerText(), /Sign in again/);
+  assert.equal(await page.getByRole('link', { name: 'Open saved days' }).count(), 0);
+  assert.equal((await read()).paused, 'elsewhere');
+  assert.deepEqual((await read()).pending, saved.pending);
+});
+
+test('reader isolation never supplies cached reader scripts to a live page after a network failure', async t => {
+  const { page, proxy, advance } = await queuedDevice(t);
+  // The guest bundle imports the shared catalog during startup. Use a
+  // fresh login page so a previous module evaluation cannot mask failure.
+  advance(31 * 60000);
+  await page.goto(proxy.origin + '/');
+  await page.getByText(/Sign in again to sync saved days/).waitFor();
+  await page.waitForFunction(() => navigator.serviceWorker.controller);
+  proxy.disconnected = true;
+  const imported = await page.evaluate(async () => {
+    try { await import('/shared/i18n/shared.mjs'); return true; } catch { return false; }
+  });
+  assert.equal(imported, false);
+  await page.goto(proxy.origin + '/');
+  await page.getByRole('heading', { name: 'Seaside', exact: true }).waitFor();
+  await page.getByText('Waiting to sync', { exact: true }).waitFor();
 });
