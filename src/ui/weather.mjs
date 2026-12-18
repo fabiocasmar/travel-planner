@@ -60,6 +60,13 @@ function weatherForm(stop, entry, preferences, save) {
   });
 }
 
+function appendAdvice(output, report) {
+  if (report.wear.length) output.append(el('p', t('From your bag · ') + report.wear.map(key => t(key)).join(', ')));
+  if (report.consider.length) output.append(el('p', t('Consider packing · ') + report.consider.map(key => t(key)).join(', ')));
+  output.append(el('p', t(report.pace)));
+  for (const reminder of report.reminders) output.append(el('small', feedback(reminder)));
+}
+
 export function todayWeather(trip, plan, now) {
   try {
     const day = trip.days.find(d => d.dayId === plan.dayId);
@@ -101,7 +108,7 @@ export function renderWeather(trip, day, preferences) {
   panel.append(el('summary', t('Weather & clothing')),
     el('small', t('Manual forecast for this outing. Saved only ') + site.privateLocation + t('. Your itinerary stays unchanged.')),
     picker, output, actions);
-  const provider = site.hostedWeather?.(panel);
+  const provider = site.hostedWeather?.(panel, { appendAdvice, scopedPreferences });
   if (provider) {
     guidance();
     providers.set(panel, provider);
@@ -132,7 +139,7 @@ export function renderWeather(trip, day, preferences) {
       refresh();
     }
     const report = entry && weatherReport(stop, entry, entry.usePreferences ? scopedPreferences() : {}, now);
-    provider?.display(stop, report?.fresh ? entry : undefined);
+    provider?.display(stop, entry);
     // Switch advice at the age limit, even if it falls between minute ticks.
     function schedule(time) {
       const remaining = report?.fresh ? entry.checkedAt + freshnessHours * hour - time : 60000;
@@ -156,10 +163,7 @@ export function renderWeather(trip, day, preferences) {
       output.append(el('p', t('This manual entry is out of date. Update it to use your own estimates.')));
       return;
     }
-    if (report.wear.length) output.append(el('p', t('From your bag · ') + report.wear.map(key => t(key)).join(', ')));
-    if (report.consider.length) output.append(el('p', t('Consider packing · ') + report.consider.map(key => t(key)).join(', ')));
-    output.append(el('p', t(report.pace)));
-    for (const reminder of report.reminders) output.append(el('small', feedback(reminder)));
+    appendAdvice(output, report);
   }
   picker.onchange = refresh;
   panel.ontoggle = () => {

@@ -1,5 +1,7 @@
 // Private planner only. Keep these messages out of guest and file builds.
 export const owner = Object.fromEntries([
+  ["No active chat access for this trip.", "No hay acceso activo al chat para este viaje."],
+  ["Revocation unconfirmed. Check access to this trip again.", "Revocación sin confirmar. Vuelve a comprobar el acceso a este viaje."],
   ["Assistant setup", "Configurar asistente"],
   ["Checking assistant support…", "Comprobando la compatibilidad del asistente…"],
   ["Assistant setup is unavailable. Continue planning manually or check your connection.", "No se puede configurar el asistente. Planifica manualmente o revisa la conexión."],

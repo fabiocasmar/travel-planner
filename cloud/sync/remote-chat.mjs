@@ -58,12 +58,19 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
     if (showRevoke) body.append(revoke());
     if (ownerSetup) focusStep(body.firstElementChild);
   }
+  function lifetime(result) {
+    const remaining = result.expires - result.serverTime;
+    if (!Number.isFinite(remaining) || remaining < 0 || remaining > 900000) throw new Error();
+    return remaining;
+  }
   function expiry(result, messageKey, showRevoke) {
     if (!guided) return;
     clearTimeout(timer);
-    const remaining = result.expires - result.serverTime;
-    if (!Number.isFinite(remaining) || remaining < 0 || remaining > 900000) throw new Error();
-    timer = setTimeout(() => expired(messageKey, showRevoke), remaining);
+    timer = setTimeout(() => expired(messageKey, showRevoke), lifetime(result));
+  }
+  // Capture once on receipt. Translating a label later must not extend it.
+  function deadline(result) {
+    return new Date(guided ? Date.now() + lifetime(result) : result.expires);
   }
   const observer = new MutationObserver(() => {
     if (panel.isConnected) return;
@@ -210,8 +217,10 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
     body.replaceChildren();
     review(body, impact, state.trip.currency);
     focusAfter = body.firstElementChild;
-    if (guided) body.append(el('small', () => t('Review expires by {0}. Approval ends this grant.',
-      new Date(impact.expires).toLocaleTimeString(locale()))));
+    if (guided) {
+      const end = deadline(impact);
+      body.append(el('small', () => t('Review expires by {0}. Approval ends this grant.', end.toLocaleTimeString(locale()))));
+    }
     body.append(button(() => t('Approve chat proposal'), async () => {
       // After submission only the server can tell us whether it committed.
       // A local timeout must never replace recovery after a lost response.
@@ -250,7 +259,8 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
       && (!ownerSetup || ownerSetup.capabilities.proposals);
     onStatus(result);
     if (!result.enabled) return setup();
-    body.replaceChildren(el('p', () => t('Chat access ends by ') + new Date(result.expires).toLocaleTimeString(locale()) + '.'),
+    const end = deadline(result);
+    body.replaceChildren(el('p', () => t('Chat access ends by ') + end.toLocaleTimeString(locale()) + '.'),
       el('small', () => t('Connect this client through the operator’s sign-in page. Closing this panel keeps access active.')));
     if (guided) {
       if (result.pending) {
