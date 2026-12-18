@@ -4,12 +4,15 @@ import { scenariosButton } from './scenarios.mjs';
 import { site } from './site.mjs';
 import { summaryButton } from './wrap-up.mjs';
 import { shortlistButton } from './shortlist.mjs';
+import { printButton } from './print.mjs';
 import { calendarButton } from './calendar.mjs';
 import { checklist } from './checklist.mjs';
 import { renderReservations } from './reservations.mjs';
 import { briefButton } from './brief.mjs';
 import { createReview } from './proposals.mjs';
-import { renderWeather } from './weather.mjs';
+import { planningWeather, renderWeather, todayWeather } from './weather.mjs';
+import { disruptionButton } from './recovery.mjs';
+import { todayCard } from './today.mjs';
 import { renderRoute } from './routes.mjs';
 import { tripOverview } from '../domain/overview.mjs';
 import { renderOverview } from './overview.mjs';
@@ -19,7 +22,7 @@ import { copyName, inspectDuplicate } from '../domain/ideas.mjs';
 import { preparation } from '../domain/checklist.mjs';
 import { expenseForm, renderLedger } from './ledger.mjs';
 import { visitForm, renderPending, renderVisitTools } from './visits.mjs';
-import { editVisit, upcomingVisits } from '../domain/visits.mjs';
+import { confirmVisit, editVisit, upcomingVisits } from '../domain/visits.mjs';
 import { renderDirections } from './transport.mjs';
 import { parseAmount } from '../domain/trips.mjs';
 import { button, decimal, editor, el, field, money, select } from './controls.mjs';
@@ -230,7 +233,7 @@ export function showTrip(container, trip, index, { home, save, duplicate, remove
   actions.append(
     button(t('Trip preferences'), () => preferences.editTrip(trip.tripId), 'quiet'),
     copyAction(container, trip, duplicate),
-    calendarButton(trip),
+    printButton(trip, day), calendarButton(trip),
     button(t('Download backup'), () => download('backup'), 'quiet'));
   if (storage.canDelete?.(trip.tripId) !== false) {
     actions.append(button(t('Delete trip'), () => editor(t('Delete trip?'), t('Confirm deletion'), [
@@ -246,6 +249,10 @@ export function showTrip(container, trip, index, { home, save, duplicate, remove
     settings.append(el('small', t('Backups preserve reservation status and payments. Provider confirmation codes stay ') + site.privateLocation + '.'));
   }
   container.replaceChildren(toolbar, el('p', summary.filter(Boolean).join('  ·  '), 'summary'));
+  container.append(todayCard(trip, {
+    weather: (plan, now) => todayWeather(trip, plan, now),
+    complete: ({ stop, clock }) => save(confirmVisit(trip, stop.visitId, { actualDate: clock.date }), index),
+  }));
   const overview = tripOverview(trip);
   container.append(renderOverview(trip, overview, {
     index, save, editBudget: () => tripForm(trip, false, next => save(next, index)).elements.budget.focus(),
@@ -294,10 +301,29 @@ export function showTrip(container, trip, index, { home, save, duplicate, remove
     stops.append(row);
   }
   visits.append(stops.children.length ? stops : el('p', t('This day is open.')));
-  if (day.date && stops.children.length) visits.append(delayButton(trip, day, preferences, review));
+  const weather = day.date && renderWeather(trip, day, preferences);
+  if (day.date && stops.children.length) {
+    visits.append(delayButton(trip, day, preferences, review),
+      disruptionButton(trip, day, review, (current, selected, id) => planningWeather(weather, current, selected, id)));
+  }
   visits.append(renderPending(trip, day, save, preferences, review.recover));
   const forecast = trip.currency ? renderForecast(trip, day, persist, { legs: overview.legs, plan: overview.plan, onExport: () => download('forecast') }) : null;
-  const route = renderRoute(trip, day, save);
+  const route = renderRoute(trip, day, save, {
+    streets: site.streets,
+    navigate(offset, visitId) {
+      if (offset !== index) {
+        const control = picker.querySelector('select');
+        control.value = String(offset);
+        control.dispatchEvent(new Event('change'));
+      }
+      const target = document.getElementById(visitId ? 'activity-' + visitId : 'day-map')
+        ?? document.getElementById('heading-route');
+      if (!target) return;
+      target.tabIndex = -1;
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: 'center' });
+    },
+  });
   const map = route.querySelector('svg[role="img"]');
   if (map) {
     map.id = 'day-map';
@@ -315,7 +341,7 @@ export function showTrip(container, trip, index, { home, save, duplicate, remove
     expenses.append(trip.currency ? renderLedger(trip, day, persist)
       : el('p', t('Choose a currency in Edit trip to record expenses.')));
     grid.append(visits, expenses);
-    container.append(grid, renderReservations(trip, day, save), renderWeather(trip, day, preferences));
+    container.append(grid, renderReservations(trip, day, save), weather);
     sections.push(['costs', t('Costs'), expenses]);
   } else {
     container.append(visits);

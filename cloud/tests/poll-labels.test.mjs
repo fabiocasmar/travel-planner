@@ -27,11 +27,14 @@ test('a poll has no leader at zero and all tied leaders keep the original option
 test('poll labels stay in the online catalog and include states, review and recovery', () => {
   for (const label of [
     'Group poll', 'Refresh poll', 'Voting open', 'Voting closed', 'New poll', 'Close poll', 'Save vote', 'Change vote',
-    'Tie · {0}', 'Leading · {0}', 'Winner · {0}', 'No group poll yet.', 'Poll topic', 'Option {0}', 'Review outcome',
+    'Tie · {0}', 'Leading · {0}', 'Winner · {0}', 'No group poll yet.', 'Poll topic', 'Review outcome',
     'Apply to trip', 'Vote saved.', 'No winner. The owner can open another poll.', 'Total votes · {0}',
     'Poll access ended. Reopen the trip.', 'The poll or trip changed. Refresh the poll or reopen the trip.',
   ]) {
     assert.ok(shared[label]?.trim() && shared[label] !== label, label);
     assert.ok(!Object.hasOwn(planner, label), label);
   }
+  // Both poll choices and disrupted-day alternatives use this generic label.
+  assert.equal(shared['Option {0}'], 'Opción {0}');
+  assert.equal(planner['Option {0}'], shared['Option {0}']);
 });

@@ -193,3 +193,106 @@ test('a historical stop missing both its live visit and place identity is blocke
   delete invalid.days[0].visits[0].placeId;
   assert.throws(() => retainItineraries(context, invalid, later), TypeError);
 });
+
+for (const kind of ['fixed', 'confirmed', 'completed']) {
+  test('restore permits an unchanged ' + kind + ' stop to shift by one position on its original day', () => {
+    const trip = initial();
+    const original = addVisit(trip, trip.days[0].dayId, { name: 'Train', time: '14:00', timeZone: 'UTC',
+      durationMinutes: 30, fixed: kind === 'fixed' });
+    const [market, train] = original.days[0].visits;
+    let current = moveVisit(original, market.visitId, original.days[1].dayId);
+    const scope = save(original, current);
+    current = addExpense(current, current.days[0].dayId, { amountMinor: 200, description: 'Lunch' });
+    if (kind === 'completed') current = confirmVisit(current, train.visitId, { actualDate: current.startDate });
+    if (kind === 'confirmed') current = saveReservation(current, {
+      dayId: current.days[0].dayId, visitId: train.visitId, date: current.startDate, status: 'confirmed',
+      time: '14:00', timeZone: 'UTC', attendeeIds: [current.participants[0].id], paymentIds: [], deadline: '',
+      providerReference: '', amountMinor: 0, depositMinor: 0, penaltyMinor: 0, feeMinor: 0,
+    });
+    const { preview, restored } = review(scope, current);
+    assert.equal(preview.reason, undefined);
+    assert.ok(preview.changes.some(({ before, after }) => before.name === 'Train' && before.day === 1
+      && after.day === 1 && before.position === 1 && after.position === 2));
+    assert.deepEqual(restored.days[0].visits[1], current.days[0].visits[0]);
+    for (const key of ['visitFacts', 'reservations', 'expenses']) assert.deepEqual(restored[key], current[key]);
+  });
+}
+
+test('missing optional schedule fields and explicit defaults are equivalent, including on completed visits', () => {
+  const original = initial();
+  const prior = addVisit(original, original.days[0].dayId, { name: 'Tower' });
+  const tower = prior.days[0].visits[1];
+  for (const field of ['time', 'durationMinutes', 'fixed']) delete tower[field];
+  const normalized = structuredClone(prior);
+  Object.assign(normalized.days[0].visits[1], { time: '', durationMinutes: null, fixed: false });
+  normalized.routeData = mergeData(undefined, { days: [{ dayId: prior.days[0].dayId, timeZone: '' }] });
+  assert.deepEqual(listItineraries(save(prior, normalized)), []);
+  const moved = moveVisit(normalized, id(prior), prior.days[1].dayId);
+  const scope = save(prior, moved);
+  const completed = confirmVisit(moved, tower.visitId, { actualDate: prior.startDate });
+  const { restored } = review(scope, completed);
+  assert.deepEqual(restored.days[0].visits[1], completed.days[0].visits[0]);
+  assert.deepEqual(restored.visitFacts, completed.visitFacts);
+});
+
+test('itinerary restore compares day settings alone and clears stale endpoint legs while retaining mobility constraints', () => {
+  const prior = initial();
+  const dayId = prior.days[0].dayId;
+  const plan = { startTime: '09:00', origin: 'Pier', returnTo: 'Hotel', returnBy: '18:00',
+    timeZone: 'UTC', returnMode: 'walking' };
+  prior.routeData = mergeData(undefined, { days: [{ dayId, ...plan }] });
+  const next = structuredClone(prior);
+  const changed = { origin: 'Plaza', returnTo: 'Port', startTime: '07:00', returnBy: '17:00',
+    timeZone: 'Europe/Rome', returnMode: '' };
+  next.routeData = mergeData(prior.routeData, {
+    days: [{ dayId, ...changed, accessible: true, walkingLimit: 15, pacePercent: 75 }],
+    legs: [{ dayId, fromId: null, toId: id(prior), mode: 'walking', minutes: 20 },
+      { dayId, fromId: id(prior), toId: null, mode: 'walking', minutes: 30 }],
+  });
+  const scope = save(prior, next);
+  assert.equal(listItineraries(scope).length, 1);
+  const { preview, restored } = review(scope, next);
+  assert.deepEqual(preview.changes, []);
+  assert.deepEqual(preview.dayChanges, [{ day: 1, before: changed, after: plan }]);
+  assert.equal(preview.invalidatesDetails, true);
+  assert.deepEqual(restored.routeData.days, [{ dayId, ...plan, accessible: true, walkingLimit: 15, pacePercent: 75 }]);
+  assert.deepEqual(restored.routeData.legs, []);
+  assert.equal(next.routeData.legs.length, 2);
+  assert.equal(review(scope, restored).preview.reason, 'current');
+});
+
+test('itinerary restore checks changes to inherited times for protected visits and preserves later constraints', () => {
+  const initialForTest = initial();
+  const before = editVisit(initialForTest, id(initialForTest), { fixed: true }, { confirmed: true });
+  const dayId = before.days[0].dayId;
+  const current = structuredClone(before);
+  current.routeData = mergeData(undefined, { days: [{ dayId, timeZone: 'Europe/Madrid' }] });
+  const scope = save(before, current);
+  assert.equal(listItineraries(scope).length, 1);
+  assert.deepEqual(review(scope, current), { preview: { reason: 'protected' } });
+  const mobility = structuredClone(current);
+  mobility.routeData.days[0].accessible = true;
+  assert.deepEqual(save(current, mobility, scope).itineraries, scope.itineraries);
+});
+
+test('historical versions without day settings keep current endpoints and reject unexpected fields', () => {
+  const prior = initial();
+  const updated = editVisit(prior, id(prior), { name: 'Late market' });
+  updated.routeData = mergeData(undefined, { days: [{ dayId: prior.days[0].dayId, origin: 'Canal' }] });
+  const scope = save(prior, updated);
+  const [row] = JSON.parse(scope.itineraries);
+  const source = JSON.parse(inflateRawSync(Buffer.from(row.data, 'base64')));
+  const read = saved => {
+    const data = deflateRawSync(JSON.stringify(saved)).toString('base64');
+    const id = digest([row.at, row.revision, data]);
+    return review({ ...scope, itineraries: JSON.stringify([{ ...row, data, id }]) }, updated);
+  };
+  const { rules, ...legacy } = source;
+  const { preview, restored } = read(legacy);
+  assert.deepEqual(preview.dayChanges, []);
+  assert.deepEqual(restored.routeData, updated.routeData);
+  assert.equal(restored.days[0].visits[0].name, 'Market');
+  assert.throws(() => read({ ...source, rules: [] }), /changed/);
+  rules[0].walkingLimit = 5;
+  assert.throws(() => read(source), /Unexpected record fields/);
+});

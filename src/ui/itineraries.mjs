@@ -19,6 +19,22 @@ function stop(label, item) {
   return block;
 }
 
+const settings = [
+  ['startTime', 'Start time'], ['origin', 'Start location'], ['timeZone', 'Day time zone'],
+  ['returnTo', 'Return location'], ['returnMode', 'Return mode'], ['returnBy', 'Latest return'],
+];
+
+function dayPanel(label, day, values, other) {
+  const block = el('div');
+  block.append(bindText(el('small'), () => t(label) + ' · ' + t('Day {0}', day)));
+  for (const [key, title] of settings) {
+    if (values[key] === other[key]) continue;
+    const value = () => key === 'returnMode' ? travelMode(values[key]) : values[key];
+    block.append(bindText(el('span'), () => t(title) + ' · ' + (value() || t('Not set'))));
+  }
+  return block;
+}
+
 function action(label, run, style) {
   const read = typeof label === 'function' ? label : () => t(label);
   return bindText(button(read(), run, style), read, read);
@@ -141,7 +157,12 @@ export function versionsButton(request, tripId, readRevision, openTrip) {
         bindText(status, () => t('Compare revision {0} with revision {1}.', expectedRevision, revision));
         rows.append(bindText(el('p'), () => t('Payments, visit records, bookings and guest access stay unchanged. Later additions move to Pending.')));
         if (result.invalidatesDetails) {
-          rows.append(bindText(el('p', null, 'error'), () => t('A venue change clears affected opening hours, coordinates and transfer estimates.')));
+          rows.append(bindText(el('p', null, 'error'), () => t('Changing a place or route endpoint clears affected opening hours, coordinates or transfer estimates.')));
+        }
+        for (const { day, before, after } of result.dayChanges ?? []) {
+          const row = el('article');
+          row.append(dayPanel('Current', day, before, after), dayPanel('After restore', day, after, before));
+          rows.append(row);
         }
         for (const { before, after } of result.changes) {
           const row = el('article');

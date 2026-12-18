@@ -5,7 +5,12 @@ process and local-only plans have no remote endpoint. Enabling trip sync alone
 grants no chat access. Use the [local connector](local-mcp.md) for a trip that
 should remain on the computer.
 
-## Traveler workflow
+For the Google owner planner, follow the [guided setup](claude-pilot.md#traveler-steps).
+Only the owner can grant access there. Each private connection uses a
+pairing code tied to one active grant. The signed-in owner enters it in
+the planner authorization form. The issuer receives opaque claims only.
+
+## Traveler workflow for other shared hosts
 
 1. Open a [shared trip](device-sync.md) in the operator's trusted planner.
    Choose **Remote chat** and select a registered client. Leave **Allow proposals**

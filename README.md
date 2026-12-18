@@ -36,6 +36,24 @@ For a clear winner, the owner can choose **Review outcome** and then **Apply
 to trip**. A destination joins the trip's destination list. Accommodation and
 activity choices become flexible stops on the selected day. No booking or
 payment is made. A new poll replaces the last result.
+### Install the private planner
+
+Open **Install Travel Planner** on the sign-in page or in **My trips**.
+On iPhone, use Safari’s Share menu, choose **Add to Home Screen** and
+turn on **Open as Web App** if shown. When Chrome offers installation,
+**Install app** appears above the guide. You can also check the browser
+menu. When offline launch is unavailable, you can keep using the planner
+online. The browser keeps the guide visible. An installed app hides the
+guide and explains that it needs a connection.
+
+Launch Travel Planner from the new icon and sign in when prompted.
+The icon opens the planner home page. Keep individual invitation links
+separately. If the app starts offline, it tries again when the browser
+reports a connection. You can also tap **Try again** to reopen the same
+link. The offline screen uses your saved language choice or the browser
+language if no choice is available. To take selected days with you, open
+the shared trip while connected and choose **Keep days on this device**.
+Installation alone saves no trips.
 
 ### Recover a deleted cloud trip
 
@@ -143,13 +161,37 @@ walking, rests, remaining time and costs. Review an optional new slot for a
 skipped stop with the route. See [DayShift](docs/dayshift.md#compare-routes-after-a-delay)
 for an example and the limits of the comparison.
 
+Choose **Replan this day** for a delay, rain, fatigue or a canceled
+activity. Check the local departure and extra minutes. For rain, keep
+the requested forecast open, use a current manual entry or confirm that
+you see rain. A readable manual entry takes priority. Update or remove an
+outdated entry in **Weather & clothing** before using the open forecast.
+If a manual entry cannot be read, the planner can use the open forecast
+for the same stop. Check the weather source on the comparison.
+Choose a flexible stop and optionally a replacement from **Pending**.
+If the replacement cannot fit, check the listed times or missing travel
+details. Verified options to skip the stop remain available.
+Compare the walking, time, day cost, protected stops and visits to defer.
+**Review option** opens the proposed changes without saving them. Only **Approve changes** changes the itinerary. **Undo
+approved change** restores the previous route and keeps later payments.
+See [day replanning](docs/validation/r28.md) for limits and examples.
+
 On a day with upcoming visits, choose **Map** between **My trips** and
 **Edit trip** to jump to its numbered route. Each directions link shows
 its start and end points in the list below the map.
 
+Under **Route & meals**, save coordinates in **Stop details** and open
+**Geographic map**. Select a day or **All days**, drag to pan and use **+** or
+**−** to zoom. Choose a numbered marker or group and select a stop to jump
+to the itinerary. **All stops** includes visits without coordinates.
+The local land outlines and the original numbered schematic work offline.
+Owners using the hosted planner can also [opt in to street detail](docs/validation/r23.md)
+for the open map. This shares the viewed areas, IP address and planner site
+with OpenStreetMap.
+
 **Route & meals** uses the current itinerary. Save the day's start, stop opening
-hours, accessibility constraints and directed travel times. The numbered map is
-schematic. Suggestions compare saved estimates, including breaks and entry buffers.
+hours, accessibility constraints and directed travel times. Suggestions compare
+saved estimates, including breaks and entry buffers.
 The search checks every permutation of up to six flexible visits and a bounded set
 of swaps on longer routes. Review missing inputs and confirm any proposed reorder.
 
@@ -157,6 +199,14 @@ of swaps on longer routes. Review missing inputs and confirm any proposed reorde
 Enter a local weather estimate manually and choose what you packed. Older entries
 are marked as saved data. These readings stay outside backups. There is no automatic
 weather feed or change to the itinerary.
+
+In the hosted owner planner, **Review forecast request** previews the
+rounded coordinates and forecast hour. To request this stop once, check
+**Allow one request to Open-Meteo** and choose **Get forecast**. The
+provider can see your IP address and the site origin. Use this option only
+for personal, noncommercial trips. The forecast stays in the open panel
+for up to one hour. **Forget forecast** removes it. A manual entry keeps
+priority. See [weather consent, timing and validation](docs/validation/r24.md).
 
 Choose **Trip** → **Export calendar** to review dated activities and download
 the selected events as an iCalendar file. Check the names, locations and
@@ -243,7 +293,8 @@ The local server uses a different browser storage origin. Live model conversatio
 and remote phone access remain unverified.
 
 Check hours, availability, routes, prices and conditions with the relevant
-providers. The map is schematic. Weather and travel times use manual inputs.
+providers. Map lines indicate visit order. Travel times and offline weather
+use manual inputs.
 The planner records reservations and spending. It cannot book, cancel or pay.
 
 ## Support
@@ -290,13 +341,16 @@ The host can separately enable [private files](docs/private-files.md). Only
 the uploader with current access can read a saved file. Expired files cannot
 be downloaded. Purge them to remove their stored bytes.
 
-On a personal device, [save one shared day offline](docs/offline-day.md).
-The saved copy shows its age and revision, expires after 24 hours and excludes
-documents and expenses. Sign out to remove it.
+On a personal device, [save selected days offline](docs/offline-day.md).
+The copy expires after 24 hours and excludes documents, notes and expenses.
+Revocation cannot reach a disconnected device. Reconnect to verify queued
+visits before you sign out or remove the copy.
 
 The optional [remote MCP adapter](docs/remote-mcp.md) needs a trusted HTTPS
-host, a separate OAuth issuer and explicit per-trip permission. Browser and
-emulator tests use synthetic identities. Mobile chat access with the owner's
+host, a separate OAuth issuer and explicit per-trip permission. In the
+private planner, the owner can use [Assistant setup](docs/claude-pilot.md#traveler-steps)
+to inspect the outgoing data, review a proposed change and revoke access.
+Browser and emulator tests use synthetic identities. Mobile chat access with the owner's
 computer switched off still requires a hosted trial.
 
 ## Mobile pilot
@@ -484,5 +538,5 @@ Your private trip records stay separate from the software distribution.
 
 The build uses esbuild (MIT) and browser tests use Playwright Core (Apache-2.0).
 Both are development tools. The client ships without either package, browser
-binaries, map tiles or a weather data feed. External direction links open the
+binaries, map tiles or bundled forecasts. External direction links open the
 selected provider's service under its own terms. See the [attribution review](docs/attribution.md).

@@ -6,6 +6,8 @@ import { openTaskCount } from '../src/domain/checklist.mjs';
 import { invalidate } from './manifest.mjs';
 import { requireFields, validateId } from '../src/domain/validation.mjs';
 import { addExpense, addVisit, planningOf } from '../src/domain/trips.mjs';
+import { approach } from '../src/domain/today.mjs';
+import { normalizeMode } from '../src/domain/transport.mjs';
 import { legKey } from '../src/domain/route-data.mjs';
 import { confirmVisit, editVisit, moveVisit, undoRoute, visitWarnings } from '../src/domain/visits.mjs';
 import { approveProposal, previewProposal, undoProposal } from '../src/domain/proposals.mjs';
@@ -371,6 +373,16 @@ function spendingView(trip, owner) {
   };
 }
 
+// Only an empty dated day needs a clock independent of its stops.
+// Never send the route rule itself, which can contain private addresses.
+function emptyDayClock(trip, day) {
+  if (!day.date || day.visits.length) return;
+  const zone = trip.routeData?.days.find(rule => rule.dayId === day.dayId)?.timeZone;
+  if (!zone || typeof zone !== 'string' || zone.length > 100 || /^[+-]/.test(zone)) return;
+  try { return { timeZone: new Intl.DateTimeFormat('en', { timeZone: zone }).resolvedOptions().timeZone }; }
+  catch { return; }
+}
+
 // One allowlist for invitation previews, loads, edits and receipt replays.
 // The guest response is deliberately insufficient to reconstruct a backup.
 export function sharedView(trip, role, permissions) {
@@ -384,11 +396,12 @@ export function sharedView(trip, role, permissions) {
     undo: trip.proposalUndo ? 'approval' : trip.routeUndo ? 'edit' : null,
     pendingVisits: pendingVisits(trip).map(visit => visit.name),
     days: days.map(day => ({
-      dayId: day.dayId, offset: day.offset, date: day.date,
+      dayId: day.dayId, offset: day.offset, date: day.date, ...emptyDayClock(trip, day),
       ...(role === 'editor' && !canUseReservationTiming(trip, bookings, day) && { scheduleEditable: false }),
       delay: role !== 'viewer' && canUseReservationTiming(trip, bookings, day) ? delaySettings(trip, day) : null,
-      visits: day.visits.map(({ visitId, name, location, city, timeZone, time, durationMinutes, mode, fixed }) =>
-        ({ visitId, name, location, city, timeZone, time, durationMinutes, mode,
+      visits: day.visits.map(({ visitId, name, location, city, timeZone, time, durationMinutes, mode, fixed }, index) =>
+        ({ visitId, name, location, city, timeZone, time, durationMinutes, mode: normalizeMode(mode),
+          ...approach(trip, day, index),
           fixed: Boolean(fixed || (bookings && activeReservation(trip, visitId))) })),
     })),
     visitFacts: visitFacts.map(({ visitId, actualDate }) => ({ visitId, actualDate })),
@@ -507,6 +520,20 @@ async function applyOperation(trip, op, scope) {
       const visit = next.days.find(day => day.dayId === op.dayId).visits.at(-1);
       const warning = visitWarnings(trip, op.dayId, visit);
       check(!warning || op.confirmed === true, warning);
+      return next;
+    }
+    case 'completeOffline': {
+      fields(op, ['completions']);
+      check(Array.isArray(op.completions) && op.completions.length > 0 && op.completions.length <= 30);
+      const seen = new Set(trip.visitFacts?.map(fact => fact.visitId));
+      let next = trip;
+      for (const entry of op.completions) {
+        requireFields(entry, ['visitId', 'actualDate']);
+        const { visitId, actualDate } = entry;
+        check(!seen.has(visitId) && trip.days.some(day => day.date && day.visits.some(v => v.visitId === visitId)));
+        seen.add(visitId);
+        next = confirmVisit(next, visitId, { actualDate });
+      }
       return next;
     }
     case 'complete':
@@ -730,17 +757,27 @@ export async function applySharedRequest(scope, input, contention) {
     check(previous.get('hash') === hash, 'Request key already used.');
     return { trip: visible, role, replayed: true };
   }
-  check(digest(request.base) === digest(baseOf(current.value)), 'Shared trip changed. Review the latest plan.');
-  // Timing depends on the current day. A later booking cannot invalidate
-  // a matching receipt or turn a revision conflict into a lost session.
-  if (type === 'approveDelay') checkDelayAccess(current.value, scope.permissions, request.operation.query);
-  if (!undoable && type === 'undo') {
-    // An expired inverse is a conflict, regardless of which private fields
-    // changed. Only a live inverse can be refused for a protected day.
-    if (source) checkProtectedDetails(undoKeepsSchedule(current.value, scope.permissions), 'Undo is unavailable.');
-    throw new TypeError('Undo is unavailable.');
+  let next;
+  try {
+    check(digest(request.base) === digest(baseOf(current.value)), 'Shared trip changed. Review the latest plan.');
+    // Timing depends on the current day. A later booking cannot invalidate
+    // a matching receipt or turn a revision conflict into a lost session.
+    if (type === 'approveDelay') checkDelayAccess(current.value, scope.permissions, request.operation.query);
+    if (!undoable && type === 'undo') {
+      // An expired inverse is a conflict, regardless of which private fields
+      // changed. Only a live inverse can be refused for a protected day.
+      if (source) checkProtectedDetails(undoKeepsSchedule(current.value, scope.permissions), 'Undo is unavailable.');
+      throw new TypeError('Undo is unavailable.');
+    }
+    next = await applyOperation(current.value, request.operation, scope);
+  } catch (error) {
+    // Only after checking for a receipt and before queuing any writes can
+    // we tell an offline client that this exact batch may be reviewed again.
+    if (type === 'completeOffline' && (error instanceof TypeError || error instanceof RangeError)) {
+      error.code = 'OFFLINE_NOT_COMMITTED';
+    }
+    throw error;
   }
-  const next = await applyOperation(current.value, request.operation, scope);
   if (next === current.value) {
     tx.create(receipt, { hash, revision: next.revision, versionId: next.currentVersionId });
     return { trip: visible, role, replayed: true };

@@ -436,3 +436,58 @@ test('activity history keeps all visibility classes bounded under alternating wr
   assert.ok(page(activity, owner, 'itinerary', older.key).entries.length);
   assert.throws(() => page(activity, guest(false, false), 'all', stored[0].key), /changed/);
 });
+
+test('omitted and empty optional values preserve history while real prices and flags produce changes', () => {
+  const { dinner } = pilotCases();
+  const original = structuredClone(dinner);
+  const first = original.days[0].visits[0];
+  delete first.fixed;
+  delete first.estimateMinor;
+  original.expenses = [{ expenseId: 'optional', dayId: original.days[0].dayId, description: 'Coffee', amountMinor: 250 }];
+  const normalized = structuredClone(original);
+  normalized.days[0].visits[0].fixed = false;
+  normalized.days[0].visits[0].estimateMinor = null;
+  normalized.expenses[0].reimburse = false;
+  const existing = revisionActivity(owner, { ...original, revision: 1 }, null, 'planner');
+  const compare = (before, after) => revisionActivity({ ...owner, activity: existing },
+    { ...after, revision: 2 }, { ...before, revision: 1 }, 'planner');
+  assert.equal(compare(original, normalized), existing);
+  assert.equal(compare(normalized, original), existing);
+  const next = structuredClone(normalized);
+  next.days[0].visits[0].fixed = true;
+  next.days[0].visits[0].estimateMinor = 0;
+  next.expenses[0].reimburse = true;
+  const changed = compare(original, next);
+  assert.deepEqual(page(changed, guest(true, false)).entries[0].changes.map(change => change.item).sort(),
+    ['estimate', 'payment', 'visit']);
+  assert.deepEqual(page(changed, guest(false, false)).entries[0].changes.map(change => change.item), ['visit']);
+});
+
+test('Pending history exposes names and list changes but never private schedule or price edits', () => {
+  const base = createTrip({ title: 'Walk', relativeDays: 1, currency: 'EUR' });
+  const scheduled = addVisit(base, base.days[0].dayId, { name: 'Trail', estimateMinor: 300 });
+  const pending = structuredClone(scheduled);
+  pending.pendingVisits = pending.days[0].visits.splice(0);
+  function compare(before, after) {
+    return revisionActivity(owner, { ...after, revision: 2 }, { ...before, revision: 1 }, 'planner');
+  }
+  const edited = structuredClone(pending);
+  Object.assign(edited.pendingVisits[0], { location: 'Dock', city: 'Bay', time: '10:00', mode: 'walking',
+    timeZone: 'UTC', fixed: true, durationMinutes: 30, estimateMinor: 500 });
+  const log = compare(pending, edited);
+  for (const scope of [guest(false, false), guest(true, false), guest(false, true), guest(true, true)]) {
+    assert.deepEqual(page(log, scope).entries, []);
+  }
+  assert.deepEqual(items(page(log, owner, 'private')), ['details']);
+  edited.pendingVisits[0].name = 'Harbor';
+  const mixed = compare(pending, edited);
+  assert.deepEqual(items(page(mixed, guest(true, true))), ['visit']);
+  assert.equal(page(mixed, guest(true, true)).entries[0].changes[0].operation, 'edited');
+  assert.deepEqual(items(page(mixed, owner, 'private')), ['details']);
+  for (const [before, after, action] of [[base, pending, 'added'], [pending, base, 'removed'],
+    [scheduled, edited, 'moved'], [edited, scheduled, 'moved']]) {
+    const rows = page(compare(before, after), guest(true, true)).entries[0].changes;
+    assert.ok(rows.some(row => row.item === 'visit' && row.operation === action));
+    assert.ok(rows.every(row => row.item === 'visit'));
+  }
+});
