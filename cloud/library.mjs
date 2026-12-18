@@ -18,6 +18,10 @@ function sameRevision(actual, expected, code) {
   }
 }
 
+export function removedRevision(db, uid, id) {
+  return db.collection('plannerRevisions').doc(digest([uid, id]));
+}
+
 function references(db, uid, id) {
   const trip = db.collection('trips').doc(validateId(id));
   const registry = db.collection('tripAccess').doc(id);
@@ -25,7 +29,7 @@ function references(db, uid, id) {
     db.collection('plannerPrivate').doc(uid).collection('entries').doc(prefix + id));
   // A restored backup has the same trip ID. Preserve only a counter so an
   // old tab can never write to a restored trip with a matching revision.
-  const counter = db.collection('plannerRevisions').doc(digest([uid, id]));
+  const counter = removedRevision(db, uid, id);
   const guests = registry.collection('googleGuests');
   const collections = [
     guests, registry.collection('members'), registry.collection('invitations'),

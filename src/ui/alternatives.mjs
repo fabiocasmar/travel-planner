@@ -4,7 +4,7 @@ import { categoryLabels } from '../domain/scenarios.mjs';
 import { copyName, hasBookingReference } from '../domain/ideas.mjs';
 import { preferenceLabels } from '../domain/preferences.mjs';
 import { calendarDate, decimalText, feedback, locale, money, t } from '../i18n/language.mjs';
-import { loadScenarios, startAlternative } from '../storage/scenarios.mjs';
+import { loadAlternative, startAlternative } from '../storage/scenarios.mjs';
 import { button, el, field, select } from './controls.mjs';
 
 // A system back gesture can close a modal while its write is in flight.
@@ -77,11 +77,13 @@ function compareTable(report, selected, preferences, choose, remove) {
     row.travelMinutes != null && t('{0} min traveling', row.travelMinutes),
   ].filter(Boolean).join(' · '));
   line(t('Total with buffer'), row => {
-    if (!row.currency) return t('Currency not set');
-    if (row.empty && !row.knownMinor) return t('No prices entered');
+    const names = row.missingCategories?.map(key => t(categoryLabels[key]))
+      ?? row.missingItems.map(item => typeof item === 'string' ? item : t(item.key));
+    const detail = names.length ? ' · ' + names.join(', ') + (row.missing > names.length ? '…' : '') : '';
+    if (!row.currency) return t('Currency not set') + detail;
+    if (row.empty && !row.knownMinor) return t('No prices entered') + detail;
     if (!row.missing) return price(row, row.totalMinor);
-    const missing = row.missingCategories?.map(key => t(categoryLabels[key])).join(', ');
-    return t('{0} known · {1} missing', price(row, row.knownMinor), row.missing) + (missing ? ' · ' + missing : '');
+    return t('{0} known · {1} missing', price(row, row.knownMinor), row.missing) + detail;
   });
   line(t('Cost per person'), row => price(row, row.averageMinor));
   if (rows.some(row => row.currency && row.currency !== currency)) {
@@ -140,6 +142,7 @@ function openComparison(trip, { storage, preferences, openTrip, reportCopy }) {
   const option = select(t('Add a saved plan'), 'alternative', []).lastChild;
   const currency = select(t('Comparison currency'), 'comparison-currency', []).lastChild;
   const available = [];
+  const revisions = new Map();
   const add = button(t('Add plan'), () => {
     const row = available[Number(option.value)];
     if (!row || !option.value || choices.length >= maxPlans || choices.some(item => same(item, row))) return;
@@ -193,13 +196,15 @@ function openComparison(trip, { storage, preferences, openTrip, reportCopy }) {
       if (initial) {
         const library = await storage.listTrips();
         if (ticket !== request || !dialog.open) return;
-        for (const [index, item] of library.entries()) source.add(new Option((index + 1) + ' · ' + item.title, item.tripId));
+        for (const [index, item] of library.entries()) {
+          revisions.set(item.tripId, item.revision);
+          source.add(new Option((index + 1) + ' · ' + item.title, item.tripId));
+        }
         source.value = trip.tripId;
       }
       const id = source.value;
-      const current = id && await storage.loadTrip(id);
-      if (!current) throw new Error('A saved plan changed or was removed. Reopen the comparison.');
-      const list = await loadScenarios(id, current.revision);
+      if (!revisions.has(id)) throw new Error('A saved plan changed or was removed. Reopen the comparison.');
+      const { trip: current, list } = await loadAlternative(storage, id, revisions.get(id));
       if (ticket !== request || !dialog.open) return;
       available.push(...planChoices(current, list));
       if (initial) choices.push(available[0]);
@@ -210,6 +215,8 @@ function openComparison(trip, { storage, preferences, openTrip, reportCopy }) {
       if (error.status === 403) {
         comparison.replaceChildren();
         fail(t('Plan access is no longer available. Reopen My trips.'));
+      } else if (error.status === 409 || error.message?.includes('changed')) {
+        fail(t('A saved plan changed or was removed. Reopen the comparison.'));
       } else fail(feedback(error.message));
     }
   }
@@ -261,7 +268,7 @@ function openComparison(trip, { storage, preferences, openTrip, reportCopy }) {
         pending = cancel.disabled = false;
         dialog.removeAttribute('closedby');
         message.textContent = '';
-        if (error instanceof TypeError) {
+        if (error instanceof TypeError || error.code === 'LOCAL_ABORT') {
           submit.disabled = back.disabled = name.lastChild.readOnly = false;
           fail(feedback(error.message));
         } else if (error.status === 403) {

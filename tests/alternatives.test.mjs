@@ -29,6 +29,16 @@ test('compare whole itineraries with scenarios without treating absent prices, r
   assert.equal(planChoices(first, archiveScenario(list, list.scenarios[0].scenarioId, true)).length, 1);
 });
 
+test('saved-trip price gaps identify the stop and transport fare without copying private notes', () => {
+  const { first, second } = alternativesFixture();
+  const trip = addVisit(first, first.days[0].dayId, { name: 'Museum', note: 'Private note' });
+  const [column] = planChoices(trip);
+  assert.equal(column.missing, 2);
+  assert.deepEqual(column.missingItems, ['Museum', { key: 'Transport fare' }]);
+  assert.doesNotMatch(JSON.stringify(column), /Private/);
+  assert.deepEqual(planChoices(second)[0].missingItems, [{ key: 'Itinerary' }]);
+});
+
 test('date-stamped conversions and incomplete prices remain distinct, including true zero', () => {
   const { first, second, list } = alternativesFixture();
   const rate = { currency: 'EUR', rate: '3.10', date: '2020-03-20' };

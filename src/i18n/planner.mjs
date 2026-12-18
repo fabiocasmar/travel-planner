@@ -1177,6 +1177,7 @@ export const planner = Object.fromEntries([
   ["Plan access is no longer available. Reopen My trips.", "Ya no tienes acceso a los planes. Vuelve a abrir Mis viajes."],
   ["All available plans added", "Se añadieron todos los planes disponibles"],
   ["Currency not set", "Falta la moneda"],
+  ["The trip was not created. Check browser storage and try again.", "No se creó el viaje. Comprueba el almacenamiento del navegador y vuelve a intentarlo."],
   ["No prices entered", "Sin precios introducidos"],
   ["Preferred pace", "Ritmo preferido"],
   ["1 stop · {0} per day", "1 parada · {0} por día"],

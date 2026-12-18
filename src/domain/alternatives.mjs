@@ -21,7 +21,9 @@ export function planChoices(trip, list) {
   validateTrip(trip);
   const { tripId, revision, title, currency, startDate, endDate, days, participants } = trip;
   const legs = tripLegs(trip);
-  const cost = forecast(trip, { legs });
+  // Only built-in labels are translated. A saved stop may have exactly
+  // the same name as a label in the application.
+  const cost = forecast(trip, { legs, missingLabel: key => ({ key }) });
   const stops = days.reduce((sum, day) => sum + day.visits.length, 0);
   const empty = !stops && !trip.expenses.length && !trip.reservations?.length && !forecastSettings(trip).items.length;
   const knownMinor = cost.knownMinor + cost.bufferMinor;
@@ -34,6 +36,7 @@ export function planChoices(trip, list) {
     travelMinutes: legs.length && legs.every(leg => leg.minutes != null)
       ? legs.reduce((sum, leg) => sum + leg.minutes, 0) : null,
     paidMinor: cost.paidMinor, committedMinor: cost.committedMinor, estimatedMinor: cost.estimatedMinor,
+    missingItems: cost.missing.slice(0, 4),
     bufferMinor: cost.bufferMinor, knownMinor, totalMinor: missing ? null : knownMinor, missing,
   })];
   if (!list) return results;

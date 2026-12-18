@@ -30,6 +30,11 @@ test('compare saved plans offline in Spanish on a 320 px WebKit screen', async t
     await fill('Estimate · EUR', '12.50');
     await tap('Save activity');
     if (title === 'Café') await tap('My trips');
+    else {
+      await tap('Add activity');
+      await fill('Activity name', 'Itinerary');
+      await tap('Save activity');
+    }
   }
   await page.locator('#language').selectOption('es');
   await tap(planner['Compare trips']);
@@ -40,6 +45,9 @@ test('compare saved plans offline in Spanish on a 320 px WebKit screen', async t
   await dialog.getByLabel(planner['Add a saved plan']).selectOption({ label: planner['Trip · '] + 'Café' });
   await tap(planner['Add plan']);
   assert.match(await dialog.getByRole('table').innerText(), /12,50/);
+  const prices = dialog.getByRole('row').filter({ hasText: planner['Total with buffer'] });
+  assert.match(await prices.innerText(), /Itinerary/);
+  assert.match(await prices.innerText(), /Tarifa de transporte/);
   assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth));
   const scroll = dialog.getByRole('region', { name: planner['Plan details'] });
   assert.ok(await scroll.evaluate(node => node.scrollWidth > node.clientWidth));

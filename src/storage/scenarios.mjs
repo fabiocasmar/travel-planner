@@ -83,13 +83,20 @@ export function saveApprovedEstimate(list, tripRevision, approval) {
   return transact(list.tripId, tripRevision, { revision: list.revision }, { approval: structuredClone(approval) });
 }
 
+export async function loadAlternative(storage, id, revision) {
+  const trip = await storage.loadTrip(id);
+  if (!trip || trip.revision !== revision) throw new Error('A saved plan changed or was removed. Reopen the comparison.');
+  return { trip, list: await loadScenarios(id, revision) };
+}
+
 // Read every reviewed source and add the copy inside one IndexedDB
 // transaction. No outstanding asynchronous work can close the transaction.
 export async function startAlternative(selection) {
   const chosen = structuredClone(selection);
   validateSelection(chosen);
-  const db = await openDatabase();
+  let db;
   try {
+    db = await openDatabase();
     return await new Promise((resolve, reject) => {
       const tx = db.transaction(['trips', 'metadata'], 'readwrite');
       const trips = tx.objectStore('trips');
@@ -111,14 +118,18 @@ export async function startAlternative(selection) {
           trips.add(result);
           meta.put(result.revision, 'revision');
         } catch (error) {
-          tx.abort();
+          // The browser may already have aborted the transaction.
+          try { tx.abort(); } catch { return; }
           reject(error);
         }
       };
       tx.oncomplete = () => resolve(result);
-      tx.onabort = () => reject(new Error('Could not save the scenarios. Check browser storage.'));
+      tx.onabort = () => reject(new Error('Local copy aborted.'));
     });
+  } catch (error) {
+    if (error instanceof TypeError || error.message?.includes('changed')) throw error;
+    throw Object.assign(new Error('The trip was not created. Check browser storage and try again.'), { code: 'LOCAL_ABORT' });
   } finally {
-    db.close();
+    db?.close();
   }
 }

@@ -108,12 +108,29 @@ test('compare two saved itineraries and a scenario offline and start independent
   await dialog.getByText(/Remove contact or booking details/).waitFor();
   assert.deepEqual(await query('read'), original);
   await dialog.getByLabel('New trip name').fill('Independent plan');
+  await page.evaluate(() => {
+    const add = IDBObjectStore.prototype.add;
+    window.attempts = [];
+    IDBObjectStore.prototype.add = function (value) {
+      const result = add.call(this, value);
+      window.attempts.push(value.tripId);
+      if (window.attempts.length === 1) this.transaction.abort();
+      else IDBObjectStore.prototype.add = add;
+      return result;
+    };
+  });
+  await click('Create private trip');
+  await dialog.getByRole('alert').filter({ hasText: /browser storage/i }).waitFor();
+  assert.deepEqual(await query('read'), original);
+  assert.ok(await dialog.getByRole('button', { name: 'Back to comparison' }).isEnabled());
+  assert.ok(await dialog.getByRole('button', { name: 'Create private trip' }).isEnabled());
   await click('Create private trip');
   await dialog.waitFor({ state: 'detached' });
   await page.getByText('Independent plan', { exact: true }).first().waitFor();
   const all = await query('read');
   assert.equal(all.length, 3);
   const branch = all.find(trip => trip.title === 'Independent plan');
+  assert.deepEqual(await page.evaluate(() => window.attempts), [branch.tripId, branch.tripId]);
   assert.equal(branch.days[0].visits[0].name, 'Seabirds');
   assert.equal(branch.participants.length, 3);
   assert.deepEqual(branch.expenses, []);

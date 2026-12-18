@@ -238,6 +238,32 @@ test('private alternatives recheck every owner, source and estimate and never in
   assert.equal((await db.collection('trips').doc(unused).get()).exists, false);
 });
 
+test('private alternatives distinguish the verified owner’s deletions from unknown or foreign trips', async () => {
+  const uid = crypto.randomUUID(), owner = { uid, token: uid };
+  const { trip: pilot } = await plans.migrate(uid, createTrip({ title: 'Original' }));
+  const workspace = createWorkspace({ db, access, ownerUid: uid, tripId: pilot.tripId });
+  const send = (input, identity = owner) => workspace.dispatch(identity, input);
+  const insert = async title => (await send({ action: 'save', trip: createTrip({ title }), expectedRevision: null })).trip;
+  const a = await insert('Ridge'), b = await insert('Hill');
+  const { trip: foreign } = await plans.migrate('other-owner', createTrip({ title: 'Elsewhere' }));
+  const ref = ({ tripId, revision }) => ({ tripId, revision, scenarioId: null, listRevision: null });
+  const branch = (row, winner = 0) => {
+    const chosen = winner === 0 ? a : row;
+    return { action: 'options', operation: 'branch', tripId: chosen.tripId, tripRevision: chosen.revision,
+      selection: { choices: [ref(a), ref(row)], title: 'Private choice', winner, copyId: crypto.randomUUID() } };
+  };
+  const load = row => ({ action: 'options', operation: 'loadAlternative', tripId: row.tripId, tripRevision: row.revision });
+  await send({ action: 'delete', tripId: b.tripId, expectedRevision: b.revision });
+  for (const request of [branch(b), branch(b, 1), load(b)]) {
+    await assert.rejects(send(request), /changed/i);
+    await assert.rejects(send(request, { uid, token: 'other-owner' }), /access denied/i);
+  }
+  for (const row of [foreign, { ...foreign, tripId: crypto.randomUUID() }]) {
+    for (const request of [branch(row), branch(row, 1), load(row)]) await assert.rejects(send(request), /access denied/i);
+  }
+  assert.deepEqual((await send({ action: 'list' })).trips.map(row => row.title).sort(), ['Original', 'Ridge']);
+});
+
 test('hosted alternatives start a private trip once after review and never replay an interrupted reply', { timeout: 60000 }, async t => {
   const { alternativesFixture, estimate } = await import('../../tests/alternatives-fixture.mjs');
   const { first, second } = alternativesFixture();
@@ -260,15 +286,20 @@ test('hosted alternatives start a private trip once after review and never repla
   const errors = [], writes = [];
   page.on('pageerror', error => errors.push(error.name));
   const origin = 'https://planner.example.test';
-  let lose = false, pauseCopy, pauseLoad;
+  let lose = false, pauseCopy, pauseLoad, removeSource = false;
   await page.route('**/*', async route => {
     const request = route.request();
     const url = new URL(request.url());
     assert.equal(url.origin, origin);
     if (request.method() === 'POST') {
       const body = request.postDataJSON();
+      if (removeSource && body.operation === 'branch') {
+        await dispatch({ action: 'delete', tripId: b.tripId, expectedRevision: b.revision });
+        await assert.rejects(dispatch(body), /changed/i);
+        return route.fulfill({ status: 409 });
+      }
       const json = await dispatch(body);
-      if (pauseLoad && body.operation === 'loadScenarios' && body.tripId === b.tripId) {
+      if (pauseLoad && body.operation === 'loadAlternative' && body.tripId === b.tripId) {
         const hold = pauseLoad;
         pauseLoad = null;
         hold.sent.resolve();
@@ -375,6 +406,11 @@ test('hosted alternatives start a private trip once after review and never repla
   pauseLoad = hold();
   await open(true);
   await page.getByText('Fresh choice', { exact: true }).first().waitFor();
+  assert.equal(writes.length, 5);
+  removeSource = true;
+  await open();
+  await dialog.getByRole('alert').filter({ hasText: /changed or was removed/ }).waitFor();
+  assert.equal(await dialog.getByLabel('New trip name').inputValue(), 'Fresh choice');
   assert.equal(writes.length, 5);
   assert.deepEqual(errors, []);
 });
