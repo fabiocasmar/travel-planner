@@ -3471,6 +3471,32 @@ test('weather consent cancellation aborts an outstanding request and ignores its
   assert.deepEqual(errors, []);
 });
 
+for (const engine of [chromium, webkit]) test(engine.name() + ' weather consent stays focused across manual expiry and resets on stop change', async t => {
+  const { page, panel, forecast, requests, errors, tap, manual } = await forecastClient(t, engine, forecastResponse);
+  await manual(5);
+  await tap('Review forecast request');
+  const check = forecast.getByRole('checkbox', { name: 'Allow one request to Open-Meteo' });
+  const confirm = forecast.getByRole('button', { name: 'Get forecast' });
+  await check.check();
+  await confirm.focus();
+  await page.clock.fastForward(61 * 60000);
+  await panel.getByText('Last saved weather', { exact: true }).waitFor();
+  assert.equal(await confirm.count(), 1);
+  assert.equal(await confirm.evaluate(node => node === document.activeElement), true);
+  assert.equal(await check.isChecked(), true);
+  assert.equal(await confirm.isEnabled(), true);
+  await panel.getByRole('combobox', { name: 'Weather stop' }).selectOption({ index: 1 });
+  await forecast.getByRole('button', { name: 'Review forecast request' }).waitFor();
+  assert.equal(await check.count(), 0);
+  await tap('Review forecast request');
+  assert.equal(await check.isChecked(), false);
+  assert.equal(await confirm.isDisabled(), true);
+  await tap('Cancel request');
+  await forecast.getByRole('button', { name: 'Review forecast request' }).waitFor();
+  assert.equal(requests.length, 0);
+  assert.deepEqual(errors, []);
+});
+
 test('weather consent expiry hides advice without polling and manual input recovers after a rate limit', async t => {
   let limited = false;
   const { page, forecast, allow, requests, errors, manual } = await forecastClient(t, chromium, route =>
