@@ -9,7 +9,7 @@ const origin = 'https://pilot.invalid';
 const login = createPilotLogin('a'.repeat(36));
 const headers = { 'Cache-Control': 'private, no-store' };
 const assets = ['/shared/', '/shared/style.css', '/shared/start.mjs', '/shared/app.mjs',
-  '/shared/client.mjs', '/shared/money.mjs', '/shared/payments.mjs', '/shared/activity.mjs', '/shared/offline-ui.mjs'];
+  '/shared/client.mjs', '/shared/money.mjs', '/shared/payments.mjs', '/shared/activity.mjs', '/shared/itinerary.mjs', '/shared/transport.mjs', '/shared/offline-ui.mjs'];
 const missing = ['/mcp', '/shared/offline-worker.mjs', '/shared/integrations/private-files.mjs'];
 
 function serve(path) {

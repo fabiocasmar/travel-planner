@@ -48,7 +48,8 @@ const hostedAliases = new Map([
 const hostedModules = new Set([
   'storage/cloud-drafts.mjs', 'ui/drafts.mjs',
   'storage/cloud-usage.mjs', 'ui/cloud-usage.mjs', 'ui/cloud-trash.mjs', 'storage/cloud-cache.mjs',
-  ...hostedAliases.values(), 'storage/cloud.mjs', 'storage/cloud-private.mjs', '../cloud/sync/activity.mjs', '../cloud/sync/invitations.mjs', '../cloud/sync/payments.mjs',
+  ...hostedAliases.values(), 'storage/cloud.mjs', 'storage/cloud-private.mjs',
+  '../cloud/sync/activity.mjs', '../cloud/sync/invitations.mjs', '../cloud/sync/payments.mjs', '../cloud/sync/itinerary.mjs',
 ]);
 const assets = ['index.html', 'icon.svg', 'landscape.svg', 'styles.css'];
 const example = {
@@ -91,6 +92,10 @@ export async function buildClient(directory, { withExample = false, hosted = fal
       name: 'client-inputs',
       setup(builder) {
         if (hosted) builder.onResolve({ filter: /\.mjs$/ }, ({ importer, path, resolveDir }) => {
+          // The shared endpoint serves this allowlisted module at /shared/transport.mjs.
+          if (importer === join(root, 'cloud/sync/itinerary.mjs') && path === './transport.mjs') {
+            return { path: join(src, 'domain/transport.mjs') };
+          }
           if (!importer || (!relative(src, importer).split(sep).join('/').startsWith('ui/') && importer !== join(src, 'app.mjs'))) return;
           const replacement = hostedAliases.get(relative(src, join(resolveDir, path)).split(sep).join('/'));
           if (replacement) return { path: join(src, replacement) };

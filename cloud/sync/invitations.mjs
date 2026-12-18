@@ -1,4 +1,5 @@
 import { paymentDetails, spendingSummary } from './payments.mjs';
+import { travelDetails } from './itinerary.mjs';
 
 // The server independently checks the current owner on every operation.
 // Keep addresses in the open panel only. The link carries no invitation data.
@@ -227,11 +228,15 @@ export function mountInvitations(container, { client, state }) {
         else {
           view.append(el('strong', visit.name), el('small',
             [visit.time, visit.location, visit.fixed && 'Fixed'].filter(Boolean).join(' · ')));
+          const details = travelDetails(visit);
+          if (details) view.append(el('small', details));
           if (editable) {
             const tools = el('div');
             tools.className = 'line';
-            tools.append(sample('Rename', 'Rename ' + visit.name));
-            if (trip.days.length > 1 && !visit.fixed) tools.append(sample('Move', 'Move ' + visit.name));
+            if (!visit.fixed) {
+              tools.append(sample('Edit schedule', 'Edit schedule ' + visit.name), sample('Rename', 'Rename ' + visit.name));
+              if (trip.days.length > 1) tools.append(sample('Move', 'Move ' + visit.name));
+            }
             if (day.date) tools.append(sample('Complete', 'Complete ' + visit.name));
             view.append(tools);
           }

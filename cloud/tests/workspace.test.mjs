@@ -1631,6 +1631,47 @@ test('the owner preview and spending guest agree before and after private bookin
   assert.deepEqual(after.expenses, before.expenses);
 });
 
+test('shared schedule with Google invitations updates the full owner planner without replacing private records', async t => {
+  const { client, ownerUid, guest, advance } = await setup(t);
+  const owner = client(), editor = client();
+  await owner.login(ownerUid);
+  const original = createTrip({ title: 'Lighthouse', startDate: '2034-04-08', endDate: '2034-04-09',
+    currency: 'EUR', planning: { stage: 'Planning', notes: 'Private notebook', timeWindow: '', archived: false } });
+  const initial = addVisit(original, original.days[0].dayId,
+    { name: 'Beacon', note: 'Private route', estimateMinor: 9321, location: 'Cliff', time: '10:00', timeZone: 'UTC' });
+  const { trip } = await owner.json({ action: 'save', trip: initial, expectedRevision: null });
+  const { tripId } = trip;
+  await owner.json({ action: 'invitations', tripId, input: { action: 'invite', email: address(guest), role: 'editor' } });
+  advance();
+  await editor.login(guest);
+  await editor.json({ action: 'select', tripId });
+  const send = async (action, scope, input) => {
+    const response = await editor.send('/shared/api', { action, scope, input });
+    assert.equal(response.status, 200);
+    const value = await response.json();
+    // A random UUID or review digest can contain the same four digits.
+    // Keep checking the private amount as a number or a textual value.
+    assert.doesNotMatch(JSON.stringify(value), /Private notebook|Private route|(?<![\da-f-])9321(?![\da-f-])|estimateMinor|planning|participant|@/);
+    return value;
+  };
+  const { scope } = await send('load');
+  const [source, destination] = trip.days;
+  const [visit] = source.visits;
+  const changes = { time: '13:40', durationMinutes: 45, mode: 'bus', location: 'Hill', city: 'Bay' };
+  const base = baseOf(trip);
+  const { operation } = await send('reviewSchedule', scope, { base, visitId: visit.visitId, dayId: destination.dayId, changes });
+  const request = { key: 'reschedule', operation: { ...operation, confirmed: true }, base };
+  assert.equal((await send('apply', scope, request)).trip.revision, trip.revision + 1);
+  assert.equal((await send('apply', scope, request)).replayed, true);
+  assert.equal((await editor.api({ action: 'save', trip, expectedRevision: trip.revision + 1 })).status, 403);
+  const { trip: saved } = await owner.json({ action: 'load', tripId });
+  assert.equal(saved.revision, trip.revision + 1);
+  assert.deepEqual(saved.planning, trip.planning);
+  assert.deepEqual(saved.days[0].visits, []);
+  assert.deepEqual(saved.days[1].visits, [{ ...visit, ...changes }]);
+  assert.equal((await owner.json({ action: 'list' })).trips.find(row => row.tripId === tripId).revision, saved.revision);
+});
+
 test('three split payments survive owner settlement, lost reply, reopening both views and reversal', async t => {
   const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
   const { client, ownerUid, guest, advance } = await setup(t, assets);
@@ -1812,13 +1853,16 @@ for (const role of ['viewer', 'editor']) test('guest preview mirrors the read-on
   await preview.waitFor();
   const labels = target => target.locator('button').evaluateAll(nodes =>
     nodes.map(node => node.getAttribute('aria-label') || node.textContent)
-      .filter(text => /^(Rename |Move |Complete |Add activity|Add expense|Compare after a delay|Undo )/.test(text)).sort());
+      .filter(text => /^(Edit schedule |Rename |Move |Complete |Add activity|Add expense|Compare after a delay|Undo )/.test(text)).sort());
   const actual = await labels(page);
   assert.deepEqual(await labels(preview), actual);
+  for (const line of await page.locator('#plan article > small').allTextContents()) {
+    if (line) assert.ok(await preview.getByText(line, { exact: true }).count(), line);
+  }
   assert.equal(await preview.locator('button:enabled, input:enabled').count(), 0);
   assert.equal(await preview.getByLabel('Review proposal file').count(), role === 'editor' ? 1 : 0);
   if (role === 'editor') {
-    for (const action of ['Undo last edit', 'Compare after a delay on day 1', 'Add expense for day 1', 'Move Overlook']) {
+    for (const action of ['Undo last edit', 'Compare after a delay on day 1', 'Add expense for day 1', 'Edit schedule Overlook', 'Move Overlook']) {
       assert.ok(actual.includes(action), action);
     }
   } else assert.deepEqual(actual, []);

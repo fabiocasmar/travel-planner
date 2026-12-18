@@ -415,3 +415,67 @@ test('a no-op planner save leaves missing or malformed history untouched until a
   assert.deepEqual(latest.map(row => row.revision), [trip.revision]);
   assert.deepEqual(latest[0].changes, [{ item: 'trip', operation: 'edited' }, { item: 'history', operation: 'omitted' }]);
 });
+
+test('schedule history and guest undo keep independent state through access, private and no-op saves', async () => {
+  const { save, load, ownerUid } = await fixture();
+  const draft = createTrip({ title: 'Museum', startDate: '2034-03-01', endDate: '2034-03-02', currency: 'EUR' });
+  const trip = await save(addVisit(draft, draft.days[0].dayId, {
+    name: 'Visit', time: '09:00', timeZone: 'UTC', durationMinutes: 30, note: 'Private reminder',
+  }));
+  const { tripId, days: [first, second] } = trip;
+  const [{ visitId }] = first.visits;
+  const registry = db.doc('tripAccess/' + tripId);
+  const invite = async (recipientUid, role) => {
+    const grant = await access.issueInvitation(ownerUid, tripId, { recipientUid, role });
+    await access.redeemInvitation(recipientUid, tripId, grant.code);
+  };
+  const history = async uid => (await shared.history(uid, tripId, { topic: 'all', before: null })).entries;
+  const schedule = async before => {
+    const base = baseOf(before);
+    const { operation } = await shared.reviewSchedule('editor', tripId,
+      { base, visitId, dayId: second.dayId, changes: { time: '14:00' } });
+    const request = { base, key: crypto.randomUUID(), operation: { ...operation, confirmed: true } };
+    return () => shared.apply('editor', tripId, request);
+  };
+  const undo = before => shared.apply('editor', tripId,
+    { key: crypto.randomUUID(), base: baseOf(before), operation: { type: 'undo' } });
+  await invite('editor', 'editor');
+  const submit = await schedule(trip);
+  const { trip: moved } = await submit();
+  assert.equal(moved.undo, 'edit');
+  assert.equal((await registry.get()).get('guestUndoRevision'), moved.revision);
+  assert.deepEqual((await history('editor'))[0].changes, [
+    { item: 'visit', operation: 'rescheduled', day: 2, number: 1 },
+  ]);
+  await invite('reader', 'viewer');
+  assert.equal((await registry.get()).get('guestUndoRevision'), moved.revision);
+  assert.equal((await submit()).trip.undo, 'edit');
+  assert.equal((await shared.load('reader', tripId)).trip.undo, null);
+  const { trip: reverted } = await undo(moved);
+  assert.deepEqual((await history('reader')).map(entry => entry.revision), [3, 2, 1]);
+  assert.deepEqual((await history('editor'))[0].changes, [
+    { item: 'visit', operation: 'undone', day: 1, number: 1 },
+  ]);
+  const repeat = await schedule(reverted);
+  const { trip: again } = await repeat();
+  assert.equal(again.undo, 'edit');
+  const before = (await registry.get()).get('activity');
+  const unchanged = await save(await load(tripId));
+  const after = await registry.get();
+  assert.equal(after.get('guestUndoRevision'), null);
+  assert.equal(after.get('activity'), before);
+  assert.equal(after.get('summary').revision, unchanged.revision);
+  assert.equal((await repeat()).trip.undo, null);
+  await assert.rejects(undo(unchanged), /Undo is unavailable/);
+  const booked = await save(saveReservation(unchanged, {
+    visitId, dayId: second.dayId, date: second.date, time: '14:00', timeZone: 'UTC', status: 'confirmed',
+    attendeeIds: [trip.participants[0].id], deadline: '', amountMinor: 0, depositMinor: 0,
+    penaltyMinor: 0, feeMinor: 0, providerReference: 'Private booking', paymentIds: [],
+  }));
+  await assert.rejects(undo(booked), /Undo is unavailable/);
+  assert.deepEqual((await history(ownerUid))[0].changes, [{ item: 'reservationRecord', operation: 'added', number: 1 }]);
+  assert.deepEqual((await history('editor')).map(entry => entry.revision), [4, 3, 2, 1]);
+  assert.deepEqual(await history('reader'), await history('editor'));
+  assert.doesNotMatch(JSON.stringify(await history('editor')), /access|Private|reservation|guestUndo/i);
+  assert.deepEqual(await load(tripId), booked);
+});

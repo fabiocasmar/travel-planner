@@ -64,7 +64,9 @@ sign-in link shown there separately. Saving an invitation sends no email.
 The first successful Google login activates the invitation. Guests start
 with itinerary access. **Share spending** and **Share reservations** are
 independent options. An editor can change activities, move visits and
-confirm visits. Adding expenses also requires spending access. Sharing
+confirm visits. **Edit schedule** opens day, time, duration, destination
+and transport controls. Review [schedule conflicts](validation/r17.md)
+before saving. Adding expenses also requires spending access. Sharing
 spending reveals traveler labels, who paid, shares and beneficiaries,
 reimbursements and the shared forecast. Only an explicit traveler link
 can preselect a guest as payer. The guest can choose a different traveler

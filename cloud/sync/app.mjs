@@ -1,5 +1,6 @@
 import { baseOf, createSyncClient } from './client.mjs';
 import { parseAmount, sharedPayment } from './money.mjs';
+import { renderSchedule, scheduleDraft, travelDetails } from './itinerary.mjs';
 import { expenseDraft, money, paymentDetails, renderExpense, spendingSummary } from './payments.mjs';
 
 const byId = name => document.getElementById(name);
@@ -228,6 +229,25 @@ function renderDraft() {
   panel.hidden = false;
   panel.replaceChildren(el('h2', state.showSavedDay ? 'Complete ' + latest.name : draft.title));
   if (type === 'delay') return renderDelay(stale, waiting);
+  if (type === 'reschedule') {
+    const current = draft;
+    return renderSchedule(panel, {
+      state, draft, client, el, action, input, stale, waiting,
+      refresh() {
+        if (draft !== current) return;
+        renderDraft();
+        focusDraft();
+      },
+      cancel() { clearDraft(); render(); },
+      rebase() {
+        draft.base = baseOf(state.trip);
+        draft.conflict = false;
+        draft.error = '';
+        render();
+        focusDraft();
+      },
+    });
+  }
   if (type === 'expense') {
     const current = draft;
     if (!state.trip.travelers) return clearDraft();
@@ -406,15 +426,23 @@ function itinerary(day, editable) {
   const number = day.offset + 1;
   const section = el('section');
   section.append(el('h2', ['Day ' + number, date].filter(Boolean).join(' · ')));
-  for (const { visitId, name, time, location, fixed } of visits) {
+  for (const visit of visits) {
+    const { visitId, name, fixed } = visit;
     const row = el('article');
     const fact = trip.visitFacts.find(v => v.visitId === visitId);
     if (fact) row.append(el('p', name + ' · visited ' + fact.actualDate));
     else {
-      row.append(el('strong', name), el('small', [time, location, fixed && 'Fixed'].filter(Boolean).join(' · ')));
+      row.append(el('strong', name), el('small', [visit.time, visit.location, fixed && 'Fixed'].filter(Boolean).join(' · ')));
+      const details = travelDetails(visit);
+      if (details) row.append(el('small', details));
       if (editable) {
         const tools = el('div', null, 'line');
-        if (!trip.offlineDay) tools.append(action('Rename', () => begin({ type: 'edit', title: 'Rename ' + name, visitId, name }), 'Rename ' + name));
+        if (!trip.offlineDay && !fixed) {
+          tools.append(action('Edit schedule', () => begin(scheduleDraft(dayId, visit)), 'Edit schedule ' + name));
+        }
+        if (!trip.offlineDay && (!fixed || state.role === 'owner')) {
+          tools.append(action('Rename', () => begin({ type: 'edit', title: 'Rename ' + name, visitId, name }), 'Rename ' + name));
+        }
         const target = trip.days.find(d => d.dayId !== dayId);
         if (target && !fixed) tools.append(action('Move', () => begin({
           type: 'move', title: 'Move ' + name, visitId, dayId: target.dayId,
@@ -545,7 +573,7 @@ export function mountSharedTrip({
       if (draft && next.phase === 'rejected') {
         draft.error = next.protectedDetails ? 'This change affects protected details. Ask the owner to review it.'
           : 'The change was rejected. Check your draft.';
-        if (draft.type === 'delay' || draft.type === 'expense') draft.conflict = true;
+        if (['delay', 'expense', 'reschedule'].includes(draft.type)) draft.conflict = true;
       }
       state = next;
       render();
