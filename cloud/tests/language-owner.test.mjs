@@ -960,3 +960,47 @@ test('Spanish private copy validation blocks a contact link and accepts a date r
   assert.deepEqual(attempts, [title]);
   assert.deepEqual(errors, []);
 });
+
+test('an archived trip replaces an old list when private settings finish after the write', async t => {
+  const { page, url, click, button, db, trip, writes, errors } = await setup(t);
+  await page.goto(url);
+  await button('Archive').waitFor();
+  const write = Promise.withResolvers(), settings = Promise.withResolvers();
+  const action = request => request.url().endsWith('/planner/api') ? request.postDataJSON().action : null;
+  let lists = 0;
+  await page.route('**/planner/api', async route => {
+    const type = action(route.request());
+    if (type === 'save') await write.promise;
+    if (type === 'private') await settings.promise;
+    if (type === 'list') lists++;
+    return route.fallback();
+  });
+  try {
+    const saving = page.waitForRequest(request => action(request) === 'save');
+    await click('Archive');
+    await saving;
+    const listed = page.waitForEvent('requestfinished', request => action(request) === 'list');
+    await click('My trips');
+    await listed;
+    assert.equal((await db.loadTrip(trip.tripId)).planning?.archived ?? false, false);
+    const saved = page.waitForEvent('requestfinished', request => action(request) === 'save');
+    write.resolve();
+    await saved;
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal((await db.loadTrip(trip.tripId)).planning.archived, true);
+    const language = page.locator('#language');
+    await language.selectOption('es');
+    settings.resolve();
+    const card = page.locator('#trips li').filter({ hasText: trip.title });
+    await card.getByText(planner['Review trip'], { exact: true }).waitFor({ timeout: 2500 });
+    assert.ok((await card.locator('.trip-stage').innerText()).startsWith(planner['Archived · ']));
+    assert.equal(await page.locator('h1').innerText(), planner['My trips']);
+    assert.ok(await page.locator('#workspace').isHidden());
+    assert.equal(lists, 2);
+    assert.equal(writes().length, 1);
+    assert.deepEqual(errors, []);
+  } finally {
+    write.resolve();
+    settings.resolve();
+  }
+});
