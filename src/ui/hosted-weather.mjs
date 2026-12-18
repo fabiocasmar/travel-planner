@@ -111,13 +111,16 @@ export function hostedWeather(panel) {
     const result = session.read(stop);
     if (result?.state === 'fresh') {
       const { entry, target } = result;
-      const report = weatherReport(stop, entry, {}, Date.now());
+      const now = Date.now();
+      const report = weatherReport(stop, entry, {}, now);
       const age = el('small');
       status.textContent = t('Forecast for {0} · {1}', calendarDate(target.local), stop.timeZone);
       body.append(age, el('p', t('Feels like ') + entry.feelsLike + t(' °C · Wind ') + entry.wind
         + t(' km/h · Rain ') + entry.rain + '%'), source());
-      if (manual) body.append(el('p', t('Manual entry takes priority. Update it or remove it to use forecast suggestions.')));
-      else if (report.fresh) body.append(el('p', t('Consider packing · ') + report.consider.map(key => t(key)).join(', ')),
+      // The manual reading can expire while the request is in flight.
+      if (manual && weatherReport(stop, manual, {}, now).fresh) {
+        body.append(el('p', t('Manual entry takes priority for clothing and pace while it is current.')));
+      } else if (report.fresh) body.append(el('p', t('Consider packing · ') + report.consider.map(key => t(key)).join(', ')),
         el('small', t(report.pace)));
       body.append(button(t('Forget forecast'), () => reset(t('Forecast forgotten.'))));
       function updateAge() {
