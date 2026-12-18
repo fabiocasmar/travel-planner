@@ -1,5 +1,6 @@
 // This handler is mounted explicitly by a trusted host. It never accepts a
 // trip ID, Firebase credential or role as a selector from the browser.
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { requireFields } from '../src/domain/validation.mjs';
 import { activeReservation } from '../src/domain/reserved-stops.mjs';
@@ -8,19 +9,34 @@ import { delaySettings } from './shared-delay.mjs';
 import { baseOf, createCloudTrips } from './plans.mjs';
 import { digest } from './records.mjs';
 
+const workerPath = '/shared/offline-worker.mjs';
+// Public imports needed to open a saved day. Optional routes and private
+// capabilities belong in the per-host available map, outside this shell.
 const assets = new Map([
   ['/shared/i18n/language.mjs', ['../../src/i18n/language.mjs', 'text/javascript']],
   ['/shared/i18n/shared.mjs', ['../../src/i18n/shared.mjs', 'text/javascript']],
   ['/shared/i18n/domain.mjs', ['../../src/i18n/domain.mjs', 'text/javascript']],
   ['/shared/offline.mjs', ['offline.mjs', 'text/javascript']],
   ['/shared/offline-ui.mjs', ['offline-ui.mjs', 'text/javascript']],
-  ['/shared/offline-worker.mjs', ['offline-worker.mjs', 'text/javascript']],
   ['/shared/', ['index.html', 'text/html']],
   ['/shared/style.css', ['style.css', 'text/css']],
   ['/shared/start.mjs', ['start.mjs', 'text/javascript']],
   ['/shared/app.mjs', ['app.mjs', 'text/javascript']],
   ['/shared/client.mjs', ['client.mjs', 'text/javascript']],
 ]);
+
+const readAsset = file => readFile(new URL('sync/' + file, import.meta.url));
+
+async function offlineWorker(source) {
+  // A module-only change must update the worker script too. Integrity
+  // checks prevent a deployment mid-install from mixing two releases.
+  const files = await Promise.all([...assets].map(async ([path, [file]]) => {
+    const hash = createHash('sha256').update(await readAsset(file)).digest('base64');
+    return [path, 'sha256-' + hash];
+  }));
+  const version = digest([source.toString(), files]);
+  return 'const shell = ' + JSON.stringify({ version, files }) + ';\n' + source;
+}
 
 function check(ok, status = 400) {
   if (!ok) throw Object.assign(new Error('Request rejected.'), { status });
@@ -128,6 +144,7 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
   const features = ['privateFiles', 'remoteMcp'].filter(name => typeof extensions[name] === 'function');
   const canInvite = typeof extensions.invitations === 'function';
   const available = new Map(assets);
+  available.set(workerPath, ['offline-worker.mjs', 'text/javascript']);
   if (canInvite) available.set('/shared/invitations.mjs', ['invitations.mjs', 'text/javascript']);
   if (features.includes('remoteMcp')) {
     available.set('/shared/remote-chat.mjs', ['remote-chat.mjs', 'text/javascript']);
@@ -208,9 +225,9 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
       check(req.headers.host === host.host, 403);
       if (req.method === 'GET' && available.has(req.url)) {
         const [file, type] = available.get(req.url);
-        const data = await readFile(new URL('sync/' + file, import.meta.url));
+        const data = await readAsset(file);
         res.setHeader('Content-Type', type + '; charset=utf-8');
-        res.end(data);
+        res.end(req.url === workerPath ? await offlineWorker(data) : data);
         return;
       }
       check(req.url === '/shared/api' && req.method === 'POST', 404);

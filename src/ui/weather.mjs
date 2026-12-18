@@ -54,6 +54,7 @@ function weatherForm(stop, entry, preferences, save) {
 
 export function renderWeather(trip, day, preferences) {
   const panel = el('details', null, 'panel');
+  panel.id = 'trip-weather';
   const stops = weatherStops(trip, day);
   if (!stops.length) {
     panel.hidden = true;

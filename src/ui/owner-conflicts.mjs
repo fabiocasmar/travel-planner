@@ -45,7 +45,9 @@ function currentForm(trip, draft, { day, item }) {
 }
 
 function changes(section, draft, latest, { blocked, confirmInsert }, retry) {
-  const review = compareFields(draft.base, draft.fields, latest);
+  // A missing record has no server snapshot. Compare against the
+  // original form to isolate local edits, without presenting it as live.
+  const review = compareFields(draft.base, draft.fields, latest ?? draft.base);
   const selected = new Set(), choices = new Map();
   const table = el('table');
   bindText(table, () => '', () => t('Review changes'));
@@ -59,7 +61,7 @@ function changes(section, draft, latest, { blocked, confirmInsert }, retry) {
     title.scope = 'rowgroup';
     if (before) title.append(live('small', () => t('Originally · ') + fieldValue(before)));
     group.insertRow().append(title);
-    group.insertRow().append(live('td', () => fieldValue(mine)), live('td', () => fieldValue(saved)));
+    group.insertRow().append(live('td', () => fieldValue(mine)), live('td', () => fieldValue(latest ? saved : undefined)));
     if (!blocked && conflict) {
       if (!choices.has(decision.key)) choices.set(decision.key, []);
       choices.get(decision.key).push(field);
@@ -258,6 +260,19 @@ function offerSignIn(dialog, section) {
 
 function checkFailed(subject, message, { offline = false, expired = false, passive = false } = {}) {
   if (!subject && offline && passive) return notice(message, false);
+  if (offline && passive && subject?.form && subject.reviewed == null && !restricted) {
+    // A background connection failure must not disturb the active
+    // selection or the revision-guarded Save action. Preserve existing
+    // explicit retry and payment confirmation controls.
+    if (!subject.section.isConnected) {
+      const status = live('p', () => feedback(message));
+      status.role = 'status';
+      subject.section.classList.add('owner-conflict');
+      subject.section.replaceChildren(status, action(() => t('Check again'), () => check()));
+      subject.form.querySelector('.fields').before(subject.section);
+    }
+    return;
+  }
   if (offline && passive && subject?.reviewed != null) {
     // A connection failure says nothing about the revision under review.
     // Preserve the choices and still recheck the revision before reapply.
@@ -305,7 +320,7 @@ function review(subject, trip) {
   subject.reviewed = trip.revision;
   const draft = subject.read();
   const target = locateDraft(draft, trip);
-  const fields = target.blocked ? [] : snapshot(currentForm(trip, draft, target), trip);
+  const fields = target.blocked && !target.item ? null : snapshot(currentForm(trip, draft, target), trip);
   const section = render(subject, () => t('Trip changed · revision {0} → {1}', draft.revision, trip.revision));
   changes(section, draft, fields, target, (plan, selected, consent) =>
     check({ revision: trip.revision, plan, selected, consent }));
@@ -382,8 +397,11 @@ async function check({ reload, discard, revision, plan, selected, consent, denie
   if (latest.revision === draft.revision) {
     dateReview?.querySelector('[data-date-status]')?.remove();
     if (subject.form) {
+      const restoreFocus = subject.section.contains(document.activeElement);
       subject.section.remove();
-      subject.form.querySelector('.fields').hidden = subject.form.querySelector('button[type=submit]').hidden = false;
+      const save = subject.form.querySelector('button[type=submit]');
+      subject.form.querySelector('.fields').hidden = save.hidden = false;
+      if (restoreFocus) save.focus();
     }
     return;
   }

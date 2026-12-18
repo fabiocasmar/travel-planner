@@ -4,6 +4,7 @@ import { shared } from '../../src/i18n/shared.mjs';
 import { owner } from '../../src/i18n/owner.mjs';
 import { planner as offline } from '../../src/i18n/planner.mjs';
 import { addExpense, addVisit, createTrip, updateTrip } from '../../src/domain/trips.mjs';
+import { editVisit, moveVisit } from '../../src/domain/visits.mjs';
 import { setup } from './helpers/owner-page.mjs';
 
 const planner = { ...offline, ...shared, ...owner };
@@ -744,4 +745,218 @@ test('a Spanish reload after a confirmed payment cannot revoke its receipt offli
   await page.locator('#workspace').getByText('Harbor fare', { exact: true }).first().waitFor();
   assert.equal(writes().length, 1);
   assert.deepEqual((await db.loadTrip(trip.tripId)).expenses.map(item => item.amountMinor), [875]);
+});
+
+test('Spanish passive offline checks keep selection and Save, then return focus after retry', async t => {
+  const { page, url, click, field, button, control, db, trip, writes, errors } = await setup(t);
+  await page.setViewportSize({ width: 320, height: 680 });
+  await page.goto(url);
+  await button('Edit trip').waitFor();
+  await page.locator('#language').selectOption('es');
+  await click(planner['Edit trip']);
+  const notes = field(planner.Notes);
+  const text = 'Café · Check again';
+  await notes.fill(text);
+  await notes.evaluate(node => node.setSelectionRange(1, 4));
+  const save = button(planner['Save changes']);
+  const retry = button(planner['Check again']);
+  const warning = page.getByRole('dialog').getByRole('status')
+    .filter({ hasText: planner['Could not check the latest trip. Check your connection.'] });
+  control.interrupt = true;
+  for (let i = 0; i < 2; i++) {
+    const failed = page.waitForEvent('requestfailed', req => req.postDataJSON()?.action === 'load');
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await failed;
+    await page.getByText(planner['Could not check the latest trip. Check your connection.'], { exact: true }).waitFor();
+    assert.deepEqual(await notes.evaluate(n => [document.activeElement === n, n.selectionStart, n.selectionEnd]), [true, 1, 4]);
+    assert.equal(await notes.inputValue(), text);
+    assert.ok(await save.isVisible() && await save.isEnabled());
+    assert.ok(await retry.isVisible());
+    assert.equal(await warning.innerText(), planner['Could not check the latest trip. Check your connection.']);
+    assert.equal(writes().length, 0);
+  }
+  control.interrupt = false;
+  await retry.focus();
+  await retry.scrollIntoViewIfNeeded();
+  await page.keyboard.press('Enter');
+  await retry.waitFor({ state: 'detached' });
+  assert.ok(await save.evaluate(node => {
+    const box = node.getBoundingClientRect();
+    const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+    return document.activeElement === node && node.contains(hit);
+  }));
+  await page.keyboard.press('Enter');
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  assert.deepEqual(writes().map(row => row.expectedRevision), [trip.revision]);
+  assert.equal((await db.loadTrip(trip.tripId)).planning.notes, text);
+  assert.deepEqual(errors, []);
+});
+
+for (const moved of [false, true]) {
+  test('Spanish blocked comparison isolates the changed field when the activity ' + (moved ? 'moved' : 'date changed'), async t => {
+    const { page, url, trip, db, click, field, button, writes, errors } = await setup(t);
+    const base = await db.saveTrip(addVisit(trip, trip.days[0].dayId, { name: 'Garden', note: 'Original' }), trip.revision);
+    const id = base.days[0].visits[0].visitId;
+    await page.goto(url);
+    await button('Edit activity').waitFor();
+    await page.locator('#language').selectOption('es');
+    await click(planner['Edit activity']);
+    const mine = 'Café · Unavailable';
+    await field(planner.Note).fill(mine);
+    const next = moved ? moveVisit(base, id, trip.days[1].dayId)
+      : updateTrip(editVisit(base, id, { note: 'Walk' }), { startDate: '2030-09-10', endDate: '2030-09-11' });
+    await db.saveTrip(next, base.revision);
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    const issue = moved ? 'This item was moved, removed or completed.' : 'The day changed. Check the date in a new form.';
+    await page.getByText(planner[issue], { exact: true }).waitFor();
+    const rows = page.getByRole('table', { name: planner['Review changes'] }).locator('tbody');
+    assert.equal(await rows.count(), 1);
+    assert.equal(await rows.locator('th').textContent(), planner.Note + planner['Originally · '] + 'Original');
+    assert.deepEqual(await rows.locator('td').allTextContents(), [mine, moved ? planner.Unavailable : 'Walk']);
+    assert.equal(await button(planner['Reapply reviewed changes']).count(), 0);
+    assert.ok(await button(planner['Discard draft and reload']).isVisible());
+    assert.equal(writes().length, 0);
+    assert.deepEqual(errors, []);
+  });
+}
+
+test('active trip tab labels follow the language and keep private names out of browser history', async t => {
+  const { page, url, trip, button, click } = await setup(t);
+  await page.goto(url);
+  await button('Edit trip').waitFor();
+  for (const language of ['en', 'es', 'en']) {
+    await page.locator('#language').selectOption(language);
+    const label = 'Trip · Travel Planner';
+    assert.equal(await page.title(), language === 'es' ? planner[label] : label);
+    assert.equal(await page.locator('h1').innerText(), trip.title);
+  }
+  await click('My trips');
+  await button(trip.title).waitFor();
+  assert.equal(await page.title(), 'My trips · Travel Planner');
+});
+
+test('a confirmed dated copy reports the recovered save in Spanish without inserting again', async t => {
+  const { page, url, db, button, click, field, control, writes } = await setup(t);
+  const idea = await db.saveTrip(createTrip({ title: 'Weekend idea', relativeDays: 2 }));
+  await page.goto(url.split('#')[0] + '#trip=' + idea.tripId);
+  await button('Add dates').waitFor();
+  await page.locator('#language').selectOption('es');
+  await click(planner['Add dates']);
+  await field(planner['Start date']).fill('2032-07-01');
+  await click(planner['Create dated trip']);
+  control.lostAck = true;
+  await click(planner['Apply dates']);
+  await page.getByRole('dialog').first().waitFor({ state: 'hidden' });
+  assert.equal(await page.locator('#storage-status').innerText(), planner['Saved to cloud']);
+  assert.equal(writes().length, 1);
+  assert.equal((await db.listTrips()).filter(item => item.title === idea.title && item.startDate).length, 1);
+  assert.deepEqual(await db.loadTrip(idea.tripId), idea);
+});
+
+test('a workspace switch keeps open panels, the selected weather stop and an unsaved operator link', async t => {
+  const { mergeData } = await import('../../src/domain/route-data.mjs');
+  const { page, url, db, trip, button, writes, errors } = await setup(t);
+  const day = trip.days[0].dayId;
+  const first = addVisit(trip, day, { name: 'Hill', location: 'Top', timeZone: 'Europe/Paris' });
+  const next = addVisit(first, day, { name: 'Port', location: 'Bay', city: 'City', mode: 'train', timeZone: 'Asia/Tokyo' });
+  const stops = next.days[0].visits.map(({ visitId }, index) => ({ visitId, latitude: index, longitude: index }));
+  next.routeData = mergeData(undefined, { stops });
+  const original = await db.saveTrip(next, trip.revision);
+  await page.goto(url);
+  await page.setViewportSize({ width: 320, height: 680 });
+  await button('Edit trip').waitFor();
+  const operator = page.locator('.leg input[type=url]');
+  const picker = page.locator('select[name=stop]');
+  const urlDraft = 'https://example.invalid/Café';
+  await page.locator('.leg summary').click();
+  await operator.fill(urlDraft);
+  await page.getByText('Weather & clothing', { exact: true }).click();
+  await picker.selectOption(stops[1].visitId);
+  await page.getByText('Reservations', { exact: true }).click();
+  for (const language of ['es', 'en']) {
+    await page.locator('#language').selectOption(language);
+    assert.equal(await operator.inputValue(), urlDraft);
+    assert.equal(await picker.inputValue(), stops[1].visitId);
+    assert.ok(await operator.isVisible() && await picker.isVisible());
+    assert.ok(await page.locator('#trip-bookings').evaluate(node => node.open));
+    await page.getByText(/Asia\/Tokyo · 1, 1/).waitFor();
+    assert.equal(await page.locator('.leg summary').count(), 1);
+  }
+  await page.locator('select[name=day]').selectOption('1');
+  await page.locator('#language').selectOption('es');
+  assert.equal(await operator.count(), 0);
+  assert.equal(writes().length, 0);
+  assert.deepEqual(await db.loadTrip(trip.tripId), original);
+  assert.deepEqual(errors, []);
+});
+
+test('constraint messages preserve native English detail and explain Spanish steps, lengths and dates', async t => {
+  const { page, url, button, click, field, writes } = await setup(t);
+  await page.goto(url);
+  await button('Edit trip').waitFor();
+  await page.getByText('Prepare for departure', { exact: true }).click();
+  await click('Add task');
+  const days = field('Days before departure');
+  await days.fill('1.5');
+  const before = await days.evaluate(node => node.validationMessage);
+  assert.ok(before);
+  const validate = node => {
+    node.checkValidity();
+    return node.validationMessage;
+  };
+  assert.equal(await days.evaluate(validate), before);
+  await page.keyboard.press('Escape');
+  await page.locator('#language').selectOption('es');
+  await click(planner['Add task']);
+  const translated = field(planner['Days before departure']);
+  await translated.fill('1.5');
+  assert.equal(await translated.evaluate(validate), planner['Enter a whole number.']);
+  await translated.fill('2');
+  assert.equal(await translated.evaluate(validate), '');
+  const task = field(planner.Task);
+  await task.evaluate(node => { node.minLength = 4; });
+  await task.fill('abc');
+  assert.equal(await task.evaluate(validate), planner['Use at least {0} characters.'].replace('{0}', '4'));
+  await task.evaluate(node => { node.maxLength = 5; });
+  await task.fill('abcdef');
+  await task.evaluate(node => { node.maxLength = 4; });
+  assert.equal(await task.evaluate(validate), planner['Use at most {0} characters.'].replace('{0}', '4'));
+  await task.evaluate(node => { node.pattern = '[A-Z]+'; });
+  await task.fill('abcd');
+  assert.equal(await task.evaluate(validate), planner['Use the required format.']);
+  await task.evaluate(node => {
+    node.type = 'datetime-local';
+    node.min = '2030-04-21T11:24';
+    node.value = '2030-04-21T11:23';
+    node.dispatchEvent(new InputEvent('input', { bubbles: true }));
+  });
+  assert.equal(await task.evaluate(validate), planner['Enter a value of at least {0}.'].replace('{0}', '21/04/2030 11:24'));
+  assert.equal(writes().length, 0);
+});
+
+test('Spanish private copy validation blocks a contact link and accepts a date range before sending', async t => {
+  const { page, url, click, field, button, errors } = await setup(t);
+  const attempts = [];
+  await page.route('**/planner/api', route => {
+    const body = route.request().postDataJSON();
+    if (body.action !== 'duplicate') return route.fallback();
+    attempts.push(body.options.title);
+    return route.abort();
+  });
+  await page.goto(url);
+  await button('Duplicate trip').waitFor();
+  await page.locator('#language').selectOption('es');
+  await click(planner['Duplicate trip']);
+  const name = field(planner['Copy name']);
+  const alert = page.getByRole('dialog').getByRole('alert');
+  await name.fill('https://example.invalid/');
+  await click(planner['Create private copy']);
+  assert.equal(await alert.innerText(), planner['Remove contact or booking details from the copy name.']);
+  assert.deepEqual(attempts, []);
+  const title = 'Café 2032-03-01 - 2032-03-08';
+  await name.fill(title);
+  await click(planner['Create private copy']);
+  await alert.filter({ hasText: planner['No response confirming your copy. Retry here with the same choices, or check My trips and Trash.'] }).waitFor();
+  assert.deepEqual(attempts, [title]);
+  assert.deepEqual(errors, []);
 });
