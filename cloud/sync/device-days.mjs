@@ -1,5 +1,5 @@
 import { syncRequest } from './client.mjs';
-import { daysCache, daysKey, deviceDays, lifetime, reconcileDays, sameGrant } from './offline.mjs';
+import { daysCache, daysKey, deviceDays, lifetime, reconcileDays, removalControl, sameGrant } from './offline.mjs';
 
 const files = ['saved.html', 'saved.mjs', 'offline.mjs', 'client.mjs', 'style.css',
   'domain/today.mjs', 'ui/today.mjs',
@@ -139,13 +139,11 @@ export function dayControls({ t, locale, calendarDate, bindText }, planner = fal
       const stamp = label('small', age);
       const link = label('a', () => t('Open saved days'));
       link.href = '/shared/saved.html';
-      const remove = label('button', () => t('Remove saved days'));
-      remove.onclick = () => {
-        forget();
+      const remove = removalControl(saved, store, (tag, key) => label(tag, () => t(key)), () => {
         render();
         changed();
         panel.querySelector('summary')?.focus();
-      };
+      }, render);
       panel.append(stamp, link, remove);
       // The live watch can deliver the confirmation itself before or
       // after the receipt. Dismiss only on a later, independent revision.

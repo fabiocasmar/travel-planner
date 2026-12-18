@@ -7,7 +7,10 @@ export const plannerUsage = createUsage();
 // The independent planner can test cloud storage without shipping the
 // shared reader. Only its versioned storage keys cross this boundary.
 function forgetDeviceDays() {
-  try { localStorage.removeItem('travel-planner:selected-days:v2'); } catch { /* Continue server sign-out. */ }
+  try {
+    localStorage.removeItem('travel-planner:selected-days:v2');
+    localStorage.removeItem('travel-planner:selected-days:v2:clock');
+  } catch { /* Continue server sign-out. */ }
   try { localStorage.removeItem('travel-planner:selected-days:v2:approach'); } catch { /* Continue server sign-out. */ }
   if (globalThis.caches) void caches.delete('travel-planner-reader-v2').catch(() => {});
 }
