@@ -70,7 +70,7 @@ test('today uses only permitted spending, explicit locations and directed transf
   assert.equal(directionsForStop(trip.days[0].visits[2]), null);
   first.mode = 'ferry';
   assert.equal(todayPlan(trip, now).departure, null);
-  assert.equal(new URL(directionsForStop(first)).searchParams.has('travelmode'), false);
+  assert.equal(new URL(directionsForStop(first)).searchParams.get('travelmode'), 'transit');
   first.time = '';
   assert.equal(todayPlan(trip, now).problem, 'time');
   first.timeZone = '';
@@ -291,4 +291,18 @@ test('unknown appointment zones use the actual booking date even when it differs
   assert.equal(todayPlan(trip, now).state, 'unknown');
   booking.date = '2030-03-03';
   assert.equal(todayPlan(trip, now).state, 'outside');
+});
+
+test('Today directions keep recognized modes and aliases without sending the origin or operator data', () => {
+  for (const [expected, modes] of [
+    ['transit', ['train', 'ferry', 'cable-car', 'rail', 'Cable Car', 'cablecar', 'public_transport', 'metro', 'subway', 'bus']],
+    ['walking', ['walking', ' ON foot ']], ['driving', ['car', 'Taxi', 'vehicle']], ['bicycling', ['bike', 'cycling']],
+    [null, ['unknown', 'toString', 'constructor', '', undefined]],
+  ]) for (const mode of modes) {
+    const url = new URL(directionsForStop({ location: 'Pier & lighthouse', mode, origin: 'Private origin',
+      city: 'Private city', note: 'Private note' }));
+    assert.deepEqual(Object.fromEntries(url.searchParams), {
+      api: '1', destination: 'Pier & lighthouse', ...(expected && { travelmode: expected }),
+    }, String(mode));
+  }
 });

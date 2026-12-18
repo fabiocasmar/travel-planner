@@ -32,3 +32,11 @@ transit routing with a warning about possible alternative services. Show the ret
 label and any warning even when the URL is absent. Render a link only for a non-null
 URL and open it only after a traveler requests it. Generating the link makes no network
 request.
+
+## Directions from Today
+
+On the live Today card, tap **Directions in Google Maps** to share just the
+destination and the recognized travel mode with Maps. You choose your starting
+point there. For bus, subway, train, ferry or cable car, Maps receives a general
+transit request. Verify the service before traveling. Use the route planner for
+a local operator link. A saved offline copy offers no external directions.

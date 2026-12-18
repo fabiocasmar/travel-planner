@@ -53,6 +53,31 @@ test('Chromium opens, updates and recovers offline without persisting a single p
   const report = await cdp.send('Page.getAppManifest');
   assert.deepEqual(report.errors, []);
   assert.equal(JSON.parse(report.data).start_url, '/');
+  const maskable = JSON.parse(report.data).icons.find(icon => icon.purpose === 'maskable');
+  assert.equal(maskable?.sizes, '512x512');
+  const mark = await page.evaluate(async path => {
+    const image = new Image();
+    image.src = path;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = image.naturalWidth;
+    const draw = canvas.getContext('2d');
+    draw.drawImage(image, 0, 0);
+    const size = canvas.width;
+    const rgba = draw.getImageData(0, 0, size, size).data;
+    let radius = 0, transparent = false;
+    for (let offset = 0; offset < rgba.length; offset += 4) {
+      if (rgba[offset + 3] !== 255) transparent = true;
+      if (rgba[offset] === 18 && rgba[offset + 1] === 89 && rgba[offset + 2] === 78) continue;
+      const pixel = offset / 4;
+      radius = Math.max(radius, Math.hypot(pixel % size + 0.5 - size / 2,
+        Math.floor(pixel / size) + 0.5 - size / 2) / size);
+    }
+    return { radius, transparent };
+  }, maskable.src);
+  assert.equal(mark.transparent, false);
+  assert.ok(mark.radius > 0.3 && mark.radius <= 0.4);
+
   assert.deepEqual(await page.evaluate(async () => Promise.all([180, 192, 512].map(async n => {
     const icon = new Image();
     icon.src = '/app-' + n + '.png';

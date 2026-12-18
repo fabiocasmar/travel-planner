@@ -973,3 +973,66 @@ test('starting either reader removes only orphaned estimates left by a previous 
     assert.equal(values.size, 0);
   }
 });
+
+test('empty day zones survive reload without changing the single-day or queued multi-day payload', () => {
+  const single = setup();
+  Object.assign(single.snapshot.trip.days[1], { visits: [], timeZone: 'America/Bogota' });
+  single.cache.save(single.snapshot, 'day1');
+  assert.equal(single.reopen().read().snapshot.trip.days[0].timeZone, 'America/Bogota');
+  assert.deepEqual(JSON.parse(single.value()).snapshot.trip.days[0], {
+    dayId: 'day1', offset: 1, date: '2038-03-21', visits: [],
+  });
+  const { snapshot, store, reopen, values } = personalDays();
+  snapshot.trip.days[0].timeZone = 'Europe/London';
+  Object.assign(snapshot.trip.days[1], { visits: [], timeZone: 'Europe/Paris', origin: 'Private house' });
+  snapshot.trip.days[2].timeZone = 'Asia/Tokyo';
+  store.save(snapshot, ['day0', 'day1']);
+  store.confirm('visit0', '2038-03-20');
+  const current = reopen().read();
+  assert.equal(current.snapshot.trip.days[0].timeZone, undefined);
+  assert.equal(current.snapshot.trip.days[1].timeZone, 'Europe/Paris');
+  assert.deepEqual(JSON.parse(values.get(daysKey)).snapshot.trip.days[1], {
+    dayId: 'day1', offset: 1, date: '2038-03-21', visits: [],
+  });
+  assert.doesNotMatch([...values.values()].join(''), /London|Private|Tokyo/);
+  const key = daysKey + ':approach';
+  const timing = JSON.parse(values.get(key));
+  assert.deepEqual(timing.zones, [null, 'Europe/Paris']);
+  for (const patch of [{ zones: [null] }, { zones: ['UTC', 'Private house'] }, { zones: [null, '+09:00'] },
+    { selection: 'changed' }, { revision: 999 }]) {
+    values.set(key, JSON.stringify({ ...timing, ...patch }));
+    const copy = reopen().read();
+    assert.ok(copy.snapshot.trip.days.every(day => !day.timeZone));
+    assert.deepEqual(copy.pending, current.pending);
+  }
+  values.delete(key);
+  assert.ok(store.replace(current, { ...current, sealed: true }));
+  assert.deepEqual(reopen().read().pending, current.pending);
+});
+
+test('reader keeps an unsent batch editable after a failed check and locks the exact sent batch through a reload', async () => {
+  for (const interrupted of ['load', 'apply']) {
+    const { store, snapshot, reopen } = personalDays();
+    store.save(snapshot, ['day0', 'day1']);
+    store.confirm('visit0', '2038-03-20');
+    const original = store.read().pending;
+    const result = await reconcileDays(store, async action => {
+      if (action === interrupted) throw Object.assign(new Error(), { status: 503 });
+      assert.equal(action, 'load');
+      return structuredClone(snapshot);
+    });
+    assert.equal(result, 'waiting');
+    const next = reopen();
+    assert.deepEqual(next.read().pending, original);
+    if (interrupted === 'load') {
+      assert.equal(next.read().sealed, false);
+      next.confirm('visit1', '2038-03-21');
+      assert.equal(next.read().pending.key, original.key);
+      assert.equal(next.read().pending.operation.completions.length, 2);
+    } else {
+      assert.equal(next.read().sealed, true);
+      assert.throws(() => next.confirm('visit1', '2038-03-21'));
+      assert.deepEqual(next.read().pending, original);
+    }
+  }
+});

@@ -1,8 +1,12 @@
 import { knownMode } from './route-data.mjs';
 import { normalizeMode } from './transport.mjs';
-import { pacedLeg, todayPlan as plan } from './today-plan.mjs';
+import { directionsForStop as directions, pacedLeg, todayPlan as plan } from './today-plan.mjs';
 
-export { calendarClock, directionsForStop, localClock, pacedLeg } from './today-plan.mjs';
+export { calendarClock, localClock, pacedLeg } from './today-plan.mjs';
+
+export function directionsForStop(stop) {
+  return directions({ location: stop.location, mode: normalizeMode(stop.mode) });
+}
 
 // Keep the route matrix in the planner and server. The public reader
 // needs only the default clock zone and a verified approach duration.
