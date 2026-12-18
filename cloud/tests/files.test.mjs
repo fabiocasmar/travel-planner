@@ -162,7 +162,8 @@ test('only an owner can recover the committed plan, and deletion removes documen
   assert.equal(hash(bytes), saved.sha256);
   const envelope = JSON.parse(bytes.toString('utf8'));
   const shared = await plans.load('partner', id);
-  for (const output of [shared, toBackup(shared.trip), envelope, forecastExport(local), placeTemplate(local)]) {
+  assert.throws(() => toBackup(shared.trip));
+  for (const output of [shared, envelope, forecastExport(local), placeTemplate(local)]) {
     assert.doesNotMatch(JSON.stringify(output), /Synthetic document|Synthetic reference|Personal draft|Private visit|privateFiles/);
   }
   for (const key of ['profile', 'wishlist', 'drafts', 'attachments']) {
@@ -219,5 +220,6 @@ test('failed owner deletion leaves the file and the trip accessible to the same 
   } });
   await assert.rejects(interrupted.deleteTrip('host', id, { confirmed: true, base: baseOf(trip) }), unavailable);
   assert.equal((await files.download('partner', id, info.fileId)).sha256, info.sha256);
-  assert.deepEqual((await plans.load('guest', id)).trip, trip);
+  assert.deepEqual((await plans.load('host', id)).trip, trip);
+  assert.equal((await plans.load('guest', id)).trip.title, trip.title);
 });

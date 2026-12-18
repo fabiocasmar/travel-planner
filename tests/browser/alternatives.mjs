@@ -1,0 +1,147 @@
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import test from 'node:test';
+import { pathToFileURL } from 'node:url';
+import { chromium } from 'playwright-core';
+import { buildClient } from '../../scripts/build.mjs';
+import { emptyScenarios, upsertScenario } from '../../src/domain/scenarios.mjs';
+import { alternativesFixture, estimate } from '../alternatives-fixture.mjs';
+import { workspace } from '../client-fixture.mjs';
+
+test('compare two saved itineraries and a scenario offline and start independently from the chosen plan', async t => {
+  const { root, dist } = workspace(t);
+  await buildClient(root);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ offline: true, viewport: { width: 360, height: 800 } });
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  page.on('request', request => { if (!request.url().startsWith('file:')) errors.push('External request'); });
+  page.on('pageerror', error => errors.push(error.name));
+  await page.goto(pathToFileURL(join(dist, 'index.html')).href);
+  const input = alternativesFixture();
+  const query = async (action, data) => page.evaluate(({ action, data }) => new Promise((resolve, reject) => {
+    const open = indexedDB.open('travel-planner:trips:' + location.pathname, 1);
+    open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction(['trips', 'metadata'], 'readwrite');
+      const trips = tx.objectStore('trips'), meta = tx.objectStore('metadata');
+      if (action === 'seed') {
+        trips.put(data.first);
+        trips.put(data.second);
+        meta.put(2, 'revision');
+        meta.put(data.list, 'scenarios:v1:' + data.first.tripId);
+        localStorage.setItem('travel-planner:preferences:v1:' + location.pathname + ':trip:' + data.first.tripId,
+          JSON.stringify({ accessibility: 'Step-free access' }));
+      }
+      if (action === 'delete') trips.delete(data);
+      if (action === 'estimate') meta.put(data, 'scenarios:v1:' + data.tripId);
+      const rows = trips.getAll();
+      tx.oncomplete = () => { db.close(); resolve(rows.result); };
+      tx.onabort = reject;
+    };
+  }), { action, data });
+  const original = await query('seed', input);
+  await page.reload();
+  await page.getByRole('button', { name: input.first.title, exact: true }).click();
+  const click = name => page.getByRole('button', { name, exact: true }).click();
+  const open = async () => {
+    await click('Compare trips');
+    await page.getByLabel('Add a saved plan').selectOption({ label: 'Scenario · Island retreat' });
+    await click('Add plan');
+    await page.getByRole('dialog').getByLabel('Saved trip').selectOption({ value: input.second.tripId });
+    await page.getByLabel('Add a saved plan').selectOption({ label: 'Trip · Mountain trail' });
+    await click('Add plan');
+  };
+  // Both rates point to a third currency, with no native EUR column.
+  const rate = { currency: 'EUR', date: '2020-04-01' };
+  await query('estimate', {
+    ...upsertScenario(emptyScenarios(input.second.tripId), {
+      ...estimate, name: 'Mountain lodge', currency: 'USD', conversion: { ...rate, rate: '0.9' },
+    }), revision: crypto.randomUUID(),
+  });
+  await query('estimate', upsertScenario(input.list, {
+    ...estimate, conversion: { ...rate, rate: '3.1' },
+  }, input.list.scenarios[0].scenarioId));
+  await open();
+  await page.getByLabel('Add a saved plan').selectOption({ label: 'Scenario · Mountain lodge' });
+  await click('Add plan');
+  await click('Remove City break');
+  await click('Remove Mountain trail');
+  assert.deepEqual(await page.getByLabel('Comparison currency').locator('option').allTextContents(), ['KWD', 'USD', 'EUR']);
+  await page.getByLabel('Comparison currency').selectOption('EUR');
+  const converted = await page.getByRole('dialog').getByRole('table').innerText();
+  assert.match(converted, /Per person in EUR/);
+  assert.match(converted, /24\.80/);
+  assert.match(converted, /Lower cost per person/);
+  assert.doesNotMatch(converted, /No dated exchange rate/);
+  await click('Cancel');
+  await query('estimate', input.list);
+  await open();
+  const dialog = page.getByRole('dialog', { name: 'Compare trips' });
+  assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth));
+  const table = dialog.getByRole('table');
+  assert.equal(await table.locator('thead th').count(), 4);
+  assert.match(await table.innerText(), /10\.51/);
+  assert.match(await dialog.innerText(), /exchange rate/i);
+  assert.doesNotMatch(await table.innerText(), /Private|Step-free access|1 stops|JPY 0 known/);
+  assert.match(await table.innerText(), /No prices entered/);
+  await dialog.getByLabel('Accessibility').check();
+  assert.match(await table.innerText(), /Step-free access/);
+  await click('Start from Island retreat');
+  await click('Cancel');
+  assert.deepEqual(await query('read'), original);
+  await open();
+  await click('Start from Island retreat');
+  const changed = structuredClone(input.list);
+  changed.revision = crypto.randomUUID();
+  changed.scenarios[0].packageMinor = 30000;
+  await query('estimate', changed);
+  await click('Create private trip');
+  await dialog.getByRole('alert').getByText(/changed/i).waitFor();
+  assert.deepEqual(await query('read'), original);
+  await click('Cancel');
+  await open();
+  await click('Start from Island retreat');
+  await dialog.getByLabel('New trip name').fill('https://example.invalid/');
+  await click('Create private trip');
+  await dialog.getByText(/Remove contact or booking details/).waitFor();
+  assert.deepEqual(await query('read'), original);
+  await dialog.getByLabel('New trip name').fill('Independent plan');
+  await page.evaluate(() => {
+    const add = IDBObjectStore.prototype.add;
+    window.attempts = [];
+    IDBObjectStore.prototype.add = function (value) {
+      const result = add.call(this, value);
+      window.attempts.push(value.tripId);
+      if (window.attempts.length === 1) this.transaction.abort();
+      else IDBObjectStore.prototype.add = add;
+      return result;
+    };
+  });
+  await click('Create private trip');
+  await dialog.getByRole('alert').filter({ hasText: /browser storage/i }).waitFor();
+  assert.deepEqual(await query('read'), original);
+  assert.ok(await dialog.getByRole('button', { name: 'Back to comparison' }).isEnabled());
+  assert.ok(await dialog.getByRole('button', { name: 'Create private trip' }).isEnabled());
+  await click('Create private trip');
+  await dialog.waitFor({ state: 'detached' });
+  await page.getByText('Independent plan', { exact: true }).first().waitFor();
+  const all = await query('read');
+  assert.equal(all.length, 3);
+  const branch = all.find(trip => trip.title === 'Independent plan');
+  assert.deepEqual(await page.evaluate(() => window.attempts), [branch.tripId, branch.tripId]);
+  assert.equal(branch.days[0].visits[0].name, 'Seabirds');
+  assert.equal(branch.participants.length, 3);
+  assert.deepEqual(branch.expenses, []);
+  assert.deepEqual(all.filter(row => row !== branch), original);
+  await click('My trips');
+  await page.getByRole('button', { name: input.first.title, exact: true }).click();
+  await open();
+  await click('Start from City break');
+  await query('delete', input.second.tripId);
+  await click('Create private trip');
+  await dialog.getByRole('alert').getByText(/changed/i).waitFor();
+  assert.equal((await query('read')).length, 2);
+  assert.deepEqual(errors, []);
+});

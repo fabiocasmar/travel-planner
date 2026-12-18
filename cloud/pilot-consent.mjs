@@ -39,7 +39,7 @@ function checkClient(data, resource) {
   check(data.client_id === client && data.redirect_uri === callback && data.resource === resource);
 }
 
-function parameters(raw, resource, submit) {
+function parameters(raw, resource, submit, guided) {
   check(raw.length <= limit, 413);
   const params = new URLSearchParams(raw);
   check(params.size === new Set(params.keys()).size);
@@ -53,6 +53,10 @@ function parameters(raw, resource, submit) {
     check(scopes.includes('trip:read') && scopes.every(scope => scope === 'trip:read' || scope === 'trip:propose'));
   }
   check(submit ? data.confirm === 'allow' : !params.has('confirm'));
+  if (submit && guided) {
+    check(typeof data.pairing === 'string' && /^[0-9a-f]{8}$/i.test(data.pairing));
+    data.pairing = data.pairing.toUpperCase();
+  } else check(!params.has('pairing'));
   return data;
 }
 
@@ -62,11 +66,12 @@ main { background: white; border: 1px solid #dcded5; border-radius: 20px; max-wi
   margin: 6vh auto; padding: clamp(20px, 6vw, 36px); }
 h1 { font: 38px/1.1 Georgia, serif; }
 a { color: #12594e; }
+input { box-sizing: border-box; padding: 12px; font: inherit; width: 100%; margin: 6px 0 18px; }
 button { padding: 14px; border: 0; border-radius: 10px; background: #12594e; color: white;
   font: inherit; font-weight: bold; cursor: pointer; width: 100%; }
 :focus-visible { outline: 3px solid #b85b2e; outline-offset: 3px; }`;
 
-function page(res, data) {
+function page(res, data, guided, spanish) {
   // A Strict session cookie may be absent on the cross-site GET. Only the
   // same-origin form submission can use it and issue a code.
   const inputs = fields.filter(name => Object.hasOwn(data, name)).map(name => {
@@ -74,27 +79,38 @@ function page(res, data) {
       .replaceAll('<', '&lt;').replaceAll('>', '&gt;');
     return '<input type="hidden" name="' + name + '" value="' + value + '">';
   });
-  const access = data.scope === 'trip:read' ? 'read the details you chose'
-    : 'read the details you chose and propose changes if you allowed them';
+  const label = spanish ? 'Conectar Claude' : 'Connect Claude';
+  const setup = guided ? (spanish ? 'Configurar asistente' : 'Assistant setup')
+    : (spanish ? 'Chat remoto' : 'Remote chat');
+  const link = '<a href="/" target="_blank" rel="noopener noreferrer">'
+    + (spanish ? 'Abre el planificador' : 'Open the planner') + '</a>';
+  const access = data.scope === 'trip:read'
+    ? (spanish ? 'Claude puede leer los datos que elegiste.' : 'Claude can read the details you chose.')
+    : (spanish ? 'Claude puede leer los datos que elegiste y proponer cambios si se lo permitiste.'
+      : 'Claude can read the details you chose and propose changes if you allowed them.');
+  const pair = guided ? `<label>${spanish ? 'Código de vinculación del viaje' : 'Trip pairing code'}
+<input name="pairing" required minlength="8" maxlength="8" pattern="[0-9a-fA-F]{8}" autocomplete="off" spellcheck="false"></label>` : '';
   res.setHeader('Referrer-Policy', 'same-origin');
   res.setHeader('Content-Security-Policy', "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
     + "form-action 'self' " + callback + "; style-src 'sha256-" + hash(style, 'base64') + "'");
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.writeHead(200).end(`<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Connect Claude · Travel Planner</title><style>${style}</style></head>
-<body><main><strong>Travel Planner · Private pilot</strong>
-<h1>Connect Claude?</h1>
-<p>First, <a href="/" target="_blank" rel="noopener noreferrer">open the planner</a> in this browser.
-Sign in and open the trip you intend to share. In its shared view, choose Remote chat and grant access. Then come back here.</p>
-<p>Claude can ${access}. Only you can approve changes in the planner.
-Claude may keep information it receives.</p>
-<p>Continue only if you started this request in Claude. To cancel, close this tab.</p>
-<form method="post" action="/oauth/authorize">${inputs.join('')}
-<button type="submit" name="confirm" value="allow">Connect Claude</button></form></main></body></html>`);
+<html lang="${spanish ? 'es' : 'en'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${label} · Travel Planner</title><style>${style}</style></head>
+<body><main><strong>Travel Planner · ${spanish ? 'Piloto privado' : 'Private pilot'}</strong>
+<h1>${spanish ? '¿' : ''}${label}?</h1>
+<p>${link} ${spanish ? 'en este navegador. Abre el viaje que quieres compartir y elige' :
+    'in this browser. Sign in and open the trip you want to share. Choose'} <strong>${setup}</strong>.
+${spanish ? 'Concede el acceso y vuelve aquí.' : 'Grant access and return here.'}</p>
+<p>${access} ${spanish ? 'Solo tú puedes aprobar cambios en el planificador. Claude puede conservar los datos que reciba.'
+    : 'Only you can approve changes in the planner. Claude may keep information it receives.'}</p>
+<p>${spanish ? 'Continúa solo si iniciaste esta solicitud desde tu cuenta de Claude. Para cancelar, cierra esta pestaña.'
+    : 'Continue only if you started this request in your own Claude account. To cancel, close this tab.'}</p>
+<form method="post" action="/oauth/authorize">${inputs.join('')}${pair}
+<button type="submit" name="confirm" value="allow">${label}</button></form></main></body></html>`);
 }
 
-export function createPilotConsent({ origin, db, session, authorization, exchangeKey, now = Date.now }) {
+export function createPilotConsent({ origin, db, session, authorization, exchangeKey, guided = false, now = Date.now }) {
   const site = new URL(origin);
   if (site.protocol !== 'https:' || origin !== site.origin || !base64url32(exchangeKey)
       || [session, authorization, now].some(fn => typeof fn !== 'function')) {
@@ -106,12 +122,13 @@ export function createPilotConsent({ origin, db, session, authorization, exchang
 
   async function authorize(req, res) {
     check(req.headers.origin === origin, 403);
-    const data = parameters(await read(req, 'application/x-www-form-urlencoded'), resource, true);
+    const data = parameters(await read(req, 'application/x-www-form-urlencoded'), resource, true, guided);
     const member = await session(req);
     check(member?.token && member.expiresAt > now(), 403);
     let grant;
     try {
-      grant = await authorization({ token: member.token, tripId: member.tripId, clientId: client });
+      grant = await authorization({ token: member.token, tripId: member.tripId, clientId: client,
+        ...(guided && { pairing: data.pairing }) });
     } catch { throw new Rejected(403); }
     const { sub, binding, grant_id, client_id } = grant;
     check(client_id === client && ['trip:read', 'trip:read trip:propose'].includes(grant.scope), 403);
@@ -163,13 +180,14 @@ export function createPilotConsent({ origin, db, session, authorization, exchang
     res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    const spanish = /^es(?:\b|[-,;])/i.test(req.headers['accept-language'] ?? '');
     const internal = req.url === '/oauth/redeem';
     const form = req.method === 'POST' && req.url === '/oauth/authorize';
     if (internal) res.setHeader('Content-Type', 'application/json; charset=utf-8');
     try {
       check(req.headers.host === site.host, 403);
       if (req.method === 'GET' && req.url.startsWith('/oauth/authorize?')) {
-        return page(res, parameters(req.url.slice('/oauth/authorize?'.length), resource, false));
+        return page(res, parameters(req.url.slice('/oauth/authorize?'.length), resource, false, guided), guided, spanish);
       }
       if (form) return await authorize(req, res);
       if (internal && req.method === 'POST') return await redeem(req, res);
@@ -178,6 +196,12 @@ export function createPilotConsent({ origin, db, session, authorization, exchang
       const status = error instanceof Rejected ? error.status : 503;
       if (internal) return res.writeHead(status).end(JSON.stringify({ error: 'invalid_grant' }));
       res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      if (guided && form && status === 403) return res.writeHead(status).end(spanish
+        ? 'Comprueba que hayas iniciado sesión. Abre el viaje que quieres compartir y elige Configurar asistente. Revisa el código de vinculación y vuelve a empezar desde Claude.'
+        : 'Check that you are signed in. Open the trip you want to share and choose Assistant setup. Check the pairing code and restart the connection from Claude.');
+      if (spanish) return res.writeHead(status).end(form && status === 403
+        ? 'Inicia sesión y comprueba el acceso al viaje en el planificador. Vuelve a empezar desde Claude.'
+        : 'No se pudo conectar Claude. Vuelve a empezar desde Claude.');
       res.writeHead(status).end(form && status === 403
         ? 'Sign in and grant access in the planner, then restart the connection from Claude.'
         : 'Could not connect Claude. Restart the connection from Claude.');

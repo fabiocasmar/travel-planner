@@ -1,10 +1,18 @@
 import { calendarDate, feedback, t } from '../i18n/language.mjs';
 import { site } from './site.mjs';
-import { familyEnabled, freshnessHours, garments, localClock, periods, weatherReport, weatherStops } from '../domain/weather.mjs';
-import { loadWeather, saveWeather } from '../storage/weather.mjs';
+import { familyEnabled, freshnessHours, garments, localClock, periods, weatherAvailability, weatherReport, weatherStops } from '../domain/weather.mjs';
+import { loadWeather, planningEntry, saveWeather } from '../storage/weather.mjs';
 import { button, editor, el, field, select } from './controls.mjs';
 
 const hour = 3600000;
+const providers = new WeakMap();
+
+// This is a read-only view of existing consent. Comparing the day never
+// starts a forecast request or copies observations into trip storage.
+export function planningWeather(panel, trip, day, visitId) {
+  const stop = weatherStops(trip, day).find(item => item.visitId === visitId);
+  return stop ? planningEntry(stop, loadWeather, providers.get(panel)?.planning) : null;
+}
 const periodChoices = () => periods.map(id => [id, t(id[0].toUpperCase() + id.slice(1))]);
 
 function toggle(label, name, checked = false) {
@@ -52,12 +60,36 @@ function weatherForm(stop, entry, preferences, save) {
   });
 }
 
+export function todayWeather(trip, plan, now) {
+  try {
+    const day = trip.days.find(d => d.dayId === plan.dayId);
+    const stop = weatherStops(trip, day).find(item => item.visitId === plan.stop.visitId);
+    const entry = stop && loadWeather(stop);
+    if (!entry) return t('No saved weather for this stop.');
+    if (!weatherReport(stop, entry, {}, now).fresh) return t('Saved weather is out of date.');
+    return t('Feels like {0} °C · {1}% rain', entry.feelsLike, entry.rain);
+  } catch { return t('Weather unavailable in this view.'); }
+}
+
 export function renderWeather(trip, day, preferences) {
   const panel = el('details', null, 'panel');
   panel.id = 'trip-weather';
-  const stops = weatherStops(trip, day);
+  const { stops, issues } = weatherAvailability(trip, day);
+  function guidance() {
+    const messages = {
+      completed: t('All stops for this day are complete.'),
+      date: t('Add trip dates to check the weather for this day.'),
+      coordinates: t('Add coordinates to upcoming stops that have no location on the map.'),
+      zone: t('Add a time zone to upcoming stops that have none.'),
+      unsupportedZone: t('This device does not recognize a stop’s time zone. Choose a supported time zone for that stop.'),
+    };
+    for (const issue of issues) panel.append(el('small', messages[issue]));
+  }
   if (!stops.length) {
-    panel.hidden = true;
+    if (site.hostedWeather && issues.length) {
+      panel.append(el('summary', t('Weather & clothing')));
+      guidance();
+    } else panel.hidden = true;
     return panel;
   }
   const picker = select(t('Weather stop'), 'stop', stops.map(stop => [
@@ -69,6 +101,12 @@ export function renderWeather(trip, day, preferences) {
   panel.append(el('summary', t('Weather & clothing')),
     el('small', t('Manual forecast for this outing. Saved only ') + site.privateLocation + t('. Your itinerary stays unchanged.')),
     picker, output, actions);
+  const provider = site.hostedWeather?.(panel);
+  if (provider) {
+    guidance();
+    providers.set(panel, provider);
+    panel.append(provider.node);
+  }
 
   function scopedPreferences() {
     try { return preferences.getTrip(trip.tripId); } catch { return {}; }
@@ -90,18 +128,24 @@ export function renderWeather(trip, day, preferences) {
     }
     async function save(value) {
       await saveWeather(stop, value);
+      if (panel.isConnected) document.getElementById('mobile-today')?.dispatchEvent(new Event('minute'));
       refresh();
     }
     const report = entry && weatherReport(stop, entry, entry.usePreferences ? scopedPreferences() : {}, now);
-    // Do not leave a stale recommendation on screen if this panel stays open.
+    provider?.display(stop, report?.fresh ? entry : undefined);
+    // Switch advice at the age limit, even if it falls between minute ticks.
+    function schedule(time) {
+      const remaining = report?.fresh ? entry.checkedAt + freshnessHours * hour - time : 60000;
+      timer = setTimeout(tick, Math.max(1, Math.min(60000, remaining)));
+    }
     function tick() {
       if (!panel.open || !panel.isConnected) return;
       const time = Date.now();
       clock.textContent = t('Local time now · ') + calendarDate(localClock(time, stop.timeZone));
-      if (report?.fresh && !weatherReport(stop, entry, {}, time).fresh) return refresh();
-      timer = setTimeout(tick, 60000);
+      if (entry && report.fresh !== weatherReport(stop, entry, {}, time).fresh) return refresh();
+      schedule(time);
     }
-    timer = setTimeout(tick, 60000);
+    schedule(now);
     actions.append(button(entry ? t('Update weather') : t('Add weather'), () => weatherForm(stop, entry, scopedPreferences, save)));
     if (!entry) return;
     actions.append(button(t('Remove weather'), () => editor(t('Remove saved weather?'), t('Confirm removal'), [], () => save(null)), 'quiet'));
@@ -109,7 +153,7 @@ export function renderWeather(trip, day, preferences) {
       el('small', t('Checked ') + calendarDate(report.checkedLocal) + t(' local time · ') + t(entry.period)),
       el('p', t('Feels like ') + entry.feelsLike + t(' °C · Wind ') + entry.wind + t(' km/h · Rain ') + entry.rain + '%'));
     if (!report.fresh) {
-      output.append(el('p', t('This forecast is out of date. Update it to see suggestions.')));
+      output.append(el('p', t('This manual entry is out of date. Update it to use your own estimates.')));
       return;
     }
     if (report.wear.length) output.append(el('p', t('From your bag · ') + report.wear.map(key => t(key)).join(', ')));
@@ -122,6 +166,7 @@ export function renderWeather(trip, day, preferences) {
     if (panel.open) refresh();
     else {
       clearTimeout(timer);
+      provider?.clear();
       output.replaceChildren();
       actions.replaceChildren();
     }

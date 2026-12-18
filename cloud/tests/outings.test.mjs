@@ -94,3 +94,10 @@ test('the hosted planner reopens private outing settings across fresh browsers w
   await second.getByText('Update weather', { exact: true }).waitFor();
   assert.equal(await second.getByRole('link', { name: 'Train operator from Pier to Gallery' }).getAttribute('href'), train.address.toLowerCase());
 });
+
+test('the hosted owner bundle limits weather access to the exact forecast path', async () => {
+  const hosted = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const targets = hosted.get('index.html').match(/connect-src ([^;]+)/g);
+  assert.deepEqual(targets, ["connect-src 'self' https://tile.openstreetmap.org https://api.open-meteo.com/v1/forecast"]);
+  assert.match(hosted.get('app.js'), /Review forecast request/);
+});
