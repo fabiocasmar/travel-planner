@@ -67,6 +67,7 @@ export const owner = Object.fromEntries([
   ['This activity may have been saved and then removed. Check before adding it again.', 'Es posible que esta actividad se haya guardado y luego eliminado. Verifícalo antes de volver a agregarla.'],
   ['The save may have completed. Check the trip before entering it again. Reopening may lose unsaved changes.', 'Es posible que el cambio se haya guardado. Revisa el viaje antes de volver a ingresarlo. Si vuelves a abrir el planificador, podrías perder los cambios sin guardar.'],
   ['Session expired. Copy your edits before signing in again.', 'La sesión caducó. Copia tus cambios antes de volver a iniciar sesión.'],
+  ['Edited (saved text hidden)', 'Se editó este campo. Se ha ocultado el texto guardado.'],
   ['Sign in again', 'Volver a iniciar sesión'],
   ['Unsaved changes', 'Cambios sin guardar'],
   ['Your unsaved input', 'Tus datos sin guardar'],
