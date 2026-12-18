@@ -129,6 +129,7 @@ export function reconciliationTools(trip, day, save, names) {
       const record = records.get(expense.expenseId);
       if (record) {
         const history = el('details');
+        history.id = 'trip-receipt-' + expense.expenseId;
         history.append(el('summary', t('Receipt history')));
         for (const entry of record.entries) history.append(breakdown(entry, trip.currency));
         description.append(history);

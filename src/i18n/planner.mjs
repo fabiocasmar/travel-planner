@@ -551,6 +551,7 @@ export const planner = Object.fromEntries([
   ["Move to day", "Mover al día"],
   ["My trips", "Mis viajes"],
   ["My trips · Travel Planner", "Mis viajes · Travel Planner"],
+  ["Trip · Travel Planner", "Viaje · Travel Planner"],
   ["Names, separated by commas", "Nombres separados por comas"],
   ["Need accessible stops", "Necesito paradas accesibles"],
   ["Net spending includes refunds of ", "El gasto neto incluye reembolsos de "],

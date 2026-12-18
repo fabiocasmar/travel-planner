@@ -42,24 +42,46 @@ export function bindText(node, read, accessible) {
   return node;
 }
 
+function constraintMessage(input) {
+  const { validity: problem, type, min, max, step } = input;
+  const numeric = type === 'number' || type === 'range';
+  const bound = value => numeric ? decimalText(value) : calendarDate(value).replace('T', ' ');
+  if (problem.badInput) {
+    if (numeric) return t('Enter a valid number.');
+    if (type === 'time') return t('Enter a valid time.');
+    if (type === 'date') return t('Enter a valid date.');
+    if (type === 'datetime-local') return t('Enter a valid date and time.');
+  }
+  if (problem.valueMissing) return type === 'checkbox' ? t('Select this option to continue.') : t('Please complete this field.');
+  if (problem.tooShort) return t('Use at least {0} characters.', input.minLength);
+  if (problem.tooLong) return t('Use at most {0} characters.', input.maxLength);
+  if (problem.patternMismatch) return input.title ? t('Use the required format. {0}', input.title) : t('Use the required format.');
+  if (problem.rangeUnderflow) return t('Enter a value of at least {0}.', bound(min));
+  if (problem.rangeOverflow) return t('Enter a value of at most {0}.', bound(max));
+  if (problem.stepMismatch && numeric) {
+    const start = min || input.defaultValue || '0';
+    if (Number(step || 1) === 1 && Number.isInteger(Number(start))) return t('Enter a whole number.');
+    return t('Use increments of {0} starting at {1}.', bound(step || '1'), bound(start));
+  }
+  if (problem.typeMismatch && type === 'email') return t('Enter a valid email address.');
+  if (problem.typeMismatch && type === 'url') return t('Enter a valid web address.');
+}
+
 export function installLanguage(messages, redraw) {
-  // Native browser prompts can use a different language than the page.
-  // Clear our prompts on input so browser constraints are always rechecked.
+  // Keep native English and unsupported constraints intact. Clear only
+  // our own translations on input or when changing language.
+  const translated = new WeakSet();
   function clearPrompt(input) {
-    if (input.validity?.customError) input.setCustomValidity('');
+    if (translated.delete(input)) input.setCustomValidity('');
   }
   document.addEventListener('input', event => clearPrompt(event.target), true);
   document.addEventListener('invalid', event => {
     const input = event.target;
-    const { validity, type, min, max } = input;
-    if (!validity) return;
-    const prompt = validity.valueMissing
-      ? type === 'checkbox' ? t('Select this option to continue.') : t('Please complete this field.')
-      : validity.rangeUnderflow ? t('Enter a value of at least {0}.', calendarDate(min))
-      : validity.rangeOverflow ? t('Enter a value of at most {0}.', calendarDate(max))
-      : type === 'email' ? t('Enter a valid email address.')
-      : type === 'url' ? t('Enter a valid web address.') : t('Check this value.');
+    if (current !== 'es' || !input.validity || input.validity.customError) return;
+    const prompt = constraintMessage(input);
+    if (!prompt) return;
     input.setCustomValidity(prompt);
+    translated.add(input);
   }, true);
   const menu = document.createElement('select');
   menu.id = 'language';
