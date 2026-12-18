@@ -363,3 +363,63 @@ test('owner print retires the preview and output when access changes without nav
   await preview.waitFor({ state: 'detached' });
   assert.ok(await open.evaluate(node => node === document.activeElement));
 });
+
+test('shared print abandons output and private choices outside a short access check', async t => {
+  const { build } = await import('esbuild');
+  const bundled = await build({ entryPoints: ['src/ui/print.mjs'], bundle: true, write: false,
+    format: 'iife', globalName: 'printer' });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ offline: true });
+  page.setDefaultTimeout(3500);
+  await page.setContent('<main></main><input aria-label="Draft">');
+  await page.addScriptTag({ content: bundled.outputFiles[0].text });
+  await page.evaluate(() => {
+    const render = printer.createSharedPrinter();
+    const main = document.querySelector('main');
+    const open = window.open;
+    window.open = (...args) => {
+      const child = open(...args);
+      child.print = () => {};
+      return child;
+    };
+    const trip = { tripId: 'trip', revision: 1, title: 'Selected title', days: [
+      { dayId: 'first', offset: 0, date: '2037-06-02', visits: [{ name: 'Stop' }] },
+    ] };
+    window.show = phase => {
+      const button = render({ phase, trip, role: 'editor', scope: 'same', refreshing: phase === 'loading' });
+      main.replaceChildren(...(button ? [button] : []));
+    };
+    show('confirmed');
+  });
+  const dialog = page.getByRole('dialog');
+  const title = dialog.getByLabel('Trip title');
+  for (const phase of ['hidden while open', 'pending', 'offline', 'conflict', 'rejected', 'refreshFailed',
+    'hidden on return', 'moved focus']) {
+    await page.locator('#print-itinerary').click();
+    assert.equal(await title.isChecked(), false, phase);
+    await title.check();
+    const [output] = await Promise.all([page.waitForEvent('popup'), dialog.getByRole('button', { name: 'Print or save PDF' }).click()]);
+    assert.match(await output.locator('body').innerText(), /Selected title/);
+    await page.evaluate(phase => {
+      if (phase === 'hidden while open') {
+        document.querySelector('main').hidden = true;
+        return;
+      }
+      show('loading');
+      if (phase === 'hidden on return') document.querySelector('main').hidden = true;
+      else if (phase === 'moved focus') document.querySelector('input').focus();
+      else show(phase);
+      show('confirmed');
+    }, phase);
+    assert.equal(await dialog.count(), 0, phase);
+    if (!output.isClosed()) await output.waitForEvent('close');
+    await page.evaluate(() => {
+      document.querySelector('main').hidden = false;
+      show('confirmed');
+    });
+    assert.equal(await dialog.count(), 0, phase);
+  }
+  await page.locator('#print-itinerary').click();
+  assert.ok(!await title.isChecked());
+});

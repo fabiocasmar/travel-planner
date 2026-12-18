@@ -3744,6 +3744,52 @@ test('shared print keeps the same preview, focused choice, warning and scroll po
   for (const name of ['Latest stop', 'Second day stop', 'Third day stop']) assert.ok(fresh.includes(name));
 });
 
+test('shared print stays closed while an editor continues an offline rename after reconnecting', async t => {
+  const { phone } = await fixture(t);
+  const { page, tap, fill, text, context } = await phone('partner', undefined, 320);
+  await tap('Print itinerary');
+  const dialog = page.getByRole('dialog', { name: 'Print preview' });
+  await dialog.getByLabel('Addresses and time zones').check();
+  await dialog.getByLabel('Trip title').check();
+  await context.setOffline(true);
+  await text('Offline · last confirmed plan');
+  assert.equal(await dialog.count(), 0);
+  assert.equal(await page.locator('#print-itinerary').count(), 0);
+  await tap('Rename Gallery');
+  await fill('Activity name', 'New gallery name');
+  const field = page.getByLabel('Activity name', { exact: true });
+  await field.evaluate(node => node.setSelectionRange(1, 4, 'backward'));
+  await context.setOffline(false);
+  await text('Confirmed');
+  assert.equal(await dialog.count(), 0);
+  await focused(field);
+  assert.equal(await field.inputValue(), 'New gallery name');
+  assert.deepEqual(await field.evaluate(node => [node.selectionStart, node.selectionEnd, node.selectionDirection]),
+    [1, 4, 'backward']);
+  await tap('Print itinerary');
+  assert.ok(!await dialog.getByLabel('Trip title').isChecked());
+  assert.ok(!await dialog.getByLabel('Addresses and time zones').isChecked());
+  await tap('Close preview');
+  assert.equal(await field.inputValue(), 'New gallery name');
+});
+
+test('shared print leaves a newly focused control alone during a scoped check', async t => {
+  const { phone } = await fixture(t);
+  const { page, tap, text } = await phone('partner');
+  await tap('Print itinerary');
+  const dialog = page.getByRole('dialog', { name: 'Print preview' });
+  await dialog.getByLabel('Trip title').check();
+  await visibility(page, true);
+  const menu = page.locator('#language');
+  await menu.focus();
+  await visibility(page, false);
+  await text('Confirmed');
+  assert.equal(await dialog.count(), 0);
+  await focused(menu);
+  await tap('Print itinerary');
+  assert.ok(!await dialog.getByLabel('Trip title').isChecked());
+});
+
 test('shared print survives a tab return, unrelated edits and cancellation without exposing a stale preview', async t => {
   const base = museumWeekend();
   const local = addExpense(base, base.days[0].dayId, { description: 'Hidden purchase', amountMinor: 950 });
