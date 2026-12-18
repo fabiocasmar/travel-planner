@@ -77,11 +77,13 @@
       const current = store.read();
       if (!current) return report(store.expiry() ?? 'expired', false);
       const foreign = location.hash.startsWith('#trip=') && location.hash.slice(6) !== current.snapshot.trip.tripId;
-      const checked = await reconcileDays(store, syncRequest, true, foreign);
+      const review = {};
+      const checked = await reconcileDays(store, syncRequest, true, foreign, review);
       const latest = store.read();
       if (!latest) return report(checked === 'absent' ? store.expiry() ?? 'expired' : checked, false);
       if (latest.selection !== current.selection || foreign) return days.remove();
-      report(checked, true);
+      const changedGrant = review.offer && review.offer.scope !== current.snapshot.scope;
+      report(checked === 'conflict' && changedGrant ? 'review-permissions' : checked, true);
     } catch { /* A disconnected launch can still use the saved reader. */ }
   }
   window.addEventListener('online', resumeSavedDays);
@@ -142,6 +144,9 @@
     else if (outcome === 'expired') result.textContent = spanish
       ? 'Ya no hay días guardados vigentes en este dispositivo.' : 'No unexpired saved days on this device.';
     else if (outcome === 'confirmed') result.textContent = spanish ? 'Visitas confirmadas' : 'Visits confirmed';
+    else if (outcome === 'review-permissions') result.textContent = spanish
+      ? 'Cambiaron los permisos. Revisa las visitas guardadas antes de enviarlas.'
+      : 'Permissions changed. Review the saved visits before sending.';
     else if (outcome === 'conflict') result.textContent = spanish
       ? 'El viaje cambió. Revisa las visitas pendientes.' : 'The trip changed. Check your queued visits.';
     else if (outcome === 'waiting') result.textContent = spanish

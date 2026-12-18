@@ -4449,3 +4449,40 @@ test('itinerary restore previews a changed day in both languages and saves only 
   assert.equal(restored.revision, changed.revision + 1);
   assert.equal((await shared()).trip.revision, restored.revision);
 });
+
+test('device grant explains a permissions-only review at planner launch in both languages', async t => {
+  const device = await queuedDevice(t);
+  const { page, proxy, editor, saved, read, load, guest, advance } = device;
+  await editDeviceGrant(device, 'editor', true);
+  advance();
+  await editor.login(guest);
+  await page.goto(proxy.origin + '/planner/');
+  const messages = page.locator('main [role=status]');
+  await messages.filter({ hasText: /Permissions changed|The trip changed/ }).waitFor();
+  const key = 'Permissions changed. Review the saved visits before sending.';
+  assert.ok(await page.getByText(key, { exact: true }).isVisible());
+  await page.locator('#language').selectOption('es');
+  await page.getByText(sharedMessages[key], { exact: true }).waitFor();
+  assert.equal((await load()).revision, saved.snapshot.trip.revision);
+  assert.deepEqual((await read()).pending, saved.pending);
+});
+
+test('receipt review keeps one status region and retires its confirmation on the next independent revision', async t => {
+  const { page, proxy, owner, load, read } = await queuedDevice(t);
+  await page.goto(proxy.origin + '/shared/');
+  const status = page.locator('.device-days [role=status]');
+  await status.filter({ hasText: 'Visits confirmed' }).waitFor();
+  const confirmed = await load();
+  await page.getByText('Revision ' + confirmed.revision, { exact: true }).waitFor({ timeout: 20000 });
+  const retained = await status.elementHandle();
+  await page.evaluate(key => window.dispatchEvent(new StorageEvent('storage', { key })), daysKey);
+  assert.equal(await retained.evaluate(el => el.isConnected), true);
+  assert.equal(await status.innerText(), 'Visits confirmed');
+  const next = addExpense(confirmed, confirmed.days[0].dayId, { description: 'New water', amountMinor: 140 });
+  await owner.json({ action: 'save', trip: next, expectedRevision: confirmed.revision });
+  await page.getByText('Revision ' + (confirmed.revision + 1), { exact: true }).waitFor({ timeout: 20000 });
+  await page.waitForFunction(key => JSON.parse(localStorage.getItem(key)).snapshot.trip.revision === 3, daysKey);
+  assert.equal(await retained.evaluate(el => el.isConnected), true);
+  assert.equal(await status.textContent(), '');
+  assert.equal((await read()).pending, null);
+});
