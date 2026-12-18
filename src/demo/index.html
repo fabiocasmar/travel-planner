@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; script-src 'self'; style-src 'self'; connect-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>Guided demo · Travel Planner</title>
+  <link rel="icon" href="./icon.svg">
+  <link rel="stylesheet" href="./styles.css">
+  <script defer src="./app.js"></script>
+</head>
+<body>
+  <header>
+    <div class="wrap mast">
+      <div class="brand"><img src="./icon.svg" width="34" height="34" alt="">Travel Planner <span data-label="Demo">Demo</span></div>
+      <div class="tools">
+        <select id="language" aria-label="Language" autocomplete="off">
+          <option lang="en" value="en">English</option>
+          <option lang="es" value="es">Español</option>
+        </select>
+        <button id="reset" type="button"><span aria-hidden="true">↺</span> <span data-label="Reset demo">Reset demo</span></button>
+      </div>
+    </div>
+  </header>
+  <main class="wrap">
+    <noscript>Enable JavaScript for this offline demonstration.</noscript>
+    <div class="hero">
+      <div>
+        <p class="overline" data-label="Fictional trips · This tab only">Fictional trips · This tab only</p>
+        <h1 id="title"></h1>
+        <p class="intro" data-label="Explore a two-day plan with three travelers. Refresh or reset to start over.">Explore a two-day plan with three travelers. Refresh or reset to start over.</p>
+        <label class="trip"><span data-label="Example trip">Example trip</span><select id="trip" autocomplete="off"></select></label>
+      </div>
+      <img class="scene" src="./landscape.svg" alt="" width="460" height="260">
+    </div>
+    <section id="guide" aria-labelledby="step-title"></section>
+    <div class="columns">
+      <section class="card" aria-labelledby="route-heading">
+        <h2 id="route-heading" data-label="Your route">Your route</h2>
+        <div id="route"></div>
+      </section>
+      <section class="card" aria-labelledby="ledger-heading">
+        <h2 id="ledger-heading" data-label="Shared expenses">Shared expenses</h2>
+        <div id="ledger"></div>
+      </section>
+    </div>
+    <p class="footer" data-label="All places, travelers and payments are fictional. Nothing is saved to a planner or sent to a service.">All places, travelers and payments are fictional. Nothing is saved to a planner or sent to a service.</p>
+  </main>
+  <div id="status" class="sr" role="status" aria-live="polite" aria-atomic="true"></div>
+</body>
+</html>

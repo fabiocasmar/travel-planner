@@ -6,7 +6,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symli
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { buildClient } from '../scripts/build.mjs';
+import { buildClient, buildDemo } from '../scripts/build.mjs';
 import { inspectDistribution, inventory } from '../scripts/distribution.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -91,7 +91,7 @@ test('the CLI binds the exact private package to source and tools separately fro
   for (const path of ['LICENSE', 'src', 'cloud/package-lock.json', 'package-lock.json', 'docs/dependencies.md']) {
     cpSync(join(root, path), join(cwd, path), { recursive: true });
   }
-  put('.gitignore', 'dist/\n');
+  put('.gitignore', 'dist/\ndist-demo/\n');
   put('.nvmrc', process.versions.node);
   git('add', '.');
   git('commit', '-qm', 'Baseline');
@@ -113,6 +113,18 @@ test('the CLI binds the exact private package to source and tools separately fro
   assert.equal(report.esbuild, JSON.parse(readFileSync(join(cwd, 'package-lock.json'))).packages['node_modules/esbuild'].version);
   assert.equal(report.exampleSha256, null);
   assert.equal(report.publicationApproved, false);
+  await buildDemo(cwd);
+  const sandbox = audit('--demo');
+  assert.equal(sandbox.status, 0, sandbox.stderr);
+  const identity = JSON.parse(sandbox.stdout.trim().split('\n').at(-1));
+  assert.equal(identity.revision, report.revision);
+  assert.equal(identity.scope, 'Isolated demo only');
+  assert.equal(identity.publicationApproved, false);
+  assert.notEqual(identity.sha256, report.sha256);
+  assert.deepEqual(identity.examples, []);
+  assert.notEqual(audit('--with-example', '--demo').status, 0);
+  put('dist-demo/app.js', 'Unverified');
+  assert.notEqual(audit('--demo').status, 0);
   git('commit', '-qm', 'Historical author', '--allow-empty', '--author', 'Other <' + privateEmail + '>');
   assert.equal(audit('--metadata').status, 1);
   const advisory = audit();

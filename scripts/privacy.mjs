@@ -5,7 +5,7 @@ import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { privateCategories } from './privacy-rules.mjs';
 
-const excluded = /(?:^|\/)(?:\.env(?:\..*)?|\.private|\.firebase|\.firebaserc|firebase\.json|(?:service[-_]?account|credentials).*\.json|receipts?|tickets?|backups?|exports?|logs?|dist|node_modules)(?:\/|$)|\.(?:log|pdf|csv|ics|zip|pem|key|p12|map|bundle\.js|min\.js)$/i;
+const excluded = /(?:^|\/)(?:\.env(?:\..*)?|\.private|\.firebase|\.firebaserc|firebase\.json|(?:service[-_]?account|credentials).*\.json|receipts?|tickets?|backups?|exports?|logs?|dist|dist-demo|node_modules)(?:\/|$)|\.(?:log|pdf|csv|ics|zip|pem|key|p12|map|bundle\.js|min\.js)$/i;
 
 // Only these visually reviewed, synthetic Chromium captures belong in source.
 const screenshots = Object.freeze({
@@ -145,10 +145,12 @@ try {
   auditIdentities(strict);
   auditReferences(strict);
   if (args.includes('--distribution')) {
-    if (args.some(arg => !['--metadata', '--distribution', '--with-example'].includes(arg))) throw new Error();
+    const demo = args.includes('--demo');
+    if (args.some(arg => !['--metadata', '--distribution', '--with-example', '--demo'].includes(arg))
+        || (demo && args.includes('--with-example'))) throw new Error();
     if (!process.exitCode) {
-      const { auditDistribution } = await import('./distribution.mjs');
-      const summary = await auditDistribution(process.cwd(), args.includes('--with-example'));
+      const { auditDistribution, auditDemo } = await import('./distribution.mjs');
+      const summary = demo ? await auditDemo(process.cwd()) : await auditDistribution(process.cwd(), args.includes('--with-example'));
       console.log(JSON.stringify(summary));
     }
   } else {

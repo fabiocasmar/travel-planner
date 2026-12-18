@@ -166,3 +166,15 @@ test('direct tree and blob refs cannot hide removed generated files', t => {
     assert.doesNotMatch(stderr, /concealed/);
   }
 });
+
+test('the generated demo output is excluded from tracked files and historical snapshots', t => {
+  const { cwd, git, write, scan } = fixture(t);
+  mkdirSync(join(cwd, 'dist-demo'));
+  write('dist-demo/index.html', 'Demo output');
+  git('add', 'dist-demo/index.html');
+  assert.match(scan().stderr, /index: excluded file/);
+  git('commit', '-qm', 'Generated output fixture');
+  git('rm', '-q', 'dist-demo/index.html');
+  git('commit', '-qm', 'Remove generated file');
+  assert.match(scan().stderr, /history .*: excluded file/);
+});

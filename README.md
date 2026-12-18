@@ -7,6 +7,14 @@ standard planner works offline without a server, account or AI connection.
 This is a private, unreleased build. Read the [draft release notes](RELEASE_NOTES.md)
 for the tested clients and remaining checks.
 
+## Try a fictional trip
+
+Run `npm run build:demo` and open `dist-demo/index.html`. Follow the
+three-step walkthrough in English or Spanish, then select **Reset demo**
+to start over. Both example trips stay in this tab's memory. The demo
+works offline and leaves your library untouched. See the [demo guide](docs/demo.md)
+for an isolated loopback server and package checks.
+
 ## Open the private web planner
 
 On a [Google installation](docs/google-sign-in.md) with the full planner enabled,

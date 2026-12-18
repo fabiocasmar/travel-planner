@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { version as esbuild } from 'esbuild';
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { buildClient, examplePaths } from './build.mjs';
+import { buildClient, buildDemo, examplePaths } from './build.mjs';
 import { privateCategories } from './privacy-rules.mjs';
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -23,9 +23,23 @@ function regular(path) {
 
 // Verify an already staged package. Never repair or replace the bytes under review.
 export async function inspectDistribution(root, directory, withExample) {
-  check(lstatSync(directory).isDirectory());
   const expected = await buildClient(root, { withExample, write: false });
   check(expected.has('example.js') === withExample);
+  return inspectFiles(directory, expected);
+}
+
+export async function verifiedDemo(root) {
+  const files = await buildDemo(root, { write: false });
+  const report = inspectFiles(join(root, 'dist-demo'), files);
+  return { files, report };
+}
+
+export async function inspectDemo(root) {
+  return (await verifiedDemo(root)).report;
+}
+
+function inspectFiles(directory, expected) {
+  check(lstatSync(directory).isDirectory());
   const names = readdirSync(directory).sort();
   check(names.length === expected.size);
   const files = names.map(name => {
@@ -106,7 +120,15 @@ export function reviewedExamples(root) {
   });
 }
 
-export async function auditDistribution(root, withExample) {
+export function auditDistribution(root, withExample) {
+  return audit(root, withExample, false);
+}
+
+export function auditDemo(root) {
+  return audit(root, false, true);
+}
+
+async function audit(root, withExample, demo) {
   const revision = sourceRevision(root);
   const node = process.versions.node;
   check(node === regular(join(root, '.nvmrc')).toString().trim());
@@ -116,8 +138,8 @@ export async function auditDistribution(root, withExample) {
   const exampleSha256 = examples[0]?.sha256 ?? null;
   const report = inventory(root);
   check(regular(join(root, 'docs/dependencies.md')).equals(Buffer.from(report)));
-  const result = await inspectDistribution(root, join(root, 'dist'), withExample);
+  const result = demo ? await inspectDemo(root) : await inspectDistribution(root, join(root, 'dist'), withExample);
   check(sourceRevision(root) === revision);
   return { ...result, inventorySha256: digest(report), revision, node, esbuild, exampleSha256, examples,
-    scope: 'Standalone client only', publicationApproved: false };
+    scope: demo ? 'Isolated demo only' : 'Standalone client only', publicationApproved: false };
 }
