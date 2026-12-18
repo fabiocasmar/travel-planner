@@ -1,4 +1,4 @@
-import { calendarDate, feedback, t } from '../i18n/language.mjs';
+import { calendarDate, feedback, t, watchValues } from '../i18n/language.mjs';
 import { delayButton } from './delay.mjs';
 import { scenariosButton } from './scenarios.mjs';
 import { site } from './site.mjs';
@@ -224,7 +224,9 @@ export function showTrip(container, trip, index, { home, save, duplicate, remove
     trip.budgetMinor == null ? trip.currency : money(trip.budgetMinor, trip.currency) + t(' budget')];
   const actions = el('div', null, 'actions tools');
   const toolbar = el('div', null, 'row trip-toolbar');
-  toolbar.append(button(t('My trips'), home, 'quiet back'), button(t('Edit trip'), () => tripForm(trip, false, save)));
+  const edit = button(t('Edit trip'), () => tripForm(trip, false, next => save(next, index)));
+  edit.id = 'edit-trip';
+  toolbar.append(button(t('My trips'), home, 'quiet back'), edit);
   actions.append(
     button(t('Trip preferences'), () => preferences.editTrip(trip.tripId), 'quiet'),
     copyAction(container, trip, duplicate),
@@ -264,6 +266,7 @@ export function showTrip(container, trip, index, { home, save, duplicate, remove
   const nav = el('nav', null, 'sections');
   nav.setAttribute('aria-label', t('Trip sections'));
   container.append(picker, nav);
+  watchValues(picker);
   const persist = next => save(next, index);
   const grid = el('div', null, 'agenda');
   const visits = section(t('Itinerary'), button(t('Add activity'), () => visitForm(trip, day, persist), ''));

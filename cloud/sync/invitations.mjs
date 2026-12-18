@@ -43,7 +43,16 @@ export function mountInvitations(container, { client, state }) {
     toggle.setAttribute('aria-expanded', 'false');
   }
 
-  function guestRow({ email, status, role }) {
+  panel.onkeydown = event => {
+    if (event.key === 'Escape' && !event.defaultPrevented) {
+      event.preventDefault();
+      if (toggle.disabled) return;
+      close();
+      toggle.focus();
+    }
+  };
+
+  function guestRow({ email, status, role }, index) {
     const row = el('article');
     const controls = el('div');
     controls.className = 'line';
@@ -53,11 +62,24 @@ export function mountInvitations(container, { client, state }) {
       remove.hidden = true;
       const cancel = button(() => t('Cancel'), () => {
         controls.replaceChildren(remove);
+        controls.removeAttribute('role');
+        controls.removeAttribute('aria-labelledby');
+        controls.onkeydown = null;
         remove.hidden = false;
         remove.focus();
       });
       const confirm = button(() => t('Confirm removal'), () => run({ action: 'revoke', email }));
-      controls.append(el('p', () => t('Remove access for {0}?', email)), cancel, confirm);
+      const question = el('p', () => t('Remove access for {0}?', email));
+      question.id = 'revoke-question-' + index;
+      controls.setAttribute('role', 'group');
+      controls.setAttribute('aria-labelledby', question.id);
+      for (const choice of [cancel, confirm]) choice.setAttribute('aria-describedby', question.id);
+      controls.onkeydown = event => {
+        if (event.key !== 'Escape') return;
+        event.preventDefault();
+        if (!cancel.disabled) cancel.click();
+      };
+      controls.append(question, cancel, confirm);
       cancel.focus();
     });
     bindText(remove, () => t('Remove'), () => t('Remove {0}', email));
@@ -116,25 +138,40 @@ export function mountInvitations(container, { client, state }) {
 
   async function run(input) {
     const current = ++sequence;
-    let message = panel.querySelector('[role="status"]');
-    if (!message) {
-      message = el('p');
-      message.role = 'status';
-      panel.replaceChildren(el('h2', () => t('Who can open this trip')), message);
-    }
-    bindText(message, () => input.action === 'list' ? t('Checking access…') : t('Updating access…'));
+    const listing = input.action === 'list';
+    // Closing invalidates a pending response. Let the owner dismiss a
+    // read, but keep the result of an invite or removal reachable.
+    toggle.disabled = !listing;
+    const message = el('p');
+    message.tabIndex = -1;
+    message.role = 'status';
+    message.setAttribute('aria-atomic', 'true');
+    const prior = panel.querySelector('[role="status"], [role="alert"]');
+    if (prior) prior.replaceWith(message);
+    else panel.replaceChildren(el('h2', () => t('Who can open this trip')), message);
+    bindText(message, () => listing ? t('Checking access…') : t('Updating access…'));
+    // Focus the pending update before disabling the form. If the person
+    // leaves this panel while waiting, do not take focus back on response.
+    message.focus();
     for (const control of panel.querySelectorAll('input, button, select')) control.disabled = true;
     try {
       const { members } = await client.extension('invitations', input);
       if (!section.isConnected || sequence !== current) return;
+      const here = document.activeElement === message;
       panel.replaceChildren(el('h2', () => t('Who can open this trip')), message, ...render(members));
-      bindText(message, () => input.action === 'list' ? '' :
+      bindText(message, () => listing ? '' :
         input.action === 'invite' ? t('Invitation saved. Share the sign-in link below.') : t('Access removed.'));
+      if (here) (listing ? panel.querySelector('input') : message).focus();
     } catch {
       if (!section.isConnected || sequence !== current) return;
-      bindText(message, () => input.action === 'list' ? t('Could not load guests.') :
+      const here = document.activeElement === message;
+      message.role = 'alert';
+      bindText(message, () => listing ? t('Could not load guests.') :
         t('Could not confirm the change. Check access before trying again.'));
       panel.replaceChildren(message, button(() => t('Refresh access'), () => run({ action: 'list' })));
+      if (here) message.focus();
+    } finally {
+      if (sequence === current) toggle.disabled = false;
     }
   }
 

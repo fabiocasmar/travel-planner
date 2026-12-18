@@ -2,14 +2,17 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import test, { after } from 'node:test';
-import { chromium } from 'playwright-core';
+import { chromium, webkit } from 'playwright-core';
+import { shared } from '../../src/i18n/shared.mjs';
+import { fits, focused, keyboardTarget, scale, treeNode, visibleFocus } from '../../tests/accessibility.mjs';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { createEmulatorAccess } from '../access.mjs';
 import { createCloudTrips, baseOf } from '../plans.mjs';
 import { createPrivateFileHandler } from '../files.mjs';
 import { createSyncHandler } from '../sync-handler.mjs';
-import { addVisit, createTrip } from '../../src/domain/trips.mjs';
+import { createLibrary } from '../library.mjs';
+import { addVisit, createTrip, updateTrip } from '../../src/domain/trips.mjs';
 import { makeProposal } from '../../src/domain/proposals.mjs';
 import { pilotCases } from '../../scripts/pilot-fixtures.mjs';
 
@@ -94,7 +97,7 @@ async function fixture(t, { files = false, invitations, remoteMcp, local = museu
     );
     const fill = (name, value) => page.getByLabel(name, { exact: true }).fill(value);
     const proposal = makeProposal(trip, [{
-      type: 'moveVisit', visitId: trip.days[0].visits[0].visitId, dayId: trip.days[1].dayId,
+      type: 'moveVisit', visitId: trip.days[0].visits[0].visitId, dayId: (trip.days[1] ?? trip.days[0]).dayId,
     }], 'move-lookout');
     const review = async (stale = false, source = proposal) => {
       await page.getByLabel('Review proposal file').setInputFiles({
@@ -898,16 +901,17 @@ test('language changes preserve private file selection, retention and a pending 
 test('an incomplete shared sign-out stays visible in both languages after a failed request', async t => {
   const { shared } = await import('../../src/i18n/shared.mjs');
   const { phone, trip } = await fixture(t);
-  const { page, tap } = await phone('partner');
+  const { page } = await phone('partner');
   let exits = 0;
   await page.route('**/shared/api', route => {
     if (route.request().postDataJSON().action !== 'signOut') return route.continue();
     exits++;
     return route.fulfill({ status: 503 });
   });
-  await tap('Sign out');
+  await page.getByRole('button', { name: 'Sign out', exact: true }).press('Enter');
   const warning = 'Sign-out incomplete. Sign out of the host and clear site data on this device.';
   await page.getByText(warning, { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'status');
   for (const language of ['es', 'en', 'es']) {
     await page.locator('#language').selectOption(language);
     assert.equal(await page.locator('#status').innerText(), language === 'es' ? shared[warning] : warning);
@@ -1503,6 +1507,143 @@ test('a missed Firestore notification still reports the latest revision at watch
   assert.equal(subscribed, 2);
 });
 
+for (const language of ['en', 'es']) {
+  test('accessible guest editor reorders a single day by keyboard and corrects a payment · ' + language, async t => {
+    const { trip, phone } = await fixture(t);
+    const { page } = await phone('partner');
+    const label = key => language === 'es' ? shared[key] : key;
+    const button = name => page.getByRole('button', { name, exact: true });
+    const field = key => ['Move to day', 'Position'].includes(key)
+      ? page.getByRole('combobox', { name: label(key), exact: true }) : page.getByLabel(label(key), { exact: true });
+    const press = value => page.keyboard.press(value);
+    const activate = async name => {
+      await keyboardTarget(page, button(name));
+      await press('Enter');
+    };
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.locator('#language').selectOption(language);
+    await activate(label('Move ') + 'Gallery');
+    await focused(field('Move to day'));
+    await page.keyboard.type(label('Day ') + '1');
+    await press('Tab');
+    await focused(field('Position'));
+    await page.keyboard.type(label('Before ').slice(0, 3));
+    assert.equal(await field('Position').inputValue(), '0');
+    await activate(label('Review move'));
+    await button(label('Approve move')).waitFor();
+    await focused(page.locator('#draft h2').first());
+    await activate(label('Approve move'));
+    const first = page.locator('#plan article').first();
+    await first.getByText('Gallery', { exact: true }).waitFor();
+    await visibleFocus(button(label('Move ') + 'Gallery'));
+    await activate(label('Rename ') + 'Lookout');
+    await focused(field('Activity name'));
+    await press('Escape');
+    await focused(button(label('Rename ') + 'Lookout'));
+    await activate(label('Add expense for day ') + '1');
+    await focused(field('Description'));
+    await activate(label('Save expense'));
+    await focused(field('Description'));
+    const required = label('Please complete this field.');
+    if (language === 'es') assert.ok(required && required !== 'Please complete this field.');
+    assert.equal(await page.locator('#draft-error[role=alert]').innerText(), required);
+    const description = await treeNode(page, 'textbox', label('Description'));
+    assert.equal(description.properties.invalid, 'true');
+    assert.equal(description.description, required);
+    assert.equal(await field('Description').getAttribute('aria-describedby'), 'draft-error');
+    await page.keyboard.type('Dock');
+    assert.equal(await field('Description').getAttribute('aria-invalid'), null);
+    assert.equal(await field('Description').getAttribute('aria-describedby'), null);
+    assert.equal(await page.locator('#draft-error').count(), 0);
+    await press('Tab');
+    await visibleFocus(field('Amount'));
+    await page.keyboard.type('oops');
+    await activate(label('Save expense'));
+    await focused(field('Amount'));
+    const amount = await treeNode(page, 'textbox', label('Amount'));
+    assert.equal(amount.properties.invalid, 'true');
+    assert.ok(amount.description.includes(label('Check the amount and currency.')));
+    await scale(page);
+    await scale(page, 'zoom');
+    await field('Amount').fill(language === 'es' ? '7,55' : '7.55');
+    assert.equal(await field('Amount').getAttribute('aria-invalid'), null);
+    await button(label('Save expense')).tap();
+    await page.getByText('Dock', { exact: true }).waitFor();
+    await focused(button(label('Add expense for day ') + '1'));
+    const saved = (await plans.load('host', trip.tripId)).trip;
+    assert.deepEqual(saved.days[0].visits.map(stop => stop.name), ['Gallery', 'Lookout']);
+    assert.deepEqual(saved.expenses.map(payment => payment.amountMinor), [755]);
+  });
+}
+
+test('accessible guest on WebKit can reorder a one-day itinerary while the viewer has no editing controls', async t => {
+  let local = createTrip({ title: 'Waterfront', startDate: '2038-04-01', endDate: '2038-04-01', currency: 'EUR' });
+  for (const name of ['Pier', 'Ferry']) local = addVisit(local, local.days[0].dayId, { name });
+  const { phone } = await fixture(t, { local });
+  const browser = await webkit.launch();
+  t.after(() => browser.close());
+  const viewer = await phone('reader', browser);
+  await scale(viewer.page);
+  assert.equal(await viewer.page.locator('#plan button').count(), 0);
+  const { page, tap } = await phone('partner', browser);
+  await page.locator('#language').selectOption('es');
+  await scale(page);
+  await tap(shared['Move '] + 'Pier');
+  await fits(page);
+  const position = page.getByRole('combobox', { name: shared.Position });
+  assert.equal(await position.inputValue(), '1');
+  await tap(shared['Review move']);
+  await tap(shared['Approve move']);
+  await page.locator('#plan article').first().getByText('Ferry', { exact: true }).waitFor();
+  await focused(page.getByRole('button', { name: shared['Move '] + 'Pier' }));
+  await viewer.text('Revision 2');
+  await viewer.page.locator('#plan article').first().getByText('Ferry', { exact: true }).waitFor();
+  assert.equal(await viewer.page.locator('#plan button').count(), 0);
+});
+
+test('accessible guest keeps text selection and focus when a new revision arrives in the background', async t => {
+  const { phone } = await fixture(t);
+  const a = await phone('partner'), b = await phone('host');
+  await a.tap('Rename Lookout');
+  const name = a.page.getByLabel('Activity name', { exact: true });
+  await name.fill('Upper overlook');
+  await a.page.keyboard.press('Shift+ArrowLeft');
+  await b.tap('Rename Gallery');
+  await b.fill('Activity name', 'Market');
+  await b.tap('Save activity');
+  await a.text('Revision 2');
+  await focused(name);
+  assert.deepEqual(await name.evaluate(input => [input.selectionStart, input.selectionEnd]), [13, 14]);
+  await a.page.keyboard.press('Escape');
+  await focused(a.page.getByRole('button', { name: 'Rename Lookout' }));
+});
+
+test('accessible guest sees a rejected write focused once after the access check', async t => {
+  const { phone } = await fixture(t);
+  const { page, tap, fill } = await phone('partner');
+  await page.route('**/shared/api', route => sharedAction(route.request()) === 'apply'
+    ? route.fulfill({ status: 422 }) : route.continue());
+  await page.evaluate(() => {
+    window.errorAlerts = 0;
+    new MutationObserver(records => {
+      for (const record of records) for (const node of record.addedNodes) {
+        if (node.matches?.('#draft-error[role=alert]')) window.errorAlerts++;
+      }
+    }).observe(document.querySelector('#draft'), { childList: true });
+  });
+  await tap('Rename Gallery');
+  await fill('Activity name', 'Keep this');
+  const watching = page.waitForRequest(request => sharedAction(request) === 'watch');
+  await tap('Save activity');
+  await watching;
+  const error = page.locator('#draft-error');
+  await focused(error);
+  assert.equal(await error.innerText(), 'The change was rejected. Check your draft.');
+  assert.equal(await page.evaluate(() => window.errorAlerts), 0);
+  await page.keyboard.press('Escape');
+  await focused(page.getByRole('button', { name: 'Rename Gallery' }));
+});
+
 test('a delayed replay of our own committed rename never presents a false conflict', async t => {
   const { phone, trip } = await fixture(t);
   const { page, tap, fill, text } = await phone('partner');
@@ -1612,6 +1753,208 @@ test('a full browser after an offline restart keeps the unpersisted completion t
   assert.equal((await plans.load('host', trip.tripId)).trip.visitFacts.length, 1);
 });
 
+async function renameInBackground(trip, page, label = key => key) {
+  const { trip: latest } = await plans.load('host', trip.tripId);
+  const visitId = trip.days[0].visits[1].visitId;
+  await plans.apply('host', trip.tripId, {
+    key: crypto.randomUUID(), base: baseOf(latest),
+    operation: { type: 'edit', visitId, changes: { name: 'Gallery ' + latest.revision } },
+  });
+  await page.getByText(label('Revision ') + (latest.revision + 1), { exact: true }).waitFor({ timeout: 20000 });
+}
+
+for (const [language, engine] of [['en', chromium], ['es', webkit]]) {
+  test('shared focus follows live draft buttons and falls back when Save is disabled · ' + language, async t => {
+    const { phone, trip } = await fixture(t);
+    const browser = await engine.launch();
+    t.after(() => browser.close());
+    const { page, tap } = await phone('partner', browser);
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.locator('#language').selectOption(language);
+    const label = key => language === 'es' ? shared[key] : key;
+    const button = key => page.getByRole('button', { name: label(key), exact: true });
+    await tap(label('Rename ') + 'Lookout');
+    await page.getByLabel(label('Activity name'), { exact: true }).fill('My private draft');
+    if (language === 'en') await page.keyboard.press('Tab');
+    else await button('Save activity').focus();
+    await focused(button('Save activity'));
+    await renameInBackground(trip, page, label);
+    assert.ok(await button('Save activity').isDisabled());
+    await focused(page.locator('#draft-heading'));
+    for (const key of ['Cancel draft', 'Compare with latest']) {
+      await button(key).focus();
+      await renameInBackground(trip, page, label);
+      await focused(button(key));
+    }
+    await fits(page);
+    await page.keyboard.press('Escape');
+    await focused(page.getByRole('button', { name: label('Rename ') + 'Lookout', exact: true }));
+    assert.equal((await plans.load('host', trip.tripId)).trip.days[0].visits[0].name, 'Lookout');
+  });
+}
+
+test('shared focus preserves the proposal picker then the completion fallback heading across revisions', async t => {
+  const { phone, trip } = await fixture(t);
+  const { page, tap, text } = await phone('partner');
+  await scale(page);
+  const file = page.getByLabel('Review proposal file', { exact: true });
+  await keyboardTarget(page, file);
+  await renameInBackground(trip, page);
+  await focused(file);
+  await tap('Complete Lookout');
+  await tap('Confirm visit');
+  await text('Revision 3');
+  const heading = page.locator('#summary h1');
+  await focused(heading);
+  const scroll = await page.evaluate(() => scrollY);
+  await renameInBackground(trip, page);
+  await focused(heading);
+  assert.equal(await page.evaluate(() => scrollY), scroll);
+  await page.locator('#language').focus();
+  await renameInBackground(trip, page);
+  await focused(page.locator('#language'));
+  await fits(page);
+});
+
+test('shared focus stays on Retry while access is checked and lands on the heading when it disappears', async t => {
+  const { phone } = await fixture(t);
+  const { page, text } = await phone('partner');
+  await page.setViewportSize({ width: 320, height: 640 });
+  await visibility(page, true);
+  let reads = 0;
+  const held = Promise.withResolvers();
+  await page.route('**/shared/api', async route => {
+    if (sharedAction(route.request()) === 'load') {
+      if (++reads === 1) return route.fulfill({ status: 422, body: '{}' });
+      await held.promise;
+    }
+    return route.continue();
+  });
+  await visibility(page, false);
+  await text('Access check failed · select Retry');
+  const retry = page.getByRole('button', { name: 'Retry', exact: true });
+  try {
+    await retry.focus();
+    await page.keyboard.press('Enter');
+    await text('Connecting…');
+    await visibleFocus(retry);
+  } finally { held.resolve(); }
+  await text('Confirmed');
+  await focused(page.locator('#summary h1'));
+  assert.equal(reads, 2);
+});
+
+test('shared focus stays with the selected delay action as the language changes', async t => {
+  const { phone } = await fixture(t, { local: dinnerTrip() });
+  const { page, tap, fill } = await phone('partner');
+  await page.setViewportSize({ width: 320, height: 640 });
+  const change = language => page.locator('#language').evaluate((input, language) => {
+    input.value = language;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }, language);
+  const button = name => page.getByRole('button', { name, exact: true });
+  await tap('Compare after a delay on day 1');
+  await fill('Delay (min)', '50');
+  await button('Compare options').focus();
+  await change('es');
+  await focused(button(shared['Compare options']));
+  await page.keyboard.press('Enter');
+  await button(shared['Review '] + shared['Keep one more stop']).focus();
+  await change('en');
+  await focused(button('Review Keep one more stop'));
+  await page.keyboard.press('Enter');
+  await button('Back to options').focus();
+  await change('es');
+  await focused(button(shared['Back to options']));
+  await fits(page);
+});
+
+test('shared focus and Escape preserve an unseen draft until reconnection or explicit discard', async t => {
+  const { phone, trip } = await fixture(t);
+  const { page, tap, text, fill } = await phone('partner');
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.getByText('Offline access', { exact: true }).click();
+  await tap('Save day offline');
+  await page.getByText(/Saved day · Revision 1/).waitFor();
+  await tap('Rename Lookout');
+  await fill('Activity name', 'Offline draft');
+  const offline = async () => {
+    await page.evaluate(() => window.dispatchEvent(new Event('offline')));
+    await visibility(page, true);
+    await visibility(page, false);
+    await text('Offline · waiting to check access');
+  };
+  const discard = page.getByRole('button', { name: 'Discard hidden draft', exact: true });
+  await offline();
+  await discard.focus();
+  await page.keyboard.press('Escape');
+  assert.ok(await discard.isVisible());
+  await focused(discard);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Offline draft/);
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await text('Confirmed');
+  assert.equal(await page.getByLabel('Activity name', { exact: true }).inputValue(), 'Offline draft');
+  await offline();
+  await discard.focus();
+  await page.keyboard.press('Enter');
+  await tap('Complete Gallery');
+  await page.keyboard.press('Escape');
+  await focused(page.getByRole('button', { name: 'Complete Gallery', exact: true }));
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await text('Confirmed');
+  assert.equal(await page.locator('#draft input').count(), 0);
+  assert.deepEqual((await plans.load('host', trip.tripId)).trip, trip);
+});
+
+for (const request of ['preview', 'delay']) {
+  test('shared focus stays in the waiting editor without stealing focus on ' + request + ' completion', async t => {
+    const delay = request === 'delay';
+    const { phone } = await fixture(t, { local: delay ? dinnerTrip() : museumWeekend() });
+    const { page, tap, fill } = await phone('partner');
+    await page.setViewportSize({ width: 320, height: 640 });
+    const held = Promise.withResolvers();
+    await page.route('**/shared/api', async route => {
+      if (sharedAction(route.request()) === request) await held.promise;
+      return route.continue();
+    });
+    await tap(delay ? 'Compare after a delay on day 1' : 'Move Lookout');
+    if (delay) await fill('Delay (min)', '50');
+    const menu = page.locator('#language');
+    try {
+      const waiting = page.waitForRequest(req => sharedAction(req) === request);
+      await page.getByRole('button', { name: delay ? 'Compare options' : 'Review move', exact: true }).press('Enter');
+      await waiting;
+      await focused(page.locator('#draft-heading'));
+      await page.keyboard.press('Escape');
+      assert.ok(await page.locator('#draft-heading').isVisible());
+      await menu.focus();
+    } finally { held.resolve(); }
+    await page.getByRole('button', { name: delay ? 'Review Keep one more stop' : 'Approve move' }).waitFor();
+    await focused(menu);
+  });
+}
+
+test('shared focus resumes the same field after a scoped access check unless the user moved on', async t => {
+  const { phone } = await fixture(t);
+  const { page, tap, fill, text } = await phone('partner');
+  const field = page.getByLabel('Activity name', { exact: true }), menu = page.locator('#language');
+  await tap('Rename Gallery');
+  await fill('Activity name', 'North gallery');
+  await field.evaluate(node => node.setSelectionRange(1, 4, 'backward'));
+  await visibility(page, true);
+  await focused(page.locator('#status'));
+  await visibility(page, false);
+  await text('Confirmed');
+  await focused(field);
+  assert.deepEqual(await field.evaluate(node => [node.selectionStart, node.selectionEnd, node.selectionDirection]),
+    [1, 4, 'backward']);
+  await visibility(page, true);
+  await menu.focus();
+  await visibility(page, false);
+  await text('Confirmed');
+  await focused(menu);
+});
+
 for (const stage of ['installing', 'waiting', 'late update', 'stalled']) {
   test('saving through a slow legacy shell upgrade · ' + stage, async t => {
     const { phone, trip } = await fixture(t);
@@ -1692,5 +2035,344 @@ for (const scenario of ['extra release', 'missing shell', 'incomplete shell']) {
       assert.equal(await page.evaluate(() => localStorage.getItem('travel-planner:single-day:v1')), before);
       if (scenario === 'missing shell') assert.ok(!await page.evaluate(name => caches.has(name), activeKey));
     }
+  });
+}
+
+test('a draft error stays linked without repeated alerts on revision, resume or translation', async t => {
+  const { phone, trip } = await fixture(t);
+  const { page, tap, fill } = await phone('partner');
+  await tap('Add expense for day 1');
+  await fill('Description', 'Ferry');
+  await fill('Amount', 'oops');
+  await tap('Save expense');
+  const error = page.locator('#draft-error');
+  const field = page.locator('#draft [name=amount]');
+  await focused(field);
+  assert.equal(await error.getAttribute('role'), 'alert');
+  await renameInBackground(trip, page);
+  await focused(field);
+  assert.equal(await error.getAttribute('role'), null);
+  await visibility(page, true);
+  await visibility(page, false);
+  await focused(field);
+  assert.equal(await error.getAttribute('role'), null);
+  await page.locator('#language').selectOption('es');
+  assert.equal(await error.getAttribute('role'), null);
+  assert.equal(await field.getAttribute('aria-describedby'), 'draft-error');
+  const node = await treeNode(page, 'textbox', shared.Amount);
+  assert.equal(node.properties.invalid, 'true');
+  assert.equal(node.description, shared['Check the amount and currency.']);
+  await field.fill('4,50');
+  assert.equal(await error.count(), 0);
+  await tap(shared['Compare with latest']);
+  await field.fill('oops');
+  await tap(shared['Save expense']);
+  assert.equal(await error.getAttribute('role'), 'alert');
+  await focused(field);
+  assert.equal((await plans.load('host', trip.tripId)).trip.expenses.length, 0);
+});
+
+test('the guest announces the delay failure once and keeps the translated text visible', async t => {
+  const { phone } = await fixture(t, { local: dinnerTrip() });
+  const { page, tap, fill } = await phone('partner');
+  await page.route('**/shared/api', route => sharedAction(route.request()) === 'delay'
+    ? route.fulfill({ status: 422 }) : route.continue());
+  await tap('Compare after a delay on day 1');
+  await fill('Delay (min)', '50');
+  await tap('Compare options');
+  const error = page.locator('#draft-error');
+  await error.waitFor();
+  assert.equal(await error.getAttribute('role'), 'alert');
+  const original = await error.innerText();
+  await page.locator('#language').selectOption('es');
+  assert.equal(await error.innerText(), shared[original]);
+  assert.equal(await error.getAttribute('role'), null);
+  await tap(shared['Compare options']);
+  await page.locator('#draft-error[role=alert]').waitFor();
+});
+
+async function movingGuest(t) {
+  const start = museumWeekend();
+  const target = start.days[1].dayId;
+  const local = addVisit(addVisit(start, target, { name: 'Pier' }), target, { name: 'Ferry' });
+  const { trip, phone } = await fixture(t, { local });
+  const guest = await phone('partner');
+  const owner = await phone('host');
+  const { page, tap } = guest;
+  const previews = [];
+  page.on('request', request => {
+    if (sharedAction(request) === 'preview') previews.push(request.postDataJSON().input.operations[0]);
+  });
+  await page.setViewportSize({ width: 320, height: 640 });
+  await tap('Move Gallery');
+  const position = page.getByRole('combobox', { name: 'Position', exact: true });
+  await position.selectOption({ label: 'Before Ferry' });
+  const order = async () => (await plans.load('host', trip.tripId)).trip.days[1].visits.map(v => v.name);
+  return { guest, owner, position, previews, order };
+}
+
+for (const reviewed of [false, true]) {
+  test('shared move anchor follows the chosen stop when another leaves the day · ' + reviewed, async t => {
+    const { guest, owner, position, previews, order } = await movingGuest(t);
+    const { page, tap, text } = guest;
+    if (reviewed) {
+      await tap('Review move');
+      await page.getByRole('button', { name: 'Approve move' }).waitFor();
+    } else await position.focus();
+    await owner.tap('Move Pier');
+    await owner.tap('Review move');
+    await owner.tap('Approve move');
+    await text('Revision 2');
+    if (!reviewed) {
+      await focused(position);
+      assert.equal(await position.locator('option:checked').innerText(), 'Before Ferry');
+    }
+    await tap('Recompute proposal');
+    await page.getByRole('button', { name: 'Approve move', disabled: false }).waitFor();
+    assert.equal(previews.at(-1).index, 0);
+    await tap('Approve move');
+    await text('Revision 3');
+    assert.deepEqual(await order(), ['Gallery', 'Ferry']);
+    await focused(page.getByRole('button', { name: 'Move Gallery' }));
+  });
+}
+
+test('Last follows the current end after an extra visit arrives during a reviewed move', async t => {
+  const { guest, owner, position, previews, order } = await movingGuest(t);
+  const { page, tap, text } = guest;
+  await position.selectOption({ label: 'Last' });
+  await tap('Review move');
+  await page.getByRole('button', { name: 'Approve move' }).waitFor();
+  await owner.tap('Move Lookout');
+  await owner.tap('Review move');
+  await owner.tap('Approve move');
+  await text('Revision 2');
+  await tap('Recompute proposal');
+  await page.getByRole('button', { name: 'Approve move', disabled: false }).waitFor();
+  assert.equal(previews.at(-1).index, 3);
+  await tap('Approve move');
+  await text('Revision 3');
+  assert.deepEqual(await order(), ['Pier', 'Ferry', 'Lookout', 'Gallery']);
+});
+
+for (const [reviewed, event] of [[false, 'completion'], [true, 'completion'], [true, 'move']]) {
+  test('shared move anchor requires another explicit choice after ' + event + ' · ' + reviewed, async t => {
+    const { guest, owner, position, previews, order } = await movingGuest(t);
+    const { page, tap, text } = guest;
+    if (reviewed) {
+      await tap('Review move');
+      await page.getByRole('button', { name: 'Approve move' }).waitFor();
+    } else await position.focus();
+    if (event === 'move') {
+      await owner.tap('Move Ferry');
+      await owner.tap('Review move');
+      await owner.tap('Approve move');
+    } else {
+      await owner.tap('Complete Ferry');
+      await owner.tap('Confirm visit');
+    }
+    await text('Revision 2');
+    assert.equal(await page.getByRole('button', { name: 'Recompute proposal' }).count(), 0);
+    assert.ok(await page.locator('#shared-submit').isDisabled());
+    assert.equal(await position.inputValue(), '');
+    assert.ok(await position.locator('option:checked').innerText());
+    assert.equal(await position.getAttribute('aria-invalid'), 'true');
+    assert.equal(previews.length, Number(reviewed));
+    await page.locator('#language').selectOption('es');
+    const translated = page.getByRole('combobox', { name: shared.Position });
+    const notice = shared['The chosen position is unavailable. Choose another position before reviewing.'];
+    assert.equal((await treeNode(page, 'combobox', shared.Position)).description, notice);
+    await fits(page);
+    await translated.focus();
+    await page.keyboard.type(shared['Before '].slice(0, 3));
+    await focused(translated);
+    assert.equal(await translated.getAttribute('aria-invalid'), null);
+    await tap(shared['Recompute proposal']);
+    await page.getByRole('button', { name: shared['Approve move'], disabled: false }).waitFor();
+    assert.equal(previews.at(-1).index, 0);
+    await tap(shared['Approve move']);
+    await page.getByText(shared['Revision '] + '3', { exact: true }).waitFor();
+    assert.deepEqual(await order(), event === 'move' ? ['Gallery', 'Pier'] : ['Gallery', 'Pier', 'Ferry']);
+  });
+}
+
+async function delayedGuestAction(t, engine, request) {
+  const delay = request === 'delay', save = request === 'apply';
+  const { phone } = await fixture(t, { local: delay ? dinnerTrip() : museumWeekend() });
+  const browser = await engine.launch();
+  t.after(() => browser.close());
+  const { page, tap, fill } = await phone('partner', browser);
+  await page.setViewportSize({ width: 320, height: 360 });
+  const release = Promise.withResolvers();
+  t.after(() => release.resolve());
+  await page.route('**/shared/api', async route => {
+    if (sharedAction(route.request()) === request) await release.promise;
+    await route.continue();
+  });
+  await tap(delay ? 'Compare after a delay on day 1' : save ? 'Rename Gallery' : 'Move Lookout');
+  if (delay) await fill('Delay (min)', '50');
+  if (save) await fill('Activity name', 'City gallery');
+  const waiting = page.waitForRequest(req => sharedAction(req) === request);
+  await tap(delay ? 'Compare options' : save ? 'Save activity' : 'Review move');
+  await waiting;
+  const reply = page.getByRole('button', {
+    name: delay ? 'Review Keep one more stop' : save ? 'Rename City gallery' : 'Approve move', exact: true,
+  });
+  async function finish() {
+    release.resolve();
+    await reply.waitFor();
+  }
+  return { page, finish, reply };
+}
+
+for (const request of ['preview', 'delay', 'apply']) {
+  for (const engine of [chromium, webkit]) {
+    test(engine.name() + ' keeps the guest reading the itinerary while waiting for ' + request, async t => {
+      const { page, finish } = await delayedGuestAction(t, engine, request);
+      const reading = request === 'apply' ? page.locator('#plan article strong').last() : page.locator('#plan section h2').first();
+      await reading.evaluate(node => node.scrollIntoView({ block: 'center' }));
+      if (engine === webkit) await reading.tap();
+      else await reading.click();
+      assert.ok(await page.evaluate(() => document.activeElement === document.body));
+      const top = (await reading.boundingBox()).y;
+      await finish();
+      assert.ok(await page.evaluate(() => document.activeElement === document.body));
+      const offset = (await reading.boundingBox()).y - top;
+      assert.ok(Math.abs(offset) <= 2, 'Reading position changed by ' + offset);
+    });
+  }
+
+  test('WebKit tap stays in the panel when the guest waits for ' + request, async t => {
+    const { page, finish, reply } = await delayedGuestAction(t, webkit, request);
+    const heading = page.locator('#draft-heading');
+    await focused(heading);
+    await finish();
+    await focused(request === 'apply' ? reply : heading);
+  });
+}
+
+for (const reviewed of [false, true]) {
+  test('a shortened trip describes the missing day and requires a fresh selection · ' + reviewed, async t => {
+    const { phone, trip } = await fixture(t);
+    const { page, tap, text } = await phone('partner');
+    await page.setViewportSize({ width: 320, height: 640 });
+    await tap('Move Lookout');
+    if (reviewed) {
+      await tap('Review move');
+      await page.getByRole('button', { name: 'Approve move' }).waitFor();
+    }
+    const library = createLibrary({ db, access, ownerUid: 'host', pilotTripId: trip.tripId });
+    await library({ uid: 'host', token: 'host' }, {
+      action: 'save', trip: updateTrip(trip, { endDate: trip.startDate }), expectedRevision: trip.revision,
+    });
+    await text('Revision 2');
+    const day = page.locator('#draft [name=dayId]');
+    const position = page.locator('#draft [name=index]');
+    if (!reviewed) await focused(day);
+    const error = 'The chosen day is no longer in this trip. Choose another day.';
+    for (const language of ['en', 'es']) {
+      const label = key => language === 'es' ? shared[key] : key;
+      await page.locator('#language').selectOption(language);
+      assert.equal(await day.inputValue(), '');
+      assert.equal(await day.locator('option:checked').innerText(), label('Choose a day from this trip.'));
+      assert.equal(await day.getAttribute('aria-describedby'), 'move-day-error');
+      assert.ok(await position.isDisabled());
+      assert.equal(await position.getAttribute('aria-invalid'), null);
+      assert.equal(await page.locator('#move-position-error').count(), 0);
+      const node = await treeNode(page, 'combobox', label('Move to day'));
+      assert.equal(node.properties.invalid, 'true');
+      assert.equal(node.description, label(error));
+      assert.equal(await page.locator('#shared-compare-latest').count(), 0);
+      assert.ok(await page.locator('#shared-submit').isDisabled());
+      await fits(page);
+    }
+    await day.focus();
+    await page.keyboard.type(shared['Day '] + '1');
+    await focused(day);
+    assert.ok(await position.isEnabled());
+    assert.equal(await day.getAttribute('aria-invalid'), null);
+    assert.equal(await day.getAttribute('aria-describedby'), null);
+    assert.equal(await page.locator('#move-day-error').count(), 0);
+    await tap(shared['Recompute proposal']);
+    await tap(shared['Approve move']);
+    await text(shared['Revision '] + '3');
+    const saved = (await plans.load('host', trip.tripId)).trip;
+    assert.equal(saved.days.length, 1);
+    assert.deepEqual(saved.days[0].visits.map(visit => visit.name), ['Gallery', 'Lookout']);
+  });
+}
+
+test('invalid proposal files expose one translated error through background revisions and retries', async t => {
+  const { phone, trip } = await fixture(t);
+  const { page } = await phone('partner');
+  const file = page.locator('#shared-proposal');
+  const warning = page.locator('#shared-proposal-error');
+  const message = 'Choose a single move proposal for this trip.';
+  for (const contents of ['{', '{"tripId":"other"}']) {
+    await file.setInputFiles({ name: 'invalid.json', mimeType: 'application/json', buffer: Buffer.from(contents) });
+    await page.getByRole('alert').filter({ hasText: message }).waitFor({ timeout: 1600 });
+    assert.equal(await file.getAttribute('aria-invalid'), 'true');
+    assert.equal(await file.getAttribute('aria-describedby'), 'shared-proposal-error');
+    assert.equal(await warning.count(), 1);
+    assert.equal(await page.getByLabel('Review proposal file', { exact: true }).count(), 1);
+  }
+  await renameInBackground(trip, page);
+  assert.equal(await warning.innerText(), message);
+  assert.equal(await warning.getAttribute('role'), null);
+  await page.locator('#language').selectOption('es');
+  assert.equal(await warning.innerText(), shared[message]);
+  assert.equal(await warning.getAttribute('role'), null);
+  assert.equal(await file.getAttribute('aria-describedby'), 'shared-proposal-error');
+  assert.equal((await plans.load('host', trip.tripId)).trip.revision, trip.revision + 1);
+});
+
+for (const finishHidden of [false, true]) {
+  test('a pending invitation keeps its status through an access check · hidden reply ' + finishHidden, async t => {
+    const entered = Promise.withResolvers(), released = Promise.withResolvers();
+    const { phone } = await fixture(t, {
+      async invitations({ input }) {
+        if (input.action === 'invite') {
+          entered.resolve();
+          await released.promise;
+        }
+        return { members: [] };
+      },
+    });
+    const { page, text, tap, fill } = await phone('host');
+    try {
+      await tap('Manage access');
+      const address = page.getByLabel('Google account email');
+      await fill('Google account email', ['friend','example.invalid'].join('@'));
+      await focused(address);
+      await visibility(page, true);
+      const status = page.locator('#status');
+      await focused(status);
+      await visibility(page, false);
+      await text('Confirmed');
+      await focused(address);
+      await tap('Invite');
+      await entered.promise;
+      const result = page.locator('#extensions .invitations [role=status]');
+      await focused(result);
+      await visibility(page, true);
+      await focused(status);
+      if (finishHidden) {
+        released.resolve();
+        await page.getByText(/Invitation saved/).waitFor({ state: 'attached' });
+      }
+      await visibility(page, false);
+      await text('Confirmed');
+      await focused(result);
+      released.resolve();
+      await page.getByText(/Invitation saved/).waitFor();
+      await focused(result);
+      await address.focus();
+      await visibility(page, true);
+      const language = page.locator('#language');
+      await language.focus();
+      await visibility(page, false);
+      await text('Confirmed');
+      await focused(language);
+    } finally { released.resolve(); }
   });
 }

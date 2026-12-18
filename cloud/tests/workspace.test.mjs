@@ -543,7 +543,7 @@ test('a guest follows a private link, edits one itinerary and sees no other trip
   const latest = await owner.json({ action: 'load', tripId });
   assert.equal(latest.trip.days[0].visits[0].name, 'Museum garden');
   await button('My trips').click();
-  await button('Open to edit').waitFor();
+  await button('Open to edit · ' + trip.title).waitFor();
   assert.equal(await page.getByText('Original trip').count(), 0);
   assert.equal(await button('Create my trip').count(), 0);
   assert.equal(await button('Cloud usage').count(), 0);
