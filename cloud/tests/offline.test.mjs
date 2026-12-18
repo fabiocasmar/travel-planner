@@ -1009,3 +1009,30 @@ test('empty day zones survive reload without changing the single-day or queued m
   assert.ok(store.replace(current, { ...current, sealed: true }));
   assert.deepEqual(reopen().read().pending, current.pending);
 });
+
+test('reader keeps an unsent batch editable after a failed check and locks the exact sent batch through a reload', async () => {
+  for (const interrupted of ['load', 'apply']) {
+    const { store, snapshot, reopen } = personalDays();
+    store.save(snapshot, ['day0', 'day1']);
+    store.confirm('visit0', '2038-03-20');
+    const original = store.read().pending;
+    const result = await reconcileDays(store, async action => {
+      if (action === interrupted) throw Object.assign(new Error(), { status: 503 });
+      assert.equal(action, 'load');
+      return structuredClone(snapshot);
+    });
+    assert.equal(result, 'waiting');
+    const next = reopen();
+    assert.deepEqual(next.read().pending, original);
+    if (interrupted === 'load') {
+      assert.equal(next.read().sealed, false);
+      next.confirm('visit1', '2038-03-21');
+      assert.equal(next.read().pending.key, original.key);
+      assert.equal(next.read().pending.operation.completions.length, 2);
+    } else {
+      assert.equal(next.read().sealed, true);
+      assert.throws(() => next.confirm('visit1', '2038-03-21'));
+      assert.deepEqual(next.read().pending, original);
+    }
+  }
+});

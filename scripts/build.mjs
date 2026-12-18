@@ -134,7 +134,7 @@ export async function buildClient(directory, { withExample = false, hosted = fal
   if (hosted) {
     files.set('index.html', files.get('index.html')
       .replace('data-storage="local"', 'data-storage="cloud"')
-      .replace("default-src 'none';", "default-src 'none'; connect-src 'self';")
+      .replace("default-src 'none';", "default-src 'none'; manifest-src 'self'; worker-src 'self'; connect-src 'self';")
       .replace('Local mode', 'Cloud'));
     files.set('styles.css', files.get('styles.css') + '\n' + checkCore(read(root, 'src/ui/hosted.css')));
     return files;
