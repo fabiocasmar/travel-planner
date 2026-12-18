@@ -339,7 +339,7 @@ Firestore rules on a local emulator. See [versioned shared trips](docs/shared-tr
 The [shared trip view](docs/device-sync.md) is a separate page for a trusted
 host with a signed-in session. It listens for saved changes, protects an open
 draft when another editor changes the trip and retries interrupted writes.
-Run the root install and Chromium setup before the shared browser tests.
+Install the root dependencies, Chromium and WebKit before the shared browser tests.
 
 The [Google sign-in pilot](docs/google-sign-in.md) lets the owner admit a
 specific Google account as a viewer or editor. Share the sign-in address
@@ -372,7 +372,7 @@ the mobile checks, install both engines with
 ## Verify locally
 
 Use the version pinned in `.nvmrc` (currently Node.js 24.14.0) to reproduce pull
-request checks. After `npm ci` and the one-time Chromium install, run `npm run verify`
+request checks. After `npm ci` and installing Chromium and WebKit, run `npm run verify`
 from a full checkout. The [read-only workflow](.github/workflows/verify.yml) runs
 without deployment permissions or provider secrets. The separate local
 `npm run verify:release` also checks Git identities. Neither command publishes files.
@@ -382,12 +382,11 @@ For individual checks, use the commands below.
 ```sh
 npm test
 npm run privacy -- dist
-npx --no-install playwright-core install chromium
+npx --no-install playwright-core install chromium webkit
 npm run test:browser
 ```
 
-The browser install is a one-time development step if Chromium is absent from the
-Playwright cache. The browser tests use offline builds and an isolated loopback server
+Install both browsers once per Playwright version. The browser tests use offline builds and an isolated loopback server
 for local MCP. Run the privacy check from a full Git checkout after staging intended files.
 See the [privacy review](docs/privacy.md) and [client contracts](docs/architecture.md).
 
