@@ -39,6 +39,22 @@ test('today follows the local calendar, retains a late stop and advances only on
   assert.equal(todayPlan(trip, Date.parse('2030-03-01T23:00Z')).state, 'outside');
 });
 
+test('departure guidance follows the last recorded stop on this day, even after out-of-order visits', () => {
+  const trip = tour(), now = Date.parse('2030-03-01T05:00Z');
+  trip.routeData.legs.push({ dayId: 'd', fromId: 'v1', toId: 'v2', mode: 'walking', minutes: 30 });
+  trip.days.push({ dayId: 'other', date: '2030-03-02', visits: [{ visitId: 'elsewhere' }] });
+  const plan = (...ids) => {
+    trip.visitFacts = ids.map(visitId => ({ visitId }));
+    const { stop, departure } = todayPlan(trip, now);
+    return [stop.visitId, departure?.time ?? null];
+  };
+  assert.deepEqual(plan('elsewhere'), ['v0', '06:50']);
+  assert.deepEqual(plan('v1'), ['v0', null]);
+  assert.deepEqual(plan('v1', 'v0'), ['v2', null]);
+  assert.deepEqual(plan('v0', 'v1', 'elsewhere'), ['v2', '08:30']);
+  assert.deepEqual(plan('v2', 'v0'), ['v1', '07:35']);
+});
+
 test('today resolves real elapsed minutes across daylight saving and refuses missing or repeated clocks', () => {
   const spring = tour('2026-03-29');
   const stop = spring.days[0].visits[0];
@@ -120,6 +136,7 @@ test('a multi-zone day can contain a completed stop and a later active stop acro
   const current = todayPlan(trip, time);
   assert.equal(current.stop.visitId, 'v1');
   assert.equal(current.clock.date, trip.days[0].date);
+  assert.equal(current.departure, null, 'The preceding stop has not been visited');
   trip.visitFacts = [{ visitId: 'v1' }];
   assert.equal(todayPlan(trip, time).state, 'finished');
 });

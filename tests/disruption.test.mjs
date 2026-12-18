@@ -7,7 +7,7 @@ import { addExpense, addVisit, createTrip, toBackup } from '../src/domain/trips.
 import { confirmVisit, editVisit, pendingVisits, postponeVisit, upcomingVisits } from '../src/domain/visits.mjs';
 import { replacementForDay, searchRecovery } from '../src/domain/recovery.mjs';
 import { weatherStops } from '../src/domain/weather.mjs';
-import { clock, gallery, now, longerWalks } from './delay-fixture.mjs';
+import { clock, gallery, now, longerWalks, transitWalks } from './delay-fixture.mjs';
 import { dayInZone, zones } from './disruption-zones.mjs';
 
 const options = (report, query, time = now) => ({ canEdit: true, now: time, disruption: { proof: report.proof, query } });
@@ -235,6 +235,33 @@ test('a disruption ranks a replacement by walking while ordinary recovery still 
   assert.equal(option.route.travelMinutes, 47);
 });
 
+test('an unknown walk cannot displace a replacement slot with complete walking times', () => {
+  const { trip, query, id, dayId, lookout, book, dinner, leg } = workshopCase('transit');
+  const candidate = configureRoute(trip, { legs: [
+    { ...leg(null, id, 10), mode: 'transit', walkingMinutes: null }, leg(id, lookout, 10),
+    { ...leg(lookout, id, 12), mode: 'transit', walkingMinutes: 0 }, leg(id, dinner, 20),
+  ] });
+  const skipped = postponeVisit(candidate, book);
+  assert.equal(replacementForDay(skipped, dayId, id, now).index, 1);
+  for (const reason of ['cancel', 'rain']) {
+    const [choice] = compareDisruption(candidate, dayId, { ...query, reason, observed: true }).options;
+    assert.deepEqual(choice.route.order, [lookout, id, dinner]);
+    assert.equal(choice.route.walkingMinutes, 35);
+  }
+  const ordinary = searchRecovery(skipped, id, { now, preference: 'walking', dayId });
+  assert.deepEqual(ordinary.verified.map(row => row.extraWalkingMinutes), [null, 0]);
+});
+
+test('among equally disruptive choices an unknown walk ranks behind a known walk', () => {
+  const { trip, query, id, dayId, lookout, dinner, leg } = workshopCase('transit');
+  const candidate = configureRoute(trip, { legs: [
+    { ...leg(lookout, id, 12), mode: 'transit', walkingMinutes: null }, leg(id, dinner, 15),
+  ] });
+  const result = compareDisruption(candidate, dayId, query);
+  assert.deepEqual(result.options.map(item => [item.skipped.length, item.route.walkingMinutes]),
+    [[1, 35], [1, null], [2, 10]]);
+});
+
 test('a cancellation can use an explicitly selected verified pending replacement without touching other days', async () => {
   const fixture = gallery();
   const { dayId, book, dinner, lookout, leg } = fixture;
@@ -434,6 +461,60 @@ for (const [direct, delayMinutes, expected] of [[20, 0, 20], [null, 0, 25], [20,
     assert.deepEqual(trip, before);
   });
 }
+
+test('fatigue excludes a skip with an unknown walk but retains an explicit zero', async () => {
+  const { trip, dayId, book } = transitWalks();
+  const query = { ...clock, delayMinutes: 0, reason: 'fatigue' };
+  const result = compareDisruption(trip, dayId, query);
+  assert.equal(result.original.walkingMinutes, 30);
+  assert.deepEqual(result.options.map(item => item.route.walkingMinutes), [0]);
+  assert.equal(result.minimumExcludedWalk, null);
+  const { options: choices } = compareDisruption(trip, dayId, { ...query, reason: 'cancel', visitId: book });
+  const skip = choices.find(choice => choice.skipped.length === 1);
+  assert.equal(skip.route.status, 'verified');
+  assert.equal(skip.route.travelMinutes, 35);
+  assert.equal(skip.route.walkingMinutes, null);
+  assert.equal(skip.route.legs.at(-1).walkingMinutes, null);
+  await assert.rejects(previewProposal(trip, action(trip, skip), options(result, query)), /replan changed/);
+});
+
+test('an unknown walk on the original route cannot exclude known fatigue alternatives', () => {
+  const { trip, dayId } = transitWalks({ original: null, skip: 20, direct: 36 });
+  const result = compareDisruption(trip, dayId, { ...clock, delayMinutes: 0, reason: 'fatigue' });
+  assert.equal(result.original.walkingMinutes, null);
+  assert.deepEqual(result.options.map(item => item.route.walkingMinutes), [35, 36]);
+  assert.equal(result.minimumExcludedWalk, null);
+});
+
+test('an unknown walk on the return affects the whole day and the walking limit', () => {
+  const { trip, dayId, dinner, leg, book } = gallery();
+  const route = configureRoute(trip, {
+    days: [{ dayId, returnTo: 'Station', returnMode: 'train' }],
+    legs: [{ ...leg(dinner, null, 10), mode: 'train', walkingMinutes: null }],
+  });
+  const query = { ...clock, delayMinutes: 0, reason: 'cancel', visitId: book };
+  const result = compareDisruption(route, dayId, query);
+  assert.equal(result.original.walkingMinutes, null);
+  assert.equal(result.original.travelMinutes, 50);
+  assert.equal(result.options.length, 2);
+  assert.ok(result.options.every(choice => choice.route.walkingMinutes === null));
+  const fatigue = compareDisruption(route, dayId, { ...query, reason: 'fatigue' });
+  assert.deepEqual(fatigue.options, []);
+  assert.ok(fatigue.blockers.some(message => message.includes('walking minutes')));
+  assert.equal(fatigue.minimumExcludedWalk, null);
+  const limited = configureRoute(route, { days: [{ dayId, walkingLimit: 36 }] });
+  const constrained = compareDisruption(limited, dayId, query);
+  assert.ok(constrained.original.blockers.includes('Daily walking limit exceeded.'));
+  assert.deepEqual(constrained.options, []);
+  assert.ok(constrained.blockers.some(message => message.includes('walking limit')));
+});
+
+test('a delay walking preference ranks an unknown walk after a known walk', () => {
+  const { trip, dayId } = transitWalks({ skip: 4, direct: null });
+  const result = compareDelay(trip, dayId, { ...clock, delayMinutes: 0, goal: 'walk' });
+  assert.equal(result.recommended, 'keep');
+  assert.deepEqual(result.options.map(item => item.walkingMinutes), [null, 19]);
+});
 
 test('fatigue avoids a walking warning for equal, shorter, unavailable or incomparable routes', () => {
   const query = { ...clock, delayMinutes: 0, reason: 'fatigue' };
