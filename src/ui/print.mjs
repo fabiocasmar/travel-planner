@@ -144,8 +144,15 @@ function closeOutput(session) {
   session.child = null;
 }
 
+// Native modal blocking does not set the inert attribute. Only explicit
+// workspace restrictions should retire a preview that is already open.
+export function printAvailability(control) {
+  if (!control?.isConnected || control.closest('[hidden], [inert], .access-restricted')) return 'unavailable';
+  return control.matches(':disabled') ? 'disabled' : 'ready';
+}
+
 function preview(trip, current, opener, session) {
-  if (!opener.isConnected) return;
+  if (session.detach || printAvailability(opener) !== 'ready') return;
   const previous = session.selection;
   // WebKit touch activation does not focus buttons before opening a modal.
   opener.focus({ preventScroll: true });
@@ -251,8 +258,13 @@ function preview(trip, current, opener, session) {
     items.scrollTop = listTop;
     dialog.scrollTop = top;
   }
+  function available() {
+    return dialog.open && dialog.isConnected && printAvailability(opener) === 'ready';
+  }
   function print() {
-    if (!dialog.open || !opener.isConnected) return;
+    if (session.submit !== submit) return;
+    // A click can precede the observer callback in the same turn.
+    if (!available()) return retire();
     // Some browsers restore form values without dispatching change.
     if ([...checked].some(([field, value]) => field.checked !== value)) {
       refresh();
@@ -301,6 +313,7 @@ function preview(trip, current, opener, session) {
     session.detach = session.update = session.submit = null;
   }
   function retire() {
+    if (dialog.open) dialog.close();
     detach();
     closeOutput(session);
     session.selection = null;
@@ -308,7 +321,7 @@ function preview(trip, current, opener, session) {
   // The owner planner navigates by replacing the workspace. Shared pages
   // explicitly manage their preview through scoped access checks instead.
   const observer = session.shared ? null : new MutationObserver(() => {
-    if (!opener.isConnected || !dialog.open) retire();
+    if (!available()) retire();
   });
   session.detach = detach;
   session.update = update;
@@ -319,7 +332,9 @@ function preview(trip, current, opener, session) {
   document.body.append(dialog);
   refresh(Boolean(previous));
   dialog.showModal();
-  observer?.observe(document.body, { childList: true, subtree: true });
+  observer?.observe(document.documentElement, {
+    childList: true, subtree: true, attributeFilter: ['class', 'hidden', 'inert', 'disabled'],
+  });
 }
 
 let styled = false;
@@ -330,9 +345,7 @@ export function printButton(trip, current = trip.days[0], session = {}) {
   }
   session.trip = trip;
   session.current = current;
-  const open = button(t('Print itinerary'), () => {
-    if (!open.disabled) preview(session.trip, session.current, open, session);
-  });
+  const open = button(t('Print itinerary'), () => preview(session.trip, session.current, open, session));
   open.id = 'print-itinerary';
   open.disabled = !trip.days.length;
   return open;
