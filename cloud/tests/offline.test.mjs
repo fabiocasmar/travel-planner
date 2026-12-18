@@ -879,3 +879,50 @@ test('an interrupted access check distinguishes an empty selection from a waitin
     assert.deepEqual(store.read(), original);
   }
 });
+
+for (const condition of ['changed permissions', 'uncertain rejection', 'partial', 'different date', 'removed member']) {
+  test('sealed receipt fallback checks all dates without a write after ' + condition, async () => {
+    const { store, snapshot, reopen } = personalDays();
+    store.save(snapshot, ['day0', 'day1']);
+    store.confirm('visit0', '2038-03-20');
+    store.confirm('visit1', '2038-03-21');
+    const original = store.read();
+    const result = structuredClone(snapshot);
+    const uncertain = condition === 'uncertain rejection';
+    const status = await reconcileDays(store, async action => {
+      if (action === 'load') return snapshot;
+      result.trip.revision++;
+      result.trip.factsRevision += 2;
+      result.trip.visitFacts.push(...structuredClone(original.pending.operation.completions));
+      if (uncertain) throw Object.assign(new Error(), { status: 422 });
+      throw new Error('Lost response');
+    }, true);
+    assert.equal(status, uncertain ? 'conflict' : 'waiting');
+    if (!uncertain) {
+      result.scope = 'b'.repeat(64);
+      if (condition !== 'removed member') result.continuity = snapshot.scope;
+    }
+    if (condition === 'different date') result.trip.visitFacts.at(-1).actualDate = '2038-03-22';
+    if (condition === 'partial') result.trip.visitFacts.pop();
+    const calls = [];
+    const outcome = await reconcileDays(reopen(), async action => { calls.push(action); return result; }, true);
+    assert.deepEqual(calls, ['load']);
+    if (condition === 'removed member') {
+      assert.equal(outcome, 'denied-sealed');
+      assert.equal(store.read(), null);
+    } else if (['partial', 'different date'].includes(condition)) {
+      assert.equal(outcome, 'conflict');
+      assert.deepEqual(store.read().pending, original.pending);
+      assert.equal(store.read().sealed, true);
+    } else {
+      assert.equal(outcome, 'confirmed');
+      const current = store.read();
+      assert.equal(current.snapshot.scope, result.scope);
+      assert.equal(current.pending, null);
+      assert.equal(current.sealed, false);
+      assert.equal(current.conflict, false);
+      assert.equal(current.savedAt, original.savedAt);
+      assert.equal(current.snapshot.trip.visitFacts.length, 2);
+    }
+  });
+}
