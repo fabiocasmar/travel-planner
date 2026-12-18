@@ -329,6 +329,9 @@ for (const mode of ['fresh', 'expired', 'cookie removed']) test('a parked tab ca
   await planner.getByLabel('Activity name').fill('Unfinished visit');
   await planner.getByText(/Draft saved in this tab/).waitFor();
   await second.goto(origin + '/planner/');
+  // Sign out belongs to the static shell. Finish both authenticated
+  // library reads before moving the server clock past the session limit.
+  await second.getByRole('button', { name: 'Original trip', exact: true }).waitFor();
   await second.getByRole('button', { name: 'Sign out' }).waitFor();
   advance(31 * 60000);
   await planner.getByRole('button', { name: 'Save activity' }).click();
