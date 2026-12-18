@@ -139,6 +139,8 @@ function privateChange(before, after, classified) {
 
 const tripFields = ['title', 'startDate', 'endDate'];
 const visitFields = ['name', 'location', 'city', 'timeZone', 'time', 'durationMinutes', 'mode', 'fixed'];
+const pendingFields = ['name'];
+const classifiedPending = [...pendingFields, 'dayId', 'day', 'number', 'visitId'];
 const classifiedVisit = [...visitFields, 'dayId', 'day', 'number', 'visitId', 'estimateMinor'];
 const classifiedTrip = [...tripFields, 'days', 'pendingVisits', 'visitFacts', 'expenses', 'reservations', 'settlements',
   'tripId', 'revision', 'routeRevision', 'factsRevision', 'currentVersionId', 'routeUndo', 'proposalUndo', 'proposalReceipts'];
@@ -191,7 +193,7 @@ function differences(before, next, operation, reviewedVisitId) {
     prior.delete(row.visitId);
     if (!old) {
       add('visit', routeAction ?? 'added', row.number, row.day);
-      if (row.estimateMinor != null) add('estimate', routeAction ?? 'added', row.number, row.day);
+      if (row.estimateMinor != null && row.day) add('estimate', routeAction ?? 'added', row.number, row.day);
       continue;
     }
     const moved = old.dayId !== row.dayId;
@@ -199,16 +201,21 @@ function differences(before, next, operation, reviewedVisitId) {
     else retained.set(row.visitId, row);
     // A reviewed route operation describes the whole change once. A planner
     // save can both move a stop across days and edit visible fields.
-    if (!(moved && routeAction) && changed(old, row, visitFields)) {
+    // Pending exposes names and order only. A move through Pending must
+    // not disclose a hidden time or price change on the same revision.
+    const scheduled = old.day && row.day;
+    if (!(moved && routeAction) && changed(old, row, scheduled ? visitFields : pendingFields)) {
       add('visit', routeAction ?? 'edited', row.number, row.day);
       if (routeAction) described.add(row.visitId);
     }
-    privateEdit ||= privateChange(old, row, classifiedVisit);
-    if ((old.estimateMinor ?? null) !== (row.estimateMinor ?? null)) add('estimate', routeAction ?? 'edited', row.number, row.day);
+    privateEdit ||= privateChange(old, row, scheduled ? classifiedVisit : classifiedPending);
+    if (scheduled && (old.estimateMinor ?? null) !== (row.estimateMinor ?? null)) {
+      add('estimate', routeAction ?? 'edited', row.number, row.day);
+    }
   }
   for (const row of prior.values()) {
     add('visit', routeAction ?? 'removed', row.number, row.day);
-    if (row.estimateMinor != null) add('estimate', routeAction ?? 'removed', row.number, row.day);
+    if (row.estimateMinor != null && row.day) add('estimate', routeAction ?? 'removed', row.number, row.day);
   }
   // Compare relative order within each retained day. A calendar edit
   // can shift the day number without moving any of its stops.
