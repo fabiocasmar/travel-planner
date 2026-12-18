@@ -74,7 +74,8 @@ function clients(options, { spawn = spawnSync, env = process.env, request = fetc
       if (fields) url.searchParams.set('fields', fields);
       const result = await request(url, {
         redirect: 'error', signal: AbortSignal.timeout(20000),
-        headers: { Authorization: 'Bearer ' + token, 'X-Goog-User-Project': project,
+        headers: { Authorization: 'Bearer ' + token,
+          ...(service !== 'openidconnect' && { 'X-Goog-User-Project': project }),
           ...(body && { 'Content-Type': 'application/json' }) },
         ...(body && { method: 'POST', body: JSON.stringify(body) }),
       });
@@ -99,8 +100,11 @@ async function googleAccount({ projectId, projectNumber, account }, api, checkin
   check(profile.core.account === account && profile.core.project === projectId);
   check(!profile.auth?.impersonate_service_account && !profile.auth?.access_token_file && !profile.auth?.credential_file_override);
   const get = api.google(projectId);
-  const identity = await get('www', 'oauth2/v2/userinfo', 'email,verified_email');
-  check(identity.email === account && identity.verified_email === true);
+  // Verify the signed-in user separately from project-scoped Cloud requests.
+  checking('Check Google OpenID Connect email verification and the personal login selected in gcloud.');
+  const identity = await get('openidconnect', 'v1/userinfo');
+  check(identity.email === account && identity.email_verified === true);
+  checking('Check the active personal project ID, number and Cloud Resource Manager access.');
   const root = 'projects/' + projectId;
   const project = await get('cloudresourcemanager', 'v1/' + root, 'projectId,projectNumber,lifecycleState');
   check(project.projectId === projectId && project.projectNumber === projectNumber && project.lifecycleState === 'ACTIVE');

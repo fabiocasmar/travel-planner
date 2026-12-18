@@ -48,7 +48,7 @@ function fixtures(remote = false) {
   ];
   const metadata = {
     identity: { core: { account, project: projectId } },
-    userinfo: { email: account, verified_email: true },
+    userinfo: { email: account, email_verified: true },
     project: { projectId, projectNumber, lifecycleState: 'ACTIVE' },
     billing: { projectId, billingEnabled: false },
     database: { name: 'projects/' + projectId + '/databases/(default)', type: 'FIRESTORE_NATIVE', freeTier: true,
@@ -113,7 +113,7 @@ function fixtures(remote = false) {
     if (state.networkFailure) return new Response(hidden, { status: 401 });
     const { pathname } = new URL(url);
     const paths = {
-      '/oauth2/v2/userinfo': 'userinfo',
+      '/v1/userinfo': 'userinfo',
       ['/v1/projects/' + projectId]: 'project',
       ['/v1/projects/' + projectId + '/billingInfo']: 'billing',
       ['/v1/projects/' + projectId + '/databases/(default)']: 'database',
@@ -244,7 +244,9 @@ for (const remote of [false, true]) test('private preflight checks only the sele
     assert.equal(new URL(url).protocol, 'https:');
     assert.ok(new URL(url).hostname.endsWith('.googleapis.com'));
     assert.equal(new Headers(options.headers).get('authorization'), 'Bearer ' + credential);
-    assert.equal(new Headers(options.headers).get('x-goog-user-project'), projectId);
+    const identity = url === 'https://openidconnect.googleapis.com/v1/userinfo';
+    assert.equal(new Headers(options.headers).get('x-goog-user-project'), identity ? null : projectId);
+    if (new URL(url).pathname.endsWith('/userinfo')) assert.ok(identity);
     assert.equal(options.redirect, 'error');
     assert.equal(options.method ?? 'GET', url.includes('accounts:lookup') ? 'POST' : 'GET');
     assert.ok(!url.includes(credential));
@@ -352,6 +354,8 @@ for (const [label, change] of [
   ['impersonated account', state => { state.metadata.identity.auth = { impersonate_service_account: hidden }; }],
   ['stale credentials', state => { state.expired = true; }],
   ['unauthorized token', state => { state.networkFailure = true; }],
+  ['unverified email', state => { state.metadata.userinfo.email_verified = false; }],
+  ['non-boolean verification', state => { state.metadata.userinfo.email_verified = 'false'; }],
   ['wrong signed-in identity', state => { state.metadata.userinfo.email = hidden; }],
   ['wrong project number', state => { state.metadata.project.projectNumber = hidden; }],
   ['billing enabled', state => { state.metadata.billing.billingEnabled = true; }],

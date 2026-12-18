@@ -278,8 +278,10 @@ CLOUDSDK_CONFIG="${google_profile:?}" node scripts/preflight-private.mjs \
 
 The hosted check repeats the offline audit and checks the names and locked
 versions of `firebase-admin`, `firebase` and `jose` in `cloud/node_modules/`
-before reading settings. It uses a short-lived gcloud credential in memory and sends
-`X-Goog-User-Project` for the selected project. The Vercel CLI performs
+before reading settings. It keeps a short-lived gcloud credential in memory.
+It checks the verified operator email at Google's
+[OpenID Connect user information endpoint](https://developers.google.com/identity/openid-connect/openid-connect)
+and sends `X-Goog-User-Project` only for project-scoped Cloud requests. The Vercel CLI performs
 GET requests using its own profile. The checks compare both accounts,
 project and billing metadata, team ownership, Node runtime, production
 aliases, ready rollback deployments on established sites and production-only
