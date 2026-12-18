@@ -1671,3 +1671,26 @@ test('a delayed activity history response keeps focus with the draft and cannot 
   assert.equal(await panel.count(), 0);
   assert.doesNotMatch(await page.locator('body').innerText(), /Keep this draft|Revision 2 · Owner/);
 });
+
+for (const status of [409, 422, 503]) {
+  test('history keeps its open page and filter after an interrupted save ' + status, async t => {
+    const { page, panel, filter, tap, fill } = await olderActivity(t);
+    await tap('Older changes');
+    await panel.getByText('Revision 2 · Owner').waitFor();
+    const previous = await panel.innerText();
+    await page.route('**/shared/api', route => sharedAction(route.request()) === 'apply'
+      ? route.fulfill({ status, json: {} }) : route.fallback());
+    await tap('Rename Gallery');
+    await fill('Activity name', 'Pending change');
+    const reply = page.waitForResponse(response => sharedAction(response.request()) === 'apply');
+    await tap('Save activity');
+    assert.equal((await reply).status(), status);
+    await page.locator(status === 503 ? '#status' : '#draft')
+      .getByText(status === 503 ? /Pending|waiting|Offline|Retry/i : /plan changed|rejected|latest/i).first().waitFor();
+    assert.equal(await panel.count(), 1);
+    assert.equal(await filter.inputValue(), 'itinerary');
+    assert.equal(await panel.innerText(), previous);
+    await visibility(page, true);
+    assert.equal(await panel.count(), 0);
+  });
+}

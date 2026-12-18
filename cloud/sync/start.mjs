@@ -43,7 +43,8 @@ function mountHistory(container, { state, client }) {
   const key = state.scope + ':' + state.role;
   // Hold a reader's current page and focus while edits arrive, including
   // this client's pending save. A different scope must fetch its own page.
-  if (historyKey === key && (state.phase === 'confirmed' || state.phase === 'pending')) return;
+  if (historyKey === key && !state.refreshing && !state.showSavedDay
+      && ['confirmed', 'pending', 'conflict', 'rejected', 'offline'].includes(state.phase)) return;
   closeHistory();
   if (state.phase !== 'confirmed') return;
   const panel = document.createElement('div');

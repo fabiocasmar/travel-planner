@@ -154,6 +154,7 @@ function differences(before, next, operation, reviewedVisitId) {
     prior.delete(row.visitId);
     if (!old) {
       add('visit', routeAction ?? 'added', row.number, row.day);
+      if (row.estimateMinor != null) add('estimate', routeAction ?? 'added', row.number, row.day);
       continue;
     }
     if (old.day !== row.day) add('visit', routeAction ?? 'moved', row.number, row.day);
@@ -163,7 +164,10 @@ function differences(before, next, operation, reviewedVisitId) {
     privateEdit ||= privateChange(old, row, classifiedVisit);
     if (old.estimateMinor !== row.estimateMinor) add('estimate', routeAction ?? 'edited', row.number, row.day);
   }
-  for (const row of prior.values()) add('visit', routeAction ?? 'removed', row.number, row.day);
+  for (const row of prior.values()) {
+    add('visit', routeAction ?? 'removed', row.number, row.day);
+    if (row.estimateMinor != null) add('estimate', routeAction ?? 'removed', row.number, row.day);
+  }
   // Adding or removing a stop also shifts the remaining ordinal positions.
   if (sameDay.length && ![...groups.values()].some(change => change.item === 'visit')) {
     // An old inverse can outlive unrelated planner edits. Only the

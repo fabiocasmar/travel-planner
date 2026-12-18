@@ -207,3 +207,16 @@ test('activity history records hidden portions of mixed changes to a visit, comp
     currentVersionId: crypto.randomUUID(), routeUndo: {}, proposalReceipts: [{}] };
   assert.deepEqual(items(page(revisionActivity(owner, publicOnly, original, 'planner'))), ['trip']);
 });
+
+test('adding and removing a priced stop discloses the estimate change only to spending readers', () => {
+  const base = createTrip({ title: 'Walk', relativeDays: 1, currency: 'EUR' });
+  const scheduled = addVisit(base, base.days[0].dayId, { name: 'A stop', estimateMinor: 300 });
+  for (const [before, next, operation] of [[base, scheduled, 'added'], [scheduled, base, 'removed']]) {
+    const log = revisionActivity(owner, { ...next, revision: 2 }, { ...before, revision: 1 }, 'planner');
+    assert.deepEqual(items(page(log, guest(false, false))), ['visit']);
+    const spending = page(log, guest(true, false), 'spending');
+    assert.deepEqual(items(spending), ['estimate']);
+    assert.equal(spending.entries[0].changes[0].operation, operation);
+    assert.doesNotMatch(JSON.stringify(spending), /A stop|300/);
+  }
+});
