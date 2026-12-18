@@ -9,13 +9,13 @@ function options(args) {
   for (let i = 0; i < args.length; i++) {
     const key = args[i];
     if (flags.has(key)) throw new Error();
-    if (['--hosted', '--with-remote'].includes(key)) flags.set(key, true);
+    if (['--hosted', '--initial', '--with-remote'].includes(key)) flags.set(key, true);
     else if (['--global-config', '--vercel-cli'].includes(key) && isAbsolute(args[i + 1])) flags.set(key, args[++i]);
     else throw new Error();
   }
   const hosted = flags.has('--hosted');
   if (!hosted && flags.size) throw new Error();
-  return { hosted, remote: flags.has('--with-remote'), globalConfig: flags.get('--global-config'),
+  return { hosted, initial: flags.has('--initial'), remote: flags.has('--with-remote'), globalConfig: flags.get('--global-config'),
     vercel: flags.get('--vercel-cli') ?? 'vercel' };
 }
 
@@ -59,8 +59,11 @@ export async function preflight(args, adapters = {}) {
     const { verifyProviders } = await import('./installation-providers.mjs');
     await verifyProviders(expected, flags, checking, adapters);
     const scope = flags.remote ? 'Planner and separate issuer metadata checked.' : 'Planner metadata checked. Chat disabled.';
+    const deployments = flags.initial
+      ? 'Initial check. No rollback target for new sites. Record a baseline and repeat without --initial after deployment.'
+      : 'Production aliases and ready rollback targets checked.';
     return { ok: true, report: [offline, 'Google identity, unlinked billing, Firestore, sign-in and owner binding checked.',
-      'Vercel personal account, Hobby plan, production alias, rollback target and variable metadata checked.', scope,
+      'Vercel personal account, Hobby plan and variable metadata checked.', scope, deployments,
       'Manual checks remain for hidden values, identity policies, rules, quota, rollback compatibility and live access.'].join('\n') };
   } catch {
     return { ok: false, report: 'STOP. ' + stage };

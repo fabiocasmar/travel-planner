@@ -8,17 +8,19 @@ function check(condition) {
 
 const identifier = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
 
-function verifySite(site) {
-  requireFields(site, ['projectId', 'origin', 'rollbackId']);
-  check(identifier(site.projectId) && site.projectId.startsWith('prj_')
-    && identifier(site.rollbackId) && site.rollbackId.startsWith('dpl_'));
+function verifySite(site, initial) {
+  const fresh = initial && !Object.hasOwn(site, 'rollbackId');
+  requireFields(site, fresh ? ['projectId', 'origin'] : ['projectId', 'origin', 'rollbackId']);
+  check(identifier(site.projectId) && site.projectId.startsWith('prj_'));
+  if (!fresh) check(identifier(site.rollbackId) && site.rollbackId.startsWith('dpl_'));
   const url = new URL(site.origin);
+  check(!url.hostname.endsWith('.firebaseapp.com') && !url.hostname.endsWith('.web.app'));
   check(url.protocol === 'https:' && !url.port && site.origin === url.origin
     && url.hostname.length <= 253 && /^[a-z]+$/.test(url.hostname.split('.').at(-1))
     && url.hostname.includes('.') && url.hostname.split('.').every(part => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(part)));
 }
 
-function expectations(target, remote) {
+function expectations(target, { remote, initial }) {
   requireFields(target, ['google', 'vercel']);
   const { google, vercel } = target;
   requireFields(google, ['account', 'projectId', 'projectNumber', 'ownerUid', 'tripId']);
@@ -29,16 +31,18 @@ function expectations(target, remote) {
   validateId(google.tripId);
   requireFields(vercel, ['userId', 'teamId', 'planner', ...(remote ? ['issuer'] : [])]);
   check(identifier(vercel.userId) && identifier(vercel.teamId) && vercel.teamId.startsWith('team_'));
-  verifySite(vercel.planner);
+  const sites = remote ? [vercel.planner, vercel.issuer] : [vercel.planner];
+  for (const site of sites) verifySite(site, initial);
+  if (initial) check(sites.some(site => !site.rollbackId));
   if (remote) {
-    verifySite(vercel.issuer);
-    for (const key of ['projectId', 'origin', 'rollbackId']) check(vercel.planner[key] !== vercel.issuer[key]);
+    check(vercel.planner.projectId !== vercel.issuer.projectId && vercel.planner.origin !== vercel.issuer.origin);
+    if (vercel.planner.rollbackId) check(vercel.planner.rollbackId !== vercel.issuer.rollbackId);
   }
 }
 
 // Keep tokens in memory. Never attach user data or an access token to a
 // subprocess argument. Ignore local project links and caller debug flags.
-function clients(options, { spawn = spawnSync, env = process.env, request = fetch }) {
+function clients(options, { spawn = spawnSync, env = process.env, request = fetch }, checking) {
   const base = { PATH: env.PATH, HOME: env.HOME, CI: '1', NO_COLOR: '1' };
   function run(file, args, settings) {
     const result = spawn(file, args, {
@@ -67,6 +71,14 @@ function clients(options, { spawn = spawnSync, env = process.env, request = fetc
           ...(body && { 'Content-Type': 'application/json' }) },
         ...(body && { method: 'POST', body: JSON.stringify(body) }),
       });
+      if (result.status === 403) {
+        const details = (await result.json())?.error?.details;
+        // Trust only fixed service names from this adapter, never a provider message.
+        if (Array.isArray(details) && details.some(item => item?.reason === 'SERVICE_DISABLED')) {
+          checking('The requested API is disabled. Check ' + service + '.googleapis.com on the selected quota project '
+            + 'and confirm serviceusage.services.use permission. Keep billing unlinked.');
+        }
+      }
       check(result.status === 200);
       return result.json();
     };
@@ -101,11 +113,23 @@ async function firebase({ google, vercel }, get, checking) {
   check(db.name === database && db.type === 'FIRESTORE_NATIVE' && db.freeTier === true
     && db.databaseEdition === 'STANDARD' && db.pointInTimeRecoveryEnablement === 'POINT_IN_TIME_RECOVERY_DISABLED');
 
-  checking('Check Google sign-in, disabled password and anonymous access and the exact authorized planner hostname.');
+  checking('Check Google sign-in, authorized domains, disabled password and anonymous access, and account restrictions.');
   const admin = 'admin/v2/' + root;
-  const login = await get('identitytoolkit', admin + '/config', 'authorizedDomains,signIn(email(enabled),anonymous(enabled))');
-  check(Array.isArray(login.authorizedDomains) && login.authorizedDomains.includes(new URL(vercel.planner.origin).hostname));
-  check(login.signIn && !login.signIn.email?.enabled && !login.signIn.anonymous?.enabled);
+  const login = await get('identitytoolkit', admin + '/config',
+    'authorizedDomains,signIn(allowDuplicateEmails,email(enabled),anonymous(enabled)),client(permissions(disabledUserSignup,disabledUserDeletion))');
+  const host = new URL(vercel.planner.origin).hostname;
+  const authDomain = projectId + '.firebaseapp.com';
+  const hostingDomain = projectId + '.web.app';
+  const domains = login.authorizedDomains;
+  check(Array.isArray(domains) && new Set(domains).size === domains.length
+    && domains.includes(host) && domains.includes(authDomain)
+    && domains.every(domain => domain === host || domain === authDomain || domain === hostingDomain));
+  const { signIn, client } = login;
+  // Google can omit false boolean fields. Account locks must be present and true.
+  check(signIn && typeof signIn === 'object' && !Array.isArray(signIn)
+    && [signIn.email?.enabled, signIn.anonymous?.enabled, signIn.allowDuplicateEmails]
+    .every(flag => flag === undefined || flag === false));
+  check(client.permissions.disabledUserSignup === true && client.permissions.disabledUserDeletion === true);
   const provider = await get('identitytoolkit', admin + '/defaultSupportedIdpConfigs/google.com', 'enabled');
   check(provider.enabled === true);
 
@@ -165,6 +189,33 @@ function settings(data, target, issuer, checking) {
   }
 }
 
+function verifyNewSite(scoped, site, host, name, checking, project) {
+  // Use filtered lists. A failed lookup is never proof that a site is unused.
+  checking('Check the initial ' + name + ' alias. It must be absent or unassigned in the selected team.');
+  const { aliases, pagination } = scoped('/v4/aliases?domain=' + host + '&limit=2');
+  check(Array.isArray(aliases) && aliases.length <= 1 && pagination?.next === null);
+  if (aliases.length) {
+    const [alias] = aliases;
+    check(alias.alias === host && alias.projectId === site.projectId && alias.deploymentId === null
+      && !alias.deployment && !alias.redirect);
+  }
+  checking('Check the initial ' + name + ' project has no production deployment. Existing sites need a rollback target.');
+  check(!project.targets?.production);
+  const filters = new URLSearchParams({ projectId: site.projectId, target: 'production', limit: '1' });
+  const page = scoped('/v7/deployments?' + filters);
+  check(Array.isArray(page.deployments) && page.deployments.length === 0 && page.pagination?.next === null);
+}
+
+function verifyRollback(scoped, site, host, name, checking) {
+  const alias = scoped('/v4/aliases/' + host);
+  check(alias.alias === host && alias.projectId === site.projectId && !alias.redirect);
+  checking('Check the current production rollback deployment for the ' + name + ' project.');
+  check(alias.deploymentId === site.rollbackId);
+  const deployment = scoped('/v13/deployments/' + site.rollbackId);
+  check(deployment.id === site.rollbackId && deployment.projectId === site.projectId
+    && deployment.readyState === 'READY' && deployment.target === 'production');
+}
+
 function hostingChecks(target, api, checking) {
   const { userId, teamId, planner, issuer } = target.vercel;
   checking('Check the personal Vercel login, team ownership and Hobby plan. Renew expired credentials.');
@@ -172,28 +223,23 @@ function hostingChecks(target, api, checking) {
   const team = api.vercel('/v2/teams/' + teamId);
   check(team.id === teamId && team.billing.plan === 'hobby' && team.membership.role === 'OWNER' && team.membership.confirmed === true);
 
-  const scoped = path => api.vercel(path + '?teamId=' + teamId);
+  const scoped = path => api.vercel(path + (path.includes('?') ? '&' : '?') + 'teamId=' + teamId);
   for (const site of [planner, issuer].filter(Boolean)) {
     const name = site === planner ? 'planner' : 'issuer';
     checking('Check the ' + name + ' project, personal team, Node 24 runtime and production alias.');
     const project = scoped('/v9/projects/' + site.projectId);
     check(project.id === site.projectId && project.accountId === teamId && project.nodeVersion === '24.x' && !project.link);
     const host = new URL(site.origin).hostname;
-    const alias = scoped('/v4/aliases/' + host);
-    check(alias.alias === host && alias.projectId === site.projectId && !alias.redirect);
-    checking('Check the current production rollback deployment for the ' + name + ' project.');
-    check(alias.deploymentId === site.rollbackId);
-    const deployment = scoped('/v13/deployments/' + site.rollbackId);
-    check(deployment.id === site.rollbackId && deployment.projectId === site.projectId
-      && deployment.readyState === 'READY' && deployment.target === 'production');
+    if (site.rollbackId) verifyRollback(scoped, site, host, name, checking);
+    else verifyNewSite(scoped, site, host, name, checking, project);
     checking('Check ' + name + ' variable names, production-only scope, sensitive flags and optional service settings.');
     settings(scoped('/v10/projects/' + site.projectId + '/env'), target, site === issuer, checking);
   }
 }
 
 export async function verifyProviders(target, flags, checking, adapters) {
-  expectations(target, flags.remote);
-  const api = clients(flags, adapters);
+  expectations(target, flags);
+  const api = clients(flags, adapters, checking);
   const get = await googleAccount(target.google, api, checking);
   hostingChecks(target, api, checking);
   await firebase(target, get, checking);

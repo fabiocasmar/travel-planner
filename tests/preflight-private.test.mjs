@@ -18,6 +18,9 @@ const hidden = 'sensitive-fixture-value';
 const credential = 'local-fixture-credential';
 const host = kind => ({ projectId: ['prj', kind].join('_'), origin: 'https://' + kind + '.example.invalid', rollbackId: 'dpl_' + kind });
 const planner = host('planner'), issuer = host('issuer');
+const authDomain = projectId + '.firebaseapp.com';
+const hostingDomain = projectId + '.web.app';
+const plannerHost = new URL(planner.origin).hostname;
 const config = remote => ({
   google: { account, projectId, projectNumber, ownerUid, tripId },
   vercel: { userId, teamId, planner, ...(remote && { issuer }) },
@@ -48,7 +51,9 @@ function fixtures(remote = false) {
     billing: { projectId, billingEnabled: false },
     database: { name: 'projects/' + projectId + '/databases/(default)', type: 'FIRESTORE_NATIVE', freeTier: true,
       databaseEdition: 'STANDARD', pointInTimeRecoveryEnablement: 'POINT_IN_TIME_RECOVERY_DISABLED' },
-    login: { authorizedDomains: [new URL(planner.origin).hostname], signIn: { email: { enabled: false }, anonymous: {} } },
+    login: { authorizedDomains: [plannerHost, authDomain, hostingDomain],
+      signIn: { email: { enabled: false }, anonymous: {} },
+      client: { permissions: { disabledUserSignup: true, disabledUserDeletion: true } } },
     google: { enabled: true },
     users: { users: [{ localId: ownerUid, emailVerified: true, providerUserInfo: [{ providerId: 'google.com', rawId: 'linked' }] }] },
     registry: { fields: { ownerUid: { stringValue: ownerUid } } },
@@ -80,13 +85,19 @@ function fixtures(remote = false) {
       }
     }
     if (file !== '/opt/testing/vercel' || args[0] !== 'api') throw new Error(hidden);
-    const { pathname } = new URL(args[1], 'https://api.vercel.com');
+    const { pathname, searchParams } = new URL(args[1], 'https://api.vercel.com');
     if (pathname === '/v2/user') return success(metadata.vercel);
     if (pathname === '/v2/teams/' + teamId) return success(metadata.team);
     for (const site of [planner, issuer]) {
       const data = metadata[site.projectId];
       if (pathname === '/v9/projects/' + site.projectId) return success(data.project);
       if (pathname === '/v4/aliases/' + new URL(site.origin).hostname) return success(data.alias);
+      if (pathname === '/v4/aliases' && searchParams.get('domain') === new URL(site.origin).hostname) {
+        if (state.aliasFailure) return { status: 1, stderr: hidden };
+        return success(data.aliases);
+      }
+      if (pathname === '/v7/deployments' && searchParams.get('projectId') === site.projectId
+        && searchParams.get('target') === 'production') return success(data.deployments);
       if (pathname === '/v13/deployments/' + site.rollbackId) return success(data.deployment);
       if (pathname === '/v10/projects/' + site.projectId + '/env') return success(data.env);
     }
@@ -108,6 +119,8 @@ function fixtures(remote = false) {
       ['/v1/projects/' + projectId + '/databases/(default)/documents/tripAccess/' + tripId + '/members/' + ownerUid]: 'member',
     };
     if (!Object.hasOwn(paths, pathname)) throw new Error(hidden);
+    if (paths[pathname] === state.denied) return Response.json({ error: { message: hidden,
+      details: [{ reason: state.reason, metadata: { service: hidden, consumer: projectNumber } }] } }, { status: 403 });
     return Response.json(metadata[paths[pathname]]);
   };
   state.run = (args = [...command, ...(remote ? ['--with-remote'] : [])], options = {}) =>
@@ -131,7 +144,7 @@ test('offline preflight never consults a provider, requests credentials or expos
 test('the command reports an empty checkout without printing the path, tracing errors or accepting secret arguments', t => {
   const cwd = mkdtempSync(join(tmpdir(), 'preflight-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
-  for (const args of [[], ['--token', hidden], ['--with-remote'], ['--hosted', '--global-config']]) {
+  for (const args of [[], ['--token', hidden], ['--with-remote'], ['--initial'], ['--hosted', '--global-config']]) {
     const file = fileURLToPath(new URL('../scripts/preflight-private.mjs', import.meta.url));
     const result = spawnSync(process.execPath, [file, ...args], { cwd, env: { PATH: process.env.PATH }, input: hidden, encoding: 'utf8' });
     assert.equal(result.status, 1);
@@ -188,6 +201,8 @@ test('malformed or cross-project expectations stop before any provider call', as
     target => delete target.google.ownerUid,
     target => { target.google.token = hidden; },
     target => { target.vercel.planner = { ...planner, origin: planner.origin + '/' }; },
+    target => { target.vercel.planner = { ...planner, origin: 'https://' + authDomain }; },
+    target => { target.vercel.planner = { ...planner, origin: 'https://' + hostingDomain }; },
     target => { target.vercel.planner = { ...planner, projectId: ['..', 'other'].join('/') }; },
     target => { target.vercel.issuer = planner; },
   ]) {
@@ -326,4 +341,142 @@ test('a missing setting identifies only an approved variable name and never its 
   expectRedacted(result);
   state.settings.push({ key: 'PILOT_' + hidden, type: 'sensitive', target: ['production'] });
   expectRedacted(await state.run());
+});
+
+test('Firebase accepts only the planner and the same project defaults, with locked account settings', async () => {
+  const state = fixtures();
+  const login = state.metadata.login;
+  login.authorizedDomains = [hostingDomain, authDomain, plannerHost];
+  login.signIn.allowDuplicateEmails = false;
+  const result = await state.run();
+  assert.equal(result.ok, true, result.report);
+  const config = state.calls.find(call => call.url && new URL(call.url).pathname.endsWith('/config'));
+  const fields = new URL(config.url).searchParams.get('fields');
+  assert.match(fields, /allowDuplicateEmails/);
+  assert.match(fields, /client\(permissions\(disabledUserSignup,disabledUserDeletion\)\)/);
+  login.authorizedDomains = [authDomain, plannerHost];
+  assert.equal((await state.run()).ok, true);
+});
+
+for (const [label, change] of [
+  ['localhost', login => login.authorizedDomains.push('localhost')],
+  ['unrelated host', login => login.authorizedDomains.push('extra.example.invalid')],
+  ['unrelated hosting site', login => login.authorizedDomains.push('foreign.web.app')],
+  ['unrelated auth domain', login => login.authorizedDomains.push('foreign.firebaseapp.com')],
+  ['wildcard', login => login.authorizedDomains.push('*.example.invalid')],
+  ['duplicate host', login => login.authorizedDomains.push(plannerHost)],
+  ['missing planner', login => { login.authorizedDomains = [authDomain, hostingDomain]; }],
+  ['missing auth domain', login => { login.authorizedDomains = [plannerHost, hostingDomain]; }],
+  ['missing client permissions', login => delete login.client],
+  ['self-registration enabled', login => { login.client.permissions.disabledUserSignup = false; }],
+  ['unknown deletion policy', login => delete login.client.permissions.disabledUserDeletion],
+  ['malformed sign-in response', login => { login.signIn = 'incorrect'; }],
+  ['duplicate emails', login => { login.signIn.allowDuplicateEmails = true; }],
+]) test('Firebase rejects ' + label + ' before accessing the owner', async () => {
+  const state = fixtures();
+  change(state.metadata.login);
+  const result = await state.run();
+  assert.equal(result.ok, false);
+  assert.match(result.report, /sign-in/);
+  assert.ok(state.calls.every(call => !call.url || !call.url.includes('accounts:lookup')));
+  expectRedacted(result);
+});
+
+function initialFixture(remote = false, firstSites = remote ? ['planner', 'issuer'] : ['planner']) {
+  const state = fixtures(remote);
+  for (const name of firstSites) {
+    const { projectId, origin } = state.target.vercel[name];
+    state.target.vercel[name] = { projectId, origin };
+    state.metadata[projectId].aliases = { aliases: [], pagination: { count: 0, next: null } };
+    state.metadata[projectId].deployments = { deployments: [], pagination: { count: 0, next: null } };
+  }
+  state.initial = () => state.run([...command, '--initial', ...(remote ? ['--with-remote'] : [])]);
+  return state;
+}
+
+for (const remote of [false, true]) test('initial mode checks every selected site before the first deployment · chat ' + remote, async () => {
+  const state = initialFixture(remote);
+  const result = await state.initial();
+  assert.equal(result.ok, true, result.report);
+  assert.match(result.report, /initial/i);
+  assert.match(result.report, /no rollback/i);
+  assert.doesNotMatch(result.report, /rollback target and variable metadata checked/i);
+  expectRedacted(result);
+  const calls = state.calls.filter(call => call.args?.[0] === 'api').map(call => new URL(call.args[1], 'https://api.vercel.com'));
+  const sites = remote ? [planner, issuer] : [planner];
+  assert.ok(!calls.some(url => url.pathname.startsWith('/v13/deployments/')));
+  const lists = calls.filter(url => ['/v4/aliases', '/v7/deployments'].includes(url.pathname));
+  assert.equal(lists.length, 2 * sites.length);
+  assert.ok(lists.every(url => url.searchParams.get('teamId') === teamId && Number(url.searchParams.get('limit')) > 0));
+  for (const site of sites) {
+    assert.ok(calls.some(url => url.pathname === '/v10/projects/' + site.projectId + '/env'));
+    assert.ok(lists.some(url => url.searchParams.get('domain') === new URL(site.origin).hostname));
+    assert.ok(lists.some(url => url.searchParams.get('projectId') === site.projectId && url.searchParams.get('target') === 'production'));
+  }
+  assert.equal(state.calls.filter(call => call.url).length, 9);
+});
+
+test('adding a fresh issuer keeps full rollback checks for an existing planner', async () => {
+  const state = initialFixture(true, ['issuer']);
+  const data = state.metadata[issuer.projectId];
+  data.aliases = { aliases: [{ ...data.alias, deploymentId: null }], pagination: { count: 1, next: null } };
+  const result = await state.initial();
+  assert.equal(result.ok, true, result.report);
+  assert.ok(state.calls.some(call => call.args?.[1]?.startsWith('/v13/deployments/' + planner.rollbackId)));
+  state.metadata[planner.projectId].deployment.readyState = 'ERROR';
+  assert.equal((await state.initial()).ok, false);
+});
+
+test('initial mode is explicit and never substitutes for an established baseline', async () => {
+  const state = initialFixture(false, []);
+  const fresh = initialFixture();
+  assert.equal((await state.initial()).ok, false);
+  assert.equal((await fresh.run()).ok, false);
+  fresh.target.vercel.planner.rollbackId = null;
+  assert.equal((await fresh.initial()).ok, false);
+  assert.deepEqual(state.calls, []);
+  assert.deepEqual(fresh.calls, []);
+});
+
+for (const [label, change, reason] of [
+  ['assigned alias', site => site.aliases.aliases.push(site.alias), /alias/],
+  ['alias lookup error', (_, state) => { state.aliasFailure = true; }, /alias/],
+  ['incomplete alias list', site => { site.aliases.pagination.next = 123; }, /alias/],
+  ['unknown alias pagination', site => delete site.aliases.pagination, /alias/],
+  ['alias redirect', site => site.aliases.aliases.push({ ...site.alias, deploymentId: null, redirect: hidden }), /alias/],
+  ['foreign alias', site => site.aliases.aliases.push({ ...site.alias, deploymentId: null, projectId: hidden }), /alias/],
+  ['existing production deployment', site => site.deployments.deployments.push(site.deployment), /production/],
+  ['prior production target', site => { site.project.targets = { production: site.deployment }; }, /production/],
+  ['unknown deployment history', site => delete site.deployments.deployments, /production/],
+  ['paid hosting team', (_, state) => { state.metadata.team.billing.plan = 'pro'; }, /Hobby/],
+  ['billing enabled', (_, state) => { state.metadata.billing.billingEnabled = true; }, /billing/],
+  ['preview-scoped secret', (_, state) => state.settings.at(-1).target.push('preview'), /variable/],
+  ['wrong database', (_, state) => { state.metadata.database.freeTier = false; }, /Firestore/],
+  ['wrong auth configuration', (_, state) => { state.metadata.google.enabled = false; }, /sign-in/],
+  ['wrong owner', (_, state) => { state.metadata.registry.fields.ownerUid.stringValue = hidden; }, /owner/],
+]) test('initial preflight stops on ' + label, async () => {
+  const state = initialFixture();
+  change(state.metadata[planner.projectId], state);
+  const result = await state.initial();
+  assert.equal(result.ok, false);
+  assert.match(result.report, reason);
+  expectRedacted(result);
+});
+
+test('a disabled API gets a fixed quota-project hint with no provider message or identifiers', async () => {
+  for (const [denied, service] of [['project', 'cloudresourcemanager'], ['billing', 'cloudbilling']]) {
+    const state = fixtures();
+    Object.assign(state, { denied, reason: 'SERVICE_DISABLED' });
+    const result = await state.run();
+    assert.equal(result.ok, false);
+    assert.match(result.report, /disabled/i);
+    assert.ok(result.report.includes(service + '.googleapis.com'));
+    assert.match(result.report, /serviceusage\.services\.use/);
+    expectRedacted(result);
+    state.reason = 'IAM_PERMISSION_DENIED';
+    const unauthorized = await state.run();
+    assert.equal(unauthorized.ok, false);
+    assert.doesNotMatch(unauthorized.report, /\.googleapis\.com/);
+    expectRedacted(unauthorized);
+  }
 });

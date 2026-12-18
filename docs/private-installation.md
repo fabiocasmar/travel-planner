@@ -125,13 +125,27 @@ or changes traffic. Start with the planner alone.
    allocation and keep point-in-time recovery, TTL, scheduled backups
    and paid extensions off. Review and install [the rules](../cloud/firestore.rules)
    before connecting clients. Record the deployed rules and reviewed revision.
+   Confirm the [Cloud Resource Manager API](https://docs.cloud.google.com/resource-manager/reference/rest)
+   (`cloudresourcemanager.googleapis.com`), [Cloud Billing API](https://docs.cloud.google.com/billing/docs/reference/rest/v1/projects/getBillingInfo)
+   (`cloudbilling.googleapis.com`), `identitytoolkit.googleapis.com` and
+   `firestore.googleapis.com` are enabled on the selected project. If
+   necessary, have an authorized operator enable the required APIs while
+   keeping billing unlinked. Stop if any step requires billing. The
+   [quota project](https://docs.cloud.google.com/docs/quotas/set-quota-project)
+   must grant the operator `serviceusage.services.use` in addition to the
+   permissions for the metadata and masked reads described in step 3.
 2. In an isolated personal Vercel Hobby team, reserve a planner project and
    exact production HTTPS alias. Leave Git integration off, use Node 24
-   and keep development, preview and custom environments empty. Add only
-   the intended production hostname to the required Firebase Authentication
-   authorized domains. Enable Google and disable anonymous and password
-   sign-in. Check the OAuth return address, disable self-registration and
-   account deletion, and use one user per email.
+   and keep development, preview and custom environments empty.
+   In Firebase Authentication, authorize the planner hostname alongside
+   [Firebase's project defaults](https://firebase.google.com/docs/auth/faq-and-troubleshooting).
+   The planner uses `PROJECT_ID.firebaseapp.com` as its sign-in domain.
+   The preflight also accepts `PROJECT_ID.web.app` for that same project.
+   Reject all other entries, including `localhost`, wildcards, preview sites
+   and the optional issuer. Enable Google and disable anonymous and password
+   sign-in. Check the OAuth return address. In the [account settings](https://docs.cloud.google.com/identity-platform/docs/reference/rest/v2/Config),
+   disable self-registration and account deletion by end users, and use
+   one user per email.
 3. Follow [Google owner enrollment](google-sign-in.md#configure-an-isolated-installation).
    Verify the actual Google subject, then bind that verified identity to
    one Firebase UID. Have the trusted operator seed a fictional pilot
@@ -179,16 +193,18 @@ binding and exchange keys are independent of all other secrets.
   verify its public counterpart and any key ID. Use the traveler's own
   account and quota. Enabling the endpoint does not grant trip access.
 
-## 3. Check an existing installation before changing traffic
+## 3. Check a new or existing installation before changing traffic
 
 Use personal, previously authenticated gcloud and Vercel CLI profiles on
 a trusted workstation. Select the intended gcloud account and project
 before running. Use a Vercel CLI with `api`, `--raw` and `--global-config`
 support. Do not run an on-demand installer with credentials. Keep shell
 tracing off. Use an approved private file outside the checkout, accessible
-only to its owner. Replace every null in this example with a quoted string.
-The gcloud account is the operator's sign-in email. The Firebase UID belongs
-to the planner owner. They are checked independently.
+only to its owner. For a site awaiting its first deployment, omit its
+`rollbackId` field entirely. Replace each remaining null in this example
+with a quoted string. The gcloud account is the operator's sign-in email.
+The Firebase UID belongs to the planner owner. They are checked independently.
+Set `private_settings` to the private file path.
 
 ```json
 {
@@ -206,8 +222,25 @@ to the planner owner. They are checked independently.
 Use the immutable personal user ID and Vercel IDs beginning with `team_`,
 `prj_` and `dpl_`. The rollback ID identifies the **current known-good
 production deployment** serving the alias before the candidate rollout.
-For chat only, add `issuer` alongside `planner` with the same three fields
-for the second project. Never supply credentials, keys or access tokens.
+For chat only, add `issuer` alongside `planner` with the same fields for
+the second project. Never supply credentials, keys or access tokens.
+
+**Before a first deployment**, run the initial check. It still checks the
+accounts, billing, variables, authentication, database and seeded owner.
+For each site without a rollback ID it checks the team's
+[aliases for the exact domain](https://vercel.com/docs/rest-api/aliases/list-aliases)
+and the project's [production deployments](https://vercel.com/docs/rest-api/deployments/list-deployments).
+The alias must be absent or explicitly unassigned to a deployment in the
+expected project. A redirect, incomplete response, failed lookup or existing
+production deployment stops the check. Separately confirm domain ownership
+and availability outside that team. For a new issuer alongside an existing
+planner, keep the planner's rollback ID and add `--with-remote`.
+
+```sh
+node scripts/preflight-private.mjs --hosted --initial < "${private_settings:?}"
+```
+
+**For established sites**, include every rollback ID and omit `--initial`.
 
 ```sh
 node scripts/preflight-private.mjs --hosted < "${private_settings:?}"
@@ -229,18 +262,21 @@ packages. It uses a short-lived gcloud credential in memory and sends
 `X-Goog-User-Project` for the selected project. The Vercel CLI performs
 GET requests using its own profile. The checks compare both accounts,
 project and billing metadata, team ownership, Node runtime, production
-aliases, ready rollback deployments and production-only variable metadata.
+aliases, ready rollback deployments on established sites and production-only
+[variable metadata](https://vercel.com/docs/rest-api/projects/retrieve-the-environment-variables-of-a-project-by-id-or-name).
 Only after those checks does the script inspect Firestore and Firebase Auth.
-It checks the exact authorized hostname, Google sign-in and the individual
+It checks the full domain list, account restrictions, Google sign-in and the
 owner identity through an account lookup. Two masked Firestore reads check
 the pilot registry and owner role. This uses provider quotas and can refresh
 local CLI sessions. It does not enumerate people or download itinerary data.
 
 **On STOP, do not deploy.** Check the indicated stage privately. Correct
 missing packages or settings, renew the intended personal login, or obtain
-read access to the named metadata. Never enable billing or print tokens to
-diagnose a failure. If the CLI or a provider returns an unknown shape, keep
-the change blocked until the adapter and fixtures are checked.
+read access to the named metadata. A disabled API needs a separate check
+of the quota project's API settings and permissions in step 2. Never enable
+billing or print tokens to diagnose a failure. If the CLI or a provider
+returns an unknown shape, keep the change blocked until the adapter and
+fixtures are checked.
 
 **A pass still needs manual review.** Encrypted and Sensitive values are
 never decrypted. Verify their actual values, independent randomness and
@@ -252,10 +288,11 @@ reads the new data. Rehearse the rollback between commits first.
 
 On the very first installation there is no rollback target. Keep the
 installation isolated with only its synthetic owner. Complete the manual
-checks before an authorized initial deployment. Establish a known-good
-baseline using the checks below, record its deployment ID, and rerun the
-hosted preflight before inviting another person or upgrading. If the first
-installation fails, block access and repair it privately.
+checks and initial preflight before an authorized deployment. Establish a
+known-good baseline using the checks below, record its deployment ID, and
+rerun the hosted preflight **without** `--initial` before inviting another
+person or upgrading. If the first installation fails, block access and
+repair it privately.
 
 ### Package and verify the authorized candidate
 
