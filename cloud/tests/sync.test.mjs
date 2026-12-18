@@ -535,7 +535,9 @@ test('opt in to one day, restart without a network, replay one completion and cl
   await a.page.getByText(/Saved day · Revision 1.*min ago/).waitFor();
   await a.page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
   const shell = await a.page.evaluate(async () => {
-    const cache = await caches.open('travel-planner-shared-shell-v1');
+    const keys = (await caches.keys()).filter(name => /^travel-planner-shared-shell-[a-f0-9]{64}$/.test(name));
+    if (keys.length !== 1) throw new Error('Expected one active shared shell');
+    const cache = await caches.open(keys[0]);
     return (await cache.keys()).map(r => new URL(r.url).pathname);
   });
   assert.deepEqual(shell.sort(), [

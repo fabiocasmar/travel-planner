@@ -1,7 +1,7 @@
 import { rejected, retryDelay, syncRequest } from './client.mjs';
 import { offlineStore } from './offline.mjs';
 
-const shell = 'travel-planner-shared-shell-v1';
+const shell = /^travel-planner-shared-shell-[a-f0-9]{64}$/;
 const dayMs = 86400000;
 const element = (tag, text) => {
   const node = document.createElement(tag);
@@ -21,8 +21,12 @@ async function install() {
     worker.addEventListener('statechange', check);
     check();
   });
-  const cache = await caches.open(shell);
-  if (!await cache.match(new URL('./', location.href))) throw new Error('Offline support unavailable.');
+  // An activated worker retains just its release. Never create a missing
+  // cache here or mistake a separate reader cache for the shared shell.
+  const names = (await caches.keys()).filter(name => shell.test(name));
+  if (names.length !== 1 || !await caches.match(new URL('./', location.href), { cacheName: names[0] })) {
+    throw new Error('Offline support unavailable.');
+  }
 }
 
 const localTrip = trip => ({ ...trip, expenses: [], offlineDay: true });
