@@ -67,7 +67,8 @@ export function unpackTrash(uid, trashId, record) {
 
 // The owner marker serializes capacity checks, including concurrent inserts
 // into an empty collection. The library already reads it on warm visits.
-async function open({ db, tx, uid }, now) {
+async function open({ db, tx, uid }, now, state) {
+  if (!state) await tx.get(marker(db, uid));
   const items = db.collection('plannerTrash').doc(uid).collection('items');
   const { docs } = await tx.get(items.select('title', 'deletedAt'));
   const entries = [], expired = [];
@@ -88,8 +89,8 @@ async function open({ db, tx, uid }, now) {
   return { items, entries, expired, commit };
 }
 
-export async function listTrash(scope, now) {
-  const bin = await open(scope, now);
+export async function listTrash(scope, now, state) {
+  const bin = await open(scope, now, state);
   if (bin.expired.length) bin.commit();
   return { entries: bin.entries, limit, retentionDays };
 }
@@ -114,7 +115,6 @@ export async function archive(scope, now, { trip, partCount, settings, options, 
     return;
   }
   if (confirmedPermanent) throw new TypeError('This trip fits in Trash. Use normal deletion.');
-  await tx.get(marker(db, uid));
   const bin = await open(scope, now);
   if (bin.entries.length >= limit) throw Object.assign(new Error('Trash is full.'), { code: 'TRASH_FULL' });
   tx.create(bin.items.doc(trashId), data);

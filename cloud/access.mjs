@@ -118,7 +118,8 @@ function adapter(app, verifyIdToken, now) {
       const permissions = role === 'owner' ? { spending: true, reservations: true }
         : storedPermissions(membership.get('permissions'));
       return work({ db, tx, trip, uid, role, ownerUid: owner, now, membershipVersion, permissions,
-        activity: access.get('activity'), itineraries: access.get('itineraries') });
+        activity: access.get('activity'), itineraries: access.get('itineraries'),
+        tripRevision: marker.get('revision'), guestUndoRevision: access.get('guestUndoRevision') });
     }, { readOnly: permission === 'read' });
   }
 

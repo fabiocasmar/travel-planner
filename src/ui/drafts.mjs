@@ -1,10 +1,15 @@
+import { t } from '../i18n/language.mjs';
+import { action, fieldLabel, fieldValue, live } from './draft-fields.mjs';
+import { conflicts, snapshot, restore } from './owner-conflicts.mjs';
+import { insertionExists } from '../domain/owner-conflicts.mjs';
 import { openDrafts } from '../storage/cloud-drafts.mjs';
-import { button, el } from './controls.mjs';
+import { el } from './controls.mjs';
 import { tripForm } from './trips.mjs';
 import { visitForm } from './visits.mjs';
 import { expenseForm } from './ledger.mjs';
 
-let store, pending, panel, timer, channel, submitting;
+let store, pending, panel, timer, channel, context, submitting;
+let recoverable = false;
 let generation = 0;
 
 // On navigation the shared owner's sign-out handler only needs the opaque
@@ -29,46 +34,22 @@ function rememberSlot() {
   try { sessionStorage.setItem(signOutSlot, store.slot); } catch { /* Storage blocked. */ }
 }
 window.addEventListener('pagehide', rememberSlot);
-const unavailable = 'Draft recovery unavailable. Save your changes before leaving.';
+const unavailable = () => t('Draft recovery unavailable. Save your changes before leaving.');
 
-// Scope this to the three owner forms. Never retain confirmations, unnamed
-// profile choices, read-only values, hidden inputs, files or credentials.
-function snapshot(form) {
-  const fields = [];
-  for (const input of form.elements) {
-    if (!input.name || input.name === 'confirmed' || input.readOnly || input.disabled
-        || !['text', 'date', 'time', 'number', 'checkbox', 'textarea', 'select-one'].includes(input.type)) continue;
-    const label = input.closest('label');
-    const title = label.querySelector('span')?.textContent ?? label.firstChild.textContent;
-    const value = input.type === 'checkbox' ? input.checked : input.value;
-    fields.push({ name: input.name, label: title, value, choice: input.selectedOptions?.[0]?.text });
-  }
-  return fields;
-}
-
-function restore(form, fields) {
-  // Rebuild dependent controls (e.g. Split) first. Reapply the saved values
-  // after defaults such as the deposit's planned item have been calculated.
-  for (const notify of [true, false]) {
-    for (const { name, value } of fields) {
-      const input = form.elements.namedItem(name);
-      if (!input || input.readOnly || input.disabled || name === 'confirmed') continue;
-      if (input.type === 'checkbox') input.checked = value;
-      else input.value = value;
-      if (notify && input.type === 'select-one') input.dispatchEvent(new Event('change', { bubbles: true }));
-    }
-  }
-}
-
-function clear() {
+function clear(message, { focusHeading = false } = {}) {
   generation++;
   clearTimeout(timer);
+  if (panel?.isConnected && (focusHeading || panel.contains(document.activeElement))) {
+    document.querySelector('#page-heading h1')?.focus({ preventScroll: true });
+  }
+  if (message && panel?.isConnected) context.storageStatus(message);
   panel?.remove();
   pending = null;
   try { store?.clear(); } catch { /* Storage may be blocked after loading. */ }
 }
 
 function endSession() {
+  conflicts.reset();
   clear();
   store = null;
   try {
@@ -83,8 +64,8 @@ function endSession() {
 function expire(status) {
   clearTimeout(timer);
   timer = setTimeout(() => {
-    clear();
-    if (status) status.textContent = 'Draft expired. Edit a field to save another copy in this tab.';
+    clear(() => t('Draft expired.'));
+    if (status) status.textContent = t('Draft expired. Edit a field to save another copy in this tab.');
   }, Math.max(0, store.expires - Date.now()));
 }
 
@@ -116,62 +97,150 @@ async function connect({ key, scope }) {
   } catch { return; }
 }
 
+function open(trip, draft, { day, item }) {
+  const { save, preferences } = context;
+  if (draft.kind === 'trip') {
+    const persist = trip ? next => save(next, context.currentDay()) : save;
+    tripForm(trip, draft.idea, persist, preferences, draft);
+  }
+  if (draft.kind === 'activity') visitForm(trip, day, save, item, draft);
+  if (draft.kind === 'expense') expenseForm(trip, day, save, item, draft);
+}
+
+function compare({ read, discard, form, section = el('section'), dismiss, checked, confirmed }) {
+  conflicts.attach({
+    form, section, read, dismiss, checked, confirmed,
+    discard() {
+      discard();
+      // The close event runs later. Remove stale inputs before opening
+      // another editor with the same field names and labels.
+      const previous = form?.closest('dialog');
+      previous?.close();
+      previous?.remove();
+    },
+    reopen(trip, draft, target) {
+      this.discard();
+      context.display(trip, target.day?.offset ?? context.currentDay());
+      open(trip, draft, target);
+    },
+  });
+}
+
 function watch(target, recovered) {
-  return form => {
+  return (form, retainDraft) => {
     form.autocomplete = 'off';
     const status = el('small');
     status.role = 'status';
-    form.querySelector('.fields').after(status);
-    if (!store || (pending && recovered !== pending)) {
-      status.textContent = store
-        ? 'Another draft is waiting in My trips. This form will not replace it.' : unavailable;
-      return;
-    }
+    const grid = form.querySelector('.fields');
+    grid.after(status);
+    // Compare with the unmodified editor, never with restored inputs.
+    const trip = context?.trip;
+    const base = target.revision ? snapshot(form, trip) : undefined;
+    let unconfirmed = false, verified;
+    const read = () => ({ ...target, base, fields: snapshot(form, trip), ...(unconfirmed && { unconfirmed }) });
+    const writable = store && (!pending || recovered === pending);
+    let change = 0;
+    const discard = () => {
+      change++;
+      if (writable) clear();
+    };
+    if (target.revision) compare({
+      read, discard, form,
+      confirmed: () => Boolean(verified),
+      checked(latest) {
+        if (!unconfirmed) return;
+        // A newer revision without this ID is ambiguous. Require explicit
+        // discard or reapply, even after a successful confirmation read.
+        const unchanged = latest?.revision === target.revision;
+        verified = latest && (unchanged || insertionExists(target, latest)) ? latest : undefined;
+        retainDraft(!verified);
+        if (unchanged) {
+          unconfirmed = false;
+          void capture();
+        }
+      },
+    });
     if (recovered) {
       restore(form, recovered.fields);
-      status.textContent = 'Draft recovered. Check your changes before saving.';
-      expire(status);
+      if (recovered.reviewed) grid.before(live('p', () => t('Review your changes before saving. The trip has not been updated.')));
+      status.textContent = t('Draft recovered. Check your changes before saving.');
+      if (writable && !recovered.reviewed) expire(status);
     }
-    let change = 0;
-    async function capture() {
+    // A blocked tab slot still permits an in-memory conflict review.
+    if (!store) status.textContent = unavailable();
+    else if (!writable) {
+      const hint = pending.tripId === target.tripId
+        ? t('The unfinished draft for this trip is above. ') : t('The unfinished draft is above. ');
+      const guidance = panel?.isConnected
+        ? hint + (recoverable ? t('Recover or discard it first.') : t('Review or discard it first.'))
+        : t('Find the other unfinished draft in My trips.');
+      status.textContent = t('Draft saving is off for this form. Save your edits before leaving. ') + guidance;
+    }
+    async function capture(event) {
+      if (!writable || (event && !grid.contains(event.target))) return;
       const current = ++change;
+      // A previous confirmation no longer describes the visible inputs.
+      status.textContent = t('Saving draft in this tab…');
       try {
-        const draft = { ...target, fields: snapshot(form) };
+        const draft = read();
         const written = await store.put(draft);
         if (!written || current !== change) return;
         pending = draft;
-        status.textContent = 'Draft saved in this tab for 30 minutes. Cancel discards it.';
+        status.textContent = draft.unconfirmed ? t('Draft saved in this tab for 30 minutes.')
+          : t('Draft saved in this tab for 30 minutes. Cancel discards it.');
         expire(status);
       } catch {
-        if (current === change) status.textContent = unavailable;
+        if (current !== change) return;
+        clear();
+        status.textContent = unavailable();
       }
     }
     form.addEventListener('input', capture);
     form.addEventListener('change', capture);
-    const discard = () => { change++; clear(); };
+    if (recovered?.reviewed) void capture();
     return {
-      clear: discard,
+      clear() {
+        discard();
+        // Closing a confirmed insert must not return to the stale workspace
+        // that still invites the owner to enter the same payment again.
+        if (verified?.revision > target.revision) context.display(verified, context.currentDay());
+      },
       flush() {
         submitting = { tripId: target.tripId, discard };
+        // Persist uncertainty before the request. The tab might reload
+        // between a successful commit and the response or its follow-up.
+        unconfirmed = !target.itemId && Boolean(target.expenseId || target.visitId);
         return bounded(capture());
       },
       settled() { submitting = null; },
+      async failed(error) {
+        const uncertain = error.status === 0 || error.status === 408 || error.status >= 500;
+        if (unconfirmed && uncertain) retainDraft(true);
+        else if (unconfirmed) {
+          unconfirmed = false;
+          await bounded(capture());
+        }
+        if (target.revision && error.status != null) return conflicts.check({ denied: error.status === 403 });
+      },
     };
   };
 }
 
 function review(fields) {
   const details = el('details');
-  details.append(el('summary', 'Review draft'));
-  for (const { label, value, choice } of fields) {
-    const text = choice ?? (typeof value === 'boolean' ? value ? 'Yes' : 'No' : value);
-    details.append(el('p', label + ' · ' + (text || 'Empty')));
+  details.append(live('summary', () => t('Review draft')));
+  for (const field of fields) {
+    details.append(live('p', () => fieldLabel(field) + ' · ' + fieldValue(field)));
   }
   return details;
 }
 
-function offer({ trip, trips, openTrip, save, preferences }) {
+function offer(options) {
+  context = options;
+  conflicts.reset(options);
+  const { trip, trips, openTrip } = options;
   panel?.remove();
+  recoverable = false;
   const draft = pending;
   if (!draft || (trip && trip.tripId !== draft.tripId)) return;
   if (store.expires <= Date.now()) return clear();
@@ -182,28 +251,49 @@ function offer({ trip, trips, openTrip, save, preferences }) {
     : trip?.expenses.find(e => e.expenseId === itemId && e.dayId === dayId));
   const actions = el('div', null, 'actions tools');
   panel = el('section', null, 'panel');
-  panel.append(el('h2', 'Unfinished ' + kind));
+  panel.id = 'draft-recovery';
+  const heading = () => kind === 'trip' ? t('Unfinished trip')
+    : kind === 'activity' ? t('Unfinished activity') : t('Unfinished expense');
+  panel.append(live('h2', heading));
   if (!trip && listed && revision) {
-    panel.append(el('p', 'Open ' + listed.title + ' to check this draft against the saved version.'));
-    actions.append(button('Open trip to review', () => openTrip(tripId)));
+    panel.append(live('p', () => t('Open {0} to check this draft against the saved version.', listed.title)));
+    actions.append(action(() => t('Open trip to review'), () => openTrip(tripId)));
   } else if (!revision && (listed || trip)) {
-    panel.append(el('p', 'This trip already exists. Check the saved trip before making any more changes.'), review(draft.fields));
+    panel.append(live('p', () => t('This trip already exists. Check the saved trip before making any more changes.')), review(draft.fields));
   } else if (revision && (!trip || trip.revision !== revision || (dayId && !day) || (itemId && !item))) {
-    panel.append(el('p', 'The trip changed or is unavailable. Compare your draft with the latest trip. This copy is read-only.'),
-      review(draft.fields));
+    panel.append(live('p', () => t('The trip changed or is unavailable. Check the latest trip before saving.')), review(draft.fields));
+    // Drafts from older versions have no original values to compare.
+    if (trip && draft.base && trip.revision > revision) {
+      const compareButton = action(() => t('Compare changes'), () => {
+        if (store.expires <= Date.now()) return clear();
+        const section = el('section');
+        compareButton.hidden = true;
+        panel.append(section);
+        compare({
+          read: () => draft, discard: clear, section,
+          dismiss() {
+            section.remove();
+            compareButton.hidden = false;
+          },
+        });
+        void conflicts.check();
+      });
+      actions.append(compareButton);
+    }
   } else {
-    panel.append(el('p', 'Recover your changes in this tab. Nothing will be submitted until you save.'));
-    actions.append(button('Recover draft', () => {
+    recoverable = true;
+    panel.append(live('p', () => t('Recover your changes in this tab. Nothing will be submitted until you save.')));
+    actions.append(action(() => t('Recover draft'), () => {
       if (store.expires <= Date.now()) return clear();
       panel.remove();
-      if (kind === 'trip') tripForm(trip, draft.idea, save, preferences, draft);
-      if (kind === 'activity') visitForm(trip, day, save, item, draft);
-      if (kind === 'expense') expenseForm(trip, day, save, item, draft);
+      open(trip, draft, { day, item });
     }, ''));
   }
-  actions.append(button('Discard draft', clear, 'quiet danger'));
+  actions.append(action(() => t('Discard draft'), () => {
+    clear(() => t('Draft discarded.'), { focusHeading: true });
+  }, 'quiet danger'));
   panel.append(actions);
-  document.querySelector('main h1').after(panel);
+  document.getElementById('page-heading').after(panel);
 }
 
 export const drafts = {
@@ -221,6 +311,6 @@ export const drafts = {
       // A transient event only. No owner, key or form data leaves this tab.
       localStorage.setItem(signOutSlot, 'signedOut');
       localStorage.removeItem(signOutSlot);
-    } catch { /* The server already rotated the key. */ }
+    } catch { /* Logout already cleared this browser's draft cookie. */ }
   },
 };

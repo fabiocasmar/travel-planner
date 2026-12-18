@@ -356,7 +356,8 @@ async function renameFromSecondPhone({ second, first }, before, after) {
   await tap('Rename ' + before);
   await second.getByLabel('Activity name').fill(after);
   await tap('Save activity');
-  await first.locator('#plan').getByText(after, { exact: true }).waitFor();
+  // Include one authorization heartbeat if the rename hint is missed.
+  await first.locator('#plan').getByText(after, { exact: true }).waitFor({ timeout: 20000 });
 }
 
 test('a shared edit discards an open chat review and requires a new grant and proposal', async t => {
@@ -880,4 +881,91 @@ test('itinerary restore records an approved chat move without reviving the grant
   await assert.rejects(tool(token, 'restoreItinerary', input));
   await assert.rejects(plans.apply('guest', tripId, { key: 'stale-undo', base: baseOf(changed), operation: { type: 'undo' } }));
   assert.deepEqual((await plans.load('owner', tripId)).trip, current);
+});
+
+test('language changes preserve chat client, consent input and the current preview', async t => {
+  const { shared } = await import('../../src/i18n/shared.mjs');
+  const { first, tap } = await mobilePair(t);
+  const menu = first.locator('#language');
+  await tap('Remote chat');
+  await first.getByLabel('Allow proposals').waitFor();
+  await first.getByLabel('Chat client').selectOption('tablet');
+  await first.getByLabel('Allow proposals').check();
+  await menu.selectOption('es');
+  assert.equal(await first.getByLabel(shared['Chat client']).inputValue(), 'tablet');
+  assert.ok(await first.getByLabel(shared['Allow proposals']).isChecked());
+  await tap(shared['Preview chat access']);
+  const preview = first.locator('#extensions pre');
+  const original = await preview.innerText();
+  await menu.selectOption('en');
+  assert.equal(await preview.innerText(), original);
+  assert.equal(await first.getByLabel('Chat client').inputValue(), 'tablet');
+  await first.getByRole('button', { name: 'Grant chat access' }).waitFor();
+});
+
+test('a rejected queued write cannot restore an old chat approval after reconnecting', async t => {
+  const phones = await mobilePair(t);
+  const { first, tap } = phones;
+  await tap('Remote chat');
+  await reviewFromPhone(phones);
+  let firstAttempt = true;
+  await first.route('**/shared/api', route => {
+    if (route.request().postDataJSON().action !== 'apply') return route.continue();
+    if (firstAttempt) {
+      firstAttempt = false;
+      return;
+    }
+    return route.fulfill({ status: 422 });
+  });
+  await tap('Rename Harbor');
+  await first.getByLabel('Activity name').fill('Late sail');
+  const applying = first.waitForRequest(req => req.url().endsWith('/shared/api') && req.postDataJSON().action === 'apply');
+  await tap('Save activity');
+  await applying;
+  await first.getByText(/Pending · waiting/).waitFor();
+  await first.context().setOffline(true);
+  await first.waitForFunction(() => !navigator.onLine);
+  const rejected = first.waitForResponse(res => res.status() === 422);
+  await first.context().setOffline(false);
+  await rejected;
+  await first.getByText('Confirmed', { exact: true }).waitFor();
+  await first.getByRole('button', { name: 'Remote chat', exact: true }).waitFor();
+  assert.equal(await first.getByRole('button', { name: 'Approve chat proposal' }).count(), 0);
+});
+
+test('chat consent binds the preview, heading and grant to the same client across languages', async t => {
+  const { shared } = await import('../../src/i18n/shared.mjs');
+  const { first, tap, tripId } = await mobilePair(t);
+  const menu = first.locator('#language');
+  await tap('Remote chat');
+  const clients = first.getByLabel('Chat client');
+  await clients.selectOption('tablet');
+  await tap('Preview chat access');
+  const preview = first.locator('#extensions pre');
+  await preview.waitFor();
+  assert.ok(await clients.isDisabled());
+  await tap('Cancel');
+  assert.ok(await clients.isEnabled());
+  await clients.selectOption('phone');
+  await first.getByLabel('Allow proposals').waitFor();
+  await clients.selectOption('tablet');
+  await tap('Preview chat access');
+  const context = await preview.innerText();
+  // A form restore can change the selected option without a change event.
+  await clients.evaluate(node => { node.value = 'phone'; });
+  await menu.selectOption('es');
+  assert.equal(await preview.innerText(), context);
+  await first.getByText(shared['Outgoing context for '] + 'tablet', { exact: true }).waitFor();
+  assert.equal(await first.getByText(shared['Outgoing context for '] + 'phone', { exact: true }).count(), 0);
+  const selected = first.getByLabel(shared['Chat client']);
+  assert.equal(await selected.inputValue(), 'tablet');
+  assert.ok(await selected.isDisabled());
+  await selected.evaluate(node => { node.value = 'phone'; });
+  await tap(shared['Grant chat access']);
+  await first.getByRole('button', { name: shared['Revoke chat access'] }).waitFor();
+  await server.authorization({ token: 'guest', tripId, clientId: 'tablet' });
+  await assert.rejects(server.authorization({ token: 'guest', tripId, clientId: 'phone' }));
+  const active = first.getByLabel(shared['Chat client']);
+  assert.equal(await active.inputValue(), 'tablet');
+  assert.ok(await active.isEnabled());
 });

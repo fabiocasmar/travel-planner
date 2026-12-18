@@ -132,7 +132,9 @@ export function createGoogleRoster({ auth, db, access, ownerUid, tripId, now = D
       if (guest.status === 'active') return matches(member, guest.role, permissions);
       if (!claims || guest.status !== 'pending' || member.exists) return false;
       tx.create(member.ref, { role: guest.role, permissions });
-      tx.update(entry.ref, { status: 'active' });
+      // Acceptance alone does not invalidate rights the owner has just
+      // reviewed. Preserve the same version even on legacy invitations.
+      tx.update(entry.ref, { status: 'active', version: guest.version ?? changedAt(entry) });
       recordAccess({ db, tx, trip: marker, role: guest.role, now, activity: root.get('activity') }, 'joined');
       return true;
     }, { readOnly: !claims });

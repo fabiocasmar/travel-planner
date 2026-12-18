@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { deleteApp, initializeApp } from 'firebase-admin/app';
-import { getFirestore } from 'firebase-admin/firestore';
+import { getFirestore, Transaction } from 'firebase-admin/firestore';
 import { setForecastSettings } from '../../src/domain/forecast.mjs';
+import { configureRoute } from '../../src/domain/routes.mjs';
 import { makeProposal } from '../../src/domain/proposals.mjs';
 import { approveCharge, previewCharge } from '../../src/domain/reconciliation.mjs';
 import { recordRefund, saveReservation } from '../../src/domain/reservations.mjs';
@@ -58,6 +59,78 @@ test('owner can reopen full trips, ideas and the existing pilot from compact sum
   await assert.rejects(save(draft), /already exists/);
   await assert.rejects(call({ action: 'delete', tripId: pilotTripId, expectedRevision: pilot.revision }));
   assert.deepEqual(await load(latest.tripId), latest);
+});
+
+test('owner duplication ignores attached data and rejects stale, unauthorized and repeated copies', async () => {
+  const { ownerUid, save, load, call } = await fixture();
+  const source = createTrip({ title: 'Shared', startDate: '2031-04-01', endDate: '2031-04-02', currency: 'EUR' });
+  const trip = await save(addExpense(addVisit(source, source.days[0].dayId, { name: 'Port', note: 'Private journal' }),
+    source.days[0].dayId, { description: 'Original purchase', amountMinor: 700 }));
+  const { tripId, revision: expectedRevision } = trip;
+  const { code } = await access.issueInvitation(ownerUid, tripId, { recipientUid: 'editor', role: 'editor' });
+  await access.redeemInvitation('editor', tripId, code);
+  for (const folder of ['privateFiles', 'assistantGrants', 'ownerOptions', 'requests']) {
+    await db.doc('trips/' + tripId + '/' + folder + '/old').set({ private: true });
+  }
+  await db.doc('plannerPrivate/' + ownerUid + '/entries/trip-' + tripId).set({ key: 'private' });
+  const input = { action: 'duplicate', tripId, expectedRevision,
+    options: { title: 'New plan', startDate: '2032-02-29', estimates: true, locations: true, tasks: true } };
+  await assert.rejects(call(input, 'editor'), /denied/);
+  await assert.rejects(call(input, ownerUid, 'editor'), /denied/);
+  await assert.rejects(call({ ...input, expectedRevision: 0 }), /changed/);
+  await assert.rejects(call({ ...input, trip }), /fields/);
+  await assert.rejects(call({ ...input, options: { ...input.options, grants: [] } }), /fields/);
+  const attempts = await Promise.allSettled([call(input), call(input)]);
+  assert.deepEqual(attempts.map(a => a.status).sort(), ['fulfilled', 'rejected']);
+  const { trip: copy } = attempts.find(a => a.status === 'fulfilled').value;
+  assert.equal(copy.startDate, '2032-02-29');
+  assert.equal(copy.endDate, '2032-03-01');
+  assert.deepEqual(copy.expenses, []);
+  assert.doesNotMatch(JSON.stringify(copy), /Private journal|Original purchase/);
+  assert.deepEqual(await load(tripId), trip);
+  assert.deepEqual(await load(copy.tripId), copy);
+  await assert.rejects(call(input), /already exists/);
+  await assert.rejects(shared.load('editor', copy.tripId), /denied/);
+  const registry = db.doc('tripAccess/' + copy.tripId);
+  assert.equal((await registry.get()).get('ownerUid'), ownerUid);
+  assert.deepEqual((await registry.collection('members').get()).docs.map(d => d.id), [ownerUid]);
+  for (const folder of ['invitations', 'googleGuests']) assert.ok((await registry.collection(folder).get()).empty);
+  for (const folder of ['privateFiles', 'assistantGrants', 'ownerOptions', 'requests']) {
+    assert.ok((await db.collection('trips/' + copy.tripId + '/' + folder).get()).empty);
+  }
+  assert.equal((await db.collection('trips/' + copy.tripId + '/versions').get()).size, 1);
+  assert.equal((await db.doc('plannerPrivate/' + ownerUid + '/entries/trip-' + copy.tripId).get()).exists, false);
+  await save(updateTrip(copy, { title: 'Changed copy' }));
+  assert.deepEqual(await load(tripId), trip);
+  await save(updateTrip(trip, { title: 'Changed source' }));
+  await assert.rejects(call({ ...input, options: { ...input.options, title: 'Stale' } }), /changed/);
+  assert.equal((await call({ action: 'list' })).trips.length, 3);
+});
+
+test('an interrupted Firestore insert leaves no partial permissions or plan and can retry safely', async t => {
+  const { save, load, call } = await fixture();
+  const source = await save(createTrip({ title: 'Interrupted', relativeDays: 1 }));
+  const input = { action: 'duplicate', tripId: source.tripId, expectedRevision: source.revision,
+    options: { title: 'Retry', startDate: '', estimates: false, locations: false, tasks: false } };
+  const create = Transaction.prototype.create;
+  let failedId;
+  t.mock.method(Transaction.prototype, 'create', function (ref, data) {
+    const result = create.call(this, ref, data);
+    if (ref.parent.id === 'members') {
+      failedId = ref.parent.parent.id;
+      throw new Error('Simulated interruption.');
+    }
+    return result;
+  });
+  await assert.rejects(call(input), /Simulated interruption/);
+  t.mock.restoreAll();
+  assert.ok(failedId);
+  assert.equal((await db.doc('tripAccess/' + failedId).get()).exists, false);
+  assert.equal((await db.doc('trips/' + failedId).get()).exists, false);
+  for (const name of ['parts', 'versions']) assert.ok((await db.collection('trips/' + failedId + '/' + name).get()).empty);
+  assert.ok((await db.collection('tripAccess/' + failedId + '/members').get()).empty);
+  assert.deepEqual(await load(source.tripId), source);
+  assert.equal((await call(input)).trip.tripId, failedId);
 });
 
 test('guests and mismatched credentials cannot use owner operations or replace records', async () => {
@@ -263,4 +336,379 @@ test('activity history follows successful revisions, bounded retention, old regi
   assert.deepEqual((await history()).entries.map(row => row.changes),
     [[{ item: 'trip', operation: 'restored' }]]);
   await assert.rejects(history(initial.next));
+});
+
+test('activity history repairs bad JSON on planner save and preserves valid records across an unknown event on guest apply', async () => {
+  const { save, call, ownerUid } = await fixture();
+  const draft = createTrip({ title: 'Initial plan', relativeDays: 1 });
+  const initial = await save(addVisit(draft, draft.days[0].dayId, { name: 'Square' }));
+  const { tripId } = initial;
+  const ref = db.doc('tripAccess/' + tripId);
+  const { code } = await access.issueInvitation(ownerUid, tripId, { recipientUid: 'guest', role: 'editor' });
+  await access.redeemInvitation('guest', tripId, code);
+  const input = { topic: 'all', before: null };
+  const history = () => call({ action: 'history', tripId, input });
+  const visible = () => shared.history('guest', tripId, input);
+  await ref.update({ activity: '{malformed' });
+  await assert.rejects(visible());
+  const updated = await save({ ...initial, title: 'Reviewed plan' });
+  assert.deepEqual((await history()).entries.map(row => row.revision), [2]);
+  const stored = JSON.parse((await ref.get()).get('activity'));
+  const [prior] = stored;
+  const unknown = { item: 'future', operation: 'edited', number: 1 };
+  const action = { item: 'visit', operation: 'futureAction' };
+  prior.changes.push(unknown);
+  const tainted = [
+    { ...prior, key: crypto.randomUUID(), changes: [action] }, null,
+    { ...prior, key: crypto.randomUUID(), note: 'Hidden text' }, prior,
+  ];
+  await ref.update({ activity: JSON.stringify(tainted) });
+  await assert.rejects(visible());
+  await assert.rejects(history());
+  const key = crypto.randomUUID();
+  const operation = { type: 'edit', visitId: updated.days[0].visits[0].visitId, changes: { name: 'New square' } };
+  const apply = () => shared.apply('guest', tripId, { key, operation, base: baseOf(updated) });
+  assert.equal((await apply()).trip.revision, 3);
+  assert.equal((await apply()).replayed, true);
+  const guest = await visible();
+  assert.deepEqual(guest.entries.map(row => [row.revision, row.author]), [[3, 'editor'], [2, 'owner']]);
+  assert.deepEqual(guest.entries[1].changes, [{ item: 'trip', operation: 'edited' }]);
+  assert.doesNotMatch(JSON.stringify(guest), /future|Hidden|history|omitted|guest|New square/);
+  const owner = await history();
+  assert.ok(owner.entries.every(row => row.changes.some(change => change.item === 'history')));
+  assert.doesNotMatch((await ref.get()).get('activity'), /future|Hidden|New square|malformed/);
+  const full = (await call({ action: 'load', tripId })).trip;
+  await save({ ...full, title: 'Owner update' });
+  assert.deepEqual((await visible()).entries.map(row => row.revision), [4, 3, 2]);
+});
+
+test('activity history groups all positions after an owner reorders a route with a previous editor undo', async () => {
+  const { ownerUid, save, load } = await fixture();
+  let trip = createTrip({ title: 'Three stops', relativeDays: 1 });
+  for (const name of ['One', 'Two', 'Three']) trip = addVisit(trip, trip.days[0].dayId, { name });
+  trip = await save(trip);
+  const { tripId } = trip;
+  const { code } = await access.issueInvitation(ownerUid, tripId, { recipientUid: 'guest', role: 'editor' });
+  await access.redeemInvitation('guest', tripId, code);
+  const visitId = trip.days[0].visits[0].visitId;
+  await shared.apply('guest', tripId, { key: 'earlier', base: baseOf(trip),
+    operation: { type: 'edit', visitId, changes: { name: 'Renamed' } } });
+  const planner = await load(tripId);
+  assert.equal(planner.routeUndo.visitId, visitId);
+  const visits = planner.days[0].visits;
+  visits.unshift(visits.pop());
+  const latest = await save(planner);
+  assert.equal(latest.routeUndo.visitId, visitId);
+  for (const user of [ownerUid, 'guest']) {
+    const history = await shared.history(user, tripId, { topic: 'all', before: null });
+    assert.deepEqual(history.entries[0].changes,
+      [{ item: 'visit', operation: 'moved', number: 1, day: 1, count: 3 }]);
+  }
+});
+
+test('activity history keeps a simultaneous title and transfer fare edit visible only within the respective permissions', async () => {
+  const { ownerUid, save, call } = await fixture();
+  const outline = createTrip({ title: 'Outing', currency: 'EUR', relativeDays: 1 });
+  const { dayId } = outline.days[0];
+  const planned = addVisit(outline, dayId, { name: 'Point', mode: 'walking' });
+  const { visitId } = planned.days[0].visits[0];
+  const plan = configureRoute(planned, { days: [{ dayId, origin: 'Private start' }], legs: [
+    { dayId, fromId: null, toId: visitId, mode: 'walking', minutes: 12, estimateMinor: 0 },
+  ] });
+  const trip = await save(plan);
+  const { tripId } = trip;
+  const { code } = await access.issueInvitation(ownerUid, tripId, { recipientUid: 'reader', role: 'viewer',
+    permissions: { spending: true, reservations: true } });
+  await access.redeemInvitation('reader', tripId, code);
+  trip.title = 'New outing';
+  trip.routeData.legs[0].estimateMinor = 1731;
+  await save(trip);
+  const history = topic => call({ action: 'history', tripId, input: { topic, before: null } });
+  const ownerPage = await history('all');
+  assert.deepEqual(ownerPage.entries[0].changes, [{ item: 'trip', operation: 'edited' }, { item: 'details', operation: 'edited' }]);
+  assert.equal((await history('private')).entries[0].revision, 2);
+  const reader = await shared.history('reader', tripId, { topic: 'all', before: null });
+  assert.deepEqual(reader.entries[0].changes, [{ item: 'trip', operation: 'edited' }]);
+  assert.deepEqual((await shared.history('reader', tripId, { topic: 'private', before: null })).entries, []);
+  assert.doesNotMatch(JSON.stringify([ownerPage, reader]), /Private start|New outing|estimateMinor|routeData/);
+});
+
+test('activity history ignores unchanged saves and metadata-only edits while the planner advances revisions', async () => {
+  const { call, save, ownerUid, load } = await fixture();
+  const draft = createTrip({ title: 'Afternoon', relativeDays: 1 });
+  let trip = await save(addVisit(draft, draft.days[0].dayId, { name: 'Hill' }));
+  const { tripId } = trip;
+  const registry = db.doc('tripAccess/' + tripId);
+  const stored = async () => (await registry.get()).get('activity');
+  const history = topic => call({ action: 'history', tripId, input: { topic, before: null } });
+  const original = await stored();
+  trip = await save(trip);
+  assert.equal(trip.revision, 2);
+  assert.equal(await stored(), original);
+  assert.deepEqual((await history('private')).entries, []);
+  delete trip.routeUndo;
+  trip.proposalReceipts = [{ key: 'earlier', digest: '0'.repeat(64),
+    versionId: trip.currentVersionId, routeRevision: trip.routeRevision }];
+  trip = await save(trip);
+  assert.equal(trip.revision, 3);
+  assert.equal(await stored(), original);
+  const [visit] = trip.days[0].visits;
+  const input = { key: 'same', base: baseOf(trip),
+    operation: { type: 'edit', visitId: visit.visitId, changes: { name: visit.name } } };
+  const saved = await shared.apply(ownerUid, tripId, input);
+  assert.equal(saved.trip.revision, 4);
+  assert.equal((await shared.apply(ownerUid, tripId, input)).replayed, true);
+  assert.equal(await stored(), original);
+  assert.deepEqual((await history('all')).entries.map(row => row.revision), [1]);
+  const edited = await load(tripId);
+  edited.days[0].visits[0].note = 'Owner note';
+  await save(edited);
+  assert.deepEqual((await history('all')).entries.map(row => row.revision), [5, 1]);
+  assert.deepEqual((await history('private')).entries[0].changes, [{ item: 'details', operation: 'edited' }]);
+  assert.doesNotMatch(await stored(), /Owner note|earlier/);
+});
+
+test('a no-op planner save leaves missing or malformed history untouched until a real edit', async () => {
+  const { save, call, ownerUid } = await fixture();
+  let trip = await save(createTrip({ title: 'Legacy' }));
+  const { tripId } = trip;
+  const registry = db.doc('tripAccess/' + tripId);
+  const history = () => call({ action: 'history', tripId, input: { topic: 'all', before: null } });
+  await registry.set({ ownerUid, summary: (await registry.get()).get('summary') });
+  trip = await save(trip);
+  assert.equal((await registry.get()).get('activity'), undefined);
+  assert.deepEqual((await history()).entries, []);
+  await registry.update({ activity: '{malformed' });
+  trip = await save(trip);
+  assert.equal((await registry.get()).get('activity'), '{malformed');
+  await assert.rejects(history(), /Invalid|JSON/);
+  trip = await save({ ...trip, title: 'Reviewed' });
+  const latest = (await history()).entries;
+  assert.deepEqual(latest.map(row => row.revision), [trip.revision]);
+  assert.deepEqual(latest[0].changes, [{ item: 'trip', operation: 'edited' }, { item: 'history', operation: 'omitted' }]);
+});
+
+test('schedule history and guest undo keep independent state through access, private and no-op saves', async () => {
+  const { save, load, ownerUid } = await fixture();
+  const draft = createTrip({ title: 'Museum', startDate: '2034-03-01', endDate: '2034-03-02', currency: 'EUR' });
+  const trip = await save(addVisit(draft, draft.days[0].dayId, {
+    name: 'Visit', time: '09:00', timeZone: 'UTC', durationMinutes: 30, note: 'Private reminder',
+  }));
+  const { tripId, days: [first, second] } = trip;
+  const [{ visitId }] = first.visits;
+  const registry = db.doc('tripAccess/' + tripId);
+  const invite = async (recipientUid, role) => {
+    const grant = await access.issueInvitation(ownerUid, tripId, { recipientUid, role });
+    await access.redeemInvitation(recipientUid, tripId, grant.code);
+  };
+  const history = async uid => (await shared.history(uid, tripId, { topic: 'all', before: null })).entries;
+  const schedule = async before => {
+    const base = baseOf(before);
+    const { operation } = await shared.reviewSchedule('editor', tripId,
+      { base, visitId, dayId: second.dayId, changes: { time: '14:00' } });
+    const request = { base, key: crypto.randomUUID(), operation: { ...operation, confirmed: true } };
+    return () => shared.apply('editor', tripId, request);
+  };
+  const undo = before => shared.apply('editor', tripId,
+    { key: crypto.randomUUID(), base: baseOf(before), operation: { type: 'undo' } });
+  await invite('editor', 'editor');
+  const submit = await schedule(trip);
+  const { trip: moved } = await submit();
+  assert.equal(moved.undo, 'edit');
+  assert.equal((await registry.get()).get('guestUndoRevision'), moved.revision);
+  assert.deepEqual((await history('editor'))[0].changes, [
+    { item: 'visit', operation: 'rescheduled', day: 2, number: 1 },
+  ]);
+  await invite('reader', 'viewer');
+  assert.equal((await registry.get()).get('guestUndoRevision'), moved.revision);
+  assert.equal((await submit()).trip.undo, 'edit');
+  assert.equal((await shared.load('reader', tripId)).trip.undo, null);
+  const { trip: reverted } = await undo(moved);
+  assert.deepEqual((await history('reader')).map(entry => entry.revision), [3, 2, 1]);
+  assert.deepEqual((await history('editor'))[0].changes, [
+    { item: 'visit', operation: 'undone', day: 1, number: 1 },
+  ]);
+  const repeat = await schedule(reverted);
+  const { trip: again } = await repeat();
+  assert.equal(again.undo, 'edit');
+  const before = (await registry.get()).get('activity');
+  const unchanged = await save(await load(tripId));
+  const after = await registry.get();
+  assert.equal(after.get('guestUndoRevision'), null);
+  assert.equal(after.get('activity'), before);
+  assert.equal(after.get('summary').revision, unchanged.revision);
+  assert.equal((await repeat()).trip.undo, null);
+  await assert.rejects(undo(unchanged), /Undo is unavailable/);
+  const booked = await save(saveReservation(unchanged, {
+    visitId, dayId: second.dayId, date: second.date, time: '14:00', timeZone: 'UTC', status: 'confirmed',
+    attendeeIds: [trip.participants[0].id], deadline: '', amountMinor: 0, depositMinor: 0,
+    penaltyMinor: 0, feeMinor: 0, providerReference: 'Private booking', paymentIds: [],
+  }));
+  await assert.rejects(undo(booked), /Undo is unavailable/);
+  assert.deepEqual((await history(ownerUid))[0].changes, [{ item: 'reservationRecord', operation: 'added', number: 1 }]);
+  assert.deepEqual((await history('editor')).map(entry => entry.revision), [4, 3, 2, 1]);
+  assert.deepEqual(await history('reader'), await history('editor'));
+  assert.doesNotMatch(JSON.stringify(await history('editor')), /access|Private|reservation|guestUndo/i);
+  assert.deepEqual(await load(tripId), booked);
+});
+
+test('only the owner gets preparation counts and old summaries are upgraded without sharing task details', async () => {
+  const { save, call } = await fixture();
+  const { saveTask } = await import('../../src/domain/checklist.mjs');
+  const start = createTrip({ title: 'City', startDate: '2031-11-02', endDate: '2031-11-03' });
+  const trip = await save(saveTask(start, { title: 'Private packing list', daysBefore: 1, time: '09:00', zone: 'UTC' }));
+  const ref = db.doc('tripAccess/' + trip.tripId);
+  const { summary } = (await ref.get()).data();
+  assert.equal(summary.openTasks, 1);
+  delete summary.openTasks;
+  await ref.update({ summary });
+  await assert.rejects(call({ action: 'list' }, 'outsider'), /denied/);
+  const fresh = await call({ action: 'list' });
+  assert.equal(fresh.trips.find(row => row.tripId === trip.tripId).openTasks, 1);
+  assert.equal((await ref.get()).get('summary.openTasks'), 1);
+  assert.doesNotMatch(JSON.stringify(fresh), /Private packing list|checklist/);
+  await save(saveTask(trip, { ...trip.checklist[0], status: 'done' }));
+  const manifest = { stamp: fresh.stamp, revisions: fresh.trips.map(row => [row.tripId, row.revision]) };
+  const delta = await call({ action: 'list', manifest });
+  assert.equal(delta.replace, false);
+  assert.equal(delta.trips.length, 1);
+  assert.equal(delta.trips.find(row => row.tripId === trip.tripId).openTasks, 0);
+});
+
+test('a second identical copy leaves the first restorable and a stale retry cannot reclaim its ID', async () => {
+  const { save, load, call } = await fixture();
+  const source = await save(createTrip({ title: 'Bay', relativeDays: 2 }));
+  const request = () => ({ action: 'duplicate', tripId: source.tripId, expectedRevision: source.revision,
+    options: { title: 'Copy of Bay', startDate: '', estimates: false, locations: false,
+      tasks: false, attemptId: crypto.randomUUID() } });
+  const first = request(), second = request();
+  const { trip: older } = await call(first);
+  await call({ action: 'delete', tripId: older.tripId, expectedRevision: older.revision });
+  const { entries: [{ trashId }] } = await call({ action: 'trash' });
+  await assert.rejects(call(first), /already exists/);
+  const { trip: newer } = await call(second);
+  assert.notEqual(newer.tripId, older.tripId);
+  await assert.rejects(call(second), /already exists/);
+  const restored = await call({ action: 'restoreTrash', trashId });
+  assert.equal(restored.tripId, older.tripId);
+  assert.deepEqual(await load(older.tripId), { ...older, revision: older.revision + 1 });
+  assert.deepEqual(await load(newer.tripId), newer);
+  assert.deepEqual(await load(source.tripId), source);
+  assert.deepEqual((await call({ action: 'trash' })).entries, []);
+});
+
+test('an old duplicate request without an attempt ID cannot take over a deleted copy', async () => {
+  const { save, load, call } = await fixture();
+  const source = await save(createTrip({ title: 'Day out' }));
+  const input = { action: 'duplicate', tripId: source.tripId, expectedRevision: source.revision,
+    options: { title: 'Copy of Day out', startDate: '', estimates: false, locations: false, tasks: false } };
+  const { trip } = await call(input);
+  await call({ action: 'delete', tripId: trip.tripId, expectedRevision: trip.revision });
+  await assert.rejects(call(input), /already exists/);
+  const { entries: [{ trashId }] } = await call({ action: 'trash' });
+  await call({ action: 'restoreTrash', trashId });
+  assert.deepEqual(await load(trip.tripId), { ...trip, revision: trip.revision + 1 });
+});
+
+test('a hosted copy with location and price options keeps meal stops and unpriced legs serializable', async () => {
+  const { configureRoute } = await import('../../src/domain/routes.mjs');
+  const { save, call, load } = await fixture();
+  let trip = createTrip({ title: 'Market day', currency: 'USD', relativeDays: 1 });
+  const { dayId } = trip.days[0];
+  trip = addVisit(trip, dayId, { name: 'Lunch' });
+  const { visitId } = trip.days[0].visits[0];
+  const source = await save(configureRoute(trip, {
+    days: [{ dayId, origin: 'Station' }],
+    stops: [{ visitId, meal: true }],
+    legs: [{ dayId, fromId: null, toId: visitId, mode: 'walking', minutes: 10 }],
+  }));
+  const { trip: copy } = await call({ action: 'duplicate', tripId: source.tripId, expectedRevision: source.revision,
+    options: { title: 'Another market', startDate: '', tasks: false, estimates: true, locations: true } });
+  const saved = await load(copy.tripId);
+  assert.deepEqual(saved, copy);
+  assert.deepEqual(saved.routeData, JSON.parse(JSON.stringify(saved.routeData)));
+  const { stops: [meal], legs: [leg] } = saved.routeData;
+  assert.equal(meal.meal, true);
+  assert.equal(meal.latitude, null);
+  assert.equal(meal.longitude, null);
+  assert.equal(leg.estimateMinor, null);
+  assert.equal(leg.minutes, 10);
+  assert.equal(leg.toId, meal.visitId);
+  assert.notEqual(meal.visitId, visitId);
+});
+
+async function restoration() {
+  const { call, save, load, ownerUid, pilot } = await fixture();
+  const draft = createTrip({ title: 'Restorable', relativeDays: 1 });
+  const original = await save(addVisit(draft, draft.days[0].dayId, { name: 'Pier' }));
+  const trip = await save(editVisit(original, original.days[0].visits[0].visitId, { name: 'Bay' }));
+  const { tripId } = trip;
+  const { versions: [{ id }] } = await call({ action: 'itineraries', tripId });
+  const target = { id, tripId, expectedRevision: trip.revision };
+  const { review } = await call({ action: 'previewItinerary', ...target });
+  return { trip, call, load, ownerUid, pilotTripId: pilot.tripId,
+    request: { action: 'restoreItinerary', ...target, review, key: crypto.randomUUID() } };
+}
+
+test('owner restores, planner saves and shared changes at one revision each recheck access in order', async () => {
+  const { trip, ownerUid, pilotTripId, request, load } = await restoration();
+  const entered = Promise.withResolvers(), release = Promise.withResolvers();
+  let current = 0, maximum = 0, calls = 0;
+  const guarded = {
+    async withTrip(...args) {
+      maximum = Math.max(maximum, ++current);
+      try {
+        if (++calls === 1) {
+          entered.resolve();
+          await release.promise;
+        }
+        return await access.withTrip(...args);
+      } finally { current--; }
+    },
+  };
+  const library = createLibrary({ db, access: guarded, ownerUid, pilotTripId });
+  const submit = input => library({ uid: ownerUid, token: ownerUid }, input);
+  const pending = submit(request);
+  await entered.promise;
+  const duplicate = submit(request);
+  const stale = submit({ action: 'save', trip: updateTrip(trip, { title: 'Old' }), expectedRevision: trip.revision });
+  const edit = createCloudTrips(guarded).apply(ownerUid, trip.tripId, { key: 'earlier', base: baseOf(trip),
+    operation: { type: 'add', dayId: trip.days[0].dayId, visit: { name: 'New' } } });
+  const outcomes = Promise.allSettled([pending, duplicate, stale, edit]);
+  await new Promise(done => setImmediate(done));
+  const started = calls;
+  release.resolve();
+  const [first, second, olderTrip, olderStop] = await outcomes;
+  assert.equal(started, 1);
+  assert.equal(maximum, 1);
+  assert.equal(calls, 4);
+  assert.equal(first.value.replayed, false);
+  assert.equal(second.value.replayed, true);
+  assert.match(olderTrip.reason.message, /changed/);
+  assert.match(olderStop.reason.message, /changed/);
+  assert.equal((await load(trip.tripId)).revision, trip.revision + 1);
+});
+
+test('a restore collision permits only a fresh owner read of an exact committed receipt', async () => {
+  const { trip, ownerUid, pilotTripId, request, load, call } = await restoration();
+  const attempts = [];
+  const aborted = Object.assign(new Error('Contended'), { code: 10 });
+  const library = createLibrary({ db, ownerUid, pilotTripId, access: {
+    withTrip(token, id, permission, work) {
+      attempts.push(permission);
+      if (permission === 'owner') throw aborted;
+      return access.withTrip(token, id, permission, work);
+    },
+  } });
+  const submit = body => library({ uid: ownerUid, token: ownerUid }, body);
+  await assert.rejects(submit(request), error => error === aborted);
+  assert.deepEqual(attempts.splice(0), ['owner', 'read']);
+  assert.equal((await load(trip.tripId)).revision, trip.revision);
+  const first = await call(request);
+  assert.deepEqual(await submit(request), { ...first, replayed: true });
+  assert.deepEqual(attempts.splice(0), ['owner', 'read']);
+  await assert.rejects(submit({ ...request, review: 'other' }), /changed/);
+  assert.equal((await load(trip.tripId)).revision, trip.revision + 1);
+  await db.collection('tripAccess').doc(trip.tripId).collection('members').doc(ownerUid).delete();
+  await assert.rejects(submit(request), /access denied/);
 });

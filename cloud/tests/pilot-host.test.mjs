@@ -25,7 +25,8 @@ const loginPage = {
   html: '<p>Sign in</p><script>void 0</script>',
   csp: "default-src 'none'; script-src 'sha256-" + hash + "'; frame-ancestors 'none'",
 };
-const assets = ['', 'app.mjs', 'client.mjs', 'money.mjs', 'payments.mjs', 'activity.mjs', 'start.mjs', 'style.css', 'offline-ui.mjs'];
+const assets = ['', 'app.mjs', 'client.mjs', 'money.mjs', 'payments.mjs', 'activity.mjs', 'itinerary.mjs', 'transport.mjs', 'start.mjs', 'style.css', 'offline-ui.mjs',
+  'i18n/language.mjs', 'i18n/shared.mjs', 'i18n/domain.mjs'];
 const start = Date.UTC(2031, 0, 1);
 const seconds = start / 1000;
 const claims = new Map([
@@ -80,6 +81,8 @@ async function fixture(t) {
     const response = await send('/session', { body: { token }, cookie: previous });
     assert.equal(response.status, 204);
     assert.equal(response.text, '');
+    // Password pilots and Google shared-only hosts issue no owner draft cookie.
+    assert.equal(response.headers['set-cookie'].length, 1);
     const [set] = response.headers['set-cookie'];
     assert.match(set, /^__Host-pilot=[a-zA-Z0-9_-]{43};/);
     for (const part of ['Secure', 'HttpOnly', 'SameSite=Strict', 'Path=/']) assert.ok(set.split('; ').includes(part));

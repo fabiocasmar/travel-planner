@@ -2,7 +2,7 @@
 // bounded string fits beside the summary and activity log, even on rollback.
 // Never store payments, membership, notes, receipts or bookings in it.
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
-import { validateRoute } from '../src/domain/routes.mjs';
+import { approvalScheduleAllowed } from './shared-itinerary.mjs';
 import { advanceRoute } from '../src/domain/trips.mjs';
 import { invalidateVenue } from '../src/domain/route-data.mjs';
 import { canonical, requireFields } from '../src/domain/validation.mjs';
@@ -123,14 +123,15 @@ export function compareItinerary(scope, current, id) {
     changes.push({ before: previous, after: detail });
   }
   if (!changes.length) return blocked('current');
-  // A longer approach can make even a stationary booking unreachable.
-  // Compare the route engine's local-time margins with the live schedule.
-  for (const day of restored.days) {
-    if (!day.visits.some(v => v.fixed || protectedIds.has(v.visitId))) continue;
-    const prior = new Map(validateRoute(current, current.days[day.offset]).timeline.map(v => [v.visitId, v.slackMinutes]));
-    const late = validateRoute(restored, day).timeline.some(v =>
-      v.fixed && v.slackMinutes < 0 && v.slackMinutes < (prior.get(v.visitId) ?? 0));
-    if (late) return blocked('protected');
+  // A longer approach or a changed time can conflict with a protected
+  // appointment, even when its visit has moved away from the booked day.
+  const affected = new Set();
+  for (const { before, after } of changes) {
+    if (before.day) affected.add(current.days[before.day - 1].dayId);
+    if (after.day) affected.add(current.days[after.day - 1].dayId);
+  }
+  if (!approvalScheduleAllowed(current, restored, affected, { reservations: true, spending: true })) {
+    return blocked('protected');
   }
   const invalidatesDetails = canonical(current.routeData ?? null) !== canonical(restored.routeData ?? null);
   const review = digest(['restoreItinerary', scope.uid, scope.membershipVersion, id, current, changes, invalidatesDetails]);

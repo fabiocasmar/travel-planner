@@ -7,8 +7,10 @@ import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { digest } from '../records.mjs';
 import { createEmulatorAccess } from '../access.mjs';
 import { createCloudTrips, baseOf } from '../plans.mjs';
-import { createTrip, updateTrip } from '../../src/domain/trips.mjs';
+import { saveReservation } from '../../src/domain/reservations.mjs';
+import { addVisit, createTrip, updateTrip } from '../../src/domain/trips.mjs';
 import { createWorkspace } from '../workspace.mjs';
+import { collectionCache } from '../../src/storage/cloud-cache.mjs';
 import { buildClient } from '../../scripts/build.mjs';
 
 const projectId = process.env.GCLOUD_PROJECT;
@@ -83,18 +85,103 @@ test('an old manifest cannot hide legacy destinations and the owner repairs summ
   assert.ok(initial.updateTime.isEqual((await refs[0].get()).updateTime));
 });
 
+test('an inconsistent count leaves tasks unknown, preserves destinations and keeps the warm path until the next edit', async () => {
+  const { send, save, uid, count } = await setup();
+  const start = createTrip({ title: 'Weekend', destinations: ['Harbor'],
+    startDate: '2032-02-29', endDate: '2032-03-01', currency: 'EUR' });
+  const { dayId, date } = start.days[0];
+  const trip = addVisit(start, dayId, { name: 'Boat', time: '11:00', timeZone: 'UTC' });
+  const saved = await save(saveReservation(trip, {
+    dayId, date, visitId: trip.days[0].visits[0].visitId, time: '11:00', timeZone: 'UTC',
+    attendeeIds: [trip.participants[0].id], status: 'confirmed', deadline: date + 'T09:00',
+    amountMinor: 1000, depositMinor: 0, penaltyMinor: 0, feeMinor: 0,
+    providerReference: 'Private identifier', paymentIds: [],
+  }));
+  const registry = db.doc('tripAccess/' + saved.tripId);
+  const core = db.doc('trips/' + saved.tripId + '/parts/core');
+  const generation = async () => (await db.doc('plannerManifests/' + uid).get()).get('trips');
+  const before = await generation();
+  await registry.update({ 'summary.destinations': FieldValue.delete(), 'summary.openTasks': FieldValue.delete() });
+  await core.update({ 'counts.reserved': 2 });
+  const get = list => list.trips.find(row => row.tripId === saved.tripId);
+  const cache = collectionCache('list', 'trips');
+  const first = await cache.read(send);
+  assert.deepEqual(get(first).destinations, ['Harbor']);
+  assert.equal(get(first).openTasks, undefined);
+  const partial = await registry.get();
+  assert.deepEqual(partial.get('summary.destinations'), ['Harbor']);
+  assert.equal(partial.get('summary.openTasks'), undefined);
+  assert.equal(typeof first.stamp, 'string');
+  assert.equal(partial.get('summaryRepairRevision'), saved.revision);
+  const prior = count();
+  const retry = await cache.read(send);
+  assert.equal(get(retry).openTasks, undefined);
+  assert.equal(retry.stamp, first.stamp);
+  assert.equal(count() - prior, 1);
+  assert.ok(partial.updateTime.isEqual((await registry.get()).updateTime));
+  assert.equal(await generation(), before);
+
+  // An explicit zero with an existing reservation is also inconsistent.
+  await core.update({ 'counts.reserved': 0 });
+  await registry.update({ summaryRepairRevision: FieldValue.delete() });
+  const zero = await send({ action: 'list' });
+  assert.equal(get(zero).openTasks, undefined);
+  assert.equal(typeof zero.stamp, 'string');
+  assert.equal((await registry.get()).get('summaryRepairRevision'), saved.revision);
+
+  // Restore the fixture to a readable snapshot. The next normal edit
+  // advances the summary revision. Exercise a legacy writer at that revision.
+  await core.update({ 'counts.reserved': 1 });
+  const next = await save(updateTrip(saved, { title: 'Updated weekend' }));
+  await registry.update({ 'summary.openTasks': FieldValue.delete() });
+  const complete = await cache.read(send);
+  assert.equal(get(complete).revision, next.revision);
+  assert.equal(get(complete).openTasks, 1);
+  assert.equal((await registry.get()).get('summary.openTasks'), 1);
+  assert.equal(typeof complete.stamp, 'string');
+  assert.notEqual(await generation(), before);
+  assert.doesNotMatch(JSON.stringify([first, retry, zero, complete]), /Private identifier|Boat|deadline|summaryRepairRevision/);
+  const reads = count();
+  assert.deepEqual((await send({ action: 'list', manifest: known(complete) })).trips, []);
+  assert.equal(count() - reads, 1);
+});
+
+test('a cached v3 summary with missing task counts is refreshed even at the same revision', async () => {
+  const { send, save, uid, pilot } = await setup();
+  const trip = await save(createTrip({ title: 'Old trip' }));
+  await db.doc('tripAccess/' + trip.tripId).update({ 'summary.openTasks': FieldValue.delete() });
+  const generation = (await db.doc('plannerManifests/' + uid).get()).get('trips');
+  const revisions = [pilot, trip].map(row => [row.tripId, row.revision]).sort();
+  const stamp = generation + '.' + digest([3, uid, 'trips', generation, revisions]);
+  const result = await send({ action: 'list', manifest: { stamp, revisions } });
+  assert.equal(result.replace, true);
+  assert.equal(result.trips.find(row => row.tripId === trip.tripId).openTasks, 0);
+});
+
 test('a legacy summary never acquires destinations from an inconsistent core', async () => {
-  const { send, save } = await setup();
+  const { send, save, count } = await setup();
   const a = await save(createTrip({ title: 'Legacy', destinations: ['Private place'] }));
   const registry = db.doc('tripAccess/' + a.tripId);
   await registry.update({ 'summary.destinations': FieldValue.delete() });
   const core = db.doc('trips/' + a.tripId + '/parts/core');
   for (const change of [{ 'trip.revision': 5 }, { 'trip.revision': a.revision, 'trip.tripId': 'another' }]) {
+    // Exercise each independent mismatch, including a first read with
+    // no previous decision for this summary revision.
+    await registry.update({ summaryRepairRevision: FieldValue.delete() });
     await core.update(change);
     const list = await send({ action: 'list' });
     assert.equal(list.trips.find(row => row.tripId === a.tripId).destinations, undefined);
+    assert.equal(typeof list.stamp, 'string');
     assert.equal((await registry.get()).get('summary.destinations'), undefined);
+    assert.equal((await registry.get()).get('summaryRepairRevision'), a.revision);
+    const before = count();
+    assert.deepEqual((await send({ action: 'list', manifest: known(list) })).trips, []);
+    assert.equal(count() - before, 1);
   }
+  await core.update({ 'trip.tripId': a.tripId, 'trip.revision': a.revision + 1 });
+  await registry.update({ 'summary.revision': a.revision + 1 });
+  const latest = await send({ action: 'list' });
+  assert.deepEqual(latest.trips.find(row => row.tripId === a.tripId).destinations, a.destinations);
 });
 
 test('unchanged manifests avoid loading the library and never bypass real authorization', async () => {
@@ -201,4 +288,66 @@ test('the web library reuses unchanged rows and merges a second browser update',
   await page.reload();
   await button('Renamed elsewhere').waitFor();
   assert.equal(replies.at(-1), 3);
+});
+
+test('large legacy libraries repair a bounded share per visit and then become cacheable', async () => {
+  const { uid, send, count } = await setup();
+  const writes = db.batch();
+  for (let i = 0; i < 105; i++) {
+    const tripId = 'legacy-' + crypto.randomUUID();
+    const summary = { tripId, revision: 1, title: 'Legacy ' + i, destinations: ['Coast'] };
+    writes.set(db.doc('tripAccess/' + tripId), { ownerUid: uid, summary });
+    const parts = db.collection('trips/' + tripId + '/parts');
+    writes.set(parts.doc('core'), { trip: summary, counts: { reserved: 1 } });
+    const id = crypto.randomUUID();
+    writes.set(parts.doc('reserved-' + id), { kind: 'reserved', value: {
+      reservationId: id, status: 'confirmed', deadline: '2031-08-03T09:00',
+    } });
+  }
+  await writes.commit();
+  let previous = 0, manifest;
+  for (let pass = 0; pass < 7; pass++) {
+    const before = count();
+    const page = await send({ action: 'list', ...(manifest && { manifest }) });
+    const repaired = page.trips.filter(t => t.openTasks === 1).length;
+    assert.ok(repaired > previous && repaired <= previous + 20, 'Bound each repair attempt');
+    assert.ok(count() - before <= 155, 'Avoid fetching every reservations collection');
+    previous = repaired;
+    manifest = known(page);
+    if (page.stamp) break;
+  }
+  assert.equal(previous, 105);
+  assert.ok(manifest.stamp);
+  const before = count();
+  assert.deepEqual((await send({ action: 'list', manifest })).trips, []);
+  assert.equal(count() - before, 1);
+});
+
+test('bad destination metadata cannot block independently verified tasks or disable the warm path', async () => {
+  const { uid, send, count } = await setup();
+  const writes = db.batch();
+  for (let i = 0; i < 26; i++) {
+    const tripId = 'legacy-' + i;
+    const summary = { tripId, revision: 1, title: 'Legacy ' + i };
+    if (i === 25) summary.destinations = ['Verified'];
+    writes.set(db.doc('tripAccess/' + tripId), { ownerUid: uid, summary });
+    writes.set(db.doc('trips/' + tripId + '/parts/core'), {
+      trip: { ...summary, destinations: ['x'.repeat(151)], checklist: [{ status: 'open' }] },
+    });
+  }
+  await writes.commit();
+  const first = await send({ action: 'list' });
+  assert.equal(first.stamp, null);
+  const final = await send({ action: 'list', manifest: known(first) });
+  assert.equal(typeof final.stamp, 'string');
+  const rows = final.trips.filter(row => row.tripId.startsWith('legacy-'));
+  assert.equal(rows.length, 26);
+  assert.ok(rows.every(row => row.openTasks === 1));
+  for (const row of rows) {
+    assert.deepEqual(row.destinations, row.tripId === 'legacy-25' ? ['Verified'] : undefined);
+    assert.equal(Object.hasOwn(row, 'summaryRepairRevision'), false);
+  }
+  const before = count();
+  assert.deepEqual((await send({ action: 'list', manifest: known(final) })).trips, []);
+  assert.equal(count() - before, 1);
 });

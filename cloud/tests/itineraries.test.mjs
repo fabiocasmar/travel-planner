@@ -1,3 +1,4 @@
+import { saveReservation } from '../../src/domain/reservations.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { addExpense, addVisit, createTrip, updateTrip } from '../../src/domain/trips.mjs';
@@ -107,4 +108,20 @@ test('itinerary restore discards a corrupt payload or oversized snapshot without
   }));
   assert.deepEqual(listItineraries(save(large, updated)), []);
   assert.equal(listItineraries(save(prior, updated, damaged)).length, 1);
+});
+
+test('itinerary restore checks the confirmed booking day even if its stop moved to another day', () => {
+  const trip = initial();
+  const before = addVisit(trip, trip.days[1].dayId, { name: 'Ferry', time: '10:15', timeZone: 'UTC', durationMinutes: 30 });
+  const later = editVisit(before, id(before), { time: '12:00' });
+  const scope = save(before, later);
+  const reservation = {
+    dayId: later.days[0].dayId, visitId: later.days[1].visits[0].visitId, date: later.startDate,
+    time: '10:15', timeZone: 'UTC', attendeeIds: [later.participants[0].id], paymentIds: [], deadline: '',
+    providerReference: '', amountMinor: 0, depositMinor: 0, penaltyMinor: 0, feeMinor: 0,
+  };
+  const booked = saveReservation(later, { ...reservation, status: 'confirmed' });
+  assert.deepEqual(review(scope, booked).preview, { reason: 'protected' });
+  const canceled = saveReservation(later, { ...reservation, status: 'canceled' });
+  assert.equal(review(scope, canceled).restored.days[0].visits[0].time, '10:00');
 });
