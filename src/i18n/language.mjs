@@ -37,10 +37,71 @@ export function bindText(node, read, accessible) {
   return node;
 }
 
+// Native date and select widgets can clip their value without reporting
+// overflow. Show a wrapping copy only when the label needs more width.
+// Keep it outside the accessible name and out of submitted form values.
+export function watchValues(container) {
+  const measure = document.createElement('canvas').getContext('2d');
+  if (!measure || typeof ResizeObserver !== 'function') return () => {};
+  const resize = new ResizeObserver(entries => {
+    for (const { target } of entries) if (container.contains(target)) update(target);
+  });
+  function update(control) {
+    const style = getComputedStyle(control);
+    measure.font = style.fontSize + ' ' + style.fontFamily;
+    const date = control.type === 'date';
+    const value = date ? calendarDate(control.value) : control.selectedOptions[0]?.text;
+    const padding = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+    const available = control.clientWidth - padding - parseFloat(style.fontSize) * (date ? 1.5 : .65);
+    const needed = value && control.clientWidth && measure.measureText(value).width > available;
+    const existing = control.previousElementSibling;
+    const note = existing?.classList.contains('full-value') && existing;
+    if (!needed) {
+      if (note) note.remove();
+      return;
+    }
+    const copy = note || document.createElement('small');
+    // Generated text stays outside the wrapping label's DOM text.
+    copy.dataset.value = value;
+    if (!note) {
+      copy.className = 'full-value';
+      copy.setAttribute('aria-hidden', 'true');
+      control.before(copy);
+    }
+  }
+  function refresh() {
+    resize.disconnect();
+    if (!container.isConnected || container.matches('dialog:not([open])')) return;
+    for (const control of container.querySelectorAll('label > select, label > input[type=date]')) {
+      update(control);
+      resize.observe(control);
+    }
+  }
+  const changed = event => {
+    if (['select-one', 'date'].includes(event.target.type)) queueMicrotask(refresh);
+  };
+  container.addEventListener('input', changed);
+  container.addEventListener('change', changed);
+  container.addEventListener('close', () => resize.disconnect());
+  refresh();
+  return refresh;
+}
+
 export function installLanguage(messages, redraw) {
   // Native browser prompts can use a different language than the page.
   // Clear our prompts on input so browser constraints are always rechecked.
+  let serial = 0;
+  const errors = new WeakMap();
   function clearPrompt(input) {
+    const notice = errors.get(input);
+    if (notice) {
+      const prior = input.getAttribute('aria-describedby').split(' ').filter(id => id !== notice.id);
+      if (prior.length) input.setAttribute('aria-describedby', prior.join(' '));
+      else input.removeAttribute('aria-describedby');
+      input.removeAttribute('aria-invalid');
+      notice.remove();
+      errors.delete(input);
+    }
     if (input.validity?.customError) input.setCustomValidity('');
   }
   document.addEventListener('input', event => clearPrompt(event.target), true);
@@ -55,6 +116,22 @@ export function installLanguage(messages, redraw) {
       : type === 'email' ? t('Enter a valid email address.')
       : type === 'url' ? t('Enter a valid web address.') : t('Check this value.');
     input.setCustomValidity(prompt);
+    // Keep the native prompt and provide the same text to assistive
+    // technology after it closes. A label's accessible name stays stable.
+    if (!input.closest('dialog, .invitations')) return;
+    let notice = errors.get(input);
+    if (!notice) {
+      notice = document.createElement('small');
+      notice.id = 'field-error-' + ++serial;
+      notice.className = 'field-error';
+      const label = input.closest('label');
+      // An error outside the wrapping label does not change its name.
+      (label || input).after(notice);
+      input.setAttribute('aria-describedby', [input.getAttribute('aria-describedby'), notice.id].filter(Boolean).join(' '));
+      errors.set(input, notice);
+    }
+    input.setAttribute('aria-invalid', 'true');
+    notice.textContent = prompt;
   }, true);
   const menu = document.createElement('select');
   menu.id = 'language';

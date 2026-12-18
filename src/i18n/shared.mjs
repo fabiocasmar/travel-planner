@@ -2,6 +2,9 @@ import { domain } from './domain.mjs';
 
 export const shared = Object.fromEntries([
   ...Object.entries(domain),
+  ["Before ", "Antes de "],
+  ["Last", "Última"],
+  ["Position", "Posición"],
   [" Latest name · ", " Nombre actual · "],
   [" available", " disponibles"],
   [" bytes", " bytes"],

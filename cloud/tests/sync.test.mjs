@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import test, { after } from 'node:test';
-import { chromium } from 'playwright-core';
+import { chromium, webkit } from 'playwright-core';
+import { shared } from '../../src/i18n/shared.mjs';
+import { fits, focused, keyboardTarget, scale, treeNode, visibleFocus } from '../../tests/accessibility.mjs';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { createEmulatorAccess } from '../access.mjs';
@@ -94,7 +96,7 @@ async function fixture(t, { files = false, invitations, remoteMcp, local = museu
     );
     const fill = (name, value) => page.getByLabel(name, { exact: true }).fill(value);
     const proposal = makeProposal(trip, [{
-      type: 'moveVisit', visitId: trip.days[0].visits[0].visitId, dayId: trip.days[1].dayId,
+      type: 'moveVisit', visitId: trip.days[0].visits[0].visitId, dayId: (trip.days[1] ?? trip.days[0]).dayId,
     }], 'move-lookout');
     const review = async (stale = false, source = proposal) => {
       await page.getByLabel('Review proposal file').setInputFiles({
@@ -1446,4 +1448,118 @@ test('a missed Firestore notification still reports the latest revision at watch
   // An already-stale client has no reason to open another listener.
   assert.deepEqual(await (await wait()).json(), { changed: true });
   assert.equal(subscribed, 2);
+});
+
+for (const language of ['en', 'es']) {
+  test('accessible guest editor reorders a single day by keyboard and corrects a payment · ' + language, async t => {
+    const { trip, phone } = await fixture(t);
+    const { page } = await phone('partner');
+    const label = key => language === 'es' ? shared[key] : key;
+    const button = name => page.getByRole('button', { name, exact: true });
+    const field = key => ['Move to day', 'Position'].includes(key)
+      ? page.getByRole('combobox', { name: label(key), exact: true }) : page.getByLabel(label(key), { exact: true });
+    const press = value => page.keyboard.press(value);
+    const activate = async name => {
+      await keyboardTarget(page, button(name));
+      await press('Enter');
+    };
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.locator('#language').selectOption(language);
+    await activate(label('Move ') + 'Gallery');
+    await focused(field('Move to day'));
+    await page.keyboard.type(label('Day ') + '1');
+    await press('Tab');
+    await focused(field('Position'));
+    await page.keyboard.type(label('Before ').slice(0, 3));
+    assert.equal(await field('Position').inputValue(), '0');
+    await activate(label('Review move'));
+    await button(label('Approve move')).waitFor();
+    await focused(page.locator('#draft h2').first());
+    await activate(label('Approve move'));
+    const first = page.locator('#plan article').first();
+    await first.getByText('Gallery', { exact: true }).waitFor();
+    await visibleFocus(button(label('Move ') + 'Gallery'));
+    await activate(label('Rename ') + 'Lookout');
+    await focused(field('Activity name'));
+    await press('Escape');
+    await focused(button(label('Rename ') + 'Lookout'));
+    await activate(label('Add expense for day ') + '1');
+    await focused(field('Description'));
+    await page.keyboard.type('Dock');
+    await press('Tab');
+    await visibleFocus(field('Amount'));
+    await page.keyboard.type('oops');
+    await activate(label('Save expense'));
+    await focused(field('Amount'));
+    const amount = await treeNode(page, 'textbox', label('Amount'));
+    assert.equal(amount.properties.invalid, 'true');
+    assert.ok(amount.description.includes(label('Check the amount and currency.')));
+    await scale(page);
+    await scale(page, 'zoom');
+    await field('Amount').fill(language === 'es' ? '7,55' : '7.55');
+    assert.equal(await field('Amount').getAttribute('aria-invalid'), null);
+    await button(label('Save expense')).tap();
+    await page.getByText('Dock', { exact: true }).waitFor();
+    await focused(button(label('Add expense for day ') + '1'));
+    const saved = (await plans.load('host', trip.tripId)).trip;
+    assert.deepEqual(saved.days[0].visits.map(stop => stop.name), ['Gallery', 'Lookout']);
+    assert.deepEqual(saved.expenses.map(payment => payment.amountMinor), [755]);
+  });
+}
+
+test('accessible guest on WebKit can reorder a one-day itinerary while the viewer has no editing controls', async t => {
+  let local = createTrip({ title: 'Waterfront', startDate: '2038-04-01', endDate: '2038-04-01', currency: 'EUR' });
+  for (const name of ['Pier', 'Ferry']) local = addVisit(local, local.days[0].dayId, { name });
+  const { phone } = await fixture(t, { local });
+  const browser = await webkit.launch();
+  t.after(() => browser.close());
+  const viewer = await phone('reader', browser);
+  await scale(viewer.page);
+  assert.equal(await viewer.page.locator('#plan button').count(), 0);
+  const { page, tap } = await phone('partner', browser);
+  await page.locator('#language').selectOption('es');
+  await scale(page);
+  await tap(shared['Move '] + 'Pier');
+  await fits(page);
+  const position = page.getByRole('combobox', { name: shared.Position });
+  assert.equal(await position.inputValue(), '1');
+  await tap(shared['Review move']);
+  await tap(shared['Approve move']);
+  await page.locator('#plan article').first().getByText('Ferry', { exact: true }).waitFor();
+  await focused(page.getByRole('button', { name: shared['Move '] + 'Pier' }));
+  await viewer.text('Revision 2');
+  await viewer.page.locator('#plan article').first().getByText('Ferry', { exact: true }).waitFor();
+  assert.equal(await viewer.page.locator('#plan button').count(), 0);
+});
+
+test('accessible guest keeps text selection and focus when a new revision arrives in the background', async t => {
+  const { phone } = await fixture(t);
+  const a = await phone('partner'), b = await phone('host');
+  await a.tap('Rename Lookout');
+  const name = a.page.getByLabel('Activity name', { exact: true });
+  await name.fill('Upper overlook');
+  await a.page.keyboard.press('Shift+ArrowLeft');
+  await b.tap('Rename Gallery');
+  await b.fill('Activity name', 'Market');
+  await b.tap('Save activity');
+  await a.text('Revision 2');
+  await focused(name);
+  assert.deepEqual(await name.evaluate(input => [input.selectionStart, input.selectionEnd]), [13, 14]);
+  await a.page.keyboard.press('Escape');
+  await focused(a.page.getByRole('button', { name: 'Rename Lookout' }));
+});
+
+test('accessible guest sees a rejected write announced and focused after the access check', async t => {
+  const { phone } = await fixture(t);
+  const { page, tap, fill } = await phone('partner');
+  await page.route('**/shared/api', route => sharedAction(route.request()) === 'apply'
+    ? route.fulfill({ status: 422 }) : route.continue());
+  await tap('Rename Gallery');
+  await fill('Activity name', 'Keep this');
+  const watching = page.waitForRequest(request => sharedAction(request) === 'watch');
+  await tap('Save activity');
+  await watching;
+  await focused(page.getByRole('alert'));
+  await page.keyboard.press('Escape');
+  await focused(page.getByRole('button', { name: 'Rename Gallery' }));
 });

@@ -26,16 +26,19 @@ async function request(input) {
   return response.json();
 }
 
-async function open(tripId) {
+async function open(tripId, opener) {
   list.inert = true;
   message.hidden = false;
   show('Opening trip…');
+  message.tabIndex = -1;
+  message.focus();
   try {
     await request({ action: 'select', tripId });
     location.replace('/shared/');
   } catch {
     list.inert = false;
     show('Could not open this trip. Refresh to check access.');
+    if (document.activeElement === message) opener?.focus();
   }
 }
 
@@ -49,7 +52,9 @@ async function start() {
     const button = document.createElement('button');
     button.className = 'primary';
     actions.set(button, role === 'editor' ? 'Open to edit' : 'View trip');
-    button.onclick = () => open(tripId);
+    name.id = 'invitation-' + actions.size;
+    button.setAttribute('aria-describedby', name.id);
+    button.onclick = () => open(tripId, button);
     row.append(name, button);
     list.append(row);
   }

@@ -1,8 +1,9 @@
-import { calendarDate, decimalInput, decimalText, feedback, money, t } from './i18n/language.mjs';
+import { calendarDate, decimalInput, decimalText, feedback, money, t, watchValues } from './i18n/language.mjs';
 import { baseOf, createSyncClient } from './client.mjs';
 
 const byId = name => document.getElementById(name);
 const panel = byId('draft');
+const refreshValues = watchValues(panel);
 const signOut = byId('sign-out');
 let state, draft, client;
 
@@ -36,8 +37,17 @@ function input(label, key, type = 'text', options) {
   if (options) {
     for (const [value, text] of options) control.add(new Option(text, value));
   } else control.type = type;
+  control.name = key;
   control.value = draft[key] ?? '';
-  control.oninput = () => { draft[key] = control.value; };
+  control.oninput = () => {
+    draft[key] = control.value;
+    if (draft.invalidField === key) {
+      draft.invalidField = draft.error = '';
+      control.removeAttribute('aria-invalid');
+      control.removeAttribute('aria-describedby');
+      byId('draft-error')?.remove();
+    }
+  };
   field.append(control);
   panel.append(field);
   return control;
@@ -63,6 +73,7 @@ function expenseAmount(input) {
 
 function hideDraft() {
   panel.hidden = true;
+  panel.removeAttribute('aria-labelledby');
   panel.replaceChildren();
 }
 
@@ -71,12 +82,44 @@ function clearDraft() {
   hideDraft();
 }
 
+// The plan is rebuilt when a draft opens or a watch delivers a new
+// revision. Match actions by record identity even after a rename or move.
+const openers = new Map();
+const keyFor = fields => fields.type + ':' + (fields.visitId ?? fields.dayId ?? '');
+function trigger(label, fields, name) {
+  const button = action(label, () => begin(fields), name);
+  openers.set(keyFor(fields), button);
+  return button;
+}
+
+function returnToPlan(previous) {
+  const target = openers.get(keyFor(previous)) ?? byId('summary').querySelector('h1') ?? byId('status');
+  target.focus({ preventScroll: true });
+  target.scrollIntoView({ block: 'center' });
+}
+
+function cancelDraft() {
+  const previous = draft;
+  clearDraft();
+  render();
+  returnToPlan(previous);
+}
+
+panel.onkeydown = event => {
+  if (event.key === 'Escape' && draft && !state.pending && !draft.loading) {
+    event.preventDefault();
+    cancelDraft();
+  }
+};
+
 function begin(fields) {
   if (state.pending || state.role === 'viewer' || draft) return;
   draft = { ...fields, base: baseOf(state.trip) };
   if (state.trip.offlineDay) draft.savedDayId = state.trip.days[0].dayId;
   render();
-  panel.scrollIntoView({ block: 'start' });
+  const field = panel.querySelector('input,select');
+  if (field && fields.type !== 'delay') field.focus();
+  else focusDraft();
 }
 
 function boundMove() {
@@ -105,7 +148,9 @@ async function preview(proposal = boundMove()) {
   } finally {
     if (draft === current) {
       current.loading = false;
+      const here = panel.contains(document.activeElement) || document.activeElement === document.body;
       renderDraft();
+      if (here) focusDraft();
     }
   }
 }
@@ -171,7 +216,7 @@ function renderDelay(stale, waiting) {
     panel.append(row);
     return row;
   }
-  const cancel = action(report ? t('Decline') : t('Cancel draft'), () => { clearDraft(); render(); });
+  const cancel = action(report ? t('Decline') : t('Cancel draft'), cancelDraft);
   const controls = el('div', null, 'line');
   if (waiting) {
     const status = el('p', draft.loading ? t('Comparing routes…') : t('Waiting for confirmation…'));
@@ -219,7 +264,7 @@ function renderDelay(stale, waiting) {
     }));
   }
   panel.append(controls);
-  if (draft.error) panel.append(el('p', feedback(draft.error), 'notice'));
+  if (draft.error) showDraftError();
   const offline = state.phase === 'offline';
   if (stale || waiting || offline) {
     for (const control of panel.querySelectorAll('button,input')) control.disabled = true;
@@ -231,7 +276,49 @@ function renderDelay(stale, waiting) {
   if (!waiting) controls.append(cancel);
 }
 
+function moveFields() {
+  const days = state.trip.days;
+  const picker = input(t('Move to day'), 'dayId', 'select',
+    days.map(day => [day.dayId, t('Day ') + (day.offset + 1)]));
+  const position = input(t('Position'), 'index', 'select', []);
+  function populate() {
+    const visits = days.find(day => day.dayId === picker.value)?.visits ?? [];
+    const others = visits.filter(visit => visit.visitId !== draft.visitId);
+    position.replaceChildren();
+    for (const [index, visit] of others.entries()) {
+      if (state.trip.visitFacts.some(fact => fact.visitId === visit.visitId)) continue;
+      position.add(new Option(t('Before ') + visit.name, index));
+    }
+    position.add(new Option(t('Last'), others.length));
+    position.value = String(draft.index ?? others.length);
+    // The domain preserves an omitted index on the same day. Here the
+    // displayed default is Last, including on a one-day itinerary.
+    if (visits.length !== others.length && draft.index === undefined) draft.index = others.length;
+  }
+  picker.oninput = () => {
+    draft.dayId = picker.value;
+    draft.index = undefined;
+    populate();
+  };
+  position.oninput = () => { draft.index = Number(position.value); };
+  populate();
+}
+
+function showDraftError() {
+  const notice = el('p', feedback(draft.error), 'notice');
+  notice.id = 'draft-error';
+  notice.role = 'alert';
+  notice.tabIndex = -1;
+  panel.append(notice);
+  const invalid = [...panel.querySelectorAll('input')].find(control => control.name === draft.invalidField);
+  if (invalid) {
+    invalid.setAttribute('aria-invalid', 'true');
+    invalid.setAttribute('aria-describedby', notice.id);
+  }
+}
+
 function renderDraft() {
+  queueMicrotask(refreshValues);
   if (!draft) return clearDraft();
   if (state.refreshing && !state.showSavedDay) return hideDraft();
   const { type, visitId, dayId, base, index } = draft;
@@ -241,12 +328,16 @@ function renderDraft() {
   if (state.showSavedDay && (draft.savedDayId !== state.trip.days[0].dayId || type !== 'complete' || !latest)) {
     if (waiting) return hideDraft();
     panel.hidden = false;
+    panel.removeAttribute('aria-labelledby');
     panel.replaceChildren(el('p', t('An unsaved draft is waiting for reconnection. Discard it to complete a visit offline.')),
-      action(t('Discard hidden draft'), () => { clearDraft(); render(); }));
+      action(t('Discard hidden draft'), cancelDraft));
     return;
   }
   panel.hidden = false;
-  panel.replaceChildren(el('h2', state.showSavedDay ? t('Complete ') + latest.name : draft.title()));
+  const heading = el('h2', state.showSavedDay ? t('Complete ') + latest.name : draft.title());
+  heading.id = 'draft-heading';
+  panel.setAttribute('aria-labelledby', heading.id);
+  panel.replaceChildren(heading);
   if (type === 'delay') return renderDelay(stale, waiting);
   const destination = type === 'move' ? state.trip.days.find(day => day.dayId === dayId) : undefined;
   const position = destination?.visits.findIndex(visit => visit.visitId === visitId) ?? -1;
@@ -267,7 +358,7 @@ function renderDraft() {
       };
       break;
     case 'move':
-      if (index !== undefined && destination) {
+      if (index !== undefined && destination && (!draft.manual || draft.preview)) {
         panel.append(el('p', t('Day ') + (destination.offset + 1) + t(' · Position ') + (index + 1)));
       }
       if (draft.preview) {
@@ -275,9 +366,7 @@ function renderDraft() {
         label = t('Approve move');
         save = () => ({ type: 'approve', preview: draft.preview });
       } else {
-        if (index === undefined) {
-          input(t('Move to day'), 'dayId', 'select', state.trip.days.map(d => [d.dayId, t('Day ') + (d.offset + 1)]));
-        }
+        if (draft.manual) moveFields();
         label = t('Review move');
       }
       break;
@@ -303,8 +392,11 @@ function renderDraft() {
       });
       panel.append(el('small', state.trip.currency + t(' · Record a payment made by the first traveler.')));
       label = t('Save expense');
-      save = () => ({ type, dayId, expense: { expenseId: crypto.randomUUID(),
-        description: draft.description.trim(), amountMinor: expenseAmount(draft.amount) } });
+      save = () => {
+        const description = draft.description.trim();
+        if (!description) throw new Error('Please complete this field.');
+        return { type, dayId, expense: { expenseId: crypto.randomUUID(), description, amountMinor: expenseAmount(draft.amount) } };
+      };
       break;
     }
     case 'undo':
@@ -315,7 +407,7 @@ function renderDraft() {
       save = () => ({ type });
       break;
   }
-  if (draft.error && !unavailable && !(stale && delivered)) panel.append(el('p', feedback(draft.error), 'notice'));
+  if (draft.error && !unavailable && !(stale && delivered)) showDraftError();
   if (unavailable) {
     panel.append(el('p', t('Position ') + (index + 1) + t(' is no longer available. Cancel this draft and review a revised proposal.'), 'notice'));
   }
@@ -361,13 +453,16 @@ function renderDraft() {
       void client.apply(save(), base);
     } catch (error) {
       draft.error = error.message;
+      draft.invalidField = type === 'expense' ? (draft.description.trim() ? 'amount' : 'description')
+        : type === 'complete' ? 'actualDate' : 'name';
       renderDraft();
+      panel.querySelector('[aria-invalid]')?.focus();
     }
   });
   submit.className = 'primary';
   submit.disabled = Boolean(stale || unavailable || draft.preview?.blockers.length);
   const row = el('div', null, 'line');
-  row.append(submit, action(t('Cancel draft'), () => { clearDraft(); render(); }));
+  row.append(submit, action(t('Cancel draft'), cancelDraft));
   panel.append(row);
   if (waiting) for (const control of panel.querySelectorAll('button,input,select')) control.disabled = true;
 }
@@ -401,6 +496,8 @@ function itinerary(day, editable) {
   const { trip } = state;
   const { dayId, date, visits } = day;
   const number = day.offset + 1;
+  const completed = new Set(trip.visitFacts.map(fact => fact.visitId));
+  const reorder = visits.filter(visit => !completed.has(visit.visitId)).length > 1;
   const section = el('section');
   section.append(el('h2', [t('Day ') + number, calendarDate(date)].filter(Boolean).join(' · ')));
   for (const { visitId, name, time, location, fixed } of visits) {
@@ -411,14 +508,15 @@ function itinerary(day, editable) {
       row.append(el('strong', name), el('small', [time, location, fixed && t('Fixed')].filter(Boolean).join(' · ')));
       if (editable) {
         const tools = el('div', null, 'line');
-        if (!trip.offlineDay) tools.append(action(t('Rename'), () => begin({ type: 'edit', title: () => t('Rename ') + name, visitId, name }), t('Rename ') + name));
+        if (!trip.offlineDay) tools.append(trigger(t('Rename'),
+          { type: 'edit', title: () => t('Rename ') + name, visitId, name }, t('Rename ') + name));
         const target = trip.days.find(d => d.dayId !== dayId);
-        if (target && !fixed) tools.append(action(t('Move'), () => begin({
-          type: 'move', title: () => t('Move ') + name, visitId, dayId: target.dayId,
-        }), t('Move ') + name));
-        if (date) tools.append(action(t('Complete'), () => begin({
+        if (!trip.offlineDay && !fixed && (target || reorder)) tools.append(trigger(t('Move'), {
+          type: 'move', title: () => t('Move ') + name, visitId, dayId: target?.dayId ?? dayId, manual: true,
+        }, t('Move ') + name));
+        if (date) tools.append(trigger(t('Complete'), {
           type: 'complete', title: () => t('Complete ') + name, visitId, actualDate: date,
-        }), t('Complete ') + name));
+        }, t('Complete ') + name));
         row.append(tools);
       }
     }
@@ -433,25 +531,39 @@ function itinerary(day, editable) {
   }
   if (editable && !trip.offlineDay) {
     const tools = el('div', null, 'line');
-    tools.append(action(t('Add activity'), () => begin({
-      type: 'add', title: () => t('Day ') + number, dayId, name: '',
-    }), t('Add activity for day ') + number));
+    tools.append(trigger(t('Add activity'), {
+      type: 'add', title: () => t('Add activity for day ') + number, dayId, name: '',
+    }, t('Add activity for day ') + number));
     if (day.delay && state.phase === 'confirmed') {
-      tools.append(action(t('Compare after a delay'), () => {
-        begin({ type: 'delay', title: () => t('Compare after a delay · Day ') + number, dayId,
-          zone: day.delay.zone, baseTime: day.delay.startTime, delayMinutes: '0' });
-        focusDraft();
+      tools.append(trigger(t('Compare after a delay'), {
+        type: 'delay', title: () => t('Compare after a delay · Day ') + number, dayId,
+        zone: day.delay.zone, baseTime: day.delay.startTime, delayMinutes: '0',
       }, t('Compare after a delay on day ') + number));
     }
-    if (date && trip.currency) tools.append(action(t('Add expense'), () => begin({
-      type: 'expense', title: () => t('Day ') + number, dayId, amount: '', description: '',
-    }), t('Add expense for day ') + number));
+    if (date && trip.currency) tools.append(trigger(t('Add expense'), {
+      type: 'expense', title: () => t('Add expense for day ') + number, dayId, amount: '', description: '',
+    }, t('Add expense for day ') + number));
     section.append(tools);
   }
   return section;
 }
 
 function render() {
+  const focused = document.activeElement;
+  const field = panel.contains(focused) && focused.name;
+  const key = [...openers].find(([, node]) => node === focused)?.[0];
+  openers.clear();
+  renderPage();
+  if (focused.isConnected) return;
+  if (key) openers.get(key)?.focus({ preventScroll: true });
+  if (!field) return;
+  const current = [...panel.querySelectorAll('input,select')].find(item => item.name === field);
+  if (!current || current.disabled) return;
+  current.focus({ preventScroll: true });
+  if (focused.selectionStart != null) current.setSelectionRange(focused.selectionStart, focused.selectionEnd);
+}
+
+function renderPage() {
   const { phase, trip, role, change } = state;
   const status = byId('status'), summary = byId('summary'), plan = byId('plan');
   const labels = { refreshFailed: state.pending
@@ -483,7 +595,7 @@ function render() {
   const meta = el('div', null, 'line');
   meta.append(el('span', t('Revision ') + trip.revision), el('span', t('Route ') + trip.routeRevision),
     el('span', t('Visits ') + trip.factsRevision), el('span', t(role)));
-  summary.append(el('h1', trip.title), meta, el('small', t('Active version ') + trip.currentVersionId));
+  summary.append(Object.assign(el('h1', trip.title), { tabIndex: -1 }), meta, el('small', t('Active version ') + trip.currentVersionId));
   const scenario = trip.selectedScenario;
   if (scenario) summary.append(el('small', t('Scenario ') + scenario.scenarioId + ' · ' + scenario.revisionId));
   const editable = role !== 'viewer' && !state.pending && !draft;
@@ -491,7 +603,7 @@ function render() {
     summary.append(reviewFile());
     if (trip.undo) {
       const title = () => trip.undo === 'approval' ? t('Undo approved change') : t('Undo last edit');
-      summary.append(action(title(), () => begin({ type: 'undo', title, undoKind: trip.undo })));
+      summary.append(trigger(title(), { type: 'undo', title, undoKind: trip.undo }));
     }
   }
   for (const day of trip.days) plan.append(itinerary(day, editable));
@@ -532,7 +644,10 @@ export function mountSharedTrip({
       return onExit?.(reason, scope);
     },
     onChange(next) {
-      if (state?.pending && next.phase === 'confirmed') clearDraft();
+      const submitted = state?.pending && next.phase === 'confirmed' && draft;
+      const reviewed = ['conflict', 'rejected'].includes(state?.phase) && next.phase === 'confirmed';
+      const here = panel.contains(document.activeElement) || document.activeElement === document.body;
+      if (submitted) clearDraft();
       if (!draft && state?.pending?.operation.type === 'complete' && ['conflict', 'rejected'].includes(next.phase)) {
         rejectedCompletion = state.pending;
       }
@@ -567,6 +682,12 @@ export function mountSharedTrip({
         extensions.replaceChildren();
       }
       onChange?.(next);
+      if (submitted && here) returnToPlan(submitted);
+      else if (reviewed && here && draft && document.activeElement === document.body) {
+        const error = byId('draft-error');
+        if (error) error.focus();
+        else focusDraft();
+      }
     },
   });
   signOut.onclick = () => client.signOut().catch(() => {

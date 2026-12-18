@@ -22,7 +22,10 @@ function checkbox(title, name, checked = false) {
 // acknowledgment does not cover the newly selected slot.
 function guardedEditor(title, submit, fields, warnings, save, watch) {
   const alert = el('p');
+  alert.role = 'status';
+  alert.id = 'activity-warning';
   const acknowledgement = checkbox(t('Confirm change'), 'confirmed');
+  acknowledgement.querySelector('input').setAttribute('aria-describedby', alert.id);
   const notice = el('div', null, 'wide');
   notice.append(alert, acknowledgement);
   const form = editor(title, submit, [...fields, notice], data => {

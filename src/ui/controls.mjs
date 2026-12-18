@@ -1,4 +1,4 @@
-import { decimalInput, feedback, t } from '../i18n/language.mjs';
+import { decimalInput, feedback, t, watchValues } from '../i18n/language.mjs';
 // DOM helpers keep labels, file contents and user data out of HTML strings.
 export function el(tag, text, className) {
   const node = document.createElement(tag);
@@ -11,7 +11,11 @@ export function button(label, action, style = 'secondary') {
   const node = el('button', label, style);
   node.type = 'button';
   node.setAttribute('aria-label', label);
-  node.onclick = action;
+  node.onclick = event => {
+    // Touch and WebKit clicks can open a modal without focusing its opener.
+    if (document.activeElement !== node) node.focus({ preventScroll: true });
+    return action.call(node, event);
+  };
   return node;
 }
 
@@ -33,6 +37,24 @@ export function select(label, name, options, value) {
   return wrapper;
 }
 
+let descriptionId = 0;
+
+function returnFocus(opener, section) {
+  if (opener?.isConnected && opener !== document.body && opener.getClientRects().length) return opener;
+  // A successful edit rebuilds the active day. Use the same record and
+  // action, never an array index or a possibly repeated, user-entered name.
+  const key = opener?.getAttribute('aria-describedby');
+  const label = opener?.getAttribute('aria-label');
+  if (key && label) {
+    const control = [...document.querySelectorAll('#workspace button[aria-describedby]')].find(item =>
+      item.getAttribute('aria-describedby') === key && item.getAttribute('aria-label') === label && !item.hidden);
+    if (control) return control;
+  }
+  const replacement = opener?.id ? document.getElementById(opener.id) : null;
+  if (replacement?.getClientRects().length) return replacement;
+  return (section && document.getElementById(section)) || document.querySelector('main h1');
+}
+
 export function editor(title, submitLabel, fields, save, watch) {
   const opener = document.activeElement;
   const section = opener?.closest('#workspace .panel')?.getAttribute('aria-labelledby');
@@ -42,6 +64,10 @@ export function editor(title, submitLabel, fields, save, watch) {
   const form = el('form');
   const grid = el('div', null, 'fields');
   grid.append(...fields);
+  const description = fields.filter(node => node.tagName === 'P' && !node.hidden);
+  if (description.length) {
+    dialog.setAttribute('aria-describedby', description.map(node => node.id ||= 'dialog-description-' + ++descriptionId).join(' '));
+  }
   const error = el('p', null, 'error');
   error.role = 'alert';
   error.tabIndex = -1;
@@ -67,9 +93,9 @@ export function editor(title, submitLabel, fields, save, watch) {
     if (document.querySelector('dialog[open]') || document.activeElement !== document.body) return;
     // Saving rebuilds the workspace. Give keyboard users a meaningful position
     // even if the browser can no longer restore the original button.
-    const target = opener?.isConnected && opener !== document.body ? opener
-      : (section && document.getElementById(section)) || document.querySelector('main h1');
+    const target = returnFocus(opener, section);
     target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: 'nearest' });
   };
   form.onsubmit = async event => {
     event.preventDefault();
@@ -108,6 +134,7 @@ export function editor(title, submitLabel, fields, save, watch) {
   };
   document.body.append(dialog);
   dialog.showModal();
+  watchValues(dialog);
   return form;
 }
 
