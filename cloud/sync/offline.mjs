@@ -23,11 +23,11 @@ function project({ scope, role, trip }, dayId) {
   check(['owner', 'editor', 'viewer'].includes(role));
   const selected = trip.days.find(day => day.dayId === dayId);
   check(id(dayId) && selected && date(selected.date) && counter(selected.offset));
-  const visits = selected.visits.map(({ visitId, name, location = '', time = '', timeZone = '', zone = '', fixed = false, lead }) => {
-    check(id(visitId) && [name, location, time, timeZone, zone].every(text) && typeof fixed === 'boolean');
+  const visits = selected.visits.map(({ visitId, name, location = '', time = '', timeZone: visitZone = '', zone = '', fixed = false, lead }) => {
+    check(id(visitId) && [name, location, time, visitZone, zone].every(text) && typeof fixed === 'boolean');
     // Keep only the bounded duration of the approach. A saved day has
     // no current booking status, private origin, fare or transfer matrix.
-    return { visitId, name, location, time, timeZone, fixed, ...(!timeZone && zone && { zone }),
+    return { visitId, name, location, time, timeZone: visitZone, fixed, ...(!visitZone && zone && { zone }),
       ...(counter(lead) && lead <= 1440 && { lead }) };
   });
   const day = { dayId, offset: selected.offset, date: selected.date, visits };
