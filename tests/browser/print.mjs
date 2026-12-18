@@ -169,3 +169,66 @@ test('direct owner printing stays private and current before opening a trip and 
   await page.locator('#print-itinerary').waitFor();
   await check(planner[noDays]);
 });
+
+test('a suspended shared print preview restores only the final confirmed render in one turn', async t => {
+  const { build } = await import('esbuild');
+  const bundled = await build({ entryPoints: ['src/ui/print.mjs'], bundle: true, write: false,
+    format: 'iife', globalName: 'printer' });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ offline: true });
+  page.setDefaultTimeout(3500);
+  await page.setContent('<main></main>');
+  await page.addScriptTag({ content: bundled.outputFiles[0].text });
+  await page.evaluate(() => {
+    const render = printer.createSharedPrinter();
+    const region = document.querySelector('main');
+    const open = window.open;
+    window.open = (...args) => {
+      const child = open(...args);
+      child.print = () => {};
+      return child;
+    };
+    window.update = (revision, name, phase = 'confirmed') => {
+      const trip = { tripId: 'trial', revision, days: [
+        { dayId: 'first', offset: 0, date: '2037-06-02', visits: [{ visitId: 'stop', name, location: 'Selected address' }] },
+        { dayId: 'other', offset: 1, date: '2037-06-03', visits: [{ name: 'Omitted stop' }] },
+      ] };
+      const button = render({ phase, trip, scope: 'same', role: 'viewer' });
+      if (button && region.firstElementChild !== button) region.replaceChildren(button);
+    };
+    update(1, 'Earlier stop');
+    region.firstElementChild.focus();
+    update(1, 'Earlier stop');
+  });
+  assert.ok(await page.locator('#print-itinerary').evaluate(button => document.activeElement === button));
+  await page.getByRole('button', { name: 'Print itinerary' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Print preview' });
+  await dialog.getByLabel('Addresses and time zones').check();
+  const submit = dialog.getByRole('button', { name: 'Print or save PDF' });
+  const [before] = await Promise.all([page.waitForEvent('popup'), submit.click()]);
+  await page.evaluate(() => {
+    update(1, 'Earlier stop', 'loading');
+    update(1, 'Earlier stop');
+    update(2, 'Latest stop');
+  });
+  assert.match(await dialog.locator('.itinerary-paper').innerText(), /Latest stop/);
+  assert.match(await dialog.getByRole('alert').innerText(), /selected itinerary changed/);
+  assert.ok(await dialog.getByLabel('Addresses and time zones').isChecked());
+  assert.equal(await dialog.count(), 1);
+  if (!before.isClosed()) await before.waitForEvent('close');
+  const [after] = await Promise.all([page.waitForEvent('popup'), submit.click()]);
+  assert.match(await after.locator('body').innerText(), /Latest stop/);
+  assert.doesNotMatch(await after.locator('body').innerText(), /Earlier stop|Omitted stop/);
+  await page.evaluate(() => {
+    update(2, 'Latest stop', 'loading');
+    update(3, 'Pending stop');
+    // The hosting page can defer replacing the controls during this check.
+    update(3, 'Pending stop', 'loading');
+  });
+  assert.equal(await dialog.count(), 0);
+  assert.equal(await page.locator('#print-itinerary').isDisabled(), true);
+  await page.evaluate(() => update(3, 'Pending stop'));
+  assert.equal(await page.locator('#print-itinerary').isEnabled(), true);
+  assert.match(await dialog.locator('.itinerary-paper').innerText(), /Pending stop/);
+});

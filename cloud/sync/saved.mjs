@@ -147,15 +147,16 @@ function render() {
     element('p', t('Access is rechecked online after a successful sign-in. Otherwise this copy can stay visible for up to 24 hours, even if access changes.')));
   updateAge(saved);
   const queuedVisits = conflict ? [] : pending?.operation.completions ?? [];
+  const signInRequired = ['signin', 'permissions'].includes(saved.paused);
   reader.append(todayCard({ ...trip, offlineDay: true, visitFacts: [...trip.visitFacts, ...queuedVisits] }, {
     offline: true,
     queued: queuedVisits,
-    queueState: syncing ? 'waiting' : saved.paused === 'signin' ? 'signin'
-      : saved.paused ? 'select' : sealed ? 'waiting' : 'manual',
+    queueState: syncing ? 'waiting' : signInRequired ? 'signin'
+      : ['different', 'elsewhere'].includes(saved.paused) ? 'select' : sealed ? 'waiting' : 'manual',
     complete: role !== 'viewer' && !sealed && !conflict && !syncing
       ? ({ stop, clock }) => queueVisit(stop.visitId, clock.date, saved.selection) : undefined,
   }));
-  if (saved.paused === 'signin') {
+  if (signInRequired) {
     const login = element('a', t('Sign in to sync'));
     login.href = hosted ? '/' : '/shared/';
     reader.append(login);
@@ -276,9 +277,10 @@ async function check(focus = false, approved, retry = true) {
   if (result === 'changed' && retry && !approved) return check(focus, undefined, false);
   active = selection;
   if (result === 'offline-saved' && saved.paused === latest.paused) offlinePause = latest.paused;
-  status = offlinePause ? 'Offline · using the verified saved copy. Reconnect and select this trip to sync.'
-    : latest.paused === 'permissions' ? 'Permissions changed. Sign in again to check the saved visits.'
+  status = latest.paused === 'permissions' ? 'Permissions changed. Sign in again to check the saved visits.'
+    : latest.paused === 'signin' && !latest.pending ? 'Sign in again to check saved days.'
     : latest.paused === 'signin' ? 'Sign in again to sync saved days. Your queued visits are still on this device.'
+    : offlinePause ? 'Offline · using the verified saved copy. Reconnect and select this trip to sync.'
     : ['different', 'elsewhere'].includes(latest.paused) ? 'Another trip is selected. Open saved days to resume.'
     : result === 'changed' ? 'The queue changed in another tab. Check the saved visits and sync again.'
     : latest.conflict && offer && offer.scope !== latest.snapshot.scope ? 'Permissions changed. Review the saved visits before sending.'
@@ -300,7 +302,14 @@ function updateAge(saved) {
     Math.max(0, Math.floor((Date.now() - savedAt) / 60000)), new Date(savedAt + lifetime).toLocaleString(locale()));
 }
 
-installLanguage(shared, render);
+function printHint() {
+  document.body.dataset.printHint = t('Open the shared trip online to choose days and print its itinerary.');
+}
+installLanguage(shared, () => {
+  printHint();
+  render();
+});
+printHint();
 window.addEventListener('online', () => {
   if (!read()) return location.reload();
   void check();
