@@ -159,8 +159,15 @@ function expiredDialog(dialog, message) {
 function restrictView(subject, current = subject?.form?.closest('dialog')) {
   // Dialogs occupy the browser's top layer outside the restricted workspace.
   // Retain only the watched form that provides the redacted manual copy.
-  for (const dialog of document.querySelectorAll('dialog[open]')) {
-    if (dialog !== current) dialog.close();
+  for (const dialog of document.querySelectorAll('dialog[open], dialog.owner-assistant')) {
+    if (dialog === current) continue;
+    dialog.close();
+    // A busy assistant normally survives system dismissal. End it here,
+    // including a pending close event, before a late reply can resume it.
+    if (dialog.matches('.owner-assistant')) {
+      dialog.replaceChildren();
+      dialog.remove();
+    }
   }
   if (!restricted) {
     const main = document.querySelector('main');
@@ -360,9 +367,9 @@ async function check({ reload, discard, revision, plan, selected, consent, denie
       view.expired = true;
       banner?.remove();
       const message = 'Session expired. Copy your edits before signing in again.';
-      // A print preview has no edits to recover. Close it and keep the
-      // sign-in action on the restricted page, outside the retired dialog.
-      if (dialog && !editor?.form && !dialog.matches('.itinerary-preview')) return expiredDialog(dialog, message);
+      // Print and assistant panels have no manual edits to recover. Keep
+      // the sign-in action on the restricted page after retiring them.
+      if (dialog && !editor?.form && !dialog.matches('.itinerary-preview, .owner-assistant')) return expiredDialog(dialog, message);
       return checkFailed(editor, editor ? message : 'Your session expired. Sign in again.', { expired: true });
     }
     if (!valid()) return;

@@ -11,11 +11,12 @@ const unavailable = 'Assistant setup is unavailable. Continue planning manually 
 export function assistantButton(tripId, readTrip, openTrip) {
   const name = () => t('Assistant setup');
   const opener = bindText(button(name(), start, 'quiet'), name, name);
+  const available = () => opener.isConnected && !opener.closest('.access-restricted') && requestedTrip() === tripId;
   async function start() {
     // A delayed save can redraw this trip while keeping its sharing panel.
     // Pin the displayed revision when setup opens for this consent flow.
     const trip = readTrip();
-    if (!opener.isConnected || requestedTrip() !== tripId || trip?.tripId !== tripId) return;
+    if (!available() || trip?.tripId !== tripId) return;
     const dialog = el('dialog', null, 'owner-assistant');
     const header = el('div', null, 'row');
     const heading = el('h2', name());
@@ -29,7 +30,7 @@ export function assistantButton(tripId, readTrip, openTrip) {
     status.tabIndex = -1;
     let busy = false, checkVersion = 0;
     function current() {
-      if (!dialog.isConnected || !opener.isConnected || requestedTrip() !== tripId || readTrip()?.tripId !== tripId) return false;
+      if (!dialog.isConnected || !available() || readTrip()?.tripId !== tripId) return false;
       // A system back gesture can close the dialog without a cancelable
       // event. The reply may beat the queued close event. Keep the same
       // panel and operation alive only for the original displayed trip.
@@ -62,7 +63,7 @@ export function assistantButton(tripId, readTrip, openTrip) {
     });
     dialog.oncancel = event => { if (busy) event.preventDefault(); };
     dialog.onclose = () => {
-      if (current()) return;
+      if (!dialog.isConnected || current()) return;
       dialog.remove();
       if (opener.isConnected && !document.querySelector('dialog[open]')) opener.focus({ preventScroll: true });
     };
