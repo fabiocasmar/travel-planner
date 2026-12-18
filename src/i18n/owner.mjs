@@ -1,6 +1,7 @@
 // Private planner only. Keep these messages out of guest and file builds.
 export const owner = Object.fromEntries([
   ["Itinerary versions","Versiones del itinerario"],
+  ["Itinerary restored. Reopen the trip to see the latest revision.","Itinerario restaurado. Vuelve a abrir el viaje para ver la última revisión."],
   ["This version already matches the current itinerary.","Esta versión ya coincide con el itinerario actual."],
   ["The trip dates or days changed. Choose a version with the current calendar.","Las fechas o los días del viaje cambiaron. Elige una versión con el calendario actual."],
   ["An activity or place is missing. Restoring it could bring back deleted data.","Falta una actividad o un lugar. Restaurar esta versión podría recuperar datos eliminados."],

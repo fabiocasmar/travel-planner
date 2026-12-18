@@ -125,3 +125,49 @@ test('itinerary restore checks the confirmed booking day even if its stop moved 
   const canceled = saveReservation(later, { ...reservation, status: 'canceled' });
   assert.equal(review(scope, canceled).restored.days[0].visits[0].time, '10:00');
 });
+
+test('a lagging host can list, compare and retain the earlier writer’s snapshot until its actual expiry', () => {
+  const before = initial();
+  const later = editVisit(before, id(before), { name: 'Later' });
+  const base = 1000000;
+  const first = save(before, later, { ...context, now: () => base });
+  const row = listItineraries(first)[0];
+  const lagging = { ...first, now: () => base - 30000 };
+  assert.deepEqual(listItineraries(lagging), [row]);
+  assert.equal(review(lagging, later, row.id).restored.days[0].visits[0].name, 'Market');
+  const paid = addExpense(later, later.days[0].dayId, { amountMinor: 500, description: 'Lunch' });
+  const unchanged = save(later, paid, lagging);
+  assert.deepEqual(listItineraries(unchanged), [row]);
+  const newest = editVisit(paid, id(before), { name: 'Newest' });
+  const saved = save(paid, newest, unchanged);
+  const versions = listItineraries(saved);
+  assert.deepEqual(versions.map(item => item.revision), [3, 1]);
+  assert.deepEqual(versions[1], row);
+  assert.ok(versions[0].at >= row.at);
+  assert.equal(review(saved, newest, row.id).restored.days[0].visits[0].name, 'Market');
+  assert.deepEqual(listItineraries({ ...saved, now: () => base + 30 * 86400000 }), []);
+  assert.deepEqual(listItineraries({ ...first, now: () => base - 300001 }), []);
+});
+
+test('invalid rows are discarded individually without losing good versions on a later write', () => {
+  let current = initial(), scope = context;
+  for (let i = 0; i < 5; i++) {
+    const next = editVisit(current, id(current), { name: 'Market ' + i });
+    scope = save(current, next, scope);
+    current = next;
+  }
+  const rows = JSON.parse(scope.itineraries);
+  const valid = listItineraries(scope);
+  for (const invalid of [null, { ...rows[1], private: true }, 1, [], { ...rows[1], id: 'damaged' }]) {
+    const values = [rows[0], invalid, rows[2]];
+    const mixed = { ...scope, itineraries: JSON.stringify(values) };
+    assert.deepEqual(listItineraries(mixed), [valid[0], valid[2]]);
+    const next = editVisit(current, id(current), { name: 'Market today' });
+    const updated = save(current, next, mixed);
+    assert.deepEqual(listItineraries(updated).slice(1), [valid[0], valid[2]]);
+    assert.equal(review(updated, next, valid[2].id).restored.days[0].visits[0].name, 'Market 1');
+    assert.throws(() => review(updated, next, valid[1].id), /changed/);
+  }
+  const overCount = { ...scope, itineraries: JSON.stringify([null, ...rows]) };
+  assert.deepEqual(listItineraries(overCount), valid);
+});
