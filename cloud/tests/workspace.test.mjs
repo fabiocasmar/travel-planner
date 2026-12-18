@@ -4050,6 +4050,43 @@ async function todayCase(t, proxy, firstMode = 'walking') {
   return { owner, editor, viewer, tripId, load: async () => (await owner.json({ action: 'load', tripId })).trip };
 }
 
+for (const [engine, timezoneId, instant] of [
+  [chromium, 'Pacific/Honolulu', '2030-03-01T08:00Z'],
+  [webkit, 'Pacific/Kiritimati', '2030-03-01T14:00Z'],
+]) test('Today keeps the first visit clock in the shared and saved itinerary on ' + timezoneId, async t => {
+  const proxy = {};
+  const { owner, editor, load } = await todayCase(t, proxy);
+  const original = await load();
+  const [first, second] = original.days[0].visits;
+  let trip = editVisit(original, second.visitId, { timeZone: '' });
+  trip = confirmVisit(trip, first.visitId, { actualDate: trip.startDate });
+  await owner.json({ action: 'save', trip, expectedRevision: original.revision });
+  const view = await (await editor.send('/shared/api', { action: 'load' })).json();
+  assert.equal(view.trip.days[0].visits[1].zone, 'Europe/Paris');
+  assert.doesNotMatch(JSON.stringify(view), /Private origin|Owner note|07:15/);
+  const browser = await engine.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 730 }, timezoneId });
+  page.setDefaultTimeout(6000);
+  await page.clock.setFixedTime(new Date(instant));
+  await page.goto(proxy.origin + '/shared/');
+  const card = page.locator('#mobile-today');
+  const check = async () => {
+    await card.getByRole('heading', { name: 'Quay' }).waitFor();
+    assert.match(await card.innerText(), /Europe\/Paris/);
+    assert.ok(await card.getByRole('button', { name: 'Mark visited' }).isEnabled());
+  };
+  await check();
+  await page.getByText('Keep days on this device', { exact: true }).click();
+  await page.getByRole('checkbox', { name: /^Day 1 ·/ }).check();
+  await page.getByRole('button', { name: 'Save selected days' }).click();
+  await page.getByRole('link', { name: 'Open saved days' }).waitFor();
+  proxy.disconnected = true;
+  await page.goto(proxy.origin + '/');
+  await check();
+  assert.equal((await load()).visitFacts.length, 1);
+});
+
 for (const result of ['conflict', 'invalid', 'response lost']) {
   test('Today handles a hosted planner visit save · ' + result, async t => {
     const { owner, tripId, load } = await todayCase(t);
