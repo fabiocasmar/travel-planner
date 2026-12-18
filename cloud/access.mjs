@@ -65,10 +65,10 @@ function digest(tripId, recipientUid, code) {
   return createHash('sha256').update([tripId, recipientUid, code].join('\0')).digest();
 }
 
-// Only explicit provider decisions establish account withdrawal. Expired
-// credentials and temporary verification failures require a fresh login.
+// Disabled or deleted accounts cannot return with a fresh token. Token
+// revocation alone (e.g. a password reset) does not cancel membership.
 export function accountRevoked(error) {
-  return ['auth/user-disabled', 'auth/id-token-revoked', 'auth/user-not-found'].includes(error?.code);
+  return ['auth/user-disabled', 'auth/user-not-found'].includes(error?.code);
 }
 
 function adapter(app, verifyIdToken, now) {
