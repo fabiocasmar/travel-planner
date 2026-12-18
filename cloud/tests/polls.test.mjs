@@ -328,3 +328,38 @@ test('downgrading an editor keeps one vote, invalidates the old scope and never 
   assert.equal((await (await user())(read)).poll.mine, 1);
   assert.deepEqual((await poll({ op: 'close', id })).poll.counts, [0, 1, 0]);
 });
+
+test('only a confirmed owner can replace an unreadable poll without overwriting a concurrent decision', async () => {
+  const { poll, trip, tripId, invite, load } = await fixture();
+  const guest = await invite('guest', 'editor');
+  const row = db.doc('tripAccess/' + tripId);
+  const original = opening(trip);
+  const replace = { ...original, replaceInvalid: true };
+  await assert.rejects(poll(replace));
+  const { poll: { id } } = await poll(original);
+  const raw = JSON.parse((await row.get()).get('groupPoll'));
+  for (const damaged of ['not json', JSON.stringify({ ...raw, kind: 'unsupported' }),
+    JSON.stringify({ ...raw, labels: ['First', ['person', 'example.invalid'].join('@')] })]) {
+    await row.update({ groupPoll: damaged });
+    const repair = { ...replace, key: crypto.randomUUID() };
+    await assert.rejects(guest(repair), /denied/);
+    for (const input of [original, { op: 'load' }, { op: 'close', id }, { op: 'vote', id, choice: 0, version: 0 },
+      { ...repair, confirmed: false }, { ...repair, expectedRevision: trip.revision + 1 },
+      { ...repair, previous: id }, { ...repair, labels: ['Same', 'same'] }, { ...repair, replaceInvalid: 'yes' }]) {
+      await assert.rejects(poll(input));
+    }
+    assert.equal((await row.get()).get('groupPoll'), damaged);
+    const opened = await poll(repair);
+    assert.deepEqual(opened.poll.counts, [0, 0, 0]);
+    assert.deepEqual(opened.poll.labels, original.labels);
+    await poll({ op: 'vote', id: opened.poll.id, choice: 2, version: 0 });
+    const retry = await poll(repair);
+    assert.equal(retry.poll.id, opened.poll.id);
+    assert.deepEqual(retry.poll.counts, [0, 0, 1]);
+    await assert.rejects(poll({ ...repair, key: crypto.randomUUID() }), /changed/);
+    await poll({ op: 'close', id: opened.poll.id });
+    await assert.rejects(poll({ ...repair, key: crypto.randomUUID(), previous: opened.poll.id }), /changed/);
+    assert.equal((await poll({ op: 'load' })).poll.status, 'closed');
+    assert.deepEqual(await load(), trip);
+  }
+});

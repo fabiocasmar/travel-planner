@@ -179,10 +179,20 @@ async function change(scope, input, contention) {
   const fields = { load: [], open: ['previous', 'kind', 'labels', 'confirmed', 'key', 'expectedRevision'],
     vote: ['id', 'choice', 'version'], close: ['id'], preview: target, apply: [...target, 'confirmed', 'review', 'key'] };
   check(typeof op === 'string' && Object.hasOwn(fields, op));
+  const replacing = op === 'open' && input.replaceInvalid === true;
+  if (replacing) fields.open.push('replaceInvalid');
   requireFields(input, ['op', ...fields[op]]);
   if (op === 'apply') return apply(scope, input, contention);
   const registry = scope.db.collection('tripAccess').doc(scope.trip.id);
-  let poll = readPoll(scope.groupPoll);
+  let poll, unreadable = false;
+  try {
+    poll = readPoll(scope.groupPoll);
+  } catch (error) {
+    // Only a separately confirmed owner opening can replace invalid data.
+    // All reads and ordinary operations still enforce the complete schema.
+    if (!replacing || !(error instanceof TypeError)) throw error;
+    unreadable = true;
+  }
   if (op === 'open') {
     const { kind } = input;
     check(kinds.includes(kind) && input.confirmed === true);
@@ -190,6 +200,9 @@ async function change(scope, input, contention) {
     const labels = publicChoices(input.labels);
     const id = digest([scope.trip.id, scope.membershipVersion, input]);
     if (id !== poll?.id) {
+      // The transaction may have retried after another session repaired
+      // the poll. Never overwrite a readable decision, even a closed one.
+      current(replacing === unreadable);
       current(input.expectedRevision === scope.tripRevision && poll?.status !== 'open' && input.previous === (poll?.id ?? null));
       poll = { id, kind, labels, status: 'open', ballots: {} };
       scope.tx.update(registry, { groupPoll: encode(poll) });
