@@ -302,6 +302,7 @@ function disruptionChoices(trip, dayId, query) {
   const rules = dayRules(trip, day);
   const beforeLegs = tripLegs(trip);
   const attempted = new Set();
+  let minimumExcludedWalk = null;
   function consider(draft, skipped, move = null) {
     const route = validateRoute(draft, draft.days[day.offset]);
     if (route.status !== 'verified') {
@@ -309,7 +310,12 @@ function disruptionChoices(trip, dayId, query) {
       for (const issue of [...route.blockers, ...route.missing]) problems.add(issue);
       return;
     }
-    if (query.reason === 'fatigue' && original.walkingMinutes != null && route.walkingMinutes > original.walkingMinutes) return;
+    if (query.reason === 'fatigue' && original.walkingMinutes != null && route.walkingMinutes > original.walkingMinutes) {
+      // Only count verified alternatives. Missing legs and missed commitments
+      // keep their own explanations even when a longer walk would work.
+      minimumExcludedWalk = Math.min(minimumExcludedWalk ?? Infinity, route.walkingMinutes);
+      return;
+    }
     const operation = { type: 'replanDay', dayId, startTime, skipIds: skipped.map(v => v.visitId), move };
     const forecast = compareForecast(trip, draft, { beforeLegs, afterLegs: tripLegs(draft) });
     choices.push({ draft, operation, route, forecast,
@@ -353,6 +359,7 @@ function disruptionChoices(trip, dayId, query) {
       || a.route.elapsedMinutes - b.route.elapsedMinutes;
   });
   return { proof, weather, zone, startTime, protected: protectedStops, original, choices,
+    minimumExcludedWalk: choices.length ? null : minimumExcludedWalk,
     blockers: [...blockers], replacementBlockers: [...replacementBlockers] };
 }
 

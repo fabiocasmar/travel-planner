@@ -46,20 +46,24 @@ cannot prove absence of private data.
 
 ### Original Git objects
 
-Run the audit from the checkout itself, including when using a linked
-worktree. Every audit command disables Git object replacement and ignores
+Run the audit at the root of a clean checkout with full local history.
+A linked worktree is supported when its repository has its own complete
+object store and activity can pause across all worktrees. Otherwise,
+use an independent full clone with its own refs and object store.
+
+Every audit command disables Git object replacement and ignores
 legacy grafts. The scanner still walks the original commits and checks
 their identities when it reports replacement references or grafts. These
 findings block even a private distribution report. A locally substituted
 view cannot remove the original content from a published branch.
 
-Use an independent full clone with the normal object directory and index.
-A repository, graft, replacement namespace or object directory override
-blocks the audit. A linked or alternate object store makes the inspection
-incomplete. The distribution check repeats these safeguards before and
-after comparing the staged client to the committed source. Use a clean
-checkout to resolve a local overlay. Never modify shared refs or rewrite
-history as part of this check.
+Keep the normal object directory and index. A repository, graft,
+replacement namespace or object directory override blocks the audit.
+A symlink at the object directory or an alternate object store makes
+the inspection incomplete. The distribution check repeats these safeguards
+before and after comparing the staged client to the committed source.
+Use a clean checkout to resolve a local overlay. Never modify shared refs
+or rewrite history as part of this check.
 
 ## Reviewed documentation captures
 
@@ -113,13 +117,17 @@ npm run build -- --with-example
 npm run audit:distribution -- --with-example
 ```
 
-Keep Git activity paused in each release checkout during its audit. The
-source check binds the package to the commit captured before the history
-walk. The strict metadata and distribution checks compare that commit,
-local refs and the original commit identity records again before success.
-A new commit or tag during the walk invalidates the run even when the
-client files have identical bytes. Wait for changes to finish and rerun
-from the intended revision. No commit identities are printed.
+Pause Git activity across the entire shared repository during each
+audit, including sibling worktrees and background fetches. Commits,
+checkouts, tags and updates to the shared stash can change the history
+or references under review. For example, a stash in a sibling worktree
+can invalidate a run even when the client files have identical bytes.
+
+The source check binds the package to the commit captured before the
+history walk. The strict metadata and distribution checks compare that
+commit, local refs and the original commit identity records again before
+success. If an update interrupts an audit, wait for changes to finish
+and rerun from the intended revision. No commit identities are printed.
 
 At handoff rerun only the matching audit command in each checkout. Compare
 each distribution digest and file list with that variant's original report.
@@ -130,10 +138,17 @@ a different Node or esbuild version, a changed example and a dirty checkout.
 The example digest must be reviewed again when the fictional template changes.
 Every tracked file is compared directly with its Git object, including
 entries with index flags that can hide edits from the usual status check.
-The audit reads the staged client directory without replacing any files. It compares every byte to an independent
-in-memory build with the same options, rejects unexpected entries, checks the
-project license and both lockfiles, and reports the exact file list, byte counts
-and SHA-256 digests. Its distribution digest covers the UTF-8 JSON serialization
+The audit also verifies the path and bytes of each actual input against
+the same commit. This covers the Node pin, license, both lockfiles,
+dependency inventory, assets, bundled modules and any selected example.
+Ignoring a previously tracked input cannot substitute a local copy.
+Unrelated ignored files stay outside the package.
+
+The audit reads the staged client directory without replacing any files.
+It compares every byte to an independent in-memory build with the same
+options, rejects unexpected entries, checks the project license and both
+lockfiles, and reports the exact file list, byte counts and SHA-256
+digests. Its distribution digest covers the UTF-8 JSON serialization
 of that sorted list. The inventory digest identifies the reviewed license report. The JSON also
 lists the excluded materials and counts commits and annotated tags with
 identity advisories. It never includes the underlying names or addresses.
