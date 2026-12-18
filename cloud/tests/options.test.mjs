@@ -9,6 +9,7 @@ import { chromium } from 'playwright-core';
 import { buildClient } from '../../scripts/build.mjs';
 import { createWorkspace } from '../workspace.mjs';
 import { createOptions } from '../options.mjs';
+import { planner } from '../../src/i18n/planner.mjs';
 import { createTrip } from '../../src/domain/trips.mjs';
 import { emptyShortlist, upsertCandidate } from '../../src/domain/shortlist.mjs';
 import { emptyScenarios, upsertScenario } from '../../src/domain/scenarios.mjs';
@@ -187,15 +188,35 @@ test('the hosted planner can reopen a private shortlist in another browser conte
 
   const second = await open();
   await second.click('Outing');
-  await second.click('Compare scenarios');
-  await second.click('Use saved destination');
-  await second.fill('Scenario name', 'Weekend');
-  await second.fill('Days', '2');
-  await second.click('Save scenario');
-  await second.click('Promote');
-  await second.click('Create independent trip');
+  await second.page.locator('#language').selectOption('es');
+  await second.click(planner['Compare scenarios']);
+  await second.click(planner['Use saved destination']);
+  await second.fill(planner['Scenario name'], 'Weekend');
+  await second.fill(planner['Days'], '2');
+  await second.click(planner['Save scenario']);
+  await second.click(planner['Promote']);
+  await second.click(planner['Create independent trip']);
   await second.page.getByRole('heading', { level: 1, name: 'Weekend', exact: true }).waitFor();
   const { trips } = await dispatch({ action: 'list' });
+  const { trip: promoted } = await plans.load(uid, trips.find(row => row.title === 'Weekend').tripId);
+  assert.equal(promoted.forecastSettings.items[0].label, planner['Complete package']);
+  assert.equal(promoted.participants[0].name, planner['Traveler '] + '1');
   assert.deepEqual(trips.map(row => row.title).sort(), ['Outing', 'Pilot', 'Weekend']);
   assert.deepEqual(errors, []);
+});
+
+test('promotion accepts a supported language only and translates just generated labels', async () => {
+  const { tripId, send } = await fixture();
+  const list = upsertScenario(emptyScenarios(tripId), { ...proposal, name: 'Meals', pace: 'Flights', travelMinutes: 45 });
+  const saved = await send('saveScenarios', { list });
+  const input = { revision: saved.revision, scenarioId: saved.scenarios[0].scenarioId };
+  for (const language of ['invalid', null, ['es'], { Flights: 'Other' }]) {
+    await assert.rejects(send('promote', { ...input, language }));
+  }
+  const created = await send('promote', { ...input, language: 'es' });
+  assert.equal(created.title, 'Meals');
+  assert.ok(created.planning.notes.startsWith(planner['Planned pace · '] + 'Flights\n' + planner['Estimated travel time · '] + '45 min'));
+  assert.equal(created.forecastSettings.items[0].label, planner.Flights);
+  assert.equal(created.participants[1].name, planner['Traveler '] + '2');
+  assert.deepEqual((await plans.load(owner.token, created.tripId)).trip, created);
 });
