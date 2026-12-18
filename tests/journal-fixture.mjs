@@ -25,6 +25,15 @@ export function journalTrip(title = 'City break', currency = 'EUR') {
   return setPlanning(trip, { stage: 'Completed', notes: 'Private plans' });
 }
 
+export function largeJournalTrip() {
+  const trip = journalTrip('Large total');
+  // Gross expenses reach the exact limit. A partial refund leaves room
+  // for 200 more minor units before the combined net total overflows.
+  return addExpense(trip, trip.days[0].dayId, {
+    description: 'Large expense', amountMinor: Number.MAX_SAFE_INTEGER - 1200,
+  });
+}
+
 export function reflection(trip) {
   const { visitId, actualDate: date } = trip.visitFacts[0];
   return { entryId: crypto.randomUUID(), date, visitId, country: 'PT', favorite: true, reflection: 'Hidden memory' };

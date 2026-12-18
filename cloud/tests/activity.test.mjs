@@ -491,3 +491,19 @@ test('Pending history exposes names and list changes but never private schedule 
     assert.ok(rows.every(row => row.item === 'visit'));
   }
 });
+
+test('a poll destination is classified once while other private edits remain owner-only', () => {
+  const { dinner } = pilotCases();
+  const next = { ...dinner, revision: dinner.revision + 1, destinations: ['New coast'] };
+  const log = (revision, op) => revisionActivity(owner, revision, dinner, op);
+  const poll = log(next, 'applyPoll');
+  assert.deepEqual(items(page(poll)), ['trip']);
+  assert.deepEqual(items(page(poll, guest(false, false))), ['trip']);
+  const manual = log(next, 'save');
+  assert.deepEqual(items(page(manual)), ['details']);
+  assert.deepEqual(items(page(manual, guest(true, true))), []);
+  const mixed = log({ ...next, budgetMinor: (next.budgetMinor ?? 0) + 200 }, 'applyPoll');
+  assert.deepEqual(items(page(mixed)).sort(), ['details', 'trip']);
+  assert.deepEqual(items(page(mixed, guest(true, true))), ['trip']);
+  assert.doesNotMatch(JSON.stringify(mixed), /New coast/);
+});
