@@ -1,8 +1,8 @@
 // Test driver only. All data operations use the release selected for this
 // process, including its backup reader, owner authorization and transactions.
 import assert from 'node:assert/strict';
-import { createHash, randomUUID } from 'node:crypto';
-import { capture, unpack } from './archive.mjs';
+import { randomUUID } from 'node:crypto';
+import { archiveFor } from './archive.mjs';
 
 async function examples(local) {
   const { createTrip, addVisit, addExpense } = await import(local('src/domain/trips.mjs'));
@@ -100,7 +100,6 @@ async function verifyLibrary({ local, access, request, stage, state }, call, cop
 export async function rehearseOwner(context) {
   const { stage, state, db, local, access, request } = context;
   const { createLibrary } = await import(local('cloud/library.mjs'));
-  const { fromBackup } = await import(local('src/domain/trips.mjs'));
   const pilotTripId = state.tripId;
   const owner = { uid: 'owner', token: 'owner' };
   const open = adapter => createLibrary({ db, access: adapter, ownerUid: owner.uid, pilotTripId });
@@ -126,6 +125,7 @@ export async function rehearseOwner(context) {
     return;
   }
 
+  const { capture, unpack, verifyReader } = await archiveFor(local);
   const { recovery } = state;
   const { ids } = recovery;
   if (stage === 'upgrade') {
@@ -157,15 +157,11 @@ export async function rehearseOwner(context) {
 
   const { bytes, ticket } = recovery;
   const copies = unpack(bytes, ticket);
-  // Also exercise the release-local reader, especially during rollback.
-  assert.deepEqual(JSON.parse(bytes).trips.map(fromBackup), copies);
+  if (stage === 'interrupt' || stage === 'rollback') {
+    verifyReader(bytes, ticket);
+    recovery.readerChecked = stage;
+  }
   if (stage === 'interrupt') {
-    assert.throws(() => unpack(bytes.slice(0, -1), ticket), /archive/);
-    const future = JSON.parse(bytes);
-    future.trips[1].schemaVersion++;
-    const incompatible = JSON.stringify(future);
-    assert.throws(() => unpack(incompatible, { ...ticket,
-      sha256: createHash('sha256').update(incompatible).digest('hex') }), /Unsupported/);
     // A scope binds the member, trip and membership revision. Prove that
     // the previous host's value is accepted before invalidating it. Keep the
     // same cookie and session object throughout deletion and re-enrollment.

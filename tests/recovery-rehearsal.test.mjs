@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { capture, unpack } from '../cloud/rehearsal/archive.mjs';
+import { archiveFor } from '../cloud/rehearsal/archive.mjs';
 import { addExpense, createTrip, toBackup } from '../src/domain/trips.mjs';
+
+const { capture, unpack } = await archiveFor(path => new URL('../' + path, import.meta.url));
 
 function library() {
   const first = createTrip({ title: 'Harbor', startDate: '2038-03-05', endDate: '2038-03-05', currency: 'EUR' });

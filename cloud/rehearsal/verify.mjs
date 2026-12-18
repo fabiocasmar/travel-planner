@@ -14,6 +14,11 @@ test('the previous server reopens the restored library without replaying payment
         cwd, input, encoding: 'utf8', timeout: 45000, maxBuffer: 2_000_000, stdio: 'pipe',
       });
       const { recovery } = JSON.parse(input);
+      if (name === 'interrupt' || name === 'rollback') {
+        assert.equal(recovery.readerChecked, name);
+        const release = name === 'interrupt' ? 'candidate' : 'previous';
+        t.diagnostic(release + ' backup reader rejected unsupported and corrupt entries');
+      }
       if (name === 'interrupt') {
         assert.equal(recovery.committed, 1);
         assert.equal(recovery.scopeBefore, recovery.guests[0].scope);
