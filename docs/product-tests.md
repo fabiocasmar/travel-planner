@@ -31,7 +31,7 @@ requests. These checks require neither destination data nor a physical phone.
 
 ## Mobile and Firestore runners
 
-The **Verify mobile** and **Verify Firestore** jobs run Node 24 from `.nvmrc` inside
+On GitHub-hosted runners, **Verify mobile** and **Verify Firestore** run Node 24 from `.nvmrc` inside
 the [Playwright image](https://playwright.dev/docs/docker). Chromium, WebKit
 and their operating system dependencies are already installed. Each job
 still installs the locked JavaScript tools with `npm ci`. This avoids the
@@ -43,6 +43,33 @@ update the tag and digest together in both jobs. Confirm that both
 engines run their test cases, including the bundled and imported templates.
 For a local Linux workstation, install both engines and system libraries
 with `npx --no-install playwright-core install --with-deps chromium webkit`.
+
+### Optional private checks
+
+The default runner is GitHub-hosted. The owner can opt a reviewed pull request
+from the same private repository into one-job Linux ARM64 runners on a Mac.
+For this path, the PR author, event actor and triggering actor must all be
+the personal repository owner. The repository variable
+`PLANNER_PRIVATE_CI_HEADS` is a temporary comma-separated list of exact
+`number:headSHA` pairs. Leave it unset for ordinary use. Record an approved
+pair before the synchronize event. Remove it when verification ends.
+
+Check the queued run, author, head, base, workflow and merge tree before
+starting a runner for the label `planner-<run ID>-<attempt>`. Use an isolated
+environment for each job. Never run an untrusted contribution on it.
+Labels alone do not enforce trust. Reject a mismatched job before checkout.
+Keep the runner unprivileged, without host mounts, a Docker socket, personal
+files, deployment credentials or access to the local network. Use a fresh
+repository-scoped just-in-time registration per job and remove any unused
+registration.
+
+The private environment supplies the Node version in `.nvmrc`, Java 21,
+Poppler, the verified emulator and the ARM64 version of the same Playwright
+Noble image. Set `PLAYWRIGHT_BROWSERS_PATH` to `/ms-playwright` in that
+image. Confirm the matching image digest and both browsers before use.
+Each job installs locked tools. Both paths run the three original test
+commands. The private path does not upload artifacts or caches. Confirm
+the exact run, all three test results and the merge tree before integration.
 
 ## Verify an external pull request
 
