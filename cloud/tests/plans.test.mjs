@@ -193,6 +193,9 @@ test('a restricted editor cannot restore a fare, including a known zero, or undo
     assert.equal((await load()).routeData.legs[0].estimateMinor, amount);
     await assert.rejects(send('route', edit), /Unexpected record fields/);
     await assert.rejects(review('route'), /Choose an editable activity/);
+    // With no location, renaming also invalidates the saved fare.
+    await assert.rejects(send('route', { ...edit, changes: { name: 'New name' } }), /protected details/);
+    assert.equal((await load()).routeData.legs[0].estimateMinor, amount);
     await send('finance', { type: 'add', dayId, visit: { name: 'Extra stop', estimateMinor: amount } });
     assert.equal((await plans.load('route', tripId)).trip.undo, null);
     await assert.rejects(send('route', undo), /Undo is unavailable|access denied/);

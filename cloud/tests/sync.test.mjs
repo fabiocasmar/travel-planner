@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { threePayments } from '../../tests/settlement-fixture.mjs';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import test, { after } from 'node:test';
@@ -7,6 +8,7 @@ import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { createEmulatorAccess } from '../access.mjs';
 import { createCloudTrips, baseOf, previewGuest } from '../plans.mjs';
+import { createLibrary } from '../library.mjs';
 import { createPrivateFileHandler } from '../files.mjs';
 import { createSyncHandler } from '../sync-handler.mjs';
 import { addVisit, createTrip, endDateFor, updateTrip } from '../../src/domain/trips.mjs';
@@ -1161,9 +1163,16 @@ test('restricted delay reports require reservation visibility and redact cost di
   assert.doesNotMatch(JSON.stringify(report), /forecast|incomplete|deltaMinor|Not a shared reference|providerReference/i);
   const no = await restrict(false);
   assert.equal(no.trip.days[0].delay, null);
-  assert.equal((await post('partner', { action: 'delay', scope: no.scope, input: { base, query } })).status, 403);
+  const denied = await post('partner', { action: 'delay', scope: no.scope, input: { base, query } });
+  assert.equal(denied.status, 422);
+  assert.deepEqual(await denied.json(), { reason: 'protected' });
   const operation = { type: 'approveDelay', candidateId: report.options[0].candidateId, query };
-  assert.equal((await post('partner', { action: 'apply', scope: no.scope, input: { base, operation, key: 'delay' } })).status, 403);
+  assert.equal((await post('partner', { action: 'apply', scope: no.scope, input: { base, operation, key: 'delay' } })).status, 422);
+  const add = { type: 'add', dayId: trip.days[0].dayId, visit: { name: 'Overlook' } };
+  const saved = await post('partner', { action: 'apply', scope: no.scope,
+    input: { base, operation: add, key: 'continue-planning' } });
+  assert.equal(saved.status, 200);
+  assert.equal((await saved.json()).trip.days[0].visits.at(-1).name, 'Overlook');
 });
 
 test('an itinerary-only editor can review a delay around an ordinary fixed stop without cost access', async t => {
@@ -1393,8 +1402,8 @@ test('another day’s booking permits a scoped delay preview and approval withou
   const apply = query => post('partner', { action: 'apply', scope, input: { key: 'allowed-day',
     operation: { type: 'approveDelay', candidateId, query }, base } });
   const protectedDay = { ...query, dayId: last.dayId };
-  assert.equal((await compare(protectedDay)).status, 403);
-  assert.equal((await apply(protectedDay)).status, 403);
+  assert.equal((await compare(protectedDay)).status, 422);
+  assert.equal((await apply(protectedDay)).status, 422);
   for (const replayed of [false, true]) {
     const result = await apply(query);
     assert.equal(result.status, 200);
@@ -1781,4 +1790,203 @@ test('shared schedule keeps the actual booked slot protected after an owner move
   assert.equal(saved.days[0].visits[0].time, '11:15');
   assert.deepEqual(saved.reservations, trip.reservations);
   assert.deepEqual(saved.days[0].visits.at(-1), trip.days[0].visits.at(-1));
+});
+
+for (const action of ['compare', 'approve', 'replay']) {
+  test('a later protected booking preserves delay ' + action + ' semantics and current membership checks', async t => {
+    const local = dinnerTrip();
+    const [record] = local.reservations;
+    local.days[0].visits.find(visit => visit.visitId === record.visitId).fixed = true;
+    delete local.reservations;
+    const { post, trip } = await fixture(t, { local });
+    const { tripId } = trip;
+    const grant = await access.issueInvitation('host', tripId, { recipientUid: 'partner', role: 'editor' });
+    await access.redeemInvitation('partner', tripId, grant.code);
+    const { scope } = await (await post('partner', { action: 'load' })).json();
+    const base = baseOf(trip);
+    const query = { dayId: record.dayId, baseTime: '17:20', delayMinutes: 50 };
+    const compare = base => post('partner', { action: 'delay', scope, input: { base, query } });
+    const report = await (await compare(base)).json();
+    const operation = { type: 'approveDelay', candidateId: report.options[0].candidateId, query };
+    const request = { base, operation, key: 'delay-choice' };
+    const apply = input => post('partner', { action: 'apply', scope, input });
+    if (action === 'replay') {
+      const saved = await apply(request);
+      assert.equal(saved.status, 200);
+      await saved.body.cancel();
+    }
+    const library = createLibrary({ db, access, ownerUid: 'host', pilotTripId: tripId });
+    const current = (await plans.load('host', tripId)).trip;
+    const { trip: updated } = await library({ uid: 'host', token: 'host' }, {
+      action: 'save', expectedRevision: current.revision, trip: { ...current, reservations: [record] },
+    });
+    if (action === 'replay') {
+      const retry = await apply(request);
+      assert.equal(retry.status, 200);
+      const response = await retry.json();
+      assert.equal(response.replayed, true);
+      assert.equal(response.trip.revision, updated.revision);
+      assert.equal(response.trip.days[0].delay, null);
+      assert.doesNotMatch(JSON.stringify(response), /reservation|Not a shared reference|amountMinor/i);
+      assert.equal((await apply({ ...request, base: baseOf(updated) })).status, 409);
+    } else {
+      const stale = action === 'compare' ? await compare(base) : await apply(request);
+      assert.equal(stale.status, 409);
+      assert.doesNotMatch(await stale.text(), /reservation|Not a shared reference/i);
+    }
+    assert.equal((await compare(baseOf(updated))).status, 422);
+    assert.equal((await apply({ ...request, key: 'fresh', base: baseOf(updated) })).status, 422);
+    assert.deepEqual((await plans.load('host', tripId)).trip, updated);
+    const receipts = await db.collection('trips').doc(tripId).collection('requests').get();
+    assert.equal(receipts.size, action === 'replay' ? 1 : 0);
+    await access.revoke('host', tripId, 'partner');
+    assert.equal((await compare(base)).status, 403);
+    assert.equal((await apply(request)).status, 403);
+    const replacement = await access.issueInvitation('host', tripId, { recipientUid: 'partner', role: 'editor' });
+    await access.redeemInvitation('partner', tripId, replacement.code);
+    assert.equal((await apply(request)).status, 403);
+  });
+}
+
+test('only the owner can record and reverse a settlement, even on replay or after revocation', async t => {
+  const { post, trip } = await fixture(t, { local: threePayments(true) });
+  const load = async uid => (await post(uid, { action: 'load' })).json();
+  const owner = await load('host'), guest = await load('partner'), viewer = await load('reader');
+  const values = view => view.trip.balances.accounts.map(person => person.balanceMinor);
+  assert.deepEqual(values(owner), [100, 100, -200]);
+  assert.deepEqual(values(guest), [300, 0, -300]);
+  const fromId = trip.participants[2].id, toId = trip.participants[0].id;
+  const settlement = { fromId, toId, amountMinor: 100, currency: 'EUR', settlementId: 'first-transfer' };
+  const operation = { type: 'settlement', settlement };
+  const request = { key: 'record-one', base: baseOf(trip), operation };
+  const apply = (uid, user, input) => post(uid, { action: 'apply', scope: user.scope, input });
+  const send = input => apply('host', owner, input);
+  for (const [uid, user] of [['partner', guest], ['reader', viewer]]) {
+    assert.equal((await apply(uid, user, request)).status, 403);
+  }
+  for (const patch of [{ amountMinor: 101 }, { amountMinor: -1 }, { currency: 'JPY' }, { fromId: 'shared-fund' }]) {
+    const invalid = { ...operation, settlement: { ...settlement, ...patch } };
+    assert.equal((await send({ ...request, operation: invalid })).status, 422);
+  }
+  const original = (await plans.load('host', trip.tripId)).trip;
+  const first = await send(request);
+  assert.equal(first.status, 200);
+  await first.body.cancel();
+  const retry = await (await send(request)).json();
+  assert.equal(retry.replayed, true);
+  assert.equal(retry.trip.settlements.length, 1);
+  assert.deepEqual(values(retry), [0, 100, -100]);
+  const repeated = await send({ ...request, key: 'resubmitted', base: baseOf(retry.trip) });
+  assert.equal(repeated.status, 200);
+  assert.equal((await repeated.json()).trip.revision, retry.trip.revision);
+  assert.equal((await send({ ...request, key: 'stale' })).status, 409);
+  assert.equal((await send({ ...request, operation: { ...operation, settlement: { ...settlement, amountMinor: 1 } } })).status, 409);
+  const newer = await load('partner');
+  assert.deepEqual(newer.trip.balances, guest.trip.balances);
+  assert.deepEqual(newer.trip.spending, guest.trip.spending);
+  assert.doesNotMatch(JSON.stringify(newer), /first-transfer|settlements|Private entry|refund/i);
+  const preview = await access.withTrip('host', trip.tripId, 'owner',
+    scope => previewGuest(scope, 'editor', { spending: true, reservations: true }));
+  assert.deepEqual(preview.trip, newer.trip);
+  const undo = { key: 'reverse-one', base: baseOf(retry.trip), operation: {
+    type: 'reverseSettlement', settlementId: settlement.settlementId,
+  } };
+  assert.equal((await apply('partner', guest, undo)).status, 403);
+  await access.revoke('host', trip.tripId, 'partner');
+  assert.equal((await apply('partner', guest, request)).status, 403);
+  assert.equal((await apply('partner', guest, undo)).status, 403);
+  for (const replayed of [false, true]) {
+    const response = await send(undo);
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.replayed, replayed);
+    assert.deepEqual(values(result), values(owner));
+    assert.ok(result.trip.settlements[0].reversed);
+  }
+  const saved = (await plans.load('host', trip.tripId)).trip;
+  assert.equal(saved.revision, original.revision + 2);
+  assert.deepEqual(saved.expenses, original.expenses);
+  assert.deepEqual(saved.reservations, original.reservations);
+  assert.equal(saved.currentVersionId, original.currentVersionId);
+});
+
+test('the owner planner rejects overpayments and attempts to erase settlement history', async t => {
+  const { trip } = await fixture(t, { local: threePayments() });
+  const library = createLibrary({ db, access, ownerUid: 'host', pilotTripId: trip.tripId });
+  const save = next => library({ uid: 'host', token: 'host' }, { action: 'save', trip: next, expectedRevision: next.revision });
+  const entry = { settlementId: 'entry', fromId: trip.participants[2].id, toId: trip.participants[0].id,
+    currency: 'EUR', amountMinor: 300, reversed: false };
+  await assert.rejects(save({ ...trip, settlements: [{ ...entry, amountMinor: 301 }] }), /outstanding/);
+  const { trip: saved } = await save({ ...trip, settlements: [entry] });
+  await assert.rejects(save({ ...saved, settlements: [] }));
+  await assert.rejects(save({ ...saved, settlements: [{ ...entry, amountMinor: 299 }] }));
+  assert.deepEqual((await plans.load('host', trip.tripId)).trip, saved);
+});
+
+test('a protected venue change keeps the itinerary editor signed in and the draft available', async t => {
+  const { trip, phone } = await fixture(t, { local: dinnerTrip() });
+  const grant = await access.issueInvitation('host', trip.tripId, { recipientUid: 'partner', role: 'editor' });
+  await access.redeemInvitation('partner', trip.tripId, grant.code);
+  const { page, tap, fill } = await phone('partner');
+  await tap('Rename Lookout');
+  await fill('Activity name', 'Overlook');
+  const reply = page.waitForResponse(response => response.url().endsWith('/shared/api')
+    && response.request().postDataJSON()?.action === 'apply');
+  await tap('Save activity');
+  assert.equal((await reply).status(), 422);
+  await page.getByText(/affects protected details/i).waitFor();
+  assert.equal(await page.getByLabel('Activity name').inputValue(), 'Overlook');
+  assert.doesNotMatch(await page.locator('body').innerText(), /Access ended|Not a shared reference|19:30 UTC/);
+  await tap('Cancel draft');
+  await tap('Add activity for day 2');
+  await fill('Activity name', 'Walk');
+  await tap('Save activity');
+  await page.getByText('Walk', { exact: true }).first().waitFor();
+  const next = (await plans.load('host', trip.tripId)).trip;
+  assert.deepEqual(next.routeData.legs, trip.routeData.legs);
+  assert.deepEqual(next.reservations, trip.reservations);
+});
+
+test('an owner settlement invalidates an itinerary preview and survives a reviewed edit, replay and undo', async t => {
+  const { post, trip } = await fixture(t, { local: threePayments() });
+  const load = async uid => (await post(uid, { action: 'load' })).json();
+  const owner = await load('host'), guest = await load('partner');
+  const edit = (action, input) => post('partner', { action, scope: guest.scope, input });
+  const review = async snapshot => {
+    const input = scheduleInput(snapshot, { changes: { time: '12:15', durationMinutes: 25, mode: 'train' } });
+    const response = await edit('reviewSchedule', input);
+    assert.equal(response.status, 200);
+    const { operation } = await response.json();
+    return { key: 'visit-schedule', base: input.base, operation: { ...operation, confirmed: true } };
+  };
+  const initial = await review(guest.trip);
+  const settlement = { ...owner.trip.balances.plan[0], amountMinor: 100, currency: 'EUR', settlementId: 'separate' };
+  const payment = { key: 'settle', base: baseOf(owner.trip), operation: { type: 'settlement', settlement } };
+  const receipt = await post('host', { action: 'apply', scope: owner.scope, input: payment });
+  assert.equal(receipt.status, 200);
+  const settled = (await receipt.json()).trip;
+  assert.equal((await edit('apply', initial)).status, 409);
+  const refreshed = await load('partner');
+  assert.deepEqual(refreshed.trip.balances, guest.trip.balances);
+  const reviewed = await review(refreshed.trip);
+  for (const replayed of [false, true]) {
+    const response = await edit('apply', reviewed);
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.replayed, replayed);
+    assert.equal(result.trip.days[1].visits[0].time, '12:15');
+    assert.deepEqual(result.trip.balances, guest.trip.balances);
+    assert.equal(Object.hasOwn(result.trip, 'settlements'), false);
+  }
+  const changed = (await load('host')).trip;
+  assert.deepEqual(changed.settlements, settled.settlements);
+  assert.deepEqual(changed.balances, settled.balances);
+  const undo = await edit('apply', { key: 'undo-visit', base: baseOf(changed), operation: { type: 'undo' } });
+  assert.equal(undo.status, 200);
+  assert.equal(Object.hasOwn((await undo.json()).trip, 'settlements'), false);
+  const restored = (await load('host')).trip;
+  assert.deepEqual(restored.days, settled.days);
+  assert.deepEqual(restored.settlements, settled.settlements);
+  assert.deepEqual(restored.balances, settled.balances);
+  assert.deepEqual(restored.spending, settled.spending);
 });

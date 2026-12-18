@@ -9,8 +9,8 @@ import { approveProposal, previewProposal, undoProposal } from '../src/domain/pr
 import { approveDelay, delayReport, delaySettings } from './shared-delay.mjs';
 import { editableVisit, reviewSchedule } from './shared-itinerary.mjs';
 import { activeReservation } from '../src/domain/reserved-stops.mjs';
-import { allocationsOf, ledgerSummary, reviewSharedExpense } from '../src/domain/ledger.mjs';
-import { forecast } from '../src/domain/forecast.mjs';
+import { allocationsOf, groupBalances, ledgerSummary, recordSettlement, reverseSettlement, reviewSharedExpense } from '../src/domain/ledger.mjs';
+import { forecast, paymentTargets } from '../src/domain/forecast.mjs';
 import { tripLegs } from '../src/domain/routes.mjs';
 import { pendingVisits } from '../src/domain/visits.mjs';
 import { checkTrip, digest, joinTrip, sharedCopy, splitTrip } from './records.mjs';
@@ -157,17 +157,23 @@ export function canUseReservationTiming(trip, bookings, day) {
     && (!day || row.dayId === day.dayId || day.visits.some(visit => visit.visitId === row.visitId)));
 }
 
+// The editor still has itinerary access. Reject the affected operation
+// without revealing a hidden amount or treating the membership as revoked.
+function checkProtectedDetails(allowed) {
+  if (!allowed) throw Object.assign(new TypeError('This change affects protected details.'),
+    { status: 422, code: 'protected' });
+}
+
 function checkDelayAccess(trip, permissions, query) {
   const day = trip.days.find(day => day.dayId === query?.dayId);
   check(day, 'Choose a day on this trip.');
-  check(canUseReservationTiming(trip, permissions.reservations, day), 'Trip access denied.');
+  checkProtectedDetails(canUseReservationTiming(trip, permissions.reservations, day));
 }
 
 // Use the same gross amounts for shared receipts, shares, debts and totals.
-// The private ledger alone includes reservation refunds. Even reservation
-// access grants only timing and status, so this projection never varies by
-// the presence of a private adjustment.
-function spendingView(trip) {
+// Paid and forecast totals are gross for everyone. Only the owner can
+// see group balances adjusted for private refunds and repayments.
+function spendingView(trip, owner) {
   const { currency, selectedScenario } = trip;
   const travelers = travelerChoices(trip.participants);
   const expenses = trip.expenses.map(item => {
@@ -177,18 +183,32 @@ function spendingView(trip) {
       ...(beneficiaryIds && { beneficiaryIds: [...beneficiaryIds] }) };
   });
   const ledger = ledgerSummary({ participants: travelers, expenses });
-  // Preserve links to paid visits and deposits to avoid double counting.
-  // Personal budgets, manual commitments and closed days stay private.
+  // Resolve deposits, reservations and commitments using the owner's
+  // records. Only links to public itinerary items enter this calculation.
+  // No target IDs are sent in the payment rows above.
   const visible = {
     currency, startDate: trip.startDate, routeData: trip.routeData,
     days: trip.days.map(({ dayId, date, visits }) => ({ dayId, date, visits:
       visits.map(({ visitId, mode, estimateMinor }) => ({ visitId, mode, estimateMinor })) })),
     visitFacts: trip.visitFacts?.map(({ visitId }) => ({ visitId })),
-    expenses: trip.expenses.map(({ expenseId, dayId, amountMinor, plannedItemId, depositId }) =>
-      ({ expenseId, dayId, amountMinor, plannedItemId, depositId })),
+    expenses: trip.expenses.map(({ expenseId, dayId, amountMinor }) => ({ expenseId, dayId, amountMinor })),
   };
-  const report = forecast(visible, { legs: tripLegs(visible) });
+  const legs = tripLegs(visible);
+  const eligible = new Set([...visible.days.flatMap(day => day.visits.map(visit => visit.visitId)),
+    ...legs.map(leg => leg.legId)]);
+  const targets = paymentTargets(trip);
+  for (const expense of visible.expenses) {
+    const target = targets.get(expense.expenseId);
+    if (eligible.has(target)) expense.plannedItemId = target;
+  }
+  const report = forecast(visible, { legs });
+  // Guests can estimate obligations from their visible charges only. Even
+  // the presence of a private refund or settlement stays out of that view.
+  const history = owner && trip.settlements?.length;
+  const tracked = expenses.some(item => item.reimburse) || history;
+  const balances = tracked && (owner ? groupBalances(trip) : groupBalances({ participants: travelers }, ledger));
   return {
+    ...(tracked && { balances }), ...(history && { settlements: trip.settlements }),
     currency, selectedScenario: selectedScenario ?? null, travelers, expenses,
     spending: {
       paidMinor: ledger.spentMinor, knownMinor: report.knownMinor, incomplete: report.incomplete,
@@ -218,7 +238,7 @@ export function sharedView(trip, role, permissions) {
           fixed: Boolean(fixed || (bookings && activeReservation(trip, visitId))) })),
     })),
     visitFacts: visitFacts.map(({ visitId, actualDate }) => ({ visitId, actualDate })),
-    ...(spending && spendingView(trip)),
+    ...(spending && spendingView(trip, role === 'owner')),
     ...(bookings && { reservations: (trip.reservations ?? []).map(({ dayId, visitId, status, date, time, timeZone }) =>
       ({ dayId, visitId, name: names.get(visitId), status, date, time, timeZone })) }),
   };
@@ -335,6 +355,12 @@ async function applyOperation(trip, op, scope) {
     case 'complete':
       fields(op, ['visitId', 'actualDate']);
       return confirmVisit(trip, op.visitId, { actualDate: op.actualDate });
+    case 'settlement':
+      fields(op, ['settlement']);
+      return recordSettlement(trip, op.settlement);
+    case 'reverseSettlement':
+      fields(op, ['settlementId']);
+      return reverseSettlement(trip, op.settlementId);
     case 'expense': {
       fields(op, ['dayId', 'expense', 'assignment', 'review']);
       const { dayId, expense, assignment } = op;
@@ -419,8 +445,8 @@ export function createCloudTrips(access) {
         check(scope.role !== 'viewer' && expectedScope === digest([scope.uid, id, scope.membershipVersion]),
           'Trip access denied.');
         const { value } = await readSharedPlan(scope);
-        checkDelayAccess(value, scope.permissions, input.query);
         check(digest(input.base) === digest(baseOf(value)), 'Shared trip changed. Review the latest plan.');
+        checkDelayAccess(value, scope.permissions, input.query);
         return delayReport(value, input.query, scope);
       });
     },
@@ -476,6 +502,7 @@ export async function applySharedRequest(scope, input) {
   const request = structuredClone(input);
   requireFields(request, ['key', 'base', 'operation']);
   const { type, visit, changes } = request.operation ?? {};
+  if (type === 'settlement' || type === 'reverseSettlement') check(scope.role === 'owner', 'Trip access denied.');
   if (type === 'expense' || (type === 'add' && Object.hasOwn(visit ?? {}, 'estimateMinor'))
       || (type === 'edit' && Object.hasOwn(changes ?? {}, 'estimateMinor'))) {
     check(scope.permissions.spending, 'Trip access denied.');
@@ -489,7 +516,6 @@ export async function applySharedRequest(scope, input) {
   const receipt = trip.collection('requests').doc(digest([uid, request.key]));
   const previous = await tx.get(receipt);
   const current = await readSharedPlan(scope);
-  if (type === 'approveDelay') checkDelayAccess(current.value, scope.permissions, request.operation.query);
   const undoable = await canUndo(scope, current.value);
   const visible = undoable ? current.value : hideUndo(current.value);
   if (previous.exists) {
@@ -497,6 +523,9 @@ export async function applySharedRequest(scope, input) {
     return { trip: visible, role, replayed: true };
   }
   check(digest(request.base) === digest(baseOf(current.value)), 'Shared trip changed. Review the latest plan.');
+  // Timing depends on the current day. A later booking cannot invalidate
+  // a matching receipt or turn a revision conflict into a lost session.
+  if (type === 'approveDelay') checkDelayAccess(current.value, scope.permissions, request.operation.query);
   check(undoable || request.operation?.type !== 'undo', 'Undo is unavailable.');
   const next = await applyOperation(current.value, request.operation, scope);
   if (next === current.value) {
@@ -505,7 +534,7 @@ export async function applySharedRequest(scope, input) {
   }
   // A venue edit can remove a priced transfer even without a price field
   // in the request. Check the actual effect before queuing any writes.
-  if (!scope.permissions.spending) check(sameRoutePrices(current.value, next), 'Trip access denied.');
+  if (!scope.permissions.spending) checkProtectedDetails(sameRoutePrices(current.value, next));
   next.revision = current.value.revision + 1;
   checkTrip(next);
   const result = writeSharedPlan(scope, next, current, request.operation.type);

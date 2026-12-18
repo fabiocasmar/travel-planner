@@ -1,5 +1,5 @@
 import { baseOf, createSyncClient } from './client.mjs';
-import { sharedPayment } from './money.mjs';
+import { parseAmount, sharedPayment } from './money.mjs';
 import { renderSchedule, scheduleDraft, travelDetails } from './itinerary.mjs';
 import { expenseDraft, money, paymentDetails, renderExpense, spendingSummary } from './payments.mjs';
 
@@ -122,7 +122,8 @@ async function compareDelay() {
     current.report = await client.delay(current.base, current.query);
   } catch (error) {
     current.conflict = error.status === 409;
-    current.error = current.conflict ? 'The plan changed. Check the latest day before comparing again.'
+    current.error = error.protectedDetails ? 'This change affects protected details. Ask the owner to review it.'
+      : current.conflict ? 'The plan changed. Check the latest day before comparing again.'
       : 'Cannot compare. Check the connection, upcoming departure, delay and saved route settings.';
   } finally {
     if (draft === current) {
@@ -305,6 +306,28 @@ function renderDraft() {
       label = 'Confirm visit';
       save = () => ({ type, visitId, actualDate: draft.actualDate });
       break;
+    case 'settlement':
+    case 'reverseSettlement': {
+      if (state.role !== 'owner') return clearDraft();
+      const reverse = type === 'reverseSettlement';
+      panel.append(el('p', draft.line));
+      if (!reverse) input('Settlement amount', 'amount').inputMode = 'decimal';
+      panel.append(el('small', reverse
+        ? 'This restores the balance. No money will be sent. Trip spending stays unchanged.'
+        : 'Record only repayments already made. No money will be sent. Trip spending stays unchanged.'));
+      label = reverse ? 'Confirm reversal' : 'Confirm settlement';
+      save = () => {
+        const { settlementId, entry } = draft;
+        if (reverse) return { type, settlementId };
+        const { currency } = state.trip;
+        const amountMinor = parseAmount(draft.amount, currency);
+        if (!amountMinor || amountMinor > entry.amountMinor) {
+          throw new TypeError('Enter a positive amount within the outstanding balance.');
+        }
+        return { type, settlement: { ...entry, settlementId, currency, amountMinor } };
+      };
+      break;
+    }
     case 'undo':
       panel.append(el('p', 'Restore the earlier route and keep later visit records and payments.'));
       panel.append(el('small', 'Visits to keep · ' + state.trip.visitFacts.length
@@ -321,7 +344,9 @@ function renderDraft() {
     const message = latest ? ' Latest name · ' + latest.name : '';
     panel.append(el('p', 'The shared plan changed. Your draft has been kept.' + message, 'notice'));
     const done = state.trip.visitFacts.some(fact => fact.visitId === visitId);
-    if (type === 'undo') {
+    if (type === 'settlement' || type === 'reverseSettlement') {
+      panel.append(el('small', 'Cancel this draft and review the latest balances.'));
+    } else if (type === 'undo') {
       const { trip } = state;
       // A later route can have its own undo, even one of the same kind.
       if (base.currentVersionId !== trip.currentVersionId || base.routeRevision !== trip.routeRevision
@@ -493,7 +518,9 @@ function render() {
     summary.append(el('small', person ? 'Your traveler · Traveler ' + person.number
       + (person.name ? ' · ' + person.name : '') : 'Your traveler is unresolved.'));
   }
-  if (trip.spending && trip.currency) summary.append(spendingSummary(trip));
+  if (trip.spending && trip.currency) summary.append(spendingSummary(trip, {
+    owner: role === 'owner', begin: phase === 'confirmed' && !state.pending && !draft ? begin : null,
+  }));
   const scenario = trip.selectedScenario;
   if (scenario) summary.append(el('small', 'Scenario ' + scenario.scenarioId + ' · ' + scenario.revisionId));
   const editable = role !== 'viewer' && !state.pending && !draft;
@@ -544,7 +571,8 @@ export function mountSharedTrip({
       }
       if (draft && next.phase === 'conflict') draft.conflict = true;
       if (draft && next.phase === 'rejected') {
-        draft.error = 'The change was rejected. Check your draft.';
+        draft.error = next.protectedDetails ? 'This change affects protected details. Ask the owner to review it.'
+          : 'The change was rejected. Check your draft.';
         if (['delay', 'expense', 'reschedule'].includes(draft.type)) draft.conflict = true;
       }
       state = next;

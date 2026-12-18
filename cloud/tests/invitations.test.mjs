@@ -26,6 +26,12 @@ async function fixture(t) {
     if (url === origin + '/shared/payments.mjs') return route.fulfill({
       contentType: 'text/javascript', body: readFileSync(new URL('../sync/payments.mjs', import.meta.url), 'utf8'),
     });
+    if (url === origin + '/shared/itinerary.mjs') return route.fulfill({
+      contentType: 'text/javascript', body: readFileSync(new URL('../sync/itinerary.mjs', import.meta.url), 'utf8'),
+    });
+    if (url === origin + '/shared/transport.mjs') return route.fulfill({
+      contentType: 'text/javascript', body: readFileSync(new URL('../../src/domain/transport.mjs', import.meta.url), 'utf8'),
+    });
     if (url === origin + '/shared/invitations.mjs') return route.fulfill({
       contentType: 'text/javascript', body: script,
     });
@@ -194,4 +200,39 @@ test('shared spending explains the scope of balances independently of private re
   assert.match(caption, /before refunds/i);
   assert.match(caption, /route estimates/i);
   assert.match(caption, /owner.*before settling/i);
+});
+
+test('the shared owner caption distinguishes gross totals from settlement balances', async t => {
+  const { page } = await fixture(t);
+  const caption = await page.evaluate(async () => {
+    const { spendingSummary } = await import('/shared/payments.mjs');
+    const summary = spendingSummary({ currency: 'EUR', travelers: [], spending: {
+      paidMinor: 2500, knownMinor: 2800, incomplete: false, accounts: [], debts: [],
+    } }, { owner: true });
+    return summary.querySelector('small').textContent;
+  });
+  assert.match(caption, /paid and forecast totals.*before refunds/i);
+  assert.match(caption, /group balances include refunds and recorded settlements/i);
+  assert.doesNotMatch(caption, /check with the owner/i);
+});
+
+test('a duplicate invite keeps proposed rights for review in Change access without an extra write', async t => {
+  const { page, button, mount, reply, calls } = await fixture(t);
+  await mount(owner);
+  await button('Manage access').click();
+  const guest = { email, role: 'viewer', status: 'active', version: 'original',
+    permissions: { spending: false, reservations: false } };
+  await reply([guest]);
+  await page.getByLabel('Google account email').fill(email.toUpperCase());
+  await page.getByRole('combobox', { name: 'Permission', exact: true }).selectOption('editor');
+  await page.getByLabel('Share spending').check();
+  await button('Invite').click();
+  assert.deepEqual(await calls(), [['invitations', { action: 'list' }]]);
+  assert.match(await page.getByRole('status').innerText(), /already invited.*Change access/i);
+  assert.equal(await page.getByLabel('Google account email').inputValue(), email);
+  assert.ok(await page.getByLabel('Share spending').isChecked());
+  assert.equal(await page.getByRole('combobox', { name: 'Permission', exact: true }).inputValue(), 'editor');
+  await button('Save access').click();
+  assert.deepEqual((await calls()).at(-1), ['invitations', { action: 'update', email, role: 'editor',
+    permissions: { spending: true, reservations: false }, expectedVersion: guest.version }]);
 });

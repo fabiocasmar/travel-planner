@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import { threePayments } from '../../tests/settlement-fixture.mjs';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { pilotCases } from '../../scripts/pilot-fixtures.mjs';
 import { buildClient } from '../../scripts/build.mjs';
 import { exportJWK, generateKeyPair } from 'jose';
 import { createPilotConsent } from '../pilot-consent.mjs';
@@ -15,7 +17,7 @@ import { addVisit, addExpense, createTrip, updateTrip } from '../../src/domain/t
 import { makeProposal } from '../../src/domain/proposals.mjs';
 import { recordRefund, saveReservation } from '../../src/domain/reservations.mjs';
 import { setForecastSettings } from '../../src/domain/forecast.mjs';
-import { ledgerSummary } from '../../src/domain/ledger.mjs';
+import { ledgerSummary, recordSettlement } from '../../src/domain/ledger.mjs';
 import { baseOf } from '../plans.mjs';
 import { createEmulatorAccess } from '../access.mjs';
 import { createPilotHost } from '../pilot-host.mjs';
@@ -1666,4 +1668,201 @@ test('shared schedule with Google invitations updates the full owner planner wit
   assert.deepEqual(saved.days[0].visits, []);
   assert.deepEqual(saved.days[1].visits, [{ ...visit, ...changes }]);
   assert.equal((await owner.json({ action: 'list' })).trips.find(row => row.tripId === tripId).revision, saved.revision);
+});
+
+test('three split payments survive owner settlement, lost reply, reopening both views and reversal', async t => {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const { client, ownerUid, guest, advance } = await setup(t, assets);
+  const owner = client(), visitor = client();
+  await owner.login(ownerUid);
+  const { trip } = await owner.json({ action: 'save', trip: threePayments(), expectedRevision: null });
+  const { tripId } = trip;
+  await owner.json({ action: 'invitations', tripId, input: { action: 'invite', email: address(guest),
+    role: 'editor', permissions: { spending: true, reservations: false } } });
+  advance();
+  await visitor.login(guest);
+  for (const session of [owner, visitor]) await session.json({ action: 'select', tripId });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const open = () => browser.newPage({ viewport: { width: 360, height: 760 }, hasTouch: true });
+  const planner = await open(), shared = await open(), other = await open();
+  const errors = [], writes = [];
+  for (const page of [planner, shared, other]) {
+    page.setDefaultTimeout(6000);
+    page.on('pageerror', e => errors.push(e.name));
+  }
+  await routeSession(planner, owner);
+  await routeSession(other, visitor);
+  await routeSession(shared, owner, (data, result) => {
+    if (data?.input?.operation?.type !== 'settlement') return false;
+    writes.push(data.input);
+    return writes.length === 1 && result.status === 200;
+  });
+  await planner.goto(origin + '/planner/#trip=' + tripId);
+  for (const page of [shared, other]) await page.goto(origin + '/shared/');
+  const button = (page, name) => page.getByRole('button', { name, exact: true });
+  const tap = (page, name) => button(page, name).tap();
+  const plan = page => page.getByText(/Traveler 3 · Sam owes Traveler 1 · Alex.*3\.00/).first();
+  for (const page of [planner, shared, other]) await plan(page).waitFor();
+  assert.equal(await button(other, /^Record settlement/).count(), 0);
+  await other.getByText(/before refunds and settlements/i).waitFor();
+  await tap(shared, /^Record settlement/);
+  await shared.getByLabel('Settlement amount').fill('3.01');
+  await tap(shared, 'Confirm settlement');
+  await shared.getByText(/outstanding balance/).waitFor();
+  assert.equal(writes.length, 0);
+  await shared.getByLabel('Settlement amount').fill('3.00');
+  await tap(shared, 'Confirm settlement');
+  await shared.getByText('All tracked balances are settled.', { exact: true }).waitFor();
+  assert.equal(writes.length, 2);
+  assert.deepEqual(writes[0], writes[1]);
+  for (const page of [planner, shared]) {
+    await page.reload();
+    await page.getByText('All tracked balances are settled.', { exact: true }).waitFor();
+    assert.equal(await button(page, /^Reverse settlement/).count(), 1);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+  await other.reload();
+  await plan(other).waitFor();
+  assert.equal(await button(other, /^Reverse settlement/).count(), 0);
+  await tap(planner, /^Reverse settlement/);
+  await tap(planner, 'Confirm reversal');
+  for (const page of [planner, shared]) await plan(page).waitFor();
+  const saved = (await owner.json({ action: 'load', tripId })).trip;
+  assert.equal(saved.settlements.length, 1);
+  assert.ok(saved.settlements[0].reversed);
+  assert.deepEqual(saved.expenses, trip.expenses);
+  assert.equal(ledgerSummary(saved).spentMinor, 1800);
+  assert.deepEqual(errors, []);
+});
+
+test('a stale settlement cannot be silently reapplied in the shared owner view', async t => {
+  const { client, ownerUid } = await setup(t);
+  const owner = client();
+  await owner.login(ownerUid);
+  const { trip } = await owner.json({ action: 'save', trip: threePayments(), expectedRevision: null });
+  const { tripId } = trip;
+  await owner.json({ action: 'select', tripId });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 720 } });
+  page.setDefaultTimeout(6000);
+  await routeSession(page, owner);
+  await page.goto(origin + '/shared/');
+  const control = name => page.getByRole('button', { name, exact: true });
+  await control(/^Record settlement/).click();
+  const { scope, trip: shared } = await (await owner.send('/shared/api', { action: 'load' })).json();
+  const settlement = { ...shared.balances.plan[0], amountMinor: 100, settlementId: 'other-tab', currency: 'EUR' };
+  const result = await owner.send('/shared/api', { action: 'apply', scope, input: {
+    key: 'other-tab', base: baseOf(trip), operation: { type: 'settlement', settlement },
+  } });
+  assert.equal(result.status, 200);
+  await page.getByText('Cancel this draft and review the latest balances.').waitFor();
+  assert.ok(await control('Confirm settlement').isDisabled());
+  assert.equal(await control('Compare with latest').count(), 0);
+  await control('Cancel draft').click();
+  await page.getByText(/Traveler 3 · Sam owes Traveler 1 · Alex.*2\.00/).waitFor();
+  await control(/^Reverse settlement/).click();
+  await control('Confirm reversal').click();
+  await page.getByText(/Traveler 3 · Sam owes Traveler 1 · Alex.*3\.00/).waitFor();
+  const saved = (await owner.json({ action: 'load', tripId })).trip;
+  assert.equal(saved.settlements.length, 1);
+  assert.ok(saved.settlements[0].reversed);
+  assert.deepEqual(saved.expenses, trip.expenses);
+});
+
+test('owner settlement actions distinguish duplicate names and repeated amounts in both views', async t => {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const { client, ownerUid } = await setup(t, assets);
+  const owner = client();
+  await owner.login(ownerUid);
+  const source = threePayments(true);
+  const { tripId, participants: [first, , payer] } = source;
+  const { trip } = await owner.json({ action: 'save', trip: source, expectedRevision: null });
+  await owner.json({ action: 'select', tripId });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const open = () => browser.newPage({ viewport: { width: 320, height: 760 } });
+  const planner = await open(), shared = await open();
+  for (const page of [planner, shared]) {
+    page.setDefaultTimeout(6000);
+    await routeSession(page, owner);
+  }
+  await planner.goto(origin + '/planner/#trip=' + tripId);
+  await shared.goto(origin + '/shared/');
+  for (const page of [planner, shared]) {
+    await page.getByText('Settlement plan', { exact: true }).waitFor();
+    for (const recipient of [1, 2]) {
+      const name = new RegExp('^Record settlement · Traveler 3 · Sam owes Traveler ' + recipient + ' · Alex.*EUR.*1[.]00');
+      assert.equal(await page.getByRole('button', { name }).count(), 1);
+    }
+  }
+  let current = trip;
+  for (const settlementId of ['first-part', 'second-part']) {
+    const next = recordSettlement(current, { fromId: payer.id, toId: first.id, currency: 'EUR', settlementId, amountMinor: 50 });
+    current = (await owner.json({ action: 'save', trip: next, expectedRevision: current.revision })).trip;
+  }
+  for (const page of [planner, shared]) {
+    await page.reload();
+    await page.getByText('Settlement history', { exact: true }).waitFor();
+    for (const position of [1, 2]) {
+      const name = new RegExp('^Reverse settlement · ' + position + ' · Traveler 3 · Sam paid Traveler 1 · Alex.*EUR.*0[.]50');
+      assert.equal(await page.getByRole('button', { name }).count(), 1);
+    }
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+});
+
+for (const role of ['viewer', 'editor']) test('guest preview mirrors the read-only controls for an actual ' + role, async t => {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const { client, ownerUid, guest, advance } = await setup(t, assets);
+  const owner = client(), visitor = client();
+  await owner.login(ownerUid);
+  const { trip } = await owner.json({ action: 'save', expectedRevision: null, trip: pilotCases().dinner });
+  const { tripId } = trip;
+  const email = address(guest);
+  const permissions = { spending: true, reservations: true };
+  await owner.json({ action: 'invitations', tripId, input: { action: 'invite', email, role, permissions } });
+  advance();
+  assert.equal((await visitor.login(guest)).status, 204);
+  await visitor.json({ action: 'select', tripId });
+  if (role === 'editor') {
+    const { scope } = await (await visitor.send('/shared/api', { action: 'load' })).json();
+    const operation = { type: 'edit', visitId: trip.days[0].visits[1].visitId, changes: { name: 'Overlook' } };
+    assert.equal((await visitor.send('/shared/api', { action: 'apply', scope, input: {
+      key: 'rename-preview', base: baseOf(trip), operation,
+    } })).status, 200);
+  }
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const host = await browser.newPage({ viewport: { width: 320, height: 760 } });
+  const page = await browser.newPage();
+  for (const tab of [host, page]) tab.setDefaultTimeout(7000);
+  await routeSession(host, owner);
+  await routeSession(page, visitor);
+  await host.goto(origin + '/planner/#trip=' + tripId);
+  await page.goto(origin + '/shared/');
+  await page.getByRole('heading', { name: trip.title, level: 1 }).waitFor();
+  const click = name => host.getByRole('button', { name, exact: true }).click();
+  await click('Manage access');
+  await click('Change access for ' + email);
+  await click('Preview guest view');
+  const preview = host.getByRole('region', { name: 'Guest preview' });
+  await preview.waitFor();
+  const labels = target => target.locator('button').evaluateAll(nodes =>
+    nodes.map(node => node.getAttribute('aria-label') || node.textContent)
+      .filter(text => /^(Edit schedule |Rename |Move |Complete |Add activity|Add expense|Compare after a delay|Undo )/.test(text)).sort());
+  const actual = await labels(page);
+  assert.deepEqual(await labels(preview), actual);
+  for (const line of await page.locator('#plan article > small').allTextContents()) {
+    if (line) assert.ok(await preview.getByText(line, { exact: true }).count(), line);
+  }
+  assert.equal(await preview.locator('button:enabled, input:enabled').count(), 0);
+  assert.equal(await preview.getByLabel('Review proposal file').count(), role === 'editor' ? 1 : 0);
+  if (role === 'editor') {
+    for (const action of ['Undo last edit', 'Compare after a delay on day 1', 'Add expense for day 1', 'Edit schedule Overlook', 'Move Overlook']) {
+      assert.ok(actual.includes(action), action);
+    }
+  } else assert.deepEqual(actual, []);
+  assert.ok(await host.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 });

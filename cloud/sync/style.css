@@ -45,3 +45,6 @@ article .line { margin-top: 8px; }
 #draft .schedule-confirm { display: flex; align-items: center; gap: 10px; min-height: 44px; }
 #draft .schedule-confirm input { flex: 0 0 22px; width: 22px; height: 22px; min-height: 0; margin: 0; }
 #draft h3 { font-size: 17px; margin: 14px 0 4px; }
+
+.spending-summary h2:not(:first-child) { margin-top: 16px; }
+.spending-summary .line { margin-top: 8px; overflow-wrap: anywhere; }

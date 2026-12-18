@@ -56,6 +56,8 @@ function validateOperation(op) {
   switch (op?.type) {
     case 'add': requireFields(op.visit, ['name']); break;
     case 'edit': requireFields(op.changes, ['name']); break;
+    case 'settlement': requireFields(op, ['type', 'settlement']); break;
+    case 'reverseSettlement': requireFields(op, ['type', 'settlementId']); break;
     case 'approveDelay': requireFields(op, ['type', 'query', 'candidateId']); break;
     case 'reschedule':
     case 'complete':
@@ -215,7 +217,7 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
     } catch (error) {
       if (!res.destroyed) {
         res.statusCode = responseStatus(error);
-        res.end('{}');
+        res.end(res.statusCode === 422 && error.code === 'protected' ? JSON.stringify({ reason: 'protected' }) : '{}');
       }
     }
   };

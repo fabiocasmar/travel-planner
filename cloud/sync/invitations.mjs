@@ -1,4 +1,5 @@
 import { paymentDetails, spendingSummary } from './payments.mjs';
+import { travelDetails } from './itinerary.mjs';
 
 // The server independently checks the current owner on every operation.
 // Keep addresses in the open panel only. The link carries no invitation data.
@@ -34,9 +35,11 @@ export function mountInvitations(container, { client, state }) {
   section.append(toggle, panel);
   container.append(section);
   let sequence = 0;
+  let guests = [];
 
   function close() {
     sequence++;
+    guests = [];
     panel.hidden = true;
     panel.replaceChildren();
     toggle.setAttribute('aria-expanded', 'false');
@@ -173,6 +176,19 @@ export function mountInvitations(container, { client, state }) {
       event.preventDefault();
       if (submit.disabled) return;
       reset();
+      const existing = !member && guests.find(row => row.email.toLowerCase() === address.value.trim().toLowerCase());
+      if (existing) {
+        const message = panel.querySelector('[role="status"]');
+        if (existing.reinvite) {
+          message.textContent = 'This guest is blocked. Remove this guest and invite them again.';
+          return;
+        }
+        message.textContent = 'This guest is already invited. Review your choices in Change access before saving.';
+        const edit = accessForm({ ...existing, ...rights() });
+        form.replaceWith(edit);
+        edit.querySelector('select').focus();
+        return;
+      }
       void run({ action: member ? 'update' : 'invite', email: address.value.trim(), ...rights(),
         ...(member && { expectedVersion: member.version }) });
     };
@@ -183,18 +199,48 @@ export function mountInvitations(container, { client, state }) {
     const view = el('section');
     view.setAttribute('aria-label', 'Guest preview');
     if (trip.currency && trip.spending) view.append(spendingSummary(trip));
+    const editable = role === 'editor';
+    function sample(label, accessibleName = label) {
+      const control = button(label, null);
+      control.setAttribute('aria-label', accessibleName);
+      control.disabled = true;
+      return control;
+    }
     const scenario = trip.selectedScenario;
     view.append(el('h2', trip.title), el('small', 'Revision ' + trip.revision + ' · Route ' + trip.routeRevision
       + ' · Visits ' + trip.factsRevision + ' · ' + role), el('small', 'Active version ' + trip.currentVersionId));
     view.append(el('small', traveler ? 'Your traveler · ' + travelerLabel(traveler) : 'Your traveler is unresolved.'));
     if (scenario) view.append(el('small', 'Scenario ' + scenario.scenarioId + ' · ' + scenario.revisionId));
+    if (editable) {
+      const file = el('input');
+      file.type = 'file';
+      file.disabled = true;
+      const label = el('label', 'Review proposal file');
+      label.append(file);
+      view.append(el('small', 'Preview only. The controls below are disabled.'), label);
+      if (trip.undo) view.append(sample(trip.undo === 'approval' ? 'Undo approved change' : 'Undo last edit'));
+    }
     for (const day of trip.days) {
       view.append(el('h3', ['Day ' + (day.offset + 1), day.date].filter(Boolean).join(' · ')));
       for (const visit of day.visits) {
         const fact = trip.visitFacts.find(item => item.visitId === visit.visitId);
         if (fact) view.append(el('p', visit.name + ' · visited ' + fact.actualDate));
-        else view.append(el('strong', visit.name), el('small',
-          [visit.time, visit.location, visit.fixed && 'Fixed'].filter(Boolean).join(' · ')));
+        else {
+          view.append(el('strong', visit.name), el('small',
+            [visit.time, visit.location, visit.fixed && 'Fixed'].filter(Boolean).join(' · ')));
+          const details = travelDetails(visit);
+          if (details) view.append(el('small', details));
+          if (editable) {
+            const tools = el('div');
+            tools.className = 'line';
+            if (!visit.fixed) {
+              tools.append(sample('Edit schedule', 'Edit schedule ' + visit.name), sample('Rename', 'Rename ' + visit.name));
+              if (trip.days.length > 1) tools.append(sample('Move', 'Move ' + visit.name));
+            }
+            if (day.date) tools.append(sample('Complete', 'Complete ' + visit.name));
+            view.append(tools);
+          }
+        }
       }
       const bookings = trip.reservations?.filter(r => r.dayId === day.dayId) ?? [];
       if (bookings.length) view.append(el('h3', 'Reservations'));
@@ -202,6 +248,15 @@ export function mountInvitations(container, { client, state }) {
       const payments = trip.expenses?.filter(item => item.dayId === day.dayId) ?? [];
       if (payments.length) view.append(el('h3', 'Paid'));
       for (const item of payments) view.append(paymentDetails(trip, item));
+      if (editable) {
+        const number = day.offset + 1;
+        const tools = el('div');
+        tools.className = 'line';
+        tools.append(sample('Add activity', 'Add activity for day ' + number));
+        if (day.delay) tools.append(sample('Compare after a delay', 'Compare after a delay on day ' + number));
+        if (day.date && trip.currency && trip.travelers) tools.append(sample('Add expense', 'Add expense for day ' + number));
+        view.append(tools);
+      }
     }
     if (trip.pendingVisits.length) view.append(el('h3', 'Pending visits'));
     for (const name of trip.pendingVisits) view.append(el('p', name));
@@ -229,7 +284,7 @@ export function mountInvitations(container, { client, state }) {
       copy.className = 'secondary';
       help.append(copy);
     }
-    const guests = members.filter(member => member.role === 'viewer' || member.role === 'editor');
+    guests = members.filter(member => member.role === 'viewer' || member.role === 'editor');
     const note = el('p', 'Guests start with just this itinerary. Private notes, provider references and other trips stay hidden.');
     const instructions = el('small', 'Choose a traveler by their position on this trip. Linking does not change access. Choose No linked traveler to remove a link.');
     return [note, form, help, el('h2', 'Guests · ' + guests.length),

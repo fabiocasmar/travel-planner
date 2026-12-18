@@ -3,6 +3,7 @@
 import { clearChangedLinks } from './google-roster.mjs';
 import { archive, listTrash, takeFromTrash } from './trash.mjs';
 import { invalidate, marker, refresh } from './manifest.mjs';
+import { recordSettlement, reverseSettlement } from '../src/domain/ledger.mjs';
 import { requireFields, validateId } from '../src/domain/validation.mjs';
 import { readSharedPlan, tripSummary, writeSharedPlan } from './plans.mjs';
 import { checkTrip, digest } from './records.mjs';
@@ -15,6 +16,22 @@ function sameRevision(actual, expected) {
   if (!Number.isSafeInteger(expected) || expected < 1 || actual !== expected) {
     throw new Error('Trip changed. Reopen the latest version.');
   }
+}
+
+// The planner saves a full trip. Recreate a settlement change from the
+// stored revision so that the same limits apply as in the shared view.
+function checkSettlementEdit(current, next) {
+  const before = current.settlements ?? [], after = next.settlements ?? [];
+  if (digest(before) === digest(after)) return;
+  let expected;
+  if (after.length === before.length + 1) {
+    const { reversed, ...entry } = after.at(-1);
+    if (!reversed) expected = recordSettlement(current, entry);
+  } else if (after.length === before.length) {
+    const change = after.find((entry, index) => entry.reversed && !before[index].reversed);
+    if (change) expected = reverseSettlement(current, change.settlementId);
+  }
+  if (!expected || digest(expected) !== digest(next)) throw new TypeError('Review one settlement at a time.');
 }
 
 function references(db, uid, id) {
@@ -159,6 +176,7 @@ export function createLibrary({ db, access, ownerUid, pilotTripId, now = Date.no
         return owner(next.tripId, async scope => {
           const current = await readSharedPlan(scope);
           sameRevision(current.value.revision, expectedRevision);
+          checkSettlementEdit(current.value, next);
           next.revision = expectedRevision + 1;
           await clearChangedLinks(scope, current.value.participants, next.participants);
           writeSharedPlan(scope, next, current, 'planner');
