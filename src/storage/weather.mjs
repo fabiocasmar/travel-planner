@@ -59,6 +59,20 @@ const forecastKey = stop => JSON.stringify([stop.tripId, stop.visitId, stop.name
 // Only the cooldown timestamp is shared across this page. Language,
 // trip and stop switches must not reset a provider's rate limit.
 let retryAt = 0;
+
+// Date.parse alone also accepts strings such as "1.5" on some engines.
+// A canonical HTTP date must round-trip, including its weekday.
+function retryDelay(header, now) {
+  const fallback = 15 * 60000;
+  if (/^\d+$/.test(header)) {
+    const delay = Number(header) * 1000;
+    return Number.isSafeInteger(delay) ? Math.max(60000, delay) : fallback;
+  }
+  if (!/^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/.test(header)) return fallback;
+  const date = new Date(header);
+  return date.toUTCString() === header ? Math.max(60000, date.getTime() - now) : fallback;
+}
+
 export function forecastSession(request, clock = Date.now, timeout = 8000) {
   let approved, current, cached;
   function read(stop) {
@@ -100,12 +114,8 @@ export function forecastSession(request, clock = Date.now, timeout = 8000) {
       });
       if (signal.aborted) return signal.reason;
       if (response.status === 429) {
-        const retry = response.headers.get('Retry-After');
-        const seconds = /^\d+$/.test(retry) ? Number(retry) : (Date.parse(retry) - clock()) / 1000;
-        // Cross-origin responses often hide Retry-After. Fall back to
-        // fifteen minutes when it is missing, hidden or malformed.
-        const delay = Number.isFinite(seconds) ? Math.max(60, seconds) : 15 * 60;
-        retryAt = Math.max(retryAt, clock() + delay * 1000);
+        const now = clock();
+        retryAt = Math.max(retryAt, now + retryDelay(response.headers.get('Retry-After'), now));
         return 'limited';
       }
       if (!response.ok) return 'failed';

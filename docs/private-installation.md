@@ -133,11 +133,14 @@ or changes traffic. Start with the planner alone.
    and paid extensions off. Review and install [the rules](../cloud/firestore.rules)
    before connecting clients. Record the deployed rules and reviewed revision.
    Confirm the [Cloud Resource Manager API](https://docs.cloud.google.com/resource-manager/reference/rest)
-   (`cloudresourcemanager.googleapis.com`), [Cloud Billing API](https://docs.cloud.google.com/billing/docs/reference/rest/v1/projects/getBillingInfo)
-   (`cloudbilling.googleapis.com`), `identitytoolkit.googleapis.com` and
+   (`cloudresourcemanager.googleapis.com`), `identitytoolkit.googleapis.com` and
    `firestore.googleapis.com` are enabled on the selected project. If
    necessary, have an authorized operator enable the required APIs while
    keeping billing unlinked. Stop if any step requires billing. The
+   [read-only billing check](https://cloud.google.com/sdk/gcloud/reference/billing/projects/describe)
+   uses the selected gcloud profile to describe the exact project. It stops
+   if the command fails, the project differs, billing is not explicitly off
+   or a billing account is linked. The
    [quota project](https://docs.cloud.google.com/docs/quotas/set-quota-project)
    must grant the operator `serviceusage.services.use` in addition to the
    permissions for the metadata and masked reads described in step 3.
@@ -278,8 +281,10 @@ CLOUDSDK_CONFIG="${google_profile:?}" node scripts/preflight-private.mjs \
 
 The hosted check repeats the offline audit and checks the names and locked
 versions of `firebase-admin`, `firebase` and `jose` in `cloud/node_modules/`
-before reading settings. It uses a short-lived gcloud credential in memory and sends
-`X-Goog-User-Project` for the selected project. The Vercel CLI performs
+before reading settings. It keeps a short-lived gcloud credential in memory.
+It checks the verified operator email at Google's
+[OpenID Connect user information endpoint](https://developers.google.com/identity/openid-connect/openid-connect)
+and sends `X-Goog-User-Project` only for project-scoped Cloud requests. The Vercel CLI performs
 GET requests using its own profile. The checks compare both accounts,
 project and billing metadata, team ownership, Node runtime, production
 aliases, ready rollback deployments on established sites and production-only

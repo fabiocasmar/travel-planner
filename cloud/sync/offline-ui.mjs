@@ -262,6 +262,7 @@ export async function createOfflineDay({ t, locale, calendarDate, bindText }) {
   }
   return {
     ...resume,
+    beforeSignOut: multiple.beforeSignOut,
     readSavedDay(current) {
       try {
         return savedDay(store, current);
