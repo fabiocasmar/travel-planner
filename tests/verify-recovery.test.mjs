@@ -32,3 +32,17 @@ test('only the verification command enforces the pinned Node patch version', () 
   assert.equal(command.status, 1);
   assert.match(command.stderr, /Use Node.js/);
 });
+
+test('Windows verification uses Node for npm scripts and keeps rollback paths as a literal argument', async () => {
+  const { npmCommand } = await import('../scripts/npm-command.mjs');
+  const execPath = 'C:\\Program Files\\nodejs\\node.exe';
+  const installed = 'C:\\Development tools\\npm\\bin\\npm-cli.js';
+  const bundled = 'C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npm-cli.js';
+  const rollback = 'D:\\Private builds\\previous & checked';
+  const args = ['run', 'test:rollback', '--', rollback];
+  for (const [cli, expected] of [[installed, installed], [undefined, bundled], ['npm.cmd', bundled], ['local\\npm-cli.js', bundled]]) {
+    const runtime = { platform: 'win32', execPath, env: { npm_execpath: cli } };
+    assert.deepEqual(npmCommand(args, runtime), [execPath, [expected, ...args]]);
+    assert.deepEqual(npmCommand(['test'], runtime), [execPath, [expected, 'test']]);
+  }
+});

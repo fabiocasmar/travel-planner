@@ -3,10 +3,10 @@ import { existsSync, globSync, mkdtempSync, readFileSync, rmSync } from 'node:fs
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { npmCommand } from './npm-command.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const executable = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-const npm = (...args) => execFileSync(executable, args, { cwd: root, stdio: 'inherit' });
+const npm = (...args) => execFileSync(...npmCommand(args), { cwd: root, stdio: 'inherit' });
 
 function requireResults(condition) {
   if (!condition) throw new Error('Incomplete test results. Every release suite and test file must run and pass.');
@@ -21,7 +21,7 @@ function releaseTests(...args) {
     // on standard input for the final release check.
     const env = { ...process.env, NODE_OPTIONS: '--test-reporter=./scripts/release-test-reporter.mjs',
       PLANNER_TEST_RESULTS: path };
-    execFileSync(executable, args, { cwd: root, stdio: ['ignore', 'inherit', 'inherit'], env });
+    execFileSync(...npmCommand(args), { cwd: root, stdio: ['ignore', 'inherit', 'inherit'], env });
     return readFileSync(path, 'utf8').trimEnd().split('\n').map(line => JSON.parse(line));
   } catch {
     requireResults(false);

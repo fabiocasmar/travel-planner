@@ -5,6 +5,7 @@ import {
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { npmCommand } from './npm-command.mjs';
 
 // Keep installed tools available via Node's parent-directory resolution.
 // Only copy tracked project inputs, never rename or delete a user's examples.
@@ -14,7 +15,7 @@ const files = execFileSync('git', [
   'cloud/rehearsal/archive.mjs', 'cloud/records.mjs', 'docs', 'issues', 'scripts', 'src', 'tests',
 ], { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean);
 const copy = mkdtempSync(join(root, '.product-check-'));
-const run = (...args) => execFileSync('npm', args, {
+const run = (...args) => execFileSync(...npmCommand(args), {
   cwd: copy, stdio: 'inherit', env: { ...process.env, npm_config_offline: 'true' },
 });
 

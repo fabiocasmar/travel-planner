@@ -144,6 +144,28 @@ test('release evidence must point to local commit objects with the reviewed tree
   assert.throws(() => sourceCheck(root, before));
 });
 
+for (const relation of ['review outside merge', 'merge outside target', 'unrelated rollback', 'later rollback', 'same rollback']) {
+  test('release evidence rejects existing commits with matching trees but invalid history · ' + relation, t => {
+    const { root, git, before } = checkout(t);
+    const target = git('rev-parse', 'HEAD');
+    const tree = git('rev-parse', 'HEAD^{tree}');
+    // These are local commit objects with identical content. Only the
+    // requested ancestry relation distinguishes each rejected record.
+    const side = git('commit-tree', tree, '-p', before, '-m', 'Sibling');
+    const later = git('commit-tree', tree, '-p', target, '-m', 'After candidate');
+    const record = { revision: before, merge: target, tree, gates: { deployment: { rollback: before } } };
+    const inspect = sourceCheck(root, target);
+    assert.equal(inspect(record), true);
+    if (relation === 'review outside merge') record.revision = side;
+    if (relation === 'merge outside target') record.merge = side;
+    if (relation === 'unrelated rollback') record.gates.deployment.rollback = side;
+    if (relation === 'later rollback') record.gates.deployment.rollback = later;
+    if (relation === 'same rollback') record.gates.deployment.rollback = target;
+    assert.throws(() => inspect(record), /Missing or conflicting release evidence/);
+    assert.equal(git('rev-parse', 'HEAD'), target);
+  });
+}
+
 test('the local CLI binds a synthetic evidence digest to both packages and rejects altered or extra data', async t => {
   // Run in a disposable Git repo. Resolve only the installed, locked tools
   // from the parent checkout, never the parent's refs or evidence.

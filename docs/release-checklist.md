@@ -56,6 +56,11 @@ npm run check:package
    [distribution audit](privacy.md#private-distribution-audit). No Git data,
    user files, host configuration, tickets or credentials belong in a ZIP.
 
+On Windows, use the pinned Node installation with npm. Verification
+runs npm's JavaScript entry point through Node. If you start the verifier
+directly outside an npm script, it looks for the bundled
+`node_modules/npm/bin/npm-cli.js` next to `node.exe`.
+
 ## Collect independent evidence
 
 Each predecessor has its own [roadmap entry](superpowers/plans/2026-12-17-travel-planner-v1.md).
@@ -107,10 +112,9 @@ Prepare this history independently. The verifier never fetches objects.
 
 The `gates` object needs all ten fields below. Strings and property names
 are case-sensitive. IDs for PRs, CI runs and evidence comments are unique
-positive integers. Use the IDs from this repository. For example, inspect
-issue 150 at [the release issue](https://github.com/fabiocasmar/travel-planner/issues/150)
-and follow its actual linked PR, checks and evidence comment. Never copy
-the test fixtures into a release record.
+positive integers. Use the IDs from this repository. For issue 150, follow
+its linked pull request, checks and evidence comment. Never copy the test
+fixtures into a release record.
 
 | Field | Required evidence |
 | --- | --- |

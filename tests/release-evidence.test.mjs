@@ -1,11 +1,17 @@
 import assert from 'node:assert/strict';
-import { chmodSync, globSync, mkdtempSync, rmSync, writeFileSync, symlinkSync, unlinkSync } from 'node:fs';
+import { chmodSync, globSync, mkdtempSync, readFileSync, rmSync, writeFileSync, symlinkSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { verifyEvidence, readEvidence } from '../scripts/release-evidence.mjs';
 import { verify } from '../scripts/verify.mjs';
 import { decision, fixture, hash, manifest, sha, synthetic } from './release-fixture.mjs';
+
+test('the release checklist keeps the issue locator independent of private repository accounts', () => {
+  const checklist = readFileSync(new URL('../docs/release-checklist.md', import.meta.url), 'utf8');
+  assert.ok(/issue 150/i.test(checklist));
+  assert.equal(/github\.com[/:][^/\s]+\/[^/\s]+\/(?:issues|pull)\//i.test(checklist), false);
+});
 
 test('a synthetic complete private record requires all predecessors and the exact candidate, never publication', () => {
   const checked = [];
@@ -33,6 +39,12 @@ for (const [name, mutate] of [
   ['duplicate issue', data => { data.records[12] = data.records[11]; }],
   ['swapped issue', (_, record) => { record.issue++; }],
   ['reused pull request', (data, _, gates) => { gates.pullRequest.number = data.records[0].gates.pullRequest.number; }],
+  ['reused merge', (data, record, gates) => {
+    const merge = data.records[0].merge;
+    record.merge = gates.pullRequest.merged = gates.deployment.revision = gates.live.revision = merge;
+  }],
+  ['reused CI run', (data, _, gates) => { gates.pullRequest.run = data.records[0].gates.pullRequest.run; }],
+  ['reused closure comment', (data, _, gates) => { gates.closure.comment = data.records[0].gates.closure.comment; }],
   ['wrong version', data => { data.version = '1.0.0'; }],
   ['unbound archive digest', data => { data.manifest = hash('altered'); }],
   ['stale candidate tree', data => { data.tree = sha('other'); }],

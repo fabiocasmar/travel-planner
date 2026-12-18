@@ -38,7 +38,7 @@ function fixture(t, overrides = {}) {
     "  console.log('Synthetic gate reached');",
     "}",
   ].join('\n'));
-  for (const name of ['verify', 'test-without-examples', 'release-test-reporter']) {
+  for (const name of ['verify', 'test-without-examples', 'release-test-reporter', 'npm-command']) {
     const path = 'scripts/' + name + '.mjs';
     copyFileSync(path, join(root, path));
   }
@@ -50,7 +50,7 @@ function fixture(t, overrides = {}) {
   git('add', '.');
   const run = (strict = true) => spawnSync(process.execPath, ['scripts/verify.mjs', ...(strict ? ['--release'] : [])], {
     cwd: root, encoding: 'utf8', input: 'private-placeholder',
-    env: { PATH: process.env.PATH, HOME: root, npm_config_offline: 'true', npm_config_audit: 'false' },
+    env: { PATH: process.env.PATH, HOME: root, TEMP: root, npm_config_offline: 'true', npm_config_audit: 'false' },
   });
   return { root, put, run, pass, unit, browser, example };
 }
@@ -102,3 +102,22 @@ test('the release CLI cannot silently drop the example suite when its source is 
   assert.match(result.stderr, /test results/i);
   assert.doesNotMatch(result.stdout + result.stderr, /Synthetic gate reached|private-placeholder/);
 });
+
+for (const [script, args] of [['verify', ['--release']], ['verify', []], ['test-without-examples', []]]) {
+  test('the Windows npm entry point starts the first suite in ' + [script, ...args].join(' '), t => {
+    const { root, put } = fixture(t);
+    const cli = 'npm tools/npm-cli.js';
+    // Exercise argument handling through a real Node process. Stop before
+    // any suite starts so this probe can never supply release evidence.
+    put(cli, "console.log('Node CLI argument', JSON.stringify(process.argv.slice(2))); process.exitCode = 9;");
+    const simulate = "Object.defineProperty(process, 'platform', { value: 'win32' })";
+    const child = spawnSync(process.execPath, ['--import', 'data:text/javascript,' + encodeURIComponent(simulate),
+      'scripts/' + script + '.mjs', ...args], {
+      cwd: root, encoding: 'utf8',
+      env: { PATH: process.env.PATH, HOME: root, TEMP: root, npm_config_offline: 'true', npm_execpath: join(root, cli) },
+    });
+    assert.match(child.stdout, /Node CLI argument \["test"\]/);
+    assert.equal(child.status, 1);
+    assert.doesNotMatch(child.stdout, /Synthetic gate reached/);
+  });
+}

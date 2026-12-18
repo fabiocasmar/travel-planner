@@ -79,15 +79,19 @@ function verifyRecord(record, ordinal) {
 export function sourceCheck(root, target) {
   const { git, findings } = auditRepository(root);
   check(!findings.length && git('rev-parse', 'HEAD').toString().trim() === target);
+  // Compare the returned commit directly. An ancestor must be the merge
+  // base even when two commits have identical trees.
+  const ancestor = (earlier, later) => check(git('merge-base', earlier, later).toString().trim() === earlier);
   return ({ revision, tree, merge, gates }) => {
     for (const hash of [revision, merge]) {
       check(git('rev-parse', '--verify', hash + '^{tree}').toString().trim() === tree);
       check(git('cat-file', '-t', hash).toString().trim() === 'commit');
     }
-    git('merge-base', '--is-ancestor', revision, merge);
-    git('merge-base', '--is-ancestor', merge, target);
-    check(git('cat-file', '-t', gates.deployment.rollback).toString().trim() === 'commit');
-    git('merge-base', '--is-ancestor', gates.deployment.rollback, merge);
+    ancestor(revision, merge);
+    ancestor(merge, target);
+    const { rollback } = gates.deployment;
+    check(rollback !== merge && git('cat-file', '-t', rollback).toString().trim() === 'commit');
+    ancestor(rollback, merge);
     return true;
   };
 }
