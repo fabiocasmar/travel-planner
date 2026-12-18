@@ -47,7 +47,7 @@ export function changeJournal(trip, current, change) {
   check(validateJournal(current).tripId === trip.tripId);
   const remove = change.type === 'delete';
   requireFields(change, ['type', remove ? 'entryId' : 'entry']);
-  check(['add', 'edit', 'delete'].includes(change.type));
+  check(['add', 'edit', 'unlink', 'delete'].includes(change.type));
   const entries = [...current.entries];
   const id = validateId(remove ? change.entryId : change.entry.entryId);
   const index = entries.findIndex(entry => entry.entryId === id);
@@ -56,7 +56,12 @@ export function changeJournal(trip, current, change) {
   else {
     const entry = structuredClone(change.entry);
     validateEntry(entry);
-    if (entry.visitId && !trip.visitFacts?.some(fact =>
+    const previous = entries[index];
+    // Older forms could send an implicit unlink when a visit moved.
+    // Only an explicit unlink may convert a linked entry to a reflection.
+    check((change.type === 'unlink') === Boolean(previous?.visitId && entry.visitId === null));
+    const retained = previous?.visitId === entry.visitId && previous.date === entry.date;
+    if (entry.visitId && !retained && !trip.visitFacts?.some(fact =>
       fact.visitId === entry.visitId && fact.actualDate === entry.date)) {
       throw new TypeError('Choose a confirmed visit and its actual date.');
     }
