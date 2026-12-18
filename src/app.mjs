@@ -238,7 +238,7 @@ async function openTrip(id, prepare = false) {
 }
 
 function isEditing(completedPanel) {
-  const poll = document.querySelector('#group-poll:not([hidden])');
+  const poll = workspace.querySelector('#group-poll:not([hidden]):is([data-editing], [data-writing])');
   return Boolean(document.querySelector('dialog[open], .owner-conflict, #draft-recovery')
     || (poll && poll !== completedPanel)
     || workspace.querySelector('.sharing input[type=email]')?.value
@@ -272,14 +272,14 @@ function savedAfterNavigation(saved, completedPanel) {
     // A slow response can race a return to the same trip. Never replace
     // an active editor, draft recovery panel or focused workspace control.
     const choosingDay = document.activeElement.matches('select[name=day]');
-    if (isEditing(completedPanel) || (!choosingDay && workspace.contains(document.activeElement)
-        && !completedPanel?.contains(document.activeElement))) {
+    const inPoll = document.activeElement.closest('#group-poll, [aria-controls="group-poll"]');
+    if (isEditing(completedPanel) || (!choosingDay && !inPoll && workspace.contains(document.activeElement))) {
       byId('newer-save').hidden = false;
       return;
     }
     if (completedPanel) {
       const index = Number(workspace.querySelector('select[name=day]')?.value ?? 0);
-      display(saved, index);
+      displaySaved(saved, index);
     } else {
       activeTrip = saved;
       redrawTrip();
@@ -319,7 +319,7 @@ async function save(next, index = 0, selected = {}, reuseExisting = false) {
   // The write belongs to its source, but the new view owns focus and status.
   site.drafts?.committed(trip.tripId);
   if (current === navigation) {
-    display(trip, index);
+    displaySaved(trip, index);
     storageStatus(() => site.saved);
   } else savedAfterNavigation(trip);
   if (Object.keys(selected).length) {
@@ -348,10 +348,25 @@ async function downloadTrip(id, kind) {
   }
 }
 
+// Keep a live poll and its pinned review through an inline save. A full
+// navigation or an explicit reload must mount fresh controls instead.
+function displaySaved(trip, index) {
+  if (activeTrip?.tripId !== trip.tripId || !workspace.querySelector('#group-poll:not([hidden])')) {
+    return display(trip, index);
+  }
+  display(trip, index, true);
+  byId('newer-save').hidden = true;
+  document.querySelector('h1').textContent = trip.title;
+  tabTitle();
+  offerDraft(trip);
+}
+
 function display(trip, index = 0, redraw = false) {
   activeTrip = trip;
+  const sharing = redraw && workspace.querySelector('.trip-sharing');
+  const focused = sharing && sharing.contains(document.activeElement) ? document.activeElement : null;
   showTrip(workspace, trip, index, {
-    sharing: redraw && workspace.querySelector('.trip-sharing'),
+    sharing,
     readTrip: () => activeTrip,
     home: () => home(), save, preferences, wishlist, storage, openTrip, pollApplied,
     duplicate: async (options, isOpen) => {
@@ -398,6 +413,7 @@ function display(trip, index = 0, redraw = false) {
     },
     download: kind => downloadTrip(trip.tripId, kind),
   });
+  if (focused?.isConnected && document.activeElement === document.body) focused.focus({ preventScroll: true });
   if (redraw) return;
   byId('newer-save').hidden = true;
   navigate(trip.title, true);

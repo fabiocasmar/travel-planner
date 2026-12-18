@@ -5400,8 +5400,12 @@ for (const engine of [chromium, webkit]) {
     assert.deepEqual(await load(), original);
     await planner.getByRole('combobox', { name: 'Add to day', exact: true }).selectOption(original.days[1].dayId);
     await tap(planner, 'Review outcome');
-    await tap(planner, 'Apply to trip');
+    await planner.getByRole('button', { name: 'Apply to trip' }).press('Enter');
     await shared.locator('#plan').getByText('Café walk', { exact: true }).waitFor();
+    const ownerPanel = planner.locator('#group-poll');
+    await ownerPanel.getByText('Applied in revision 2.', { exact: true }).waitFor({ timeout: 3000 });
+    assert.ok(await ownerPanel.locator('#poll-title').evaluate(node => node === document.activeElement));
+    assert.equal(await ownerPanel.getByRole('button', { name: 'Apply to trip' }).count(), 0);
     const saved = await load();
     assert.equal(saved.revision, original.revision + 1);
     assert.deepEqual(saved.days[1].visits.map(row => row.name), ['Café walk']);
