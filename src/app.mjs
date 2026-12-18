@@ -277,11 +277,13 @@ function display(trip, index = 0, redraw = false) {
         copy = await storage.duplicateTrip(trip, options);
       } catch (error) {
         if (isOpen()) throw error;
-        if (onSource()) reportError(() => t('Could not confirm the copy. Check My trips before trying again.'));
+        reportError(() => t('Could not confirm the copy. Check My trips before trying again.'));
         return;
       }
-      if (!onSource()) return refreshVisibleLibrary(() => t('Copy saved. Reload My trips to see it.'));
-      if (!isOpen()) return storageStatus(() => t('Copy saved. Open My trips to find it.'));
+      if (!onSource() || !isOpen()) {
+        storageStatus(() => t('Copy saved. Open My trips to find it.'));
+        return refreshVisibleLibrary(() => t('Copy saved. Reload My trips to see it.'));
+      }
       display(copy);
       storageStatus(() => site.saved);
     },
