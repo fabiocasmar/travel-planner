@@ -89,13 +89,15 @@ export function locateDraft(draft, trip) {
     return { blocked: 'This item was moved, removed or completed.' };
   }
   if (!itemId && insertionExists(draft, trip)) {
-    return { blocked: 'This ' + kind + ' was already saved. Check the saved record before editing again.' };
+    const inserted = activity ? day.visits.find(v => v.visitId === draft.visitId)
+      : trip.expenses.find(e => e.expenseId === draft.expenseId && e.dayId === dayId);
+    return { day, item: inserted, blocked: 'This ' + kind + ' was already saved. Check the saved record before editing again.' };
   }
   if (draft.currency != null && draft.currency !== trip.currency) {
-    return { blocked: 'The currency changed. Check the amounts in a new form.' };
+    return { day, item, blocked: 'The currency changed. Check the amounts in a new form.' };
   }
   if (draft.date != null && day.date !== draft.date) {
-    return { blocked: 'The day changed. Check the date in a new form.' };
+    return { day, item, blocked: 'The day changed. Check the date in a new form.' };
   }
   // Undo can remove all traces of a newly inserted activity. A changed
   // revision and a missing ID cannot distinguish Undo from a failed save.
