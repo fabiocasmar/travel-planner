@@ -1,3 +1,4 @@
+import { calendarClock } from './routes.mjs';
 import { requireFields } from './validation.mjs';
 import { upcomingVisits } from './visits.mjs';
 
@@ -25,7 +26,7 @@ export function weatherStops(trip, day) {
     stops.push({
       tripId: trip.tripId, dayId: active.dayId, date: active.date, visitId: visit.visitId,
       name: visit.name, city: visit.city, timeZone: visit.timeZone, latitude: point.latitude, longitude: point.longitude,
-      period: visit.time ? periodAt(visit.time) : '',
+      time: visit.time || '', period: visit.time ? periodAt(visit.time) : '',
     });
   }
   return stops;
@@ -50,7 +51,7 @@ export function familyEnabled(preferences) {
   return preferences?.familySuggestions === true && !/^adults?( only)?$/i.test(preferences.ageRanges);
 }
 
-// Weather is manual. Never treat an old, future-dated or mismatched entry as current.
+// Never treat an old, future-dated or mismatched entry as current.
 export function weatherReport(stop, entry, preferences, now) {
   validateWeather(entry);
   const checkedLocal = localClock(entry.checkedAt, stop.timeZone);
@@ -87,4 +88,59 @@ export function weatherReport(stop, entry, preferences, now) {
     consider: outfit.filter(item => !packed.includes(item)), reminders,
     pace: slow ? 'Plan a slower pace with covered breaks.' : 'Keep your preferred pace.',
   };
+}
+
+// Ask for exactly one UTC forecast hour. Resolve the stop's local clock
+// independently of the device and of the provider's fixed UTC offset.
+const hour = 3600000;
+export function forecastTarget(stop, now) {
+  const { latitude, longitude, date, timeZone } = stop;
+  if (!Number.isFinite(latitude) || Math.abs(latitude) > 90 || !Number.isFinite(longitude)
+      || Math.abs(longitude) > 180 || !timeZone || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  const midnight = Date.parse(date + 'T00:00:00Z');
+  const time = stop.time || '12:00';
+  if (!Number.isFinite(midnight) || new Date(midnight).toISOString().slice(0, 10) !== date
+      || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return null;
+  try {
+    const clock = calendarClock(date, timeZone);
+    const minute = clock.at(time);
+    if (minute == null) return null;
+    const instant = midnight + minute * 60000;
+    const start = Math.floor(instant / hour) * hour;
+    // Fractional UTC offsets can put a rounded sample on the wrong date
+    // or in the previous period. Only a matching local hour is usable.
+    const end = Math.floor(now / (24 * hour)) * 24 * hour + 7 * 24 * hour;
+    if (start + hour <= now || instant >= end) return null;
+    for (const slot of [start, start + hour].sort((a, b) => Math.abs(a - instant) - Math.abs(b - instant))) {
+      if (slot >= end) continue;
+      const local = localClock(slot, timeZone);
+      if (local.slice(0, 10) !== date || periodAt(local.slice(-5)) !== periodAt(time)
+          || clock.at(local.slice(-5)) === null) continue;
+      return Object.freeze({
+        latitude: latitude.toFixed(2), longitude: longitude.toFixed(2), epoch: slot / 1000,
+        utc: new Date(slot).toISOString().slice(0, 16), local,
+      });
+    }
+  } catch { /* The device may not know the stop's IANA zone. */ }
+  return null;
+}
+
+// Only these validated numeric values reach the local clothing rules.
+// No suggestions, labels or other text from a response enter the page.
+export function forecastEntry(body, target, checkedAt) {
+  const one = (key, unit) => {
+    const values = body?.hourly?.[key];
+    if (body?.hourly_units?.[key] !== unit || !Array.isArray(values) || values.length !== 1
+        || !Number.isFinite(values[0])) throw new TypeError('Invalid weather response.');
+    return values[0];
+  };
+  if (body?.utc_offset_seconds !== 0 || one('time', 'unixtime') !== target.epoch) {
+    throw new TypeError('Unexpected forecast hour.');
+  }
+  return validateWeather({
+    period: periodAt(target.local.slice(-5)), checkedAt,
+    feelsLike: one('apparent_temperature', '°C'), wind: one('wind_speed_10m', 'km/h'),
+    rain: one('precipitation_probability', '%'),
+    packed: [], breaks: false, accessible: false, usePreferences: false, children: false,
+  });
 }

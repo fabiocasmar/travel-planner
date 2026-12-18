@@ -141,6 +141,14 @@ Enter a local weather estimate manually and choose what you packed. Older entrie
 are marked as saved data. These readings stay outside backups. There is no automatic
 weather feed or change to the itinerary.
 
+In the hosted owner planner, **Review forecast request** previews the
+rounded coordinates and forecast hour. To request this stop once, check
+**Allow one request to Open-Meteo** and choose **Get forecast**. The
+provider can see your IP address and the site origin. Use this option only
+for personal, noncommercial trips. The forecast stays in the open panel
+for up to one hour. **Forget forecast** removes it. A manual entry keeps
+priority. See [weather consent, timing and validation](docs/validation/r24.md).
+
 Choose **Trip** → **Export calendar** to review dated activities and download
 the selected events as an iCalendar file. Check the names, locations and
 local times before importing. See [calendar export](docs/validation/r25.md)
@@ -226,7 +234,7 @@ The local server uses a different browser storage origin. Live model conversatio
 and remote phone access remain unverified.
 
 Check hours, availability, routes, prices and conditions with the relevant
-providers. The map is schematic. Weather and travel times use manual inputs.
+providers. The map is schematic. Travel times and offline weather use manual inputs.
 The planner records reservations and spending. It cannot book, cancel or pay.
 
 ## Support
@@ -467,5 +475,5 @@ Your private trip records stay separate from the software distribution.
 
 The build uses esbuild (MIT) and browser tests use Playwright Core (Apache-2.0).
 Both are development tools. The client ships without either package, browser
-binaries, map tiles or a weather data feed. External direction links open the
+binaries, map tiles or bundled forecasts. External direction links open the
 selected provider's service under its own terms. See the [attribution review](docs/attribution.md).

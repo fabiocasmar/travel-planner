@@ -94,3 +94,11 @@ test('the optional city name is visible before opening the sample and absent fro
   await buildClient(root);
   assert.doesNotMatch(Object.values(snapshot(dist)).join(''), /new[- ]york/i);
 });
+
+test('the offline bundle contains no weather provider, forecast controls or connection grant', async t => {
+  const { root, dist } = workspace(t);
+  await buildClient(root);
+  const plain = snapshot(dist);
+  assert.doesNotMatch(plain['index.html'], /connect-src|open-meteo/);
+  assert.doesNotMatch(plain['app.js'], /open-meteo|Review forecast request/i);
+});

@@ -1,4 +1,4 @@
-import { validateWeather } from '../domain/weather.mjs';
+import { forecastEntry, forecastTarget, validateWeather } from '../domain/weather.mjs';
 import { validateId } from '../domain/validation.mjs';
 
 let privateStore;
@@ -36,4 +36,79 @@ export function saveWeather(stop, entry, store = privateStore ?? localStorage, s
 export function clearWeather(tripId, store = privateStore ?? localStorage, scope = localScope()) {
   // Private records are deleted with the trip in the same server transaction.
   if (!privateStore) store.removeItem(key(tripId, scope));
+}
+
+// A forecast belongs to one open panel. Its data never enters the
+// manual record, local storage, a backup, a URL history or a trip write.
+const oneHour = 3600000;
+const forecastKey = stop => JSON.stringify([stop.tripId, stop.visitId, stop.time, ...context(stop)]);
+export function forecastSession(request, clock = Date.now, timeout = 8000) {
+  let approved, current, cached;
+  let retryAt = 0;
+  function read(stop) {
+    if (!cached || cached.key !== forecastKey(stop)) return null;
+    const { entry, target, checkedAt } = cached;
+    const now = clock();
+    const elapsed = now - checkedAt;
+    if (!entry || elapsed < 0 || elapsed >= oneHour || now >= target.epoch * 1000 + oneHour) {
+      delete cached.entry;
+      return { state: 'stale', checkedAt, target };
+    }
+    return { state: 'fresh', target, checkedAt, entry, age: Math.floor(elapsed / 60000) };
+  }
+  function review(stop) {
+    approved = null;
+    if (current || retryAt > clock() || read(stop)?.state === 'fresh') return null;
+    const target = forecastTarget(stop, clock());
+    if (target) approved = { key: forecastKey(stop), target };
+    return target;
+  }
+  async function send(stop, target) {
+    const consent = approved;
+    approved = null;
+    const key = forecastKey(stop);
+    if (!consent || target !== consent.target || consent.key !== key || current || retryAt > clock()
+        || target.epoch !== forecastTarget(stop, clock())?.epoch) return 'denied';
+    const controller = current = new AbortController();
+    const { signal } = controller;
+    const stopped = new Promise(resolve => signal.addEventListener('abort', () => resolve(signal.reason), { once: true }));
+    const timer = setTimeout(() => controller.abort('timeout'), timeout);
+    const query = new URLSearchParams({
+      latitude: target.latitude, longitude: target.longitude,
+      hourly: 'apparent_temperature,wind_speed_10m,precipitation_probability',
+      start_hour: target.utc, end_hour: target.utc, timeformat: 'unixtime',
+    });
+    async function load() {
+      const response = await request('https://api.open-meteo.com/v1/forecast?' + query, {
+        signal, mode: 'cors', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store',
+      });
+      if (signal.aborted) return signal.reason;
+      if (response.status === 429) {
+        const retry = response.headers.get('Retry-After');
+        const seconds = /^\d+$/.test(retry) ? Number(retry) : (Date.parse(retry) - clock()) / 1000;
+        retryAt = clock() + Math.max(60, Number.isFinite(seconds) ? seconds : 60) * 1000;
+        return 'limited';
+      }
+      if (!response.ok) return 'failed';
+      const body = await response.json();
+      if (signal.aborted || current !== controller) return 'revoked';
+      const checkedAt = clock();
+      const entry = forecastEntry(body, target, checkedAt);
+      if (target.epoch !== forecastTarget(stop, checkedAt)?.epoch) return 'failed';
+      cached = { key, target, checkedAt, entry };
+      return 'fresh';
+    }
+    try { return await Promise.race([load(), stopped]); }
+    catch { return signal.aborted ? signal.reason : 'failed'; }
+    finally {
+      clearTimeout(timer);
+      if (current === controller) current = null;
+    }
+  }
+  function forget() {
+    approved = cached = null;
+    current?.abort('revoked');
+    current = null;
+  }
+  return { review, send, read, forget, limited: () => retryAt > clock() };
 }

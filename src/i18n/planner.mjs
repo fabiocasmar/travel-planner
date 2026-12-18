@@ -145,6 +145,8 @@ export const planner = Object.fromEntries([
   ["Add to comparison", "Añadir a la comparación"],
   ["Add to trip", "Añadir al viaje"],
   ["Add travel time", "Añadir tiempo de traslado"],
+  ["Add a date, coordinates and a time zone to an upcoming stop to check its weather.", "Añade fecha, coordenadas y zona horaria a una próxima parada para consultar el clima."],
+  ["Only upcoming stops with coordinates and a time zone are listed.", "Solo se muestran próximas paradas con coordenadas y zona horaria."],
   ["Add weather", "Añadir pronóstico"],
   ["Additional requirements", "Requisitos adicionales"],
   ["Adjust commitment", "Ajustar compromiso"],

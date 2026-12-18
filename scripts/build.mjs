@@ -50,7 +50,7 @@ const hostedAliases = new Map([
 const hostedModules = new Set([
   'i18n/shared.mjs', 'i18n/owner.mjs', 'ui/draft-fields.mjs',
   'storage/cloud-drafts.mjs', 'ui/drafts.mjs', 'ui/owner-conflicts.mjs', 'domain/owner-conflicts.mjs',
-  'storage/cloud-usage.mjs', 'ui/cloud-usage.mjs', 'ui/cloud-trash.mjs', 'storage/cloud-cache.mjs',
+  'storage/cloud-usage.mjs', 'ui/cloud-usage.mjs', 'ui/cloud-trash.mjs', 'ui/hosted-weather.mjs', 'storage/cloud-cache.mjs',
   ...hostedAliases.values(), 'storage/cloud.mjs', 'storage/cloud-private.mjs', '../cloud/sync/invitations.mjs',
 ]);
 const assets = ['index.html', 'icon.svg', 'landscape.svg', 'styles.css'];
@@ -128,7 +128,7 @@ export async function buildClient(directory, { withExample = false, hosted = fal
   if (hosted) {
     files.set('index.html', files.get('index.html')
       .replace('data-storage="local"', 'data-storage="cloud"')
-      .replace("default-src 'none';", "default-src 'none'; connect-src 'self';")
+      .replace("default-src 'none';", "default-src 'none'; connect-src 'self' https://api.open-meteo.com/v1/forecast;")
       .replace('Local mode', 'Cloud'));
     files.set('styles.css', files.get('styles.css') + '\n' + checkCore(read(root, 'src/ui/hosted.css')));
     return files;
