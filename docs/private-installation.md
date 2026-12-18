@@ -162,8 +162,13 @@ or changes traffic. Start with the planner alone.
    rules. Never upload a service account key or share the identity with
    the optional issuer.
 5. Configure production variables in the dashboard. Keep values out of
-   Git, shell arguments, screenshots and build directories. Check the
-   following names against the trusted installation record.
+   Git, shell arguments, screenshots and build directories. The following
+   table and the selected chat settings below are the complete list for
+   each project. Use each required name once, with only the production
+   target and no branch or custom environment. An unrelated entry, even
+   in preview or development, stops the check. Review unexpected entries
+   with the project owner before making changes. Check hidden values
+   against the trusted installation record.
 
 | Planner variables | Operator check |
 | --- | --- |
@@ -300,8 +305,40 @@ installation isolated with only its synthetic owner. Complete the manual
 checks and initial preflight before an authorized deployment. Establish a
 known-good baseline using the checks below, record its deployment ID, and
 rerun the hosted preflight **without** `--initial` before inviting another
-person or upgrading. If the first installation fails, block access and
-repair it privately.
+person or upgrading.
+
+### Recover from a failed first installation
+
+A production attempt in `ERROR` or `CANCELED` state still counts as history.
+It cannot be a rollback target. An assigned alias or a production target
+also blocks `--initial`. Preserve the deployment records. Never delete
+history, bypass an alias check or invent a rollback ID to force a pass.
+
+1. Stop the rollout, block access to the failed site and keep invitations
+   off. Inspect the exact team, project, alias, deployment history and
+   failure privately. If there is a verified, known-good serving baseline,
+   follow [the rollback procedure](#5-roll-back-and-clean-up) and the established
+   site checks. If any deployment might have served traffic, a deployment
+   is still in progress or the history is uncertain, stop and have the
+   operator investigate before continuing.
+2. Only for a confirmed failed first attempt that never served traffic,
+   correct the cause and repeat the local checks. Obtain authorization for
+   a **new isolated project** in the approved personal team with a fresh
+   project ID, a new unassigned HTTPS alias and no deployment history.
+   Leave the failed project isolated, revoke its runtime access and rotate
+   affected secrets. Do not copy its environment or move a serving alias.
+3. Repeat the project setup in step 2 for the replacement. Record the new
+   `projectId` and `origin` privately. For a planner, replace the failed
+   project's workload identity binding and authorized planner hostname,
+   then recheck the Google sign-in configuration and existing owner.
+   Keep the issuer isolated from Google. With chat, verify both origins,
+   keys and counterpart settings in the coordinated rollout. Preserve the
+   known-good rollback ID for any established companion site.
+4. Omit `rollbackId` only for a new site. Repeat the offline check and
+   the hosted `--initial` check, including `--with-remote` for chat.
+   Require separate deployment approval. Once the replacement passes its
+   live checks, record its serving deployment and rerun the hosted
+   preflight without `--initial` before granting access.
 
 ### Package and verify the authorized candidate
 

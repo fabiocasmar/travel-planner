@@ -173,12 +173,12 @@ function settings(data, target, { remote, issuer }, checking) {
   const missing = new Set([...secrets, ...Object.keys(expected)]);
   check(Array.isArray(data.envs) && !data.pagination?.next);
   for (const row of data.envs) {
-    check(typeof row.key === 'string');
-    check(!/^(?:GOOGLE_|GCLOUD_|CLOUDSDK_|FIREBASE_|FIRESTORE_|VERCEL_ENV$)/.test(row.key));
-    if (!row.key.startsWith('PILOT_') && !['CRON_SECRET', 'NODE_OPTIONS'].includes(row.key)) continue;
+    // The required set is also the complete allowlist for this project.
+    // Deleting each name once rejects unrelated keys and duplicates.
     check(missing.delete(row.key));
-    check(Array.isArray(row.target) && row.target.length === 1 && row.target[0] === 'production'
-      && !row.gitBranch && !row.customEnvironmentIds?.length);
+    check(Array.isArray(row.target) && row.target.length === 1 && row.target[0] === 'production');
+    check(row.gitBranch == null && (row.customEnvironmentIds == null
+      || (Array.isArray(row.customEnvironmentIds) && row.customEnvironmentIds.length === 0)));
     if (secrets.has(row.key)) check(row.type === 'sensitive');
     else {
       check(['encrypted', 'sensitive', 'plain'].includes(row.type));
@@ -197,7 +197,8 @@ function settings(data, target, { remote, issuer }, checking) {
 
 function verifyNewSite(scoped, site, host, name, checking, project) {
   // Use filtered lists. A failed lookup is never proof that a site is unused.
-  checking('Check the initial ' + name + ' alias. It must be absent or unassigned in the selected team.');
+  const recovery = ' For a failed first installation, follow the recovery steps in docs/private-installation.md.';
+  checking('Check the initial ' + name + ' alias. It must be absent or unassigned in the selected team.' + recovery);
   const { aliases, pagination } = scoped('/v4/aliases?domain=' + host + '&limit=2');
   check(Array.isArray(aliases) && aliases.length <= 1 && pagination?.next === null);
   if (aliases.length) {
@@ -205,7 +206,7 @@ function verifyNewSite(scoped, site, host, name, checking, project) {
     check(alias.alias === host && alias.projectId === site.projectId && alias.deploymentId === null
       && !alias.deployment && !alias.redirect);
   }
-  checking('Check the initial ' + name + ' project has no production deployment. Existing sites need a rollback target.');
+  checking('Check the initial ' + name + ' project has no production deployment. Existing sites need a rollback target.' + recovery);
   check(!project.targets?.production);
   const filters = new URLSearchParams({ projectId: site.projectId, target: 'production', limit: '1' });
   const page = scoped('/v7/deployments?' + filters);
@@ -237,7 +238,8 @@ function hostingChecks(target, { remote, sites }, api, checking) {
     const host = new URL(site.origin).hostname;
     if (fresh) verifyNewSite(scoped, site, host, name, checking, project);
     else verifyRollback(scoped, site, host, name, checking);
-    checking('Check ' + name + ' variable names, production-only scope, sensitive flags and optional service settings.');
+    checking('Check ' + name + ' variable names, production-only scope and sensitive flags. '
+      + 'Use only the documented settings for this mode, once each.');
     settings(scoped('/v10/projects/' + site.projectId + '/env'), target, { remote, issuer: name === 'issuer' }, checking);
   }
 }

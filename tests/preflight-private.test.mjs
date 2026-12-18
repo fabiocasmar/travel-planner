@@ -444,6 +444,45 @@ test('visible configuration must match the approved origin, owner, Google mode a
   }
 });
 
+for (const [mode, remote, site] of [
+  ['planner', false, planner], ['chat planner', true, planner], ['issuer', true, issuer],
+]) test('only the exact variable set can pass for the ' + mode, async () => {
+  for (const [key, target, type] of [
+    ['NODE_TLS_REJECT_UNAUTHORIZED', 'production', 'plain'],
+    ['HTTPS_PROXY', 'production', 'encrypted'],
+    ['NODE_EXTRA_CA_CERTS', 'production', 'plain'],
+    ['SSL_CERT_FILE', 'production', 'plain'],
+    ['API_TOKEN', 'preview', 'sensitive'],
+    ['UNRELATED', 'development', 'encrypted'],
+    [hidden, 'production', 'sensitive'],
+    ...(site === issuer ? [['NODE_OPTIONS', 'production', 'plain']] : []),
+  ]) {
+    const state = fixtures(remote);
+    const value = key === 'NODE_TLS_REJECT_UNAUTHORIZED' ? '0' : hidden;
+    state.metadata[site.projectId].env.envs.push({ key, target: [target], type, value });
+    const result = await state.run();
+    assert.equal(result.ok, false, mode + ' accepted an extra project variable');
+    assert.match(result.report, /variable/);
+    assert.ok(!result.report.includes(key));
+    expectRedacted(result);
+    assert.ok(state.calls.every(call => !call.url || !/accounts:lookup|documents\//.test(call.url)));
+  }
+});
+
+test('malformed project variable scopes cannot stand in for absent branch or custom targets', async () => {
+  const valid = fixtures(true);
+  Object.assign(valid.settings[0], { gitBranch: null, customEnvironmentIds: [] });
+  assert.equal((await valid.run()).ok, true);
+  for (const options of [{ gitBranch: false }, { customEnvironmentIds: {} }, { customEnvironmentIds: '' }]) {
+    const state = initialFixture(true);
+    Object.assign(state.metadata[issuer.projectId].env.envs[0], options);
+    const result = await state.initial();
+    assert.equal(result.ok, false);
+    assert.match(result.report, /issuer variable/);
+    expectRedacted(result);
+  }
+});
+
 test('ambiguous variables, inherited credentials and custom environment targets fail closed', async () => {
   for (const change of [
     state => state.settings.push(state.settings[0]),
@@ -584,6 +623,39 @@ test('adding a fresh issuer keeps full rollback checks for an existing planner',
   state.metadata[planner.projectId].deployment.readyState = 'ERROR';
   assert.equal((await state.initial()).ok, false);
 });
+
+for (const status of ['ERROR', 'CANCELED']) {
+  test('a failed first deployment requires private recovery and cannot become a rollback target · ' + status, async () => {
+    for (const site of [planner, issuer]) {
+      const remote = site === issuer;
+      const state = initialFixture(remote, [remote ? 'issuer' : 'planner']);
+      const history = state.metadata[site.projectId];
+      const failed = { ...history.deployment, state: status, readyState: status, errorMessage: hidden };
+      history.deployments.deployments.push(failed);
+      const attempt = await state.initial();
+      assert.equal(attempt.ok, false);
+      assertInitialQueries(state, [site]);
+      expectRedacted(attempt);
+      assert.ok(state.calls.every(call => !call.url || !/accounts:lookup|documents\//.test(call.url)));
+
+      history.deployments.deployments.length = 0;
+      history.project.targets = { production: failed };
+      const target = await state.initial();
+      assert.equal(target.ok, false);
+      expectRedacted(target);
+      const established = fixtures(remote);
+      established.metadata[site.projectId].deployment = failed;
+      const rollback = await established.run();
+      assert.equal(rollback.ok, false);
+      assert.match(rollback.report, /rollback/);
+      expectRedacted(rollback);
+      for (const { report } of [attempt, target]) {
+        assert.match(report, /failed first installation/i);
+        assert.match(report, /docs\/private-installation\.md/);
+      }
+    }
+  });
+}
 
 test('initial mode is explicit and never substitutes for an established baseline', async () => {
   const state = initialFixture(false, []);
