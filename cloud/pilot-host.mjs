@@ -192,10 +192,10 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
       if (input.scope !== digest([uid, id, scope.membershipVersion])) {
         // This comparison can prompt a new sign-in and explicit review.
         // It never authorizes a read, a selection or a write.
-        if (scope.role !== 'editor' || !scope.offlineOrigin
+        if (!['editor', 'viewer'].includes(scope.role) || !scope.offlineOrigin
             || (input.continuity ?? input.scope) !== digest([uid, id, scope.offlineOrigin])) throw new Rejected(403);
-        if (identity.tripId === id) throw new Rejected(409);
-        return { selected: false };
+        if (identity.tripId !== id) return { selected: false };
+        if (scope.role === 'editor' || identity.membershipVersion !== scope.membershipVersion) throw new Rejected(409);
       }
       return { selected: identity.tripId === id && identity.membershipVersion === scope.membershipVersion };
     });

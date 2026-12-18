@@ -2412,7 +2412,7 @@ async function deviceCase(t, proxy) {
     await session.json({ action: 'select', tripId });
   }
   if (proxy) proxy.identity = editor;
-  return { owner, ownerUid, guest, editor, viewer, trip, advance, member,
+  return { owner, ownerUid, guest, outsider, editor, viewer, trip, advance, member,
     revoke: () => member({ action: 'revoke', email: address(guest) }),
     load: async () => (await owner.json({ action: 'load', tripId })).trip };
 }
@@ -2441,7 +2441,15 @@ test('device days commit one atomic, scoped completion batch and never authorize
   assert.equal(latest.factsRevision, trip.factsRevision + 2);
   assert.equal(latest.visitFacts.length, 2);
   assert.deepEqual(latest.expenses, trip.expenses);
-  assert.equal((await shared(editor, { ...body, input: { ...body.input, key: randomUUID() } })).status, 409);
+  const stale = await shared(editor, { ...body, input: { ...body.input, key: randomUUID() } });
+  assert.equal(stale.status, 409);
+  assert.deepEqual(await stale.json(), { reason: 'uncommitted' });
+  const collision = await shared(editor, { ...body, input: { ...body.input, base: baseOf(latest) } });
+  assert.equal(collision.status, 409);
+  assert.deepEqual(await collision.json(), {});
+  const invalid = await shared(editor, { ...body, input: { ...body.input, base: baseOf(latest), key: randomUUID() } });
+  assert.equal(invalid.status, 422);
+  assert.deepEqual(await invalid.json(), { reason: 'uncommitted' });
   await revoke();
   assert.equal((await shared(editor, body)).status, 401);
   assert.deepEqual(await load(), latest);
@@ -3285,4 +3293,108 @@ test('Today upgrade keeps a queued visit through a cached v2 reader, refresh and
   await page.waitForSelector('html[data-legacy=checked]');
   assert.equal((await read()).pending, null);
   assert.equal((await read()).snapshot.trip.revision, 3);
+});
+
+test('receipt review preserves a read-only selection after permission changes and drops it after reinvitation', async t => {
+  const proxy = {};
+  const { viewer, outsider, trip, member, advance, owner, load } = await deviceCase(t, proxy);
+  proxy.identity = viewer;
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 700 } });
+  await keepTwo(page, proxy);
+  const read = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)), daysKey);
+  const initial = await read();
+  const grant = { member, guest: outsider };
+  await editDeviceGrant(grant, 'viewer', true);
+  await page.goto(proxy.origin + '/');
+  await page.getByText(/Permissions changed. Sign in/).waitFor();
+  assert.equal((await read()).savedAt, initial.savedAt);
+  const updated = addExpense(trip, trip.days[0].dayId, { description: 'Water', amountMinor: 100 });
+  await owner.json({ action: 'save', trip: updated, expectedRevision: trip.revision });
+  for (const entry of ['/shared/', '/shared/saved.html']) {
+    advance();
+    await viewer.login(outsider);
+    await viewer.json({ action: 'select', tripId: trip.tripId });
+    await page.goto(proxy.origin + entry);
+    await page.waitForFunction(key => {
+      const saved = JSON.parse(localStorage.getItem(key));
+      return saved?.snapshot.trip.revision === 2 && !saved.paused;
+    }, daysKey);
+    const saved = await read();
+    assert.equal(saved.selection, initial.selection);
+    assert.equal(saved.savedAt, initial.savedAt);
+    assert.equal(saved.snapshot.role, 'viewer');
+    assert.doesNotMatch(JSON.stringify(saved), /Private expense|Water|Third day|Private reminder/);
+    assert.equal(await page.getByRole('button', { name: 'Complete Pier' }).count(), 0);
+    if (entry === '/shared/') await editDeviceGrant(grant, 'viewer', false);
+  }
+  await member({ action: 'revoke', email: address(outsider) });
+  await member({ action: 'invite', email: address(outsider), role: 'viewer' });
+  advance();
+  await viewer.login(outsider);
+  await page.goto(proxy.origin + '/');
+  await page.getByText(/Access ended. Saved days/).waitFor();
+  assert.equal(await read(), null);
+  assert.equal((await load()).visitFacts?.length ?? 0, 0);
+});
+
+for (const result of ['confirmed-removed', 'confirmed', 'conflict']) test('receipt review announces the shared result · ' + result, async t => {
+  const { page, proxy, read, owner, load, editor, saved } = await queuedDevice(t);
+  if (result === 'confirmed-removed') {
+    const replay = await editor.send('/shared/api', { action: 'apply', scope: saved.snapshot.scope, input: saved.pending });
+    assert.equal(replay.status, 200);
+    await page.evaluate(key => {
+      const record = JSON.parse(localStorage.getItem(key));
+      localStorage.setItem(key, JSON.stringify({ ...record, sealed: true }));
+    }, daysKey);
+    const previous = await load();
+    const trip = updateTrip(previous, { startDate: '2039-02-10', endDate: '2039-02-12' });
+    await owner.json({ action: 'save', trip, expectedRevision: previous.revision });
+  } else if (result === 'conflict') {
+    const before = await load();
+    const trip = addExpense(before, before.days[0].dayId, { description: 'Water', amountMinor: 100 });
+    await owner.json({ action: 'save', trip, expectedRevision: before.revision });
+  }
+  await page.goto(proxy.origin + '/shared/');
+  const message = result === 'confirmed-removed' ? 'Visits confirmed. The saved dates changed, so the local copy was removed.'
+    : result === 'conflict' ? 'The trip changed. Review your saved visits before removing this copy.' : 'Visits confirmed';
+  await page.locator('.device-days').getByRole('status').filter({ hasText: message }).waitFor();
+  const record = await read();
+  if (result === 'confirmed-removed') assert.equal(record, null);
+  else if (result === 'conflict') assert.deepEqual(record.pending, saved.pending);
+  else assert.equal(record.pending, null);
+  assert.equal((await load()).visitFacts?.length ?? 0, Number(result !== 'conflict'));
+});
+
+test('receipt review allows explicit confirmation after a real interleaved owner edit rejects a sealed batch', async t => {
+  const { page, saved, read, owner, load, trip } = await queuedDevice(t);
+  const submissions = [];
+  await page.route('**/shared/api', async route => {
+    const body = route.request().postDataJSON();
+    if (body.action === 'apply') {
+      submissions.push(body.input);
+      if (submissions.length === 1) {
+        const changed = addExpense(trip, trip.days[0].dayId, { description: 'Water', amountMinor: 100 });
+        await owner.json({ action: 'save', trip: changed, expectedRevision: trip.revision });
+      }
+    }
+    await route.continue();
+  });
+  await page.getByRole('button', { name: 'Sync now' }).click();
+  await page.getByText('Needs review', { exact: true }).waitFor();
+  assert.equal((await read()).sealed, false);
+  assert.deepEqual((await read()).pending, saved.pending);
+  await page.getByRole('button', { name: 'Check latest trip' }).click();
+  const approve = page.getByRole('button', { name: 'Confirm visits on revision 2' });
+  await approve.waitFor();
+  assert.equal((await load()).visitFacts?.length ?? 0, 0);
+  assert.equal(submissions.length, 1);
+  await approve.click();
+  await page.getByText('Visits confirmed', { exact: true }).waitFor();
+  assert.equal((await load()).visitFacts.length, 1);
+  assert.equal(submissions.length, 2);
+  assert.notEqual(submissions[0].key, submissions[1].key);
+  assert.deepEqual(submissions[0].operation, submissions[1].operation);
+  assert.equal(submissions[1].base.revision, 2);
 });

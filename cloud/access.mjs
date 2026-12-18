@@ -116,7 +116,7 @@ function adapter(app, verifyIdToken, now) {
       const permissions = role === 'owner' ? { spending: true, reservations: true }
         : storedPermissions(membership.get('permissions'));
       const epoch = membership.get('offlineOrigin');
-      const offlineOrigin = role === 'editor' && typeof epoch === 'string' && /^\d+:\d+$/.test(epoch) ? epoch : null;
+      const offlineOrigin = shareable(role) && typeof epoch === 'string' && /^\d+:\d+$/.test(epoch) ? epoch : null;
       return work({ db, tx, trip, uid, role, ownerUid: owner, now, membershipVersion, permissions,
         offlineOrigin, tripRevision: marker.get('revision') });
     }, { readOnly: permission === 'read' });

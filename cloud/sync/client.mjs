@@ -10,9 +10,10 @@ export async function syncRequest(action, { input, scope } = {}, signal) {
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, input, scope }),
   });
   if (!response.ok) {
-    const detail = response.status === 422 ? await response.json().catch(() => null) : null;
+    const detail = [409, 422].includes(response.status) ? await response.json().catch(() => null) : null;
     throw Object.assign(new Error('Shared request failed.'), {
       status: response.status, retryAfter: response.headers.get('Retry-After'), protectedDetails: detail?.reason === 'protected',
+      uncommitted: detail?.reason === 'uncommitted',
     });
   }
   return response.json();

@@ -41,6 +41,8 @@ Clearing site data also removes any unsent changes.
    only spending or reservation visibility while keeping you an editor,
    sign in again and review your saved visits against the live trip.
    A queued batch cannot automatically use the new permissions.
+   A viewer with uninterrupted access can keep a read-only copy after
+   the same visibility changes. Signing in again does not reset expiry.
    If the host verified that your original access continues, the reader
    remains usable without a connection after a trip switch or permission
    change. New visits join the same local queue. The check must succeed
@@ -50,7 +52,10 @@ Clearing site data also removes any unsent changes.
    The reader does not silently apply visits to a different revision.
    For unsent visits that still match, check the dates and use
    **Confirm visits on revision** to approve the latest version. A
-   conflicting stop or previously sent batch needs manual review.
+   conflicting stop or uncertain delivery still needs manual review.
+   If an edit won the race and the server verified that your request
+   never committed, choose **Check latest trip** and explicitly confirm
+   the matching stops on the new revision.
    **Discard queued visits** and **Confirm discard** keep the saved
    days when they are still available. **Remove saved days** discards
    the entire local copy.
