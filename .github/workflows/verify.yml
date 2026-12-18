@@ -26,8 +26,8 @@ jobs:
           package-manager-cache: false
       - name: Install locked tools
         run: npm ci --no-audit --no-fund
-      - name: Install the matching browser
-        run: npx --no-install playwright-core install --with-deps chromium
+      - name: Install Chromium and WebKit for the planner checks
+        run: npx --no-install playwright-core install --with-deps chromium webkit
       - name: Test local contracts, browser flows and both packages
         run: npm run verify
 

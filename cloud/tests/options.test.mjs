@@ -366,9 +366,14 @@ test('hosted alternatives start a private trip once after review and never repla
     await dialog.getByLabel('Saved trip').selectOption(b.tripId);
     if (interrupt) {
       await current.sent.promise;
-      await click('Start from Island retreat');
-      await click('Back to comparison');
-      current.resume.resolve();
+      try {
+        assert.equal(await dialog.locator('[role=status]').textContent(), 'Loading saved plans…');
+        await click('Start from Island retreat');
+        assert.equal(await dialog.locator('[role=status]').textContent(), '');
+        await click('Back to comparison');
+      } finally {
+        current.resume.resolve();
+      }
     }
     await dialog.getByLabel('Add a saved plan').selectOption({ label: 'Trip · Mountain trail' });
     await click('Add plan');
