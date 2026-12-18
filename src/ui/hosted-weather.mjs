@@ -108,7 +108,7 @@ export function hostedWeather(panel, { appendAdvice, scopedPreferences }) {
       el('p', t('Open-Meteo will receive rounded coordinates ({0}, {1}), the forecast hour ({2} UTC) and the requested fields for temperature, wind and rain.',
         target.latitude, target.longitude, target.utc.replace('T', ' '))),
       el('small', t('The service also sees your IP address and may see the site origin. No account, trip name or stop name is sent. Personal, noncommercial use only.')),
-      el('small', t('Permission covers one request. The result stays in this panel for up to an hour. Close it to forget the forecast.')),
+      el('small', t('Permission covers one request. For up to an hour, you can use the forecast to compare routes while this panel is open. Close the panel to forget it.')),
       attribution, label, actions);
     check.focus();
   }
@@ -199,5 +199,13 @@ export function hostedWeather(panel, { appendAdvice, scopedPreferences }) {
     // Updating manual advice must preserve an open review for the same stop.
     if (!pending && !reviewing) render();
   }
-  return { node, display, clear };
+  function planning(next) {
+    if (!panel.open || !panel.isConnected || pending || next.visitId !== stop?.visitId) return null;
+    const result = session.read(next);
+    if (result?.state !== 'fresh') return null;
+    // Keep the original stop so the comparison can independently check it.
+    return { source: 'online', stop, entry: result.entry, name: 'Open-Meteo', credit: source,
+      expiresAt: Math.min(result.checkedAt, result.target.epoch * 1000) + 3600000 };
+  }
+  return { node, display, clear, planning };
 }

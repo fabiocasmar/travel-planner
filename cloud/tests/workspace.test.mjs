@@ -20,6 +20,8 @@ import { test } from 'node:test';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getFirestore, Transaction, DocumentReference } from 'firebase-admin/firestore';
 import { addVisit, addExpense, createTrip, updateTrip } from '../../src/domain/trips.mjs';
+import { gallery, now as evening } from '../../tests/delay-fixture.mjs';
+import { forecastTarget, weatherStops } from '../../src/domain/weather.mjs';
 import { confirmVisit, editVisit, moveVisit } from '../../src/domain/visits.mjs';
 import { makeProposal } from '../../src/domain/proposals.mjs';
 import { configureRoute } from '../../src/domain/routes.mjs';
@@ -7419,6 +7421,394 @@ for (const engine of [chromium, webkit]) for (const dialogOpen of [false, true])
   });
 }
 
+async function rainPlanner(t, engine = chromium, { corrupt = false, rain = 75 } = {}) {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const { client, ownerUid, ownerDoc } = await setup(t, assets);
+  const owner = client();
+  await owner.login(ownerUid);
+  const { trip, book, dayId } = gallery();
+  const candidate = configureRoute(editVisit(trip, book, { time: '18:15' }), {
+    stops: [{ visitId: book, latitude: 1, longitude: 2 }],
+  });
+  const initial = (await owner.json({ action: 'save', trip: candidate, expectedRevision: null })).trip;
+  const { tripId } = initial;
+  const load = async () => (await owner.json({ action: 'load', tripId })).trip;
+  if (corrupt) {
+    // Simulate a damaged historical row in the isolated emulator.
+    const key = 'weather-' + tripId;
+    const value = [{ visitId: book, context: [dayId, initial.startDate, 1, 2, 'UTC', 'evening'], entry: { rain: 130 } }];
+    assert.equal((await owner.api({ action: 'putPrivate', key, revision: null, value })).status, 422);
+    await ownerDoc.collection('entries').doc(key).set({ key, value, revision: randomUUID() });
+  }
+  const browser = await engine.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 700 }, hasTouch: true, timezoneId: 'Pacific/Honolulu',
+    serviceWorkers: 'block' });
+  page.setDefaultTimeout(5500);
+  await page.clock.install({ time: new Date(evening) });
+  await routeSession(page, owner);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.name));
+  const urls = [];
+  await page.route('https://api.open-meteo.com/**', async route => {
+    urls.push(route.request().url());
+    await route.fulfill({ headers: forecastHeaders, json: {
+      utc_offset_seconds: 0,
+      hourly_units: { time: 'unixtime', apparent_temperature: '°C', wind_speed_10m: 'km/h', precipitation_probability: '%' },
+      hourly: { time: [Date.parse('2034-06-01T18:00Z') / 1000], apparent_temperature: [8], wind_speed_10m: [35],
+        precipitation_probability: [rain] },
+    } });
+  });
+  const tap = name => page.getByRole('button', { name, exact: true }).tap();
+  const open = async () => {
+    await page.goto(origin + '/planner/#trip=' + tripId);
+    await page.getByRole('button', { name: 'Replan this day' }).waitFor();
+  };
+  const dialog = page.getByRole('dialog', { name: 'Replan this day' });
+  const review = page.getByRole('dialog', { name: 'Review changes' });
+  await open();
+  await page.getByText('Weather & clothing', { exact: true }).tap();
+  const allow = async () => {
+    await tap('Review forecast request');
+    assert.match(await page.locator('body').innerText(), /use the forecast to compare routes/);
+    assert.equal(urls.length, 0);
+    await page.getByLabel('Allow one request to Open-Meteo').check();
+    await tap('Get forecast');
+    await page.getByText(/Fetched 0 min ago/).waitFor();
+  };
+  const compare = async () => {
+    await tap('Replan this day');
+    await dialog.getByRole('combobox', { name: 'Disruption', exact: true }).selectOption('rain');
+    await dialog.getByLabel('Affected stop').selectOption(book);
+    await dialog.getByLabel('Extra time (min)').fill('50');
+    await tap('Compare options');
+  };
+  async function saveElsewhere(updated) {
+    const other = client();
+    await other.login(ownerUid);
+    return (await other.json({ action: 'save', trip: updated, expectedRevision: initial.revision })).trip;
+  }
+  return { page, owner, initial, load, book, dayId, open, urls, errors, dialog, review, tap, allow, compare, saveElsewhere };
+}
+
+test('disrupted day on the private planner uses one requested forecast, rechecks a stale trip and preserves payments on undo', async t => {
+  const { page, owner, initial, load, book, dayId, open, urls, errors, dialog, review, tap, allow, compare } = await rainPlanner(t);
+  await tap('Add weather');
+  for (const [name, value] of [['age', '7'], ['temperature', '10'], ['wind', '20'], ['rain', '5']]) {
+    await page.locator('dialog input[name=' + name + ']').fill(value);
+  }
+  await page.getByRole('dialog').getByLabel('Warm layer').check();
+  await page.getByRole('dialog').getByLabel('Need accessible stops').check();
+  await tap('Save weather');
+  await page.getByText('Last saved weather', { exact: true }).waitFor();
+  await allow();
+  const forecast = page.getByRole('region', { name: 'Optional forecast' });
+  // A new sample can advise on clothing while the stale manual
+  // observation still prevents a rain comparison.
+  assert.match(await forecast.innerText(), /From your bag · Warm layer/);
+  assert.match(await forecast.innerText(), /Consider packing · Warm coat, Rain shell/);
+  assert.match(await forecast.innerText(), /Check step-free access/);
+  await compare();
+  await dialog.getByText(/Manual weather is outdated.*Update or remove/).waitFor();
+  assert.doesNotMatch(await dialog.innerText(), /Warm layer|step-free|Open-Meteo · 75%/);
+  assert.equal(await dialog.getByRole('button', { name: /^Review option/ }).count(), 0);
+  await tap('Close');
+  await tap('Update weather');
+  await page.locator('dialog input[name=age]').fill('0');
+  await tap('Save weather');
+  await page.getByText('Fresh manual entry', { exact: true }).waitFor();
+  await forecast.getByText(/Fetched 0 min ago/).waitFor();
+  await forecast.getByText(/Manual entry takes priority/).waitFor();
+  assert.doesNotMatch(await forecast.innerText(), /From your bag|Consider packing|step-free/);
+  await tap('Replan this day');
+  await dialog.getByRole('combobox', { name: 'Disruption', exact: true }).selectOption('rain');
+  await dialog.getByLabel('Affected stop').selectOption(book);
+  await tap('Compare options');
+  await dialog.getByRole('alert').filter({ hasText: 'Manual weather' }).waitFor();
+  assert.match(await dialog.innerText(), /Manual weather.*40% rain.*Update or remove.*Weather & clothing/);
+  assert.equal(await dialog.getByRole('button', { name: /^Review option/ }).count(), 0);
+  await tap('Close');
+  await tap('Remove weather');
+  await tap('Confirm removal');
+  await page.getByRole('button', { name: 'Add weather' }).waitFor();
+  assert.match(await forecast.innerText(), /Consider packing · Warm layer, Warm coat, Rain shell/);
+  assert.doesNotMatch(await forecast.innerText(), /From your bag|step-free/);
+  assert.equal(urls.length, 1);
+  await compare();
+  await dialog.getByText(/Open-Meteo · 75%/).waitFor();
+  await tap('Review option 1');
+  await review.getByText(/Booking · Dinner/).waitFor();
+  assert.doesNotMatch(await review.innerText(), /Private table|providerReference|Warm layer|step-free|packed|accessible/);
+  assert.deepEqual(await load(), initial);
+  await page.clock.fastForward(75000);
+  await tap('Approve changes');
+  await dialog.waitFor({ state: 'detached' });
+  const approved = await load();
+  assert.equal(approved.revision, initial.revision + 1);
+  assert.equal(approved.routeData.days[0].startTime, '18:10');
+  assert.deepEqual(approved.visitFacts, initial.visitFacts);
+  assert.deepEqual(approved.reservations, initial.reservations);
+  assert.doesNotMatch(JSON.stringify(approved), /Warm layer|step-free|Open-Meteo/);
+  assert.deepEqual(approved.pendingVisits.map(visit => visit.visitId), [book]);
+  assert.deepEqual(approved.days[0].visits.map(visit => visit.name), ['Gallery', 'Lookout', 'Dinner']);
+  const paid = addExpense(approved, dayId, { description: 'Coffee', amountMinor: 637 });
+  await owner.json({ action: 'save', trip: paid, expectedRevision: approved.revision });
+  await open();
+  await tap('Undo approved change');
+  await tap('Undo approval');
+  await page.getByRole('button', { name: 'Undo approval' }).waitFor({ state: 'detached' });
+  const restored = await load();
+  assert.deepEqual(restored.days, initial.days);
+  assert.deepEqual(restored.expenses, paid.expenses);
+  await tap('Replan this day');
+  await dialog.getByLabel('Extra time (min)').fill('50');
+  await tap('Compare options');
+  await tap('Review option 1');
+  await review.waitFor();
+  const newer = addExpense(restored, dayId, { description: 'Tea', amountMinor: 360 });
+  await owner.json({ action: 'save', trip: newer, expectedRevision: restored.revision });
+  await tap('Approve changes');
+  await review.getByRole('alert').waitFor();
+  assert.deepEqual((await load()).days, initial.days);
+  assert.deepEqual((await load()).expenses, newer.expenses);
+  assert.equal(urls.length, 1);
+  assert.doesNotMatch(urls[0], /Coffee|Bookshop|Dinner|Gallery|Warm|step-free|packed|accessible/);
+  assert.deepEqual(errors, []);
+});
+
+for (const [engine, language] of [[chromium, 'en'], [webkit, 'es']]) {
+  test('disrupted day distinguishes a fresh low rain forecast from missing weather · ' + language, async t => {
+    const { page, tap, book, urls, errors, load, initial } = await rainPlanner(t, engine, { rain: 20 });
+    const label = key => language === 'en' ? key : ownerMessages[key] ?? plannerMessages[key];
+    if (language === 'es') await page.locator('#language').selectOption(language);
+    await tap(label('Review forecast request'));
+    await page.getByLabel(label('Allow one request to Open-Meteo')).check();
+    await tap(label('Get forecast'));
+    await page.getByRole('button', { name: label('Forget forecast') }).waitFor();
+    await tap(label('Replan this day'));
+    const dialog = page.getByRole('dialog', { name: label('Replan this day') });
+    await dialog.locator('select[name=reason]').selectOption('rain');
+    await dialog.locator('select[name=target]').selectOption(book);
+    await tap(label('Compare options'));
+    const warning = dialog.getByRole('alert').filter({ hasText: /\S/ });
+    await warning.waitFor();
+    assert.equal(await warning.innerText(), label('The open forecast shows less than 40% rain. Confirm that you see rain at this stop to continue.'));
+    assert.ok(await warning.evaluate(node => document.activeElement === node));
+    assert.equal(await dialog.locator('section.panel').count(), 0);
+    assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth));
+    await dialog.getByLabel(label('I see rain at this stop')).check();
+    await tap(label('Compare options'));
+    await dialog.getByText(label('Observed rain'), { exact: true }).waitFor();
+    await dialog.locator('section.panel').first().waitFor();
+    assert.equal(urls.length, 1);
+    assert.deepEqual(await load(), initial);
+    assert.deepEqual(errors, []);
+  });
+}
+
+for (const field of ['name', 'city']) test('disrupted day reports a newer owner revision before rechecking the old rain stop · ' + field, async t => {
+  const { page, tap, compare, dialog, review, initial, saveElsewhere, book, urls, load, errors } = await rainPlanner(t);
+  await tap('Add weather');
+  for (const [name, value] of [['age', '0'], ['temperature', '12'], ['wind', '20'], ['rain', '80']]) {
+    await page.locator('dialog input[name=' + name + ']').fill(value);
+  }
+  await tap('Save weather');
+  await page.getByText('Fresh manual entry', { exact: true }).waitFor();
+  await compare();
+  await dialog.getByText(/Manual weather · 80%/).waitFor();
+  await tap('Review option 1');
+  await review.waitFor();
+  const changed = structuredClone(initial);
+  changed.days[0].visits.find(item => item.visitId === book)[field] = 'Changed label';
+  const latest = await saveElsewhere(changed);
+  assert.equal(latest.revision, initial.revision + 1);
+  assert.equal(latest.currentVersionId, initial.currentVersionId);
+  await tap('Approve changes');
+  const warning = review.getByRole('alert').filter({ hasText: /\S/ });
+  await warning.waitFor();
+  assert.equal(await warning.innerText(), 'This replan changed. Compare the day again.');
+  assert.deepEqual(await load(), latest);
+  await tap('Decline');
+  await tap('Compare options');
+  if (field === 'name') {
+    await dialog.getByText(/The route changed/).waitFor();
+    await tap('Compare options');
+  }
+  await dialog.getByText(/Manual weather · 80%/).waitFor();
+  assert.equal(urls.length, 0);
+  assert.deepEqual(errors, []);
+});
+
+test('disrupted day can compare again after a payment before review and another payment before approval', async t => {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const { client, ownerUid } = await setup(t, assets);
+  const owner = client(), other = client();
+  await owner.login(ownerUid);
+  await other.login(ownerUid);
+  const { trip, dayId } = gallery();
+  const initial = (await owner.json({ action: 'save', trip, expectedRevision: null })).trip;
+  const { tripId } = initial;
+  const load = async () => (await owner.json({ action: 'load', tripId })).trip;
+  const pay = async (session, state, amountMinor) => (await session.json({ action: 'save',
+    trip: addExpense(state, dayId, { description: 'Water', amountMinor }), expectedRevision: state.revision })).trip;
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 720 }, hasTouch: true });
+  page.setDefaultTimeout(5000);
+  await page.clock.install({ time: new Date(evening) });
+  await routeSession(page, owner);
+  let navigations = 0;
+  page.on('request', request => {
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) navigations++;
+  });
+  await page.goto(origin + '/planner/#trip=' + tripId);
+  const tap = name => page.getByRole('button', { name, exact: true }).tap();
+  const dialog = page.getByRole('dialog', { name: 'Replan this day' });
+  const review = page.getByRole('dialog', { name: 'Review changes' });
+  const compare = async () => {
+    await tap('Compare options');
+    await dialog.getByRole('button', { name: 'Review option 1' }).waitFor();
+    assert.equal(await dialog.getByLabel('Extra time (min)').inputValue(), '50');
+  };
+  await tap('Replan this day');
+  await dialog.getByLabel('Extra time (min)').fill('50');
+  await compare();
+  const first = await pay(other, initial, 621);
+  assert.equal(first.currentVersionId, initial.currentVersionId);
+  await tap('Review option 1');
+  await dialog.getByText(/This replan changed/).waitFor();
+  assert.equal(await review.count(), 0);
+  await compare();
+  await tap('Review option 1');
+  await review.waitFor();
+  const second = await pay(owner, first, 357);
+  await tap('Approve changes');
+  await review.getByRole('alert').waitFor();
+  assert.deepEqual(await load(), second);
+  await tap('Decline');
+  await compare();
+  await tap('Review option 1');
+  await review.getByText(/Booking · Dinner/).waitFor();
+  await tap('Approve changes');
+  await dialog.waitFor({ state: 'detached' });
+  const approved = await load();
+  assert.equal(approved.revision, second.revision + 1);
+  assert.deepEqual(approved.expenses, second.expenses);
+  assert.deepEqual(approved.reservations, initial.reservations);
+  assert.deepEqual(approved.visitFacts, initial.visitFacts);
+  assert.equal(approved.routeData.days[0].startTime, '18:10');
+  assert.equal(navigations, 1);
+});
+
+test('disrupted day ignores a superseded read and never falls back to stale options after access denial', async t => {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const { client, ownerUid } = await setup(t, assets);
+  const owner = client();
+  await owner.login(ownerUid);
+  const { trip, dayId } = gallery();
+  const initial = (await owner.json({ action: 'save', trip, expectedRevision: null })).trip;
+  const { tripId } = initial;
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 720 }, hasTouch: true });
+  page.setDefaultTimeout(5000);
+  await page.clock.install({ time: new Date(evening) });
+  await routeSession(page, owner);
+  await page.goto(origin + '/planner/#trip=' + tripId);
+  const tap = name => page.getByRole('button', { name, exact: true }).tap();
+  await tap('Replan this day');
+  const dialog = page.getByRole('dialog', { name: 'Replan this day' });
+  const options = dialog.getByRole('button', { name: /^Review option/ });
+  const hold = Promise.withResolvers();
+  let reads = 0;
+  await page.route('**/planner/api', async route => {
+    const request = route.request().postDataJSON();
+    if (request.action !== 'load') return route.fallback();
+    if (++reads === 1) {
+      await hold.promise;
+      return route.fulfill({ json: { trip: initial } });
+    }
+    if (reads === 2) return route.fulfill({ status: 403, json: {} });
+    await route.fallback();
+  });
+  await tap('Compare options');
+  await dialog.getByText('Checking the latest trip…').waitFor();
+  await dialog.getByLabel('Extra time (min)').fill('30');
+  await tap('Compare options');
+  await dialog.getByText(/Access denied/).waitFor();
+  const finished = page.waitForResponse(response => response.url().endsWith('/planner/api') && response.status() === 200);
+  hold.resolve();
+  await (await finished).finished();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  assert.equal(await options.count(), 0);
+  assert.match(await dialog.innerText(), /Access denied/);
+  const changed = configureRoute(initial, { days: [{ dayId, startTime: '17:30' }] });
+  const latest = (await owner.json({ action: 'save', trip: changed, expectedRevision: initial.revision })).trip;
+  await tap('Compare options');
+  await dialog.getByText(/Check the date and local time/).waitFor();
+  assert.equal(await dialog.getByLabel('Local time').inputValue(), '17:30');
+  assert.equal(await dialog.getByLabel('Extra time (min)').inputValue(), '30');
+  assert.equal(await options.count(), 0);
+  await tap('Compare options');
+  await dialog.getByText('Start at 18:00 · UTC').waitFor();
+  await tap('Review option 1');
+  await tap('Decline');
+  await tap('Close');
+  assert.deepEqual((await owner.json({ action: 'load', tripId })).trip, latest);
+});
+
+for (const change of ['coordinates', 'time', 'name', 'city']) {
+  test('disrupted day blocks a stale forecast within the same provider hour after changing ' + change, async t => {
+    const { initial, load, book, urls, errors, dialog, tap, allow, compare, saveElsewhere } = await rainPlanner(t);
+    await allow();
+    const updated = change === 'coordinates'
+      ? configureRoute(initial, { stops: [{ visitId: book, latitude: 1.0001 }] })
+      : configureRoute(editVisit(initial, book, { [change]: change === 'time' ? '18:25' : 'New town' }), initial.routeData);
+    const saved = await saveElsewhere(updated);
+    const target = plan => forecastTarget(weatherStops(plan, plan.days[0]).find(stop => stop.visitId === book), evening);
+    assert.deepEqual(target(saved), target(initial), 'Both trips would request the same rounded forecast');
+    await compare();
+    if (change === 'name') {
+      await dialog.getByText(/The route changed/).waitFor();
+      await tap('Compare options');
+    }
+    const stale = dialog.getByText(/Use a fresh rain forecast/);
+    await stale.or(dialog.getByText(/Open-Meteo · 75%/)).waitFor();
+    assert.ok(await stale.isVisible(), 'The open forecast belongs to the previous stop');
+    assert.equal(await dialog.getByRole('button', { name: /^Review option/ }).count(), 0);
+    assert.doesNotMatch(await dialog.innerText(), /Open-Meteo|75%/);
+    assert.equal(urls.length, 1);
+    const url = new URL(urls[0]);
+    assert.equal(url.searchParams.get('latitude'), '1.00');
+    assert.equal(url.searchParams.get('start_hour'), '2034-06-01T18:00');
+    assert.deepEqual(await load(), saved);
+    assert.deepEqual(errors, []);
+  });
+}
+
+for (const engine of [chromium, webkit]) {
+  test('disrupted day recovers from a damaged manual weather entry using the open forecast · ' + engine.name(), async t => {
+    const { page, owner, initial, load, dialog, urls, errors, tap, allow, compare } = await rainPlanner(t, engine, { corrupt: true });
+    const saved = (await owner.json({ action: 'private' })).entries;
+    await page.getByText(/Saved weather is unavailable/).waitFor();
+    await allow();
+    await compare();
+    const online = dialog.getByText(/Open-Meteo · 75%/);
+    await online.or(dialog.getByRole('alert').filter({ hasText: /forecast|weather/ })).waitFor();
+    assert.ok(await online.isVisible(), 'A damaged manual reading must not hide a current forecast');
+    await dialog.getByRole('button', { name: 'Review option 1' }).waitFor();
+    await tap('Close');
+    await tap('Forget forecast');
+    await compare();
+    await dialog.getByText(/Saved weather is unavailable/).waitFor();
+    assert.equal(await dialog.getByRole('button', { name: /^Review option/ }).count(), 0);
+    assert.equal(urls.length, 1);
+    assert.deepEqual(await load(), initial);
+    assert.deepEqual((await owner.json({ action: 'private' })).entries, saved);
+    assert.deepEqual(errors, []);
+  });
+}
+
 for (const engine of [chromium, webkit]) {
   test(engine.name() + ' geographic map keyboard focus follows street consent and leaves other controls alone', async t => {
     const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
@@ -7597,6 +7987,62 @@ test('an unconfirmed delivery needs a separate removal decision and keeps its wa
   assert.deepEqual(await read(), sealed);
   assert.equal((await load()).visitFacts.length, 1);
 });
+
+for (const [engine, language, reason] of [[chromium, 'en', 'delay'], [webkit, 'es', 'rain']]) {
+  test('disrupted day reports completion immediately when the visit supplied the time zone · ' + language, async t => {
+    const { planner } = await import('../../src/i18n/planner.mjs');
+    const label = text => language === 'en' ? text : planner[text];
+    const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+    const { client, ownerUid } = await setup(t, assets);
+    const owner = client(), other = client();
+    await owner.login(ownerUid);
+    await other.login(ownerUid);
+    const { trip, dayId, book } = gallery();
+    const draft = configureRoute(trip, { days: [{ dayId, timeZone: null }] });
+    const initial = (await owner.json({ action: 'save', trip: draft, expectedRevision: null })).trip;
+    const { tripId } = initial;
+    const browser = await engine.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 320, height: 720 }, hasTouch: true, serviceWorkers: 'block' });
+    page.setDefaultTimeout(5500);
+    await page.clock.install({ time: new Date(evening) });
+    await routeSession(page, owner);
+    await page.goto(origin + '/planner/#trip=' + tripId);
+    if (language === 'es') await page.locator('#language').selectOption('es');
+    const tap = name => page.getByRole('button', { name: label(name), exact: true }).tap();
+    await tap('Replan this day');
+    const panel = page.getByRole('dialog', { name: label('Replan this day') });
+    const observed = panel.getByLabel(label('I see rain at this stop'));
+    if (reason === 'rain') {
+      await panel.locator('[name=reason]').selectOption(reason);
+      await panel.locator('[name=target]').selectOption(book);
+      await observed.check();
+    }
+    await panel.locator('[name=delay]').fill('50');
+    await tap('Compare options');
+    const options = panel.locator('section.panel');
+    await options.first().waitFor();
+    let done = initial;
+    for (const visit of initial.days[0].visits) {
+      if (initial.visitFacts.some(row => row.visitId === visit.visitId)) continue;
+      done = confirmVisit(done, visit.visitId, { actualDate: initial.startDate });
+    }
+    const latest = (await other.json({ action: 'save', trip: done, expectedRevision: initial.revision })).trip;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await tap('Compare options');
+      const alert = panel.getByRole('alert').filter({ hasText: /\S/ });
+      await alert.waitFor();
+      assert.equal(await alert.innerText(), label('This day has no unfinished stops.'));
+      assert.equal(await options.count(), 0);
+      assert.equal(await panel.locator('[name=delay]').inputValue(), '50');
+    }
+    if (reason === 'rain') {
+      assert.equal(await observed.isChecked(), false);
+      assert.equal(await panel.locator('[name=target] option').count(), 0);
+    }
+    assert.deepEqual((await owner.json({ action: 'load', tripId })).trip, latest);
+  });
+}
 
 for (const outcome of ['lost approval', 'delayed approval', 'delayed decline']) {
   test('guided shared proposal expiry cannot overwrite a decision · ' + outcome, { timeout: 30000 }, async t => {

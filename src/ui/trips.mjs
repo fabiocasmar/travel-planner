@@ -10,7 +10,8 @@ import { checklist } from './checklist.mjs';
 import { renderReservations } from './reservations.mjs';
 import { briefButton } from './brief.mjs';
 import { createReview } from './proposals.mjs';
-import { renderWeather, todayWeather } from './weather.mjs';
+import { planningWeather, renderWeather, todayWeather } from './weather.mjs';
+import { disruptionButton } from './recovery.mjs';
 import { todayCard } from './today.mjs';
 import { renderRoute } from './routes.mjs';
 import { tripOverview } from '../domain/overview.mjs';
@@ -332,7 +333,11 @@ export function showTrip(container, trip, index, { home, save, duplicate, remove
     stops.append(row);
   }
   visits.append(stops.children.length ? stops : el('p', t('This day is open.')));
-  if (day.date && stops.children.length) visits.append(delayButton(trip, day, preferences, review));
+  const weather = day.date && renderWeather(trip, day, preferences);
+  if (day.date && stops.children.length) {
+    visits.append(delayButton(trip, day, preferences, review),
+      disruptionButton(trip, day, review, (current, selected, id) => planningWeather(weather, current, selected, id)));
+  }
   visits.append(renderPending(trip, day, save, preferences, review.recover));
   const forecast = trip.currency ? renderForecast(trip, day, persist, { legs: overview.legs, plan: overview.plan, onExport: () => download('forecast') }) : null;
   const route = renderRoute(trip, day, save, {
@@ -368,7 +373,7 @@ export function showTrip(container, trip, index, { home, save, duplicate, remove
     expenses.append(trip.currency ? renderLedger(trip, day, persist)
       : el('p', t('Choose a currency in Edit trip to record expenses.')));
     grid.append(visits, expenses);
-    container.append(grid, renderReservations(trip, day, save), renderWeather(trip, day, preferences));
+    container.append(grid, renderReservations(trip, day, save), weather);
     sections.push(['costs', t('Costs'), expenses]);
   } else {
     container.append(visits);

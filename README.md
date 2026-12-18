@@ -145,6 +145,23 @@ walking, rests, remaining time and costs. Review an optional new slot for a
 skipped stop with the route. See [DayShift](docs/dayshift.md#compare-routes-after-a-delay)
 for an example and the limits of the comparison.
 
+Choose **Replan this day** for a delay, rain, fatigue or a canceled
+activity. Check the local departure and extra minutes. For rain, keep
+the requested forecast open, use a current manual entry or confirm that
+you see rain. A readable manual entry takes priority. Update or remove an
+outdated entry in **Weather & clothing** before using the open forecast.
+If a manual entry cannot be read, the planner can use the open forecast
+for the same stop. Check the weather source on the comparison.
+Choose a flexible stop and optionally a replacement from **Pending**.
+A scheduled stop with a protected break must stay on the route.
+A replacement can have a break if the full visit and break fit.
+If the replacement cannot fit, check the listed times or missing travel
+details. Verified options to skip the stop remain available.
+Compare the walking, time, day cost, protected stops and visits to defer.
+**Review option** opens the proposed changes without saving them. Only **Approve changes** changes the itinerary. **Undo
+approved change** restores the previous route and keeps later payments.
+See [day replanning](docs/validation/r28.md) for limits and examples.
+
 On a day with upcoming visits, choose **Map** between **My trips** and
 **Edit trip** to jump to its numbered route. Each directions link shows
 its start and end points in the list below the map.
@@ -306,7 +323,7 @@ Firestore rules on a local emulator. See [versioned shared trips](docs/shared-tr
 The [shared trip view](docs/device-sync.md) is a separate page for a trusted
 host with a signed-in session. It listens for saved changes, protects an open
 draft when another editor changes the trip and retries interrupted writes.
-Run the root install and Chromium setup before the shared browser tests.
+Install the root dependencies, Chromium and WebKit before the shared browser tests.
 
 The [Google sign-in pilot](docs/google-sign-in.md) lets the owner admit a
 specific Google account as a viewer or editor. Share the sign-in address
@@ -339,7 +356,7 @@ the mobile checks, install both engines with
 ## Verify locally
 
 Use the version pinned in `.nvmrc` (currently Node.js 24.14.0) to reproduce pull
-request checks. After `npm ci` and the one-time Chromium install, run `npm run verify`
+request checks. After `npm ci` and installing Chromium and WebKit, run `npm run verify`
 from a full checkout. The [read-only workflow](.github/workflows/verify.yml) runs
 without deployment permissions or provider secrets. The separate local
 `npm run verify:release` also checks Git identities. Neither command publishes files.
@@ -349,12 +366,11 @@ For individual checks, use the commands below.
 ```sh
 npm test
 npm run privacy -- dist
-npx --no-install playwright-core install chromium
+npx --no-install playwright-core install chromium webkit
 npm run test:browser
 ```
 
-The browser install is a one-time development step if Chromium is absent from the
-Playwright cache. The browser tests use offline builds and an isolated loopback server
+Install both browsers once per Playwright version. The browser tests use offline builds and an isolated loopback server
 for local MCP. Run the privacy check from a full Git checkout after staging intended files.
 See the [privacy review](docs/privacy.md) and [client contracts](docs/architecture.md).
 

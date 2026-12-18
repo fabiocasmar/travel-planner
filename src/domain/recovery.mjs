@@ -1,9 +1,10 @@
 import { localClock } from './today.mjs';
 export { localClock };
 import { canonical } from './validation.mjs';
+import { activeReservation } from './reserved-stops.mjs';
 import { compareForecast } from './forecast.mjs';
 import { mergeData } from './route-data.mjs';
-import { dayRules, previewInsertion, routeStatuses, stopRules, tripLegs } from './routes.mjs';
+import { compareWalking, dayRules, previewInsertion, routeStatuses, stopRules, tripLegs, validateRoute } from './routes.mjs';
 import { validateTrip } from './trips.mjs';
 import { pendingVisits, upcomingVisits } from './visits.mjs';
 
@@ -19,10 +20,11 @@ function proximity(trip, pending, neighbor) {
 
 // Prioritize both sides of a nearby stop, then check every remaining gap.
 // Geographic distance never supplies a missing directed transfer time.
-function gaps(trip, pending, now) {
+function gaps(trip, pending, now, dayId) {
   const result = [];
   const clocks = new Map();
   for (const day of trip.days) {
+    if (dayId && day.dayId !== dayId) continue;
     const stops = upcomingVisits(trip, day);
     const zone = dayRules(trip, day).timeZone || stops[0]?.timeZone || pending.timeZone;
     if (zone && !clocks.has(zone)) clocks.set(zone, localClock(now, zone));
@@ -68,7 +70,7 @@ function rank(preference) {
     const difference = a.extraTravelMinutes - b.extraTravelMinutes;
     if (difference) return difference;
     if (preference === 'walking' && a.extraWalkingMinutes !== b.extraWalkingMinutes) {
-      return a.extraWalkingMinutes - b.extraWalkingMinutes;
+      return compareWalking(a.extraWalkingMinutes, b.extraWalkingMinutes);
     }
     if (preference === 'slack') {
       const slack = (b.slackMinutes ?? -1) - (a.slackMinutes ?? -1);
@@ -104,7 +106,7 @@ function adjustedSlot(trip, pending, gap, failed) {
   return result;
 }
 
-export function searchRecovery(trip, visitId, { now, breakMinutes = 0, preference = 'earliest' } = {}) {
+export function searchRecovery(trip, visitId, { now, breakMinutes = 0, preference = 'earliest', dayId } = {}) {
   validateTrip(trip);
   const pending = pendingVisits(trip).find(visit => visit.visitId === visitId);
   if (!pending) throw new TypeError('Choose one pending visit from this trip.');
@@ -134,7 +136,7 @@ export function searchRecovery(trip, visitId, { now, breakMinutes = 0, preferenc
   }
 
   const failures = [];
-  for (const gap of gaps(draft, visit, now)) {
+  for (const gap of gaps(draft, visit, now, dayId)) {
     const preview = previewInsertion(draft, gap.day, visitId, gap.index, { now: gap.now });
     if (visit.fixed) {
       preview.status = routeStatuses.blocked;
@@ -147,7 +149,7 @@ export function searchRecovery(trip, visitId, { now, breakMinutes = 0, preferenc
       if (!visit.fixed && preview.status === 'blocked') failures.push([gap, preview]);
     }
   }
-  if (!verified.length) {
+  if (!dayId && !verified.length) {
     for (const [gap, failed] of failures) {
       const preview = adjustedSlot(draft, visit, gap, failed);
       if (preview) adjustments.push(candidate(gap, preview));
@@ -175,4 +177,43 @@ export function recoverySnapshot(trip, candidate, { now, confirmAdjustment = fal
   const rest = fresh.timeline[fresh.index].breakMinutes;
   if (rest) draft.routeData = mergeData(draft.routeData, { stops: [{ visitId, breakMinutes: rest }] });
   return proposed(draft, visit, fresh);
+}
+
+// Only a real pending activity may replace a disrupted stop. Require an
+// unadjusted slot on the selected day. No change to a second day or
+// shortening of an existing visit is implied by this choice.
+export function replacementForDay(trip, dayId, visitId, now) {
+  validateTrip(trip);
+  const draft = structuredClone(trip);
+  const day = draft.days.find(item => item.dayId === dayId);
+  const pending = pendingVisits(draft).find(item => item.visitId === visitId);
+  if (!pending) throw new TypeError('Choose one pending visit from this trip.');
+  if (!day || !Number.isFinite(now) || !Number.isFinite(new Date(now).getTime())) throw new TypeError('Choose a dated day.');
+  if (pending.fixed || activeReservation(draft, visitId)) {
+    return { rejected: [{ blockers: ['Change this fixed commitment manually before rescheduling.'], missing: [] }] };
+  }
+  pending.time = '';
+  const stops = upcomingVisits(draft, day).map(stop => stop.visitId);
+  const slots = [], rejected = [];
+  // The skipped draft may need a direct transfer that no inserted route
+  // uses. Check the actual order at each gap, including the return leg.
+  for (const gap of gaps(draft, pending, now, dayId)) {
+    const order = [...stops];
+    order.splice(gap.index, 0, visitId);
+    const route = validateRoute(draft, day, { order, now: gap.now });
+    if (route.status !== routeStatuses.verified) rejected.push(route);
+    else slots.push({ ...route, dayId, index: gap.index, nextId: gap.next?.visitId, now: gap.now });
+  }
+  // Compare absolute totals since the skipped draft may have no known
+  // walking time. Ordinary recovery still ranks by extra travel first.
+  slots.sort((a, b) => compareWalking(a.walkingMinutes, b.walkingMinutes)
+    || a.travelMinutes - b.travelMinutes || a.index - b.index);
+  for (const slot of slots) {
+    const next = proposed(draft, pending, slot);
+    // Saving the calculated wall time can reveal a repeated local time.
+    const route = validateRoute(next, day, { now: slot.now });
+    if (route.status === routeStatuses.verified) return { trip: next, index: slot.index };
+    rejected.push(route);
+  }
+  return { rejected };
 }

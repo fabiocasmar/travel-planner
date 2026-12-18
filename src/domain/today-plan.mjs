@@ -49,7 +49,8 @@ export function localClock(now, zone) {
 // the itinerary's walking pace even when it is part of a transit leg.
 export function pacedLeg(leg, pacePercent = 100) {
   if (leg.minutes == null) return leg;
-  const walking = leg.mode === 'walking' ? leg.minutes : leg.walkingMinutes ?? 0;
+  const walking = leg.mode === 'walking' ? leg.minutes : leg.walkingMinutes;
+  if (walking == null) return leg;
   const walkingMinutes = Math.ceil(walking * pacePercent / 100);
   return { ...leg, walkingMinutes, minutes: leg.minutes + walkingMinutes - walking };
 }

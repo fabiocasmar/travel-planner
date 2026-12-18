@@ -1,10 +1,18 @@
 import { calendarDate, feedback, t } from '../i18n/language.mjs';
 import { site } from './site.mjs';
 import { familyEnabled, freshnessHours, garments, localClock, periods, weatherAvailability, weatherReport, weatherStops } from '../domain/weather.mjs';
-import { loadWeather, saveWeather } from '../storage/weather.mjs';
+import { loadWeather, planningEntry, saveWeather } from '../storage/weather.mjs';
 import { button, editor, el, field, select } from './controls.mjs';
 
 const hour = 3600000;
+const providers = new WeakMap();
+
+// This is a read-only view of existing consent. Comparing the day never
+// starts a forecast request or copies observations into trip storage.
+export function planningWeather(panel, trip, day, visitId) {
+  const stop = weatherStops(trip, day).find(item => item.visitId === visitId);
+  return stop ? planningEntry(stop, loadWeather, providers.get(panel)?.planning) : null;
+}
 const periodChoices = () => periods.map(id => [id, t(id[0].toUpperCase() + id.slice(1))]);
 
 function toggle(label, name, checked = false) {
@@ -103,6 +111,7 @@ export function renderWeather(trip, day, preferences) {
   const provider = site.hostedWeather?.(panel, { appendAdvice, scopedPreferences });
   if (provider) {
     guidance();
+    providers.set(panel, provider);
     panel.append(provider.node);
   }
 

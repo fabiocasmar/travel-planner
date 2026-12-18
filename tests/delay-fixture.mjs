@@ -1,7 +1,7 @@
 import { addVisit, createTrip } from '../src/domain/trips.mjs';
 import { configureRoute } from '../src/domain/routes.mjs';
 import { saveReservation } from '../src/domain/reservations.mjs';
-import { confirmVisit } from '../src/domain/visits.mjs';
+import { confirmVisit, editVisit } from '../src/domain/visits.mjs';
 
 export const now = Date.parse('2034-06-01T17:20:00Z');
 export const clock = { now, baseTime: '17:20', delayMinutes: 50 };
@@ -47,4 +47,27 @@ export function gallery() {
     ],
   });
   return { trip, dayId: day.dayId, second, done, lookout, book, dinner, museum, leg };
+}
+
+export function transitWalks({ original = 5, skip = null, direct = 0 } = {}) {
+  const fixture = gallery();
+  const { trip, lookout, book, dinner, leg } = fixture;
+  const route = configureRoute(editVisit(trip, dinner, { mode: 'transit' }), { legs: [
+    { ...leg(book, dinner, 15), mode: 'transit', walkingMinutes: original },
+    { ...leg(lookout, dinner, 20), mode: 'transit', walkingMinutes: skip },
+    { ...leg(null, dinner, 40), mode: 'transit', walkingMinutes: direct },
+  ] });
+  return { ...fixture, trip: route };
+}
+
+export function longerWalks(directMinutes = 20) {
+  const fixture = gallery();
+  const { trip, lookout, book, dinner, leg } = fixture;
+  // The original transit connection avoids a long walk from the origin.
+  const route = configureRoute(editVisit(trip, lookout, { mode: 'transit' }), { legs: [
+    { ...leg(null, lookout, 5), mode: 'transit', walkingMinutes: 0 },
+    leg(lookout, book, 10), leg(book, dinner, 5),
+    leg(null, book, 20), leg(lookout, dinner, directMinutes), leg(null, dinner, 30),
+  ] });
+  return { ...fixture, trip: route };
 }
