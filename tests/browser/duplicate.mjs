@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright-core';
 import { buildClient } from '../../scripts/build.mjs';
 import { workspace } from '../client-fixture.mjs';
+import { configureRoute } from '../../src/domain/routes.mjs';
 import { saveTask } from '../../src/domain/checklist.mjs';
 import { addVisit, createTrip, toBackup } from '../../src/domain/trips.mjs';
 
@@ -19,21 +20,39 @@ test('optional tasks and prices change the preview but a concurrent edit blocks 
   const url = pathToFileURL(join(dist, 'index.html')).href;
   await page.goto(url);
   const trip = createTrip({ title: 'Research', relativeDays: 3, budgetMinor: 51000, currency: 'EUR' });
-  const plan = saveTask(addVisit(trip, trip.days[1].dayId, { name: 'Garden' }),
+  let plan = saveTask(addVisit(trip, trip.days[1].dayId, { name: 'Garden', time: '09:45', timeZone: 'UTC',
+    location: 'North dock', city: 'Bay', estimateMinor: 1200 }),
     { title: 'Pack', time: '08:00', zone: 'UTC', daysBefore: 2, remind: true, status: 'done' });
+  const { dayId, visits: [{ visitId }] } = plan.days[1];
+  plan = configureRoute(plan, {
+    days: [{ dayId, origin: 'East port', returnTo: 'West quay', startTime: '08:00' }],
+    stops: [{ visitId, latitude: 0, longitude: 10 }],
+    legs: [{ dayId, fromId: null, toId: visitId, mode: 'walking', minutes: 15, estimateMinor: 700 }],
+  });
   const button = (name, tab = page) => tab.getByRole('button', { name, exact: true });
   const [file] = await Promise.all([page.waitForEvent('filechooser'), button('Restore backup').click()]);
   await file.setFiles({ name: 'idea.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(toBackup(plan))) });
   await button('Duplicate trip').click();
   const preview = page.getByRole('dialog');
   assert.match(await preview.innerText(), /Day 2 · Garden/);
-  assert.doesNotMatch(await preview.innerText(), /510|Pack/);
+  const initial = await preview.innerText();
+  assert.match(initial, /09:45 UTC/);
+  assert.match(initial, /Bay/);
+  assert.doesNotMatch(initial, /510|Pack|East port|West quay|North dock|Map pin|12\.00|7\.00/);
+  await preview.getByRole('checkbox', { name: /addresses/ }).check();
+  const located = await preview.innerText();
+  for (const part of ['East port', 'West quay', '08:00', 'North dock', 'Map pin']) assert.ok(located.includes(part), part);
+  assert.doesNotMatch(located, /12\.00|7\.00/);
   await preview.getByLabel('New start date').fill('2032-02-29');
   await preview.getByRole('checkbox', { name: /preparation/ }).check();
   await preview.getByRole('checkbox', { name: /budget/ }).check();
   assert.match(await preview.innerText(), /2032-03-01 · Garden/);
   assert.match(await preview.innerText(), /Pack · 2032-02-27T08:00/);
   assert.match(await preview.innerText(), /510/);
+  assert.match(await preview.innerText(), /12\.00/);
+  assert.match(await preview.innerText(), /7\.00/);
+  await preview.getByRole('checkbox', { name: /addresses/ }).uncheck();
+  assert.doesNotMatch(await preview.innerText(), /East port|West quay|North dock|Map pin|7\.00/);
   await sibling.goto(url);
   await button('Research', sibling).click();
   await button('Edit trip', sibling).click();
