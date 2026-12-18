@@ -1,6 +1,7 @@
 import { owner as ownerMessages } from '../../src/i18n/owner.mjs';
 import { planner as plannerMessages } from '../../src/i18n/planner.mjs';
 import assert from 'node:assert/strict';
+import { redactedRecap } from '../../src/domain/travel-stats.mjs';
 import { oceanRoute } from '../../tests/map-fixture.mjs';
 import { shared as sharedMessages } from '../../src/i18n/shared.mjs';
 import { threePayments } from '../../tests/settlement-fixture.mjs';
@@ -4177,7 +4178,16 @@ for (const engine of [chromium, webkit]) test(engine.name() + ' device days reop
   assert.deepEqual((await read()).pending, queued.pending);
   proxy.disconnected = false;
   await page.getByRole('button', { name: 'Sync now' }).tap();
-  await page.getByText('Visits confirmed', { exact: true }).waitFor();
+  // The reader may wait for up to 8 seconds for access and 20 more
+  // for the original write. Keep one tap and the exact receipt checks.
+  try {
+    await page.getByText('Visits confirmed', { exact: true }).waitFor({ timeout: 30000 });
+  } catch (error) {
+    const saved = await read();
+    const status = await page.locator('#message').innerText();
+    throw new Error('Receipt status ' + status + ', sealed ' + Boolean(saved?.sealed)
+      + ', pending ' + Boolean(saved?.pending), { cause: error });
+  }
   assert.equal((await read()).pending, null);
   assert.equal((await read()).sealed, false);
   assert.equal(await page.getByText(waiting, { exact: true }).count(), 0);
@@ -4186,6 +4196,7 @@ for (const engine of [chromium, webkit]) test(engine.name() + ' device days reop
   assert.equal(current.revision, trip.revision + 1);
   assert.equal(current.visitFacts.length, 1);
   assert.equal(current.visitFacts[0].visitId, trip.days[0].visits[0].visitId);
+  assert.deepEqual(redactedRecap(current), { confirmedVisits: 1, distinctPlaces: 1, visitDays: 1 });
   await page.getByRole('button', { name: 'Remove saved days' }).tap();
   await page.getByText('Saved days removed', { exact: true }).waitFor();
   assert.equal(await read(), null);

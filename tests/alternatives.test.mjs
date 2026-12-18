@@ -4,8 +4,8 @@ import { buildAlternative, comparePlans, planChoices } from '../src/domain/alter
 import { alternativesFixture, estimate } from './alternatives-fixture.mjs';
 import { domainTranslator, domain } from '../src/i18n/domain.mjs';
 import { archiveScenario, categoryLabels, upsertScenario } from '../src/domain/scenarios.mjs';
-import { addVisit } from '../src/domain/trips.mjs';
-import { forecast } from '../src/domain/forecast.mjs';
+import { addVisit, createTrip } from '../src/domain/trips.mjs';
+import { forecast, setForecastSettings } from '../src/domain/forecast.mjs';
 
 test('compare whole itineraries with scenarios without treating absent prices, rates or days as zero', () => {
   const { first, second, list } = alternativesFixture();
@@ -125,4 +125,21 @@ test('an alternative translates only generated scenario labels and keeps literal
   assert.deepEqual(buildAlternative(selection, sources).forecastSettings.items.map(item => item.label),
     Object.values(categoryLabels));
   assert.deepEqual([first, saved], before);
+});
+
+test('a buffer on an empty dated plan still needs an itinerary and cannot win on price', () => {
+  const base = createTrip({ title: 'Blank', startDate: '2037-10-02', endDate: '2037-10-03', currency: 'EUR' });
+  const buffered = setForecastSettings(base, { bufferMinor: 1299 });
+  const free = addVisit(base, base.days[0].dayId, { name: 'Walk', estimateMinor: 0 });
+  const report = comparePlans([planChoices(buffered)[0], planChoices(free)[0]]);
+  const [row, zero] = report.rows;
+  assert.equal(row.empty, true);
+  assert.equal(row.missing, 1);
+  assert.deepEqual(row.missingItems, [{ key: 'Itinerary' }]);
+  assert.equal(row.knownMinor, 1299);
+  assert.equal(row.totalMinor, null);
+  assert.equal(row.averageMinor, null);
+  assert.equal(zero.totalMinor, 0);
+  assert.deepEqual(zero.missingItems, []);
+  assert.ok(report.rows.every(plan => !plan.lowCost));
 });
