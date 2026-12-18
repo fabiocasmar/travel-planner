@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { isUtf8 } from 'node:buffer';
-import { execFileSync } from 'node:child_process';
+import { isAscii, isUtf8 } from 'node:buffer';
+import { auditRepository } from './audit-git.mjs';
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { privateCategories } from './privacy-rules.mjs';
@@ -13,7 +13,12 @@ const screenshots = Object.freeze({
   'docs/screenshots/day-plan.png': '7501e473b5c4e1bbcbc21250b5040973fa2ec51f8a2f12a72f263cd062bd11da',
 });
 
-function scan(scope, name, data) {
+function finding(scope, category) {
+  console.error(`${scope}: ${category}`);
+  process.exitCode = 1;
+}
+
+function scan(scope, name, data, original = data) {
   const issues = new Set();
   if (excluded.test(name)) issues.add('excluded file');
   if (data === null) issues.add('link or special file');
@@ -44,14 +49,12 @@ function scan(scope, name, data) {
     text = text.replace(declaration.join(' = '), '');
   }
   for (const category of privateCategories(text)) issues.add(category);
-  for (const category of issues) {
-    console.error(`${scope}: ${category}`);
-    process.exitCode = 1;
+  // When the original message is also valid UTF-8, a conflicting legacy
+  // declaration must never conceal an existing finding.
+  if (original !== data && isUtf8(original)) {
+    for (const category of privateCategories(original.toString())) issues.add(category);
   }
-}
-
-function git(...args) {
-  return execFileSync('git', args, { stdio: 'pipe', maxBuffer: 32 * 1024 * 1024 });
+  for (const category of issues) finding(scope, category);
 }
 
 function entries(data) {
@@ -64,21 +67,132 @@ function entries(data) {
   });
 }
 
-function auditIdentities(strict) {
-  const relay = /^(?:[a-z0-9_+.-]+@users\.noreply\.github\.com|noreply@github\.com)$/i;
-  // Raw identities matter even if a mailmap hides them in ordinary log views.
-  const records = git('log', '--all', '-z', '--format=%ae%x00%ce').toString().split('\0');
+const relay = /^(?:[a-z0-9_+.-]+@users\.noreply\.github\.com|noreply@github\.com)$/i;
+
+// Bind the name and identity review to exactly the commits and refs used
+// by the file scan. Keep raw metadata in memory only.
+function snapshot(git) {
+  return {
+    head: git('rev-parse', '--verify', 'HEAD').toString().trim(),
+    refs: git('for-each-ref', '--format=%(objectname) %(refname)'),
+    log: git('log', '--all', '--encoding=none', '-z', '--format=%H%x00%ae%x00%ce'),
+  };
+}
+
+function verifySnapshot(git, before) {
+  const after = snapshot(git);
+  if (after.head !== before.head || !after.refs.equals(before.refs) || !after.log.equals(before.log)) {
+    throw new Error('The source changed during the audit.');
+  }
+}
+
+// A merge can embed a complete annotated tag even after its ref is
+// removed. Check each distinct tag once across both representations.
+function tagReview(strict) {
+  const seen = new Set();
   let count = 0;
-  for (let i = 0; i + 1 < records.length; i += 2) {
+  function inspect(data) {
+    if (data.includes(0) || !isUtf8(data)) finding('tag', 'binary file');
+    const content = data.toString();
+    const split = content.indexOf('\n\n');
+    if (split === -1) throw new Error('Missing tag header.');
+    const header = content.slice(0, split);
+    const target = /^object ([a-f0-9]{40,64})$/m.exec(header)?.[1];
+    if (!target) throw new Error('Missing tag target.');
+    const fingerprint = createHash('sha256').update(content.replace(/\n$/, '')).digest('hex');
+    if (!seen.has(fingerprint)) {
+      seen.add(fingerprint);
+      const tagger = /^tagger (.*) <([^<>\n]+)> \d+ [+-]\d{4}$/m.exec(header);
+      if (!tagger || !relay.test(tagger[2])) {
+        count++;
+        console.error('Annotated tag requires Git identity review before publication.');
+        if (strict) process.exitCode = 1;
+      }
+      const cleanHeader = tagger ? header.replace(tagger[0], () => tagger[1]) : header;
+      scan('tag', '', Buffer.from(cleanHeader + content.slice(split)));
+    }
+    return target;
+  }
+  return { inspect, count: () => count };
+}
+
+function auditReferences(git, refs, review) {
+  const seen = new Set();
+  let names = 0;
+  for (const ref of refs.toString().trim().split('\n')) {
+    if (!ref) continue;
+    let [hash, name] = ref.split(' ');
+    scan('ref', '', Buffer.from(name));
+    names++;
+    while (!seen.has(hash)) {
+      seen.add(hash);
+      const kind = git('cat-file', '-t', hash).toString().trim();
+      if (kind === 'commit') break;
+      if (kind === 'blob') {
+        scan('ref', '', git('cat-file', 'blob', hash));
+        break;
+      }
+      if (kind === 'tree') {
+        for (const entry of entries(git('ls-tree', '-rz', hash))) {
+          scan('ref', entry.name, entry.regular ? git('cat-file', 'blob', entry.hash) : null);
+        }
+        break;
+      }
+      if (kind !== 'tag') throw new Error('Unknown Git object.');
+      hash = review.inspect(git('cat-file', 'tag', hash));
+    }
+  }
+  console.log('Checked ' + names + ' local references, including annotated tags.');
+  return review.count();
+}
+
+function auditIdentities(records, strict) {
+  // Raw identities matter even if a mailmap hides them in ordinary log views.
+  let count = 0;
+  for (let i = 1; i + 1 < records.length; i += 3) {
     if (!relay.test(records[i]) || !relay.test(records[i + 1])) count++;
   }
   if (count) {
     console.error(`${count} commits require Git identity review before publication.`);
     if (strict) process.exitCode = 1;
   }
+  return count;
 }
 
-function auditGit() {
+// The encoding header applies to the message. Never let a Git output
+// preference or a lossy conversion decide which text gets scanned.
+// On a bad declaration, block the report and still check the raw bytes.
+function commitMessage(scope, fields, body) {
+  const declarations = fields.filter(field => /^encoding(?:\s|$)/i.test(field));
+  if (!declarations.length) return body;
+  const label = /^encoding ([A-Za-z0-9][A-Za-z0-9._-]*)$/.exec(declarations[0])?.[1].toLowerCase();
+  if (declarations.length !== 1 || !label) {
+    finding(scope, 'ambiguous commit encoding');
+    return body;
+  }
+  if (/^utf-?8$/.test(label)) return body;
+  function undecodable() {
+    // The ordinary scan already reports binary bytes in a raw fallback.
+    if (isUtf8(body) && !body.includes(0)) finding(scope, 'binary file');
+    return body;
+  }
+  // TextDecoder maps both ASCII and Latin-1 labels to Windows-1252.
+  if (/^(?:us-)?ascii$/.test(label)) return isAscii(body) ? body : undecodable();
+  if (/^(?:iso[-_]?8859[-_]1|latin-?1)$/.test(label)) return Buffer.from(body.toString('latin1'));
+
+  const name = label.replace(/^cp(125[0-8])$/, 'windows-$1');
+  let decoder;
+  try { decoder = new TextDecoder(name, { fatal: true, ignoreBOM: true }); }
+  catch { /* Unknown label or unavailable converter. */ }
+  if (!decoder?.fatal || decoder.encoding !== name || name.startsWith('utf-16') || name === 'x-user-defined') {
+    finding(scope, 'unsupported commit encoding');
+    return body;
+  }
+  try { return Buffer.from(decoder.decode(body)); }
+  catch { return undecodable(); }
+}
+
+function auditGit(git, commits, review) {
   if (git('rev-parse', '--is-shallow-repository').toString().trim() !== 'false') {
     throw new Error('Full history required');
   }
@@ -88,11 +202,21 @@ function auditGit() {
     scan('tracked', name, regular && lstatSync(name).isFile() ? readFileSync(name) : null);
   }
 
-  const commits = git('rev-list', '--all').toString().trim().split('\n').filter(Boolean);
   const seen = new Set();
   for (const commit of commits) {
     const scope = 'history ' + commit.slice(0, 8);
-    scan(scope, '', git('show', '-s', '--format=%B', commit));
+    const raw = git('cat-file', 'commit', commit);
+    const split = raw.indexOf('\n\n');
+    if (split < 0) throw new Error('Commit review required.');
+    // Split raw header bytes one-to-one. Author names may contain legacy
+    // bytes. Embedded tags retain their own bytes and one continuation
+    // space per line, independently of the enclosing commit's encoding.
+    const fields = raw.toString('latin1', 0, split).split(/\n(?! )/);
+    for (const field of fields) {
+      if (field.startsWith('mergetag ')) review.inspect(Buffer.from(field.slice(9).replaceAll('\n ', '\n'), 'latin1'));
+    }
+    const body = raw.subarray(split + 2);
+    scan(scope, '', commitMessage(scope, fields, body), body);
     for (const { regular, hash, name } of entries(git('ls-tree', '-rz', commit))) {
       const key = hash + ':' + name;
       if (seen.has(key)) continue;
@@ -114,10 +238,36 @@ function auditPackage(directory, name = '') {
 }
 
 try {
-  auditGit();
+  const { git, findings } = auditRepository(process.cwd());
+  for (const finding of findings) {
+    console.error(finding);
+    process.exitCode = 1;
+  }
+  // Still inspect the real parent chain and identities after an override.
+  const before = snapshot(git);
+  const records = before.log.toString().split('\0');
+  if (records.pop() !== '' || records.length % 3) throw new Error('Incomplete Git metadata.');
+  const commits = records.filter((value, i) => i % 3 === 0);
+  if (!commits.includes(before.head)) throw new Error('Missing revision.');
   const args = process.argv.slice(2);
-  auditIdentities(args.includes('--metadata'));
-  for (const directory of args.filter(arg => arg !== '--metadata')) auditPackage(directory);
+  const strict = args.includes('--metadata');
+  const review = tagReview(strict);
+  auditGit(git, commits, review);
+  const identityAdvisories = { commits: auditIdentities(records, strict), tags: auditReferences(git, before.refs, review) };
+  if (args.includes('--distribution')) {
+    if (args.some(arg => !['--metadata', '--distribution', '--with-example'].includes(arg))) throw new Error();
+    if (!process.exitCode) {
+      const { auditDistribution } = await import('./distribution.mjs');
+      const summary = await auditDistribution(process.cwd(), args.includes('--with-example'), before.head);
+      verifySnapshot(git, before);
+      const exclusions = ['Git history', 'Git metadata', 'Hosting configuration', 'Server dependencies',
+        'Documentation images', 'Credentials', 'Issue and PR text', 'Actions logs'];
+      console.log(JSON.stringify({ ...summary, identityAdvisories, exclusions }));
+    }
+  } else {
+    for (const directory of args.filter(arg => arg !== '--metadata')) auditPackage(directory);
+    if (strict) verifySnapshot(git, before);
+  }
 } catch {
   console.error('Privacy review incomplete. Check the full checkout, tracked files and requested package directories.');
   process.exitCode = 2;

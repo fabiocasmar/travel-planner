@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +15,7 @@ function fixture(t) {
   git('config', 'user.name', 'Fixture');
   git('config', 'user.email', ['fixture', 'users.noreply.github.com'].join('@'));
   git('config', 'commit.gpgsign', 'false');
+  git('config', 'tag.gpgsign', 'false');
   const write = (name, value) => writeFileSync(join(cwd, name), value);
   write('notes.md', 'Review the booking process.');
   git('add', 'notes.md');
@@ -134,6 +135,107 @@ test('only reviewed screenshots at their exact documentation paths pass the sour
   assert.match(scan().stderr, /history .*: unapproved screenshot/);
 });
 
+test('metadata review includes removed content, annotated tags and branch names without printing values', t => {
+  const { git, scan } = fixture(t);
+  const email = ['placeholder', 'example.invalid'].join('@');
+  const hint = ['ghp', 'a'.repeat(33)].join('_');
+  git('config', 'user.email', email);
+  git('tag', '-a', 'sample', '-m', 'Tag contains ' + hint);
+  git('branch', email);
+  git('config', 'user.email', ['fixture', 'users.noreply.github.com'].join('@'));
+  const { status, stdout, stderr } = scan('--metadata');
+  assert.equal(status, 1);
+  assert.match(stderr, /tag.*credential/);
+  assert.match(stderr, /ref.*email/);
+  assert.match(stderr, /tag.*identity/);
+  for (const value of [email, hint]) assert.ok(!(stdout + stderr).includes(value));
+});
+
+test('direct tree and blob refs cannot hide removed generated files', t => {
+  const { git, scan, write } = fixture(t);
+  const value = ['accessToken', '"concealed"'].join(' = ');
+  write('notes.md', value);
+  git('add', 'notes.md');
+  const tree = git('write-tree').toString().trim();
+  const blob = git('rev-parse', ':notes.md').toString().trim();
+  git('restore', '--staged', '--worktree', 'notes.md');
+  for (const object of [tree, blob]) {
+    git('update-ref', 'refs/snapshots/latest', object);
+    const { status, stderr } = scan();
+    assert.equal(status, 1);
+    assert.match(stderr, /ref.*credential/);
+    assert.doesNotMatch(stderr, /concealed/);
+  }
+});
+
+for (const mode of ['replacement', 'graft', 'custom graft']) test('original commits remain auditable with a local ' + mode, t => {
+  const { cwd, git, write } = fixture(t);
+  const base = git('rev-parse', 'HEAD').toString().trim();
+  const author = ['synthetic-author', 'example.invalid'].join('@');
+  const marker = ['accessToken', '"historical-marker"'].join(' = ');
+  write('notes.md', marker);
+  git('commit', '-qam', 'Fictional revision', '--author', 'Other <' + author + '>');
+  const original = git('rev-parse', 'HEAD').toString().trim();
+  write('notes.md', 'Clean');
+  git('commit', '-qam', 'Cleaned copy');
+  const env = { ...process.env };
+  if (mode === 'replacement') git('replace', original, base);
+  else {
+    const file = mode === 'graft' ? '.git/info/grafts' : '.git/fixture-grafts';
+    write(file, git('rev-parse', 'HEAD'));
+    if (mode === 'custom graft') env.GIT_GRAFT_FILE = join(cwd, file);
+  }
+  for (const args of [[], ['--metadata']]) {
+    const { status, stdout, stderr } = spawnSync(process.execPath, [script, ...args], { cwd, env, encoding: 'utf8' });
+    assert.equal(status, 1);
+    assert.match(stderr, mode === 'replacement' ? /replacement/i : /graft/i);
+    assert.match(stderr, /history .*credential/);
+    assert.match(stderr, /1 commits.*identity review/);
+    for (const text of [author, 'historical-marker', cwd]) assert.ok(!(stdout + stderr).includes(text));
+  }
+});
+
+test('object store overrides block a private audit even when pointing at the normal object store', t => {
+  const { cwd } = fixture(t);
+  for (const key of ['GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES']) {
+    const env = { ...process.env, [key]: join(cwd, '.git', 'objects') };
+    const result = spawnSync(process.execPath, [script], { cwd, env, encoding: 'utf8' });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /object directory/i);
+    assert.ok(!(result.stdout + result.stderr).includes(cwd));
+  }
+});
+
+test('signature display cannot contaminate the Git metadata and message inputs', t => {
+  const { cwd, git, scan } = fixture(t);
+  // A synthetic signature gives Git a reason to call its verifier without
+  // loading a maintainer key or changing a personal configuration file.
+  const base = git('cat-file', 'commit', 'HEAD').toString();
+  const sample = base.replace('\n\n', '\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n ZmFrZQ==\n -----END PGP SIGNATURE-----\n\n');
+  const commit = execFileSync('git', ['hash-object', '-w', '-t', 'commit', '--stdin'],
+    { cwd, stdio: 'pipe', input: sample }).toString().trim();
+  git('update-ref', 'HEAD', commit);
+  const verifier = join(cwd, '.git', 'test-verifier');
+  const invoked = join(cwd, '.git', 'checked-signature');
+  writeFileSync(verifier, '#!/bin/sh\n' +
+    'echo called >.git/checked-signature\n' +
+    'echo "Fixture diagnostic" >&2\nexit 1\n');
+  chmodSync(verifier, 0o700);
+  git('config', 'gpg.program', verifier);
+  git('config', 'log.showSignature', 'false');
+  const baseline = scan('--metadata');
+  assert.equal(baseline.status, 0);
+  git('config', 'log.showSignature', 'true');
+  git('log', '-1');
+  assert.equal(existsSync(invoked), true);
+  rmSync(invoked);
+  const result = scan('--metadata');
+  assert.equal(existsSync(invoked), false);
+  assert.equal(result.status, baseline.status, result.stderr);
+  assert.equal(result.stderr, baseline.stderr);
+  assert.equal(result.stdout, baseline.stdout);
+});
+
 test('a browser locator in a different file version never exempts current or archived references', t => {
   const { cwd, git, write, scan } = fixture(t);
   const path = 'cloud/tests/workspace.test.mjs';
@@ -169,4 +271,102 @@ test('a similar comment never exempts other offline reader versions from booking
   assert.equal(result.status, 1);
   assert.match(result.stderr, /history .*: booking/);
   assert.doesNotMatch(result.stderr, /derived lock/);
+});
+
+// Build raw objects to keep the stored byte sequences independent of the
+// machine locale. The email is synthetic and uses the required relay.
+function rawCommit({ cwd, git }, body, headers = [], author = Buffer.from('Fixture')) {
+  const source = name => git('rev-parse', name).toString().trim();
+  const identity = Buffer.from(' <' + ['fixture', 'users.noreply.github.com'].join('@') + '> 1700000000 +0000');
+  const data = Buffer.concat([
+    Buffer.from('tree ' + source('HEAD^{tree}') + '\nparent ' + source('HEAD') + '\nauthor '),
+    author, identity, Buffer.from('\ncommitter Fixture'), identity,
+    Buffer.from([...headers, '', ''].map(line => '\n' + line).join('')),
+    body,
+  ]);
+  const commit = execFileSync('git', ['hash-object', '-t', 'commit', '--literally', '-w', '--stdin'],
+    { cwd, input: data, stdio: 'pipe' }).toString().trim();
+  git('update-ref', 'HEAD', commit);
+  return commit.slice(0, 8);
+}
+
+test('declared legacy commit messages and names pass without changing the source or metadata review', t => {
+  const repo = fixture(t);
+  const name = Buffer.from('Café', 'latin1');
+  rawCommit(repo, Buffer.from('Plain message'), ['encoding ISO-8859-1'], name);
+  rawCommit(repo, Buffer.from('Café\n', 'latin1'), ['encoding ISO-8859-1']);
+  rawCommit(repo, Buffer.from('Clean \x96 note', 'latin1'), ['encoding Windows-1252']);
+  rawCommit(repo, Buffer.from('Ordinary UTF-8 · Café'), ['encoding UTF-8']);
+  const head = repo.git('rev-parse', 'HEAD');
+  for (const args of [[], ['--metadata']]) {
+    const result = repo.scan(...args);
+    assert.equal(result.status, 0);
+    assert.equal(result.stderr.length, 0);
+    assert.deepEqual(repo.git('rev-parse', 'HEAD'), head);
+  }
+});
+
+test('legacy message decoding finds a credential separated by nonbreaking spaces without printing the text', t => {
+  const repo = fixture(t);
+  const marker = 'synthetic-legacy-value';
+  const body = ['Café\npass', 'word\u00a0=\u00a0"', marker, '"'].join('');
+  const id = rawCommit(repo, Buffer.from(body, 'latin1'), ['encoding ISO-8859-1']);
+  repo.git('commit', '--allow-empty', '-qm', 'Later revision');
+  for (const args of [[], ['--metadata']]) {
+    const { status, stdout, stderr } = repo.scan(...args);
+    assert.equal(status, 1);
+    assert.ok(stderr.includes('history ' + id + ': credential'));
+    assert.ok(!stderr.includes('binary file'));
+    assert.ok(![marker, 'Café', 'pass' + 'word'].some(text => (stdout + stderr).includes(text)));
+  }
+});
+
+test('undecodable, unsupported and ambiguous commit messages fail privately with their own scope', t => {
+  const repo = fixture(t);
+  const malformed = Buffer.from([0xC3, 0x28]);
+  const text = Buffer.from('Private example sentence');
+  const cases = [
+    [malformed, [], 'binary file'],
+    [malformed, ['encoding UTF-8'], 'binary file'],
+    [Buffer.from('Café'), ['encoding US-ASCII'], 'binary file'],
+    [text, ['encoding unrecognized-charset'], 'unsupported commit encoding'],
+    [text, ['encoding ISO-8859-1', 'encoding UTF-8'], 'ambiguous commit encoding'],
+    [text, ['encoding UTF-8', 'encoding UTF-8'], 'ambiguous commit encoding'],
+    [text, ['encoding UTF-8\n continuation'], 'ambiguous commit encoding'],
+    [text, ['encoding UTF-16LE'], 'unsupported commit encoding'],
+    [Buffer.from([0x81]), ['encoding Shift_JIS'], 'binary file'],
+    [Buffer.from('broken\0message'), ['encoding ISO-8859-1'], 'binary file'],
+  ];
+  const expected = cases.map(([body, fields, category]) => 'history ' + rawCommit(repo, body, fields) + ': ' + category);
+  const result = repo.scan('--metadata');
+  assert.equal(result.status, 1);
+  for (const finding of expected) assert.ok(result.stderr.includes(finding), finding);
+  for (const item of ['unrecognized-charset', 'Private example sentence', 'continuation', 'broken']) {
+    assert.ok(!(result.stdout + result.stderr).includes(item));
+  }
+});
+
+test('a Latin-1 commit keeps the embedded signed tag in UTF-8 and ignores its internal encoding text', t => {
+  const repo = fixture(t);
+  const target = repo.git('rev-parse', 'HEAD').toString().trim();
+  const relay = ['fixture', 'users.noreply.github.com'].join('@');
+  const tag = ['object ' + target, 'type commit', 'tag archived', 'tagger Fixture <' + relay + '> 1700000000 +0000',
+    '', 'encoding UTF-8', ['pass', 'word\u00a0=\u00a0"synthetic-tag-value"'].join(''),
+    '-----BEGIN SSH SIGNATURE-----', 'ZmFrZQ==', '-----END SSH SIGNATURE-----'];
+  rawCommit(repo, Buffer.from('Café', 'latin1'), ['encoding ISO-8859-1', 'mergetag ' + tag.join('\n ')]);
+  const result = repo.scan('--metadata');
+  assert.equal(result.status, 1);
+  assert.ok(result.stderr.includes('tag: credential'));
+  assert.ok(!result.stderr.includes('ambiguous commit encoding'));
+  assert.ok(!(result.stdout + result.stderr).includes('synthetic-tag-value'));
+});
+
+test('a legacy declaration cannot hide a sensitive pattern also readable as UTF-8', t => {
+  const repo = fixture(t);
+  const body = Buffer.from(['pass', 'word\u00a0=\u00a0"synthetic-dual-value"'].join(''));
+  const id = rawCommit(repo, body, ['encoding ISO-8859-1']);
+  const result = repo.scan('--metadata');
+  assert.equal(result.status, 1);
+  assert.ok(result.stderr.includes('history ' + id + ': credential'));
+  assert.ok(!(result.stdout + result.stderr).includes('synthetic-dual-value'));
 });

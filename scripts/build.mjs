@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { join, relative, sep } from 'node:path';
+import { join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { privateCategories } from './privacy-rules.mjs';
@@ -66,12 +66,6 @@ const example = {
   label: 'View New York example',
 };
 
-function read(root, name) {
-  const path = join(root, name);
-  if (realpathSync(path) !== path) throw new Error('Linked build input.');
-  return readFileSync(path, 'utf8');
-}
-
 // Review new literals here and in the final bundle, before writing anything.
 function checkCore(text) {
   const fixedValues = [
@@ -85,17 +79,24 @@ function checkCore(text) {
   return text;
 }
 
-export async function buildClient(directory, { withExample = false, hosted = false } = {}) {
+export async function buildClient(directory, { withExample = false, hosted = false, write = true, verifyInput } = {}) {
   if (hosted && withExample) throw new Error('Hosted builds exclude examples.');
   const root = realpathSync(directory);
   const src = join(root, 'src');
+  function read(name) {
+    const path = join(root, name);
+    if (realpathSync(path) !== path) throw new Error('Linked build input.');
+    const bytes = readFileSync(path);
+    verifyInput?.(relative(root, path).split(sep).join('/'), bytes);
+    return bytes.toString('utf8');
+  }
   const files = new Map();
-  files.set('LICENSE', checkCore(read(root, 'LICENSE')));
-  for (const name of assets) files.set(name, checkCore(read(root, 'src/ui/' + name)));
+  files.set('LICENSE', checkCore(read('LICENSE')));
+  for (const name of assets) files.set(name, checkCore(read('src/ui/' + name)));
 
   const result = await build({
     absWorkingDir: root, entryPoints: ['src/app.mjs'], bundle: true, write: false,
-    inject: ['src/integrations/browser-uuid.mjs'],
+    inject: ['src/integrations/browser-uuid.mjs'], tsconfigRaw: {},
     format: 'iife', platform: 'browser', logLevel: 'silent', target: 'es2022',
     plugins: [{
       name: 'client-inputs',
@@ -115,10 +116,16 @@ export async function buildClient(directory, { withExample = false, hosted = fal
           const replacement = hostedAliases.get(relative(src, join(resolveDir, path)).split(sep).join('/'));
           if (replacement) return { path: join(src, replacement) };
         });
+        // Resolve the remaining relative imports directly. Ambient package
+        // aliases and compiler settings must not change the reviewed graph.
+        builder.onResolve({ filter: /.*/ }, ({ importer, path, resolveDir }) => {
+          if (importer && !path.startsWith('./') && !path.startsWith('../')) throw new Error('Unlisted client module.');
+          return { path: resolve(resolveDir, path) };
+        });
         builder.onLoad({ filter: /.*/ }, ({ path }) => {
           const name = relative(src, path).split(sep).join('/');
           if (!modules.includes(name) && !(hosted && hostedModules.has(name))) throw new Error('Unlisted client module.');
-          return { contents: checkCore(read(root, 'src/' + name)), loader: 'js' };
+          return { contents: checkCore(read('src/' + name)), loader: 'js' };
         });
       },
     }],
@@ -127,7 +134,7 @@ export async function buildClient(directory, { withExample = false, hosted = fal
 
   const included = withExample && existsSync(join(root, example.path));
   if (included) {
-    const data = validateTemplate(JSON.parse(read(root, example.path)));
+    const data = validateTemplate(JSON.parse(read(example.path)));
     const json = JSON.stringify(data);
     if (privateCategories(json).length) throw new Error('Private data in example.');
     // Classic scripts load from disk without a server or cross-origin fetch.
@@ -142,9 +149,10 @@ export async function buildClient(directory, { withExample = false, hosted = fal
       .replace('data-storage="local"', 'data-storage="cloud"')
       .replace("default-src 'none';", "default-src 'none'; manifest-src 'self'; worker-src 'self'; connect-src 'self' https://tile.openstreetmap.org https://api.open-meteo.com/v1/forecast;")
       .replace('Local mode', 'Cloud'));
-    files.set('styles.css', files.get('styles.css') + '\n' + checkCore(read(root, 'src/ui/hosted.css')));
+    files.set('styles.css', files.get('styles.css') + '\n' + checkCore(read('src/ui/hosted.css')));
     return files;
   }
+  if (!write) return files;
   const output = join(root, 'dist');
   rmSync(output, { force: true, recursive: true });
   mkdirSync(output);
