@@ -104,13 +104,15 @@ export function ideaPanel(trip, index, save, preferences) {
     actions.append(button(t('Next adventure'), () => adventureForm(trip, save)));
   }
   const message = tripAlert(trip, 'archive');
-  actions.append(button(archived ? t('Unarchive') : t('Archive'), async () => {
+  const archive = button(archived ? t('Unarchive') : t('Archive'), () => message.run(async () => {
     try {
       await change({ archived: !archived });
     } catch (error) {
       message.show(() => feedback(error.message) || t('Could not change archive status.'));
     }
-  }, 'quiet'));
+  }), 'quiet');
+  message.bindPending(busy => { archive.disabled = busy; });
+  actions.append(archive);
   heading.append(actions);
   panel.append(heading, message.node);
   if (timeWindow && !trip.startDate) panel.append(el('p', timeWindow));
