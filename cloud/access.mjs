@@ -43,6 +43,20 @@ function storedPermissions(value) {
   }
 }
 
+// Replacing a live invitation with the same rights still rotates the
+// code. An expired or invalid offer must be treated as a new invitation.
+function sameInvitation(offer, role, permissions, issuedAt) {
+  if (offer?.role !== role || !Number.isSafeInteger(offer.expiresAt) || offer.expiresAt <= issuedAt
+      || typeof offer.digest !== 'string' || !/^[0-9a-f]{64}$/.test(offer.digest)) return false;
+  try {
+    const previous = guestPermissions(offer.permissions);
+    return previous.spending === permissions.spending && previous.reservations === permissions.reservations;
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    return false;
+  }
+}
+
 function validUid(uid) {
   return typeof uid === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(uid) && !/^__.*__$/.test(uid);
 }
@@ -149,18 +163,21 @@ function adapter(app, verifyIdToken, now) {
 
   async function issueInvitation(token, tripId, input) {
     requireFields(input, ['recipientUid', 'role', ...['ttlMs', 'permissions'].filter(key => Object.hasOwn(input, key))]);
-    const optional = input.permissions === undefined ? {} : { permissions: guestPermissions(input.permissions) };
+    const permissions = guestPermissions(input.permissions);
+    const optional = input.permissions === undefined ? {} : { permissions };
     const { recipientUid, role, ttlMs = dayMs } = input;
     requireAccess(shareable(role) && Number.isSafeInteger(ttlMs) && ttlMs > 0 && ttlMs <= 7 * dayMs);
-    return withTrip(token, tripId, 'owner', scope => {
+    return withTrip(token, tripId, 'owner', async scope => {
       const { tx, uid } = scope;
       requireAccess(uid !== recipientUid);
       const { invitation } = refs(tripId, recipientUid);
+      const previous = (await tx.get(invitation)).data();
       const code = randomBytes(32).toString('base64url');
-      const expiresAt = now() + ttlMs;
+      const issuedAt = now();
+      const expiresAt = issuedAt + ttlMs;
       // One slot per recipient. Replacing it invalidates every older code.
       tx.set(invitation, { role, ...optional, expiresAt, digest: digest(tripId, recipientUid, code).toString('hex') });
-      recordAccess(scope, 'invited');
+      if (!sameInvitation(previous, role, permissions, issuedAt)) recordAccess(scope, 'invited');
       return { code, expiresAt };
     });
   }
