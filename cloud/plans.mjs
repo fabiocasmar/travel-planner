@@ -336,7 +336,6 @@ async function applyOperation(trip, op, scope) {
     }
     case 'move':
       fields(op, ['visitId', 'dayId'], ['index', 'confirmed']);
-      if (scope.role !== 'owner') editableVisit(trip, op.visitId);
       return moveVisit(trip, op.visitId, op.dayId, { index: op.index, confirmed: op.confirmed });
     case 'edit':
       fields(op, ['visitId', 'changes'], ['confirmed']);
@@ -509,7 +508,11 @@ export async function applySharedRequest(scope, input) {
   }
   // Keep the service boundary as narrow as the phone endpoint, including
   // replays. A guest schedule patch needs a fresh reviewed operation.
-  if (type === 'edit' && scope.role !== 'owner') requireFields(changes, ['name']);
+  if (scope.role !== 'owner') {
+    if (type === 'edit') requireFields(changes, ['name']);
+    if (type === 'add') requireFields(visit, ['name']);
+    check(type !== 'move', 'Review a move before saving.');
+  }
   validateId(request.key);
   const hash = digest(type === 'reschedule' ? [request, scope.membershipVersion] : request);
   const { tx, trip, role, uid } = scope;

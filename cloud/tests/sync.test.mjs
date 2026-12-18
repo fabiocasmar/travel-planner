@@ -1990,3 +1990,28 @@ test('an owner settlement invalidates an itinerary preview and survives a review
   assert.deepEqual(restored.balances, settled.balances);
   assert.deepEqual(restored.spending, settled.spending);
 });
+
+test('an editor must acknowledge a domain scheduling warning even without a change of time zone', async t => {
+  const source = createTrip({ title: 'Short trip', startDate: '2033-03-13', endDate: '2033-03-14' });
+  const [today, tomorrow] = source.days;
+  let local = addVisit(source, today.dayId, { name: 'Library', time: '09:00', timeZone: 'UTC', durationMinutes: 20 });
+  local = addVisit(local, tomorrow.dayId, { name: 'Gallery', time: '11:00', timeZone: 'Asia/Tokyo', durationMinutes: 20 });
+  const { visitId } = local.days[0].visits[0];
+  local = configureRoute(local, { stops: [{ visitId, alwaysOpen: true }] });
+  const { trip, phone } = await fixture(t, { local });
+  const { page, tap, fill, text } = await phone('partner');
+  await tap('Edit schedule Library');
+  await fill('Local time', '09:30');
+  await tap('Review schedule');
+  const draft = page.locator('#draft');
+  const save = draft.getByRole('button', { name: 'Save schedule' });
+  await save.waitFor();
+  assert.match(await draft.innerText(), /Check local times across different time zones/);
+  assert.doesNotMatch(await draft.innerText(), /Gallery|Tokyo|11:00/);
+  assert.ok(await save.isDisabled());
+  assert.equal((await plans.load('host', trip.tripId)).trip.revision, trip.revision);
+  await draft.getByLabel('I reviewed the scheduling warnings.').check();
+  await save.tap();
+  await text('Revision 2');
+  assert.equal((await plans.load('host', trip.tripId)).trip.days[0].visits[0].time, '09:30');
+});

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { createEmulatorAccess } from '../access.mjs';
-import { createCloudTrips, baseOf } from '../plans.mjs';
+import { applySharedRequest, createCloudTrips, baseOf } from '../plans.mjs';
+import { digest } from '../records.mjs';
 import { configureRoute } from '../../src/domain/routes.mjs';
 import { saveReservation } from '../../src/domain/reservations.mjs';
 import { moveVisit } from '../../src/domain/visits.mjs';
@@ -196,11 +197,16 @@ test('a restricted editor cannot restore a fare, including a known zero, or undo
     // With no location, renaming also invalidates the saved fare.
     await assert.rejects(send('route', { ...edit, changes: { name: 'New name' } }), /protected details/);
     assert.equal((await load()).routeData.legs[0].estimateMinor, amount);
-    await send('finance', { type: 'add', dayId, visit: { name: 'Extra stop', estimateMinor: amount } });
+    const priced = { type: 'add', dayId, visit: { name: 'Extra stop', estimateMinor: amount } };
+    await assert.rejects(send('finance', priced), /Unexpected record fields/);
+    await send('owner', priced);
     assert.equal((await plans.load('route', tripId)).trip.undo, null);
     await assert.rejects(send('route', undo), /Undo is unavailable|access denied/);
     await send('owner', undo);
-    const moved = await send('route', { type: 'move', visitId: visit.visitId, dayId: trip.days[1].dayId });
+    const schedule = await plans.reviewSchedule('route', tripId, {
+      base: baseOf(await load()), dayId: trip.days[1].dayId, visitId: visit.visitId, changes: {},
+    });
+    const moved = await send('route', { ...schedule.operation, confirmed: true });
     assert.equal(moved.trip.undo, 'edit');
     await send('route', undo);
     assert.deepEqual((await load()).days, trip.days);
@@ -289,4 +295,74 @@ test('the schedule service protects a booked slot even when the stop moved more 
     key: 'blocked', base, operation: { type: 'reschedule', ...details, review: 'invented', confirmed: true },
   }));
   assert.deepEqual((await plans.load('owner', trip.tripId)).trip, trip);
+});
+
+for (const kind of ['moves', 'additions']) {
+  test('the schedule service denies raw guest ' + kind + ' before receipts even with confirmation', async () => {
+    const local = outline();
+    const [first, second] = local.days;
+    const { visitId } = first.visits[0];
+    Object.assign(first.visits[0], { time: '12:10', timeZone: 'UTC', durationMinutes: 30 });
+    const route = addVisit(local, second.dayId, { name: 'Ferry', time: '12:00', durationMinutes: 60, timeZone: 'UTC' });
+    const booked = saveReservation(route, {
+      visitId: route.days[1].visits[0].visitId, dayId: second.dayId, date: second.date, time: '12:00', timeZone: 'UTC',
+      attendeeIds: [local.participants[0].id], status: 'confirmed', deadline: '',
+      amountMinor: 0, depositMinor: 0, penaltyMinor: 0, feeMinor: 0, providerReference: 'Hidden reference', paymentIds: [],
+    });
+    const { trip } = await plans.migrate('owner', booked);
+    const { tripId } = trip;
+    const base = baseOf(trip);
+    const requests = db.doc('trips/' + tripId).collection('requests');
+    for (const actor of ['route', 'finance']) {
+      const permissions = { spending: actor === 'finance', reservations: actor === 'finance' };
+      const invite = await access.issueInvitation('owner', tripId, { recipientUid: actor, role: 'editor', permissions });
+      await access.redeemInvitation(actor, tripId, invite.code);
+      const add = extra => ({ type: 'add', dayId: second.dayId, visit: { name: 'Walk', ...extra }, confirmed: true });
+      const move = { type: 'move', visitId, dayId: second.dayId, confirmed: true };
+      const submit = input => plans.apply(actor, tripId, input);
+      const direct = input => access.withTrip(actor, tripId, 'edit', scope => applySharedRequest(scope, input));
+      for (const operation of kind === 'additions' ? [add({ time: '12:10', timeZone: 'UTC', fixed: true, durationMinutes: 60 }),
+        add({ fixed: false }), add({ time: '10:00' }), add({ timeZone: 'UTC' }), add({ durationMinutes: 20 }),
+        add({ location: 'Hill' }), add({ city: 'Harbor' }), add({ mode: 'bus' }), add({ estimateMinor: 0 })] : [move,
+        { ...move, dayId: trip.days[2].dayId, confirmed: false }]) {
+        const input = { key: crypto.randomUUID(), base, operation };
+        const row = requests.doc(digest([actor, input.key]));
+        await assert.rejects(submit(input), /Unexpected record fields|Review a move|access denied/);
+        await assert.rejects(direct(input), /Unexpected record fields|Review a move|access denied/);
+        assert.equal((await row.get()).exists, false);
+      }
+      // A matched receipt left by an older service cannot authorize a new request.
+      const operation = kind === 'additions' ? add({ fixed: true }) : move;
+      const input = { key: crypto.randomUUID(), base, operation };
+      await requests.doc(digest([actor, input.key])).set({ hash: digest(input), revision: base.revision });
+      await assert.rejects(submit(input), /Unexpected record fields|Review a move/);
+      await assert.rejects(direct(input), /Unexpected record fields|Review a move/);
+    }
+    assert.deepEqual((await plans.load('owner', tripId)).trip, trip);
+  });
+}
+
+test('the schedule service keeps guest name-only additions and reviewed approvals plus owner moves and scheduled additions', async () => {
+  const { trip } = await plans.migrate('owner', outline());
+  const { tripId, days: [first, second] } = trip;
+  const invitation = await access.issueInvitation('owner', tripId, { recipientUid: 'guest', role: 'editor' });
+  await access.redeemInvitation('guest', tripId, invitation.code);
+  const apply = (actor, plan, key, operation) => plans.apply(actor, tripId, { key, base: baseOf(plan), operation });
+  const simple = { type: 'add', dayId: first.dayId, visit: { name: 'Pier' } };
+  const added = await apply('guest', trip, 'simple', simple);
+  assert.equal(added.trip.days[0].visits.at(-1).name, 'Pier');
+  assert.equal((await apply('guest', trip, 'simple', simple)).replayed, true);
+  const { visitId } = added.trip.days[0].visits.at(-1);
+  const full = (await plans.load('owner', tripId)).trip;
+  const move = { visitId, dayId: second.dayId };
+  const proposal = makeProposal(full, [{ type: 'moveVisit', ...move }], 'proposal');
+  const preview = await plans.preview('guest', tripId, proposal);
+  const approved = await apply('guest', full, 'approved', { type: 'approve', preview });
+  assert.equal(approved.trip.days[1].visits.at(-1).visitId, visitId);
+  const moved = await apply('owner', approved.trip, 'move', { type: 'move', visitId, dayId: first.dayId });
+  assert.equal(moved.trip.days[0].visits.at(-1).visitId, visitId);
+  const scheduled = await apply('owner', moved.trip, 'scheduled', { type: 'add', dayId: second.dayId,
+    visit: { name: 'Lunch', time: '13:00', timeZone: 'UTC', fixed: true, durationMinutes: 30, estimateMinor: 20 } });
+  assert.equal(scheduled.trip.days[1].visits[0].fixed, true);
+  assert.equal(scheduled.trip.days[1].visits[0].estimateMinor, 20);
 });

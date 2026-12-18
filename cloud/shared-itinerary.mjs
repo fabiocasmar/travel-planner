@@ -5,7 +5,7 @@ import { activeReservation } from '../src/domain/reserved-stops.mjs';
 import { knownMode } from '../src/domain/route-data.mjs';
 import { dayRules, routeClock, validateRoute } from '../src/domain/routes.mjs';
 import { validateId } from '../src/domain/validation.mjs';
-import { editVisit, upcomingVisits } from '../src/domain/visits.mjs';
+import { editVisit, upcomingVisits, visitWarnings } from '../src/domain/visits.mjs';
 
 const allowed = ['time', 'timeZone', 'durationMinutes', 'location', 'city', 'mode'];
 
@@ -70,12 +70,23 @@ export function reviewSchedule(trip, { dayId, visitId, changes }, permissions = 
   if (source.dayId === dayId && Object.keys(changes).every(key => changes[key] === visit[key])) {
     throw new TypeError('Choose a different time, day or destination.');
   }
+  const warnings = new Set(), blockers = new Set();
+  // Match the local editor's confirmation checks before building its
+  // proposed edit. A transport-only change does not move an activity.
+  const moved = source.dayId !== dayId || Object.entries(changes)
+    .some(([key, value]) => key !== 'mode' && visit[key] !== value);
+  if (moved) {
+    const warning = visitWarnings(guestPlanningView(trip, permissions), dayId, { ...visit, ...changes });
+    // The visit itself cannot be booked. Keep the fixed time-zone warning
+    // and replace any overlap diagnosis containing another activity's name.
+    const zones = 'Check local times across different time zones.';
+    if (warning) warnings.add(warning === zones ? zones : 'This activity overlaps another visit.');
+  }
   // A single domain edit captures both the field patch and a day move in
   // one undo record. Recompute every warning before approval in Firestore.
   const next = editVisit(trip, visitId, changes, { dayId, confirmed: true });
   const day = next.days.find(item => item.dayId === dayId);
   const updated = day.visits.find(item => item.visitId === visitId);
-  const warnings = new Set(), blockers = new Set();
   if (visit.timeZone !== updated.timeZone || dayRules(trip, source).timeZone !== dayRules(next, day).timeZone) {
     warnings.add('The time zone changed. Check the local time.');
   }

@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { addVisit, createTrip } from '../../src/domain/trips.mjs';
 import { saveReservation } from '../../src/domain/reservations.mjs';
-import { confirmVisit, moveVisit, postponeVisit, undoRoute } from '../../src/domain/visits.mjs';
+import { configureRoute } from '../../src/domain/routes.mjs';
+import { confirmVisit, editVisit, moveVisit, postponeVisit, undoRoute } from '../../src/domain/visits.mjs';
 import { reviewSchedule } from '../shared-itinerary.mjs';
 
 function weekend() {
@@ -113,4 +114,25 @@ test('a moved or postponed booking occupies its reserved day using that day’s 
     assert.deepEqual(review(second, '14:30').blockers, []);
     assert.deepEqual(review(first, '15:10').blockers, []);
   }
+});
+
+test('domain scheduling warnings include an adjacent zone even on a verified route with unchanged local zone', () => {
+  const { trip, first, second, visit } = weekend();
+  second.visits[0].timeZone = 'Asia/Tokyo';
+  second.visits[0].name = 'Sensitive name';
+  const { visitId } = visit;
+  const clean = configureRoute(trip, { stops: [{ visitId, alwaysOpen: true }] });
+  const changes = { time: '09:30' };
+  assert.throws(() => editVisit(clean, visitId, changes), /different time zones/);
+  const review = reviewSchedule(clean, { dayId: first.dayId, visitId, changes });
+  assert.deepEqual(review.blockers, []);
+  assert.deepEqual(review.warnings, ['Check local times across different time zones.']);
+  assert.doesNotMatch(JSON.stringify(review.warnings), /Sensitive|Tokyo|11:00/);
+  const sameZone = structuredClone(clean);
+  sameZone.days[1].visits[0].timeZone = visit.timeZone;
+  assert.deepEqual(reviewSchedule(sameZone, { dayId: first.dayId, visitId, changes }).warnings, []);
+  assert.deepEqual(reviewSchedule(clean, { dayId: first.dayId, visitId, changes: { mode: 'bus' } }).warnings, []);
+  const overlap = reviewSchedule(sameZone, { dayId: second.dayId, visitId, changes: { time: '11:05' } });
+  assert.equal(overlap.warnings.filter(text => text === 'This activity overlaps another visit.').length, 1);
+  assert.doesNotMatch(JSON.stringify(overlap.warnings), /Sensitive|11:00/);
 });
