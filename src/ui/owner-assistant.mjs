@@ -27,7 +27,7 @@ export function assistantButton(tripId, readTrip, openTrip) {
     const status = el('p', t('Checking assistant support…'));
     status.role = 'status';
     status.tabIndex = -1;
-    let busy = false;
+    let busy = false, checkVersion = 0;
     function lock(value) {
       busy = exit.disabled = value;
       if (management.isConnected) {
@@ -69,33 +69,41 @@ export function assistantButton(tripId, readTrip, openTrip) {
       notice.focus();
     }
 
+    async function revokeAccess(grant) {
+      if (!current() || busy) return;
+      lock(true);
+      try {
+        // The server compares this reference inside the delete transaction.
+        // Fetching a replacement here could revoke a different grant.
+        if (!/^[a-f0-9]{64}$/.test(grant)) throw new Error();
+        const result = await request({ action: 'revokeAssistant', tripId, grant }, { deferSignIn: true });
+        if (result.revoked !== true) throw new Error();
+        if (current()) accessNotice('Chat access revoked.');
+      } catch {
+        if (current()) accessNotice('Revocation unconfirmed. Check access to this trip again.', true);
+      } finally { lock(false); }
+    }
+
     async function checkAccess(onDemand = false) {
       if (!current() || busy) return;
+      const version = ++checkVersion;
+      const active = () => current() && management.isConnected && version === checkVersion;
       management.replaceChildren();
       try {
-        const { grant } = await request({ action: 'assistantStatus', tripId });
-        if (!current() || !management.isConnected) return;
+        const { grant } = await request({ action: 'assistantStatus', tripId }, { deferSignIn: true });
+        if (!active()) return;
         if (grant === null) {
           if (onDemand) accessNotice('No active chat access for this trip.');
           return;
         }
         if (!/^[a-f0-9]{64}$/.test(grant)) throw new Error();
-        const revoke = button(t('Revoke chat access'), async () => {
-          if (!current() || busy) return;
-          lock(true);
-          try {
-            const result = await request({ action: 'revokeAssistant', tripId, grant });
-            if (result.revoked !== true) throw new Error();
-            if (current()) accessNotice('Chat access revoked.');
-          } catch {
-            if (current()) accessNotice('Revocation unconfirmed. Check access to this trip again.', true);
-          } finally { lock(false); }
-        });
+        const revoke = button(t('Revoke chat access'), () => revokeAccess(grant));
+        if (onDemand) accessNotice('Chat access is active for this trip.');
         management.append(revoke);
         if (onDemand) revoke.focus();
       } catch (error) {
-        if (!current() || !management.isConnected) return;
-        if (onDemand) accessNotice(unavailable, true);
+        if (!active()) return;
+        if (onDemand) accessNotice('Could not verify chat access for this trip. Check access again.', true);
         else if (error.status !== 403) management.append(retryAccess());
       }
     }
@@ -106,6 +114,7 @@ export function assistantButton(tripId, readTrip, openTrip) {
 
     async function useTrip(capabilities) {
       if (!current() || busy) return;
+      checkVersion++;
       management.remove();
       lock(true);
       content.replaceChildren();
@@ -134,8 +143,21 @@ export function assistantButton(tripId, readTrip, openTrip) {
           retry: reload,
         };
         status.textContent = '';
+        let displayedGrant;
+        function revoke() {
+          if (!current() || busy) return;
+          // Discard the old provider panel, pairing and proposal before
+          // waiting. The shared selection could now belong to another tab.
+          management.replaceChildren();
+          status.before(management);
+          offerSetup(capabilities);
+          return revokeAccess(displayedGrant);
+        }
         mountRemoteChat(content, {
-          state, client, ownerSetup: { capabilities, lock }, onStatus() {},
+          state, client, ownerSetup: { capabilities, lock, revoke },
+          onStatus(result) {
+            if (Object.hasOwn(result, 'grant')) displayedGrant = result.grant;
+          },
           beginApproval() {
             return outcome => {
               if (!current() || outcome === 'accepted') return;
@@ -150,6 +172,14 @@ export function assistantButton(tripId, readTrip, openTrip) {
       finally { lock(false); }
     }
 
+    function offerSetup(capabilities) {
+      status.textContent = t('This site supports remote MCP and OAuth. Use your own assistant account.');
+      content.replaceChildren(el('p', t('Selecting this trip changes the shared view in this browser. Other tabs may need to reconnect.')),
+        el('p', t('When you grant access and connect your account, the assistant can read the data you select.')),
+        button(t('Use this trip'), () => useTrip(capabilities)));
+      content.lastElementChild.disabled = busy;
+    }
+
     void checkAccess();
     try {
       if (!window.isSecureContext || !crypto.randomUUID) throw new Error();
@@ -160,11 +190,7 @@ export function assistantButton(tripId, readTrip, openTrip) {
       if (!result.ok) throw new Error();
       const capabilities = assistantCapabilities(location.origin, await result.json());
       if (!current()) return;
-      status.textContent = t('This site supports remote MCP and OAuth. Use your own assistant account.');
-      content.append(el('p', t('Selecting this trip changes the shared view in this browser. Other tabs may need to reconnect.')),
-        el('p', t('No data is shared with an assistant until you grant access and connect from your account.')),
-        button(t('Use this trip'), () => useTrip(capabilities)));
-      content.lastElementChild.disabled = busy;
+      offerSetup(capabilities);
     } catch { if (current()) status.textContent = t(unavailable); }
   }
   return opener;

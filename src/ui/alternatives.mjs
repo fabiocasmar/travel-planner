@@ -259,7 +259,8 @@ function openComparison(trip, { storage, preferences, openTrip, reportCopy }) {
       name.lastChild.readOnly = true;
       message.textContent = t('Creating private trip…');
       try {
-        const created = await startAlternative({ choices: choices.map(choice => choice.ref), winner, copyId, title });
+        const selection = { choices: choices.map(choice => choice.ref), winner, copyId, title };
+        const created = await startAlternative(selection, document.documentElement.lang);
         if (!dialog.open) return reportCopy();
         dialog.close();
         await openTrip(created.tripId);

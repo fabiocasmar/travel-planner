@@ -92,7 +92,8 @@ export async function loadAlternative(storage, id, revision) {
 
 // Read every reviewed source and add the copy inside one IndexedDB
 // transaction. No outstanding asynchronous work can close the transaction.
-export async function startAlternative(selection) {
+export async function startAlternative(selection, language) {
+  const translate = domainTranslator(language);
   const chosen = structuredClone(selection);
   validateSelection(chosen);
   let db;
@@ -114,7 +115,7 @@ export async function startAlternative(selection) {
         try {
           const persisted = new Map();
           for (const [id, read] of reads) persisted.set(id, { trip: read.trip.result, list: read.list?.result });
-          result = prepareTrip(buildAlternative(chosen, persisted), null);
+          result = prepareTrip(buildAlternative(chosen, persisted, translate), null);
           result.revision = (sequence.result ?? 0) + 1;
           trips.add(result);
           meta.put(result.revision, 'revision');

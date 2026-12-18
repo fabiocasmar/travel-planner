@@ -5,10 +5,11 @@ import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright-core';
 import { buildClient } from '../../scripts/build.mjs';
 import { emptyScenarios, upsertScenario } from '../../src/domain/scenarios.mjs';
-import { alternativesFixture, estimate } from '../alternatives-fixture.mjs';
+import { planner } from '../../src/i18n/planner.mjs';
+import { alternativesFixture, copyInSpanish, estimate, withPrivateEstimate } from '../alternatives-fixture.mjs';
 import { workspace } from '../client-fixture.mjs';
 
-test('compare two saved itineraries and a scenario offline and start independently from the chosen plan', async t => {
+async function openFixture(t, input) {
   const { root, dist } = workspace(t);
   await buildClient(root);
   const browser = await chromium.launch();
@@ -19,7 +20,6 @@ test('compare two saved itineraries and a scenario offline and start independent
   page.on('request', request => { if (!request.url().startsWith('file:')) errors.push('External request'); });
   page.on('pageerror', error => errors.push(error.name));
   await page.goto(pathToFileURL(join(dist, 'index.html')).href);
-  const input = alternativesFixture();
   const query = async (action, data) => page.evaluate(({ action, data }) => new Promise((resolve, reject) => {
     const open = indexedDB.open('travel-planner:trips:' + location.pathname, 1);
     open.onsuccess = () => {
@@ -44,6 +44,12 @@ test('compare two saved itineraries and a scenario offline and start independent
   const original = await query('seed', input);
   await page.reload();
   await page.getByRole('button', { name: input.first.title, exact: true }).click();
+  return { page, query, original, errors };
+}
+
+test('compare two saved itineraries and a scenario offline and start independently from the chosen plan', async t => {
+  const input = alternativesFixture();
+  const { page, query, original, errors } = await openFixture(t, input);
   const click = name => page.getByRole('button', { name, exact: true }).click();
   const open = async () => {
     await click('Compare trips');
@@ -145,3 +151,25 @@ test('compare two saved itineraries and a scenario offline and start independent
   assert.equal((await query('read')).length, 2);
   assert.deepEqual(errors, []);
 });
+
+for (const kind of ['scenario', 'manual']) {
+  test('offline comparison creates Spanish generated labels from a ' + kind + ' estimate', async t => {
+    const input = alternativesFixture();
+    input.first = withPrivateEstimate(input.first);
+    const { page, query, original, errors } = await openFixture(t, input);
+    const scenario = kind === 'scenario';
+    await copyInSpanish(page, scenario ? estimate.name : input.first.title, 'Flights');
+    await page.locator('#language').selectOption('en');
+    await page.reload();
+    const rows = await query('read');
+    const copy = rows.find(row => row.title === 'Flights');
+    assert.deepEqual(copy.participants.map(person => person.name),
+      (scenario ? [1, 2, 3] : [1, 2]).map(n => planner['Traveler '] + n));
+    const [item] = copy.forecastSettings.items;
+    assert.equal(item.label, scenario ? planner['Complete package'] : planner['Estimate '] + '1');
+    assert.equal(item.estimateMinor, scenario ? estimate.packageMinor : 1739);
+    assert.doesNotMatch(JSON.stringify(copy), /Private/);
+    assert.deepEqual(rows.filter(row => row !== copy), original);
+    assert.deepEqual(errors, []);
+  });
+}

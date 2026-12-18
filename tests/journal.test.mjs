@@ -106,3 +106,45 @@ test('history counts absent currency separately, enforces limits and never merge
   for (let i = 0; i < 64; i++) journal = add(trip, reflection(trip), journal);
   assert.throws(() => add(trip, reflection(trip), journal));
 });
+
+for (const state of ['removal', 'a date change']) test('an unmatched journal link survives a reflection edit after ' + state, () => {
+  const trip = journalTrip();
+  const entry = reflection(trip);
+  const book = add(trip, entry);
+  const changed = structuredClone(trip);
+  if (state === 'removal') changed.visitFacts.shift();
+  else changed.visitFacts[0].actualDate = trip.days[1].date;
+  const updated = { ...entry, reflection: '  Favorite · <Gallery>  ' };
+  const edited = changeJournal(changed, book, { type: 'edit', entry: updated });
+  assert.deepEqual(edited.entries, [updated]);
+  assert.deepEqual(book.entries, [entry]);
+  assert.equal(recap(changed, edited).favorites, 0);
+  assert.deepEqual(personalStats([{ trip: changed, journal: edited }]).countries, []);
+  assert.equal(recap(trip, edited).favorites, 1);
+  assert.deepEqual(personalStats([{ trip, journal: edited }]).countries, ['PT']);
+  assert.doesNotMatch(JSON.stringify(redactedRecap(trip)), /Favorite|Gallery|PT/);
+  const favoriteOnly = changeJournal(changed, edited, { type: 'edit', entry: { ...updated, reflection: '' } });
+  assert.equal(favoriteOnly.entries[0].favorite, true);
+
+  for (const patch of [{ date: '2033-01-01' }, { visitId: 'another' }]) {
+    assert.throws(() => changeJournal(changed, book, { type: 'edit', entry: { ...entry, ...patch } }), /confirmed visit/);
+  }
+  assert.throws(() => add(changed, { ...entry, entryId: crypto.randomUUID() }, book), /confirmed visit/);
+  const { visitId, actualDate: date } = changed.visitFacts.at(-1);
+  const relinked = changeJournal(changed, book, { type: 'edit', entry: { ...entry, visitId, date } });
+  assert.equal(recap(changed, relinked).favorites, 1);
+});
+
+test('an existing journal link requires an explicit unlink, with a nonempty reflection', () => {
+  const trip = journalTrip();
+  const entry = reflection(trip);
+  const book = add(trip, entry);
+  const detached = { ...entry, visitId: null, country: '', favorite: false };
+  assert.throws(() => changeJournal(trip, book, { type: 'edit', entry: detached }));
+  assert.throws(() => changeJournal(trip, book, { type: 'unlink', entry }));
+  assert.throws(() => changeJournal(trip, book, { type: 'unlink', entry: { ...detached, reflection: '' } }));
+  const result = changeJournal(trip, book, { type: 'unlink', entry: detached });
+  assert.deepEqual(result.entries, [detached]);
+  assert.deepEqual(book.entries, [entry]);
+  assert.throws(() => changeJournal(trip, result, { type: 'unlink', entry: detached }));
+});
