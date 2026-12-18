@@ -28,8 +28,9 @@ turn on **Open as Web App** if shown. On Chrome, use **Install app**
 when available or look in the browser menu for the installation option.
 Launch Travel Planner from the new icon and sign in when prompted.
 The icon opens the planner home page. Keep individual invitation links
-separately. A new offline launch shows a reconnect message. Installing the
-app does not save trips for offline use.
+separately. If the app starts offline, it tries again when the browser
+reports a connection. You can also tap **Try again** to reopen the same
+link. Installing the app does not save trips for offline use.
 
 ### Recover a deleted cloud trip
 

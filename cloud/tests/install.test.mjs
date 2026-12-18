@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
@@ -76,9 +77,33 @@ test('Chromium opens, updates and recovers offline without persisting a single p
     await assert.rejects(isolated.goto(url + path));
     await isolated.close();
   }
+  const retry = page.getByRole('button', { name: 'Try again', exact: true });
+  assert.ok(await retry.isVisible());
+  assert.ok((await retry.boundingBox()).height >= 44);
+  const html = await offline.text();
+  const headers = offline.headers();
+  const policy = headers['content-security-policy'];
+  assert.equal(headers['cache-control'], 'no-store');
+  assert.doesNotMatch(html, /Private|synthetic/);
+  assert.doesNotMatch(policy, /unsafe-inline|unsafe-eval|https?:|\*/);
+  for (const directive of ['default-src', 'base-uri', 'frame-ancestors', 'form-action']) {
+    assert.ok(policy.split('; ').includes(directive + " 'none'"));
+  }
+  for (const tag of ['script', 'style']) {
+    const [[, source]] = [...html.matchAll(new RegExp('<' + tag + '>([^<]+)</' + tag + '>', 'g'))];
+    const digest = createHash('sha256').update(source).digest('base64');
+    assert.ok(policy.split('; ').includes(tag + "-src 'sha256-" + digest + "'"));
+  }
+  // A retry while still disconnected must offer the same recovery path.
+  const repeated = page.waitForNavigation();
+  await retry.click();
+  assert.equal((await repeated).status(), 503);
+  assert.equal(page.url(), deep);
+  assert.deepEqual(await page.evaluate(() => caches.keys()), []);
   state.online = true;
-  await page.reload();
+  await retry.click();
   await page.getByText('Private title').waitFor();
+  assert.equal(page.url(), deep);
   state.version++;
   await page.evaluate(async () => {
     const reg = await navigator.serviceWorker.ready;
@@ -93,6 +118,37 @@ test('Chromium opens, updates and recovers offline without persisting a single p
   await page.goto(other.url + '/outside');
   assert.equal(await page.evaluate(() => navigator.serviceWorker.controller), null);
   assert.deepEqual(errors, []);
+});
+
+test('a Spanish offline launch retries on reconnect without a browser reload control', async t => {
+  const { url, state } = await site(t);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const context = await browser.newContext({ locale: 'es-ES', viewport: { width: 320, height: 700 } });
+  const page = await context.newPage();
+  page.setDefaultTimeout(8000);
+  await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
+  await page.goto(url);
+  await page.waitForFunction(() => navigator.serviceWorker.controller);
+  state.online = false;
+  const deep = url + '/#trip=synthetic';
+  // Navigate from a different path so the request reaches the worker.
+  await page.goto(url + '/planner/');
+  assert.equal((await page.goto(deep)).status(), 503);
+  assert.equal(await page.locator('html').getAttribute('lang'), 'es');
+  assert.ok(await page.getByRole('button', { name: 'Reintentar', exact: true }).isVisible());
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  assert.doesNotMatch(await page.locator('body').innerText(), /Private|synthetic/);
+  // Apply the offline network emulation in the fallback document.
+  // Chromium can reset navigator.onLine during cross-document navigation.
+  await context.setOffline(true);
+  await page.waitForFunction(() => !navigator.onLine);
+  state.online = true;
+  await context.setOffline(false);
+  await page.getByRole('heading', { name: 'Private title' }).waitFor();
+  assert.equal(page.url(), deep);
+  assert.deepEqual(await page.evaluate(() => caches.keys()), []);
+  assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
 });
 
 test('installation guidance follows the app language, prompt dismissal and standalone launch', async t => {

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { buildClient } from '../../scripts/build.mjs';
 import { exportJWK, generateKeyPair } from 'jose';
 import { createPilotConsent } from '../pilot-consent.mjs';
-import { chromium } from 'playwright-core';
+import { chromium, webkit } from 'playwright-core';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
@@ -47,13 +47,14 @@ async function setup(t, assets = new Map([['index.html', 'Owner planner'], ['app
     bindingKey: randomBytes(32), exchangeKey: randomBytes(32).toString('base64url'), createConsent: createPilotConsent };
   const cleanupSecret = randomBytes(32).toString('base64url');
   const site = createPilotHost({ origin, remote, access, sessions, cleanupSecret, tripId, allowedUids: [ownerUid], verify,
-    google: { ...google, script: 'void 0' }, now, loginPage: browser?.loginPage ?? { html: 'Sign in', csp: "default-src 'none'" } });
+    google: { ...google, script: browser?.script ?? 'void 0' }, now, loginPage: browser?.loginPage ?? { html: 'Sign in', csp: "default-src 'none'" } });
   await site.plans.migrate(ownerUid, pilot);
   const server = createServer((req, res) => {
     req.headers.host = 'trips.invalid';
     // A loopback browser cannot set the HTTPS-only synthetic session cookie.
     // Forward only that fixture's credentials from the dedicated local origin.
-    if (browser && req.headers['user-agent']?.includes('Chrome/')) {
+    if (browser && /(?:Chrome|AppleWebKit)\//.test(req.headers['user-agent'])) {
+      if (browser.disconnected) return req.socket.destroy();
       if (req.headers.origin && req.headers.origin !== browser.origin) return res.writeHead(403).end();
       if (req.headers.origin) req.headers.origin = origin;
       req.headers.cookie = [...browser.identity.cookies.values()].join('; ');
@@ -1228,6 +1229,49 @@ test('the install surface is public and independent of the session while planner
   }
 });
 
+for (const engine of [chromium, webkit]) {
+  test(engine.name() + ' shows the install guide on sign-in and in the loaded owner library', async t => {
+    const { createGoogleLogin } = await import('../google-login.mjs');
+    const { buildGoogleLogin } = await import('../../scripts/build-google-login.mjs');
+    const root = fileURLToPath(new URL('../../', import.meta.url));
+    const proxy = { script: buildGoogleLogin(root), loginPage: createGoogleLogin({ projectId, apiKey: randomBytes(27).toString('base64url'),
+      authDomain: projectId + '.firebaseapp.com', planner: true }) };
+    const { client, ownerUid } = await setup(t, await buildClient(root, { hosted: true }), proxy);
+    const owner = proxy.identity = client();
+    const browser = await engine.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 320, height: 700 }, hasTouch: true });
+    page.setDefaultTimeout(8000);
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.name));
+    // The bundled client initializes in the browser. No popup, provider
+    // connection or real sign-in is needed for the discoverability check.
+    await page.context().route('**/*', route => new URL(route.request().url()).origin === proxy.origin
+      ? route.continue() : route.abort());
+    const guide = async () => {
+      const summary = page.getByText('Install Travel Planner', { exact: true });
+      await summary.waitFor();
+      await summary.tap();
+      const details = page.locator('details[open]').filter({ has: summary });
+      const instructions = await details.innerText();
+      assert.match(instructions, /Safari.*Add to Home Screen.*Open as Web App/);
+      assert.match(instructions, /Chrome.*Install app/);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    };
+    await page.goto(proxy.origin + '/');
+    await guide();
+    const signIn = page.getByRole('button', { name: 'Continue with Google', exact: true });
+    assert.equal(await signIn.isEnabled(), true);
+    assert.equal((await owner.login(ownerUid)).status, 204);
+    await page.goto(proxy.origin + '/planner/');
+    await page.getByRole('heading', { level: 1, name: 'My trips' }).waitFor();
+    await page.getByRole('button', { name: 'Original trip' }).waitFor();
+    await guide();
+    assert.deepEqual(errors, []);
+    assert.deepEqual(await page.evaluate(() => caches.keys()), []);
+  });
+}
+
 test('standalone launch keeps a deep link and rechecks expiry, sign-out and guest revocation', async t => {
   const { createGoogleLogin } = await import('../google-login.mjs');
   const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
@@ -1257,9 +1301,19 @@ test('standalone launch keeps a deep link and rechecks expiry, sign-out and gues
   await page.getByRole('heading', { name: 'Original trip', level: 1 }).waitFor();
   assert.equal(page.url(), link);
   assert.equal(await page.getByText('Install Travel Planner').isVisible(), false);
+  // A saved link must go through authorization again, even after
+  // reconnecting from the installed app while the session expires.
+  proxy.disconnected = true;
+  assert.equal((await page.reload()).status(), 503);
+  assert.equal(page.url(), link);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Original trip|My trips/);
+  assert.ok(!(await page.content()).includes(tripId));
   advance(1800001);
-  await page.reload();
+  proxy.disconnected = false;
+  await page.getByRole('button', { name: 'Try again' }).click();
   await signedOut();
+  assert.equal(page.url(), home + '#trip=' + tripId);
+  assert.deepEqual(await page.evaluate(() => caches.keys()), []);
   await owner.login(ownerUid);
   await page.goto(home);
   await page.getByRole('button', { name: 'Sign out' }).click();
