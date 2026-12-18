@@ -60,7 +60,7 @@ test('the private demo serves only verified static files on its own loopback ori
 function demoCommands(t) {
   const { root } = workspace(t);
   const output = join(root, 'dist-demo');
-  for (const file of ['build.mjs', 'privacy-rules.mjs', 'serve-demo.mjs', 'distribution.mjs', 'audit-git.mjs']) {
+  for (const file of ['build.mjs', 'privacy.mjs', 'privacy-rules.mjs', 'serve-demo.mjs', 'distribution.mjs', 'audit-git.mjs']) {
     cpSync(new URL('../scripts/' + file, import.meta.url), join(root, 'scripts', file));
   }
   mkdirSync(join(root, 'node_modules'));
@@ -112,3 +112,15 @@ test('the demo server CLI handles missing and stale output and forbidden argumen
   assert.equal(readFileSync(path, 'utf8'), 'private-fixture');
   assert.match(failure(cli, '--host', 'private-fixture'), /no .*options/);
 });
+
+for (const file of ['privacy.mjs', 'build.mjs', 'distribution.mjs']) {
+  test('a missing demo tool gives a safe recovery message before listening · ' + file, async t => {
+    const { root, output, failure } = demoCommands(t);
+    await buildDemo(root);
+    const before = readFileSync(join(output, 'app.js'));
+    rmSync(join(root, 'scripts', file));
+    assert.match(failure('scripts/serve-demo.mjs'), /restore.*checkout/i);
+    assert.match(failure('scripts/serve-demo.mjs', '--host', 'private-fixture'), /no .*options/);
+    assert.deepEqual(readFileSync(join(output, 'app.js')), before);
+  });
+}
