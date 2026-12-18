@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { buildClient } from '../scripts/build.mjs';
@@ -80,6 +80,45 @@ test('dependency licenses cover both lockfiles, include the reviewed exception a
   assert.throws(() => inventory(directory));
 });
 
+function copyDistributionInputs(source, destination) {
+  // The no-example suite runs in a nested copy without its own index.
+  // Use the top-level tracked names, but read the copy being tested.
+  const inputs = ['LICENSE', 'src', 'cloud/package-lock.json', 'package-lock.json', 'docs/dependencies.md'];
+  const names = execFileSync('git', ['ls-files', '--full-name', '-z', '--', ...inputs.map(path => ':(top)' + path)],
+    { cwd: source, encoding: 'utf8' }).split('\0').filter(Boolean);
+  assert.ok(names.includes('LICENSE') && names.some(path => path.startsWith('src/')));
+  for (const path of names) {
+    const from = join(source, path), to = join(destination, path);
+    assert.ok(lstatSync(from).isFile() && realpathSync(from) === join(realpathSync(source), path));
+    mkdirSync(dirname(to), { recursive: true });
+    copyFileSync(from, to);
+  }
+}
+
+test('the audit fixture excludes ignored and untracked inputs even in a no-example copy', t => {
+  const source = temporary(t);
+  const copy = join(source, '.product-check-test');
+  const git = (...args) => execFileSync('git', args, { cwd: source, stdio: 'pipe' });
+  git('init', '-q');
+  writeFileSync(join(source, '.gitignore'), '*.log\n');
+  for (const dir of [source, copy]) {
+    for (const path of ['src/ui', 'cloud', 'docs']) mkdirSync(join(dir, path), { recursive: true });
+    for (const path of ['LICENSE', 'cloud/package-lock.json', 'package-lock.json', 'docs/dependencies.md', 'src/ui/my file.mjs']) {
+      writeFileSync(join(dir, path), dir === source ? 'primary' : 'copy');
+    }
+  }
+  git('add', '-f', 'LICENSE', 'src', 'cloud', 'docs', 'package-lock.json');
+  for (const dir of [source, copy]) {
+    writeFileSync(join(dir, 'src/ui/debug.log'), 'ignored');
+    writeFileSync(join(dir, 'src/untracked.mjs'), 'untracked');
+    const dest = temporary(t);
+    copyDistributionInputs(dir, dest);
+    assert.equal(existsSync(join(dest, 'src/ui/debug.log')), false);
+    assert.equal(existsSync(join(dest, 'src/untracked.mjs')), false);
+    assert.equal(readFileSync(join(dest, 'src/ui/my file.mjs'), 'utf8'), dir === source ? 'primary' : 'copy');
+  }
+});
+
 async function stagedPackage(t) {
   const cwd = temporary(t);
   const git = (...args) => execFileSync('git', args, { cwd, stdio: 'pipe' }).toString().trim();
@@ -89,9 +128,7 @@ async function stagedPackage(t) {
   git('config', 'user.email', ['fixture', 'users.noreply.github.com'].join('@'));
   git('config', 'commit.gpgsign', 'false');
   git('config', 'tag.gpgsign', 'false');
-  for (const path of ['LICENSE', 'src', 'cloud/package-lock.json', 'package-lock.json', 'docs/dependencies.md']) {
-    cpSync(join(root, path), join(cwd, path), { recursive: true });
-  }
+  copyDistributionInputs(root, cwd);
   put('.gitignore', 'dist/\n');
   put('.nvmrc', process.versions.node);
   git('add', '.');
