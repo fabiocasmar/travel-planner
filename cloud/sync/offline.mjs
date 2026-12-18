@@ -488,8 +488,10 @@ export function confirmSavedSignOut(t) {
     : t('Sign out and remove the saved days? This discards unsent visits.');
   if (!window.confirm(message)) return false;
   // Another tab may have added a stop or received a response during the prompt.
-  try { return raw === localStorage.getItem(daysKey); }
+  try { if (raw === localStorage.getItem(daysKey)) return true; }
   catch { return true; }
+  window.alert(t('Still signed in. Saved visits changed in another tab. Review them and sign out again.'));
+  return false;
 }
 
 export function forgetDeviceDays() {
