@@ -2634,8 +2634,8 @@ test('two roles in the trip history stay ordered after reload and lose older pay
   assert.deepEqual(errors, []);
 });
 
-async function restoreCase(t, assets) {
-  const { client, ownerUid, guest, advance, registry } = await setup(t, assets);
+async function restoreCase(t, assets, proxy) {
+  const { client, ownerUid, guest, advance, registry } = await setup(t, assets, proxy);
   const owner = client(), visitor = client();
   await owner.login(ownerUid);
   const first = await guestTrip(owner, 'Harbor walk');
@@ -2788,7 +2788,7 @@ for (const engine of [chromium, webkit]) test('itinerary restore on mobile ' + e
   t.after(() => browser.close());
   // The synthetic HTTPS bridge must see every request to inject the lost
   // restore response. WebKit can route requests outside page.route after a
-  // worker claims this origin. The device-day tests use a real loopback worker.
+  // worker claims this origin. The day settings test uses a real loopback worker.
   const open = () => browser.newPage({ viewport: { width: 320, height: 740 }, hasTouch: true,
     ...(engine === webkit && { serviceWorkers: 'block' }) });
   const planner = await open(), shared = await open();
@@ -3023,7 +3023,8 @@ test('the install surface is public and independent of the session while planner
   assert.equal(data.id, '/');
   assert.equal(data.display, 'standalone');
   assert.equal(data.name, 'Travel Planner');
-  assert.deepEqual(data.icons.map(x => x.sizes), ['192x192', '512x512']);
+  assert.deepEqual(data.icons.map(x => [x.sizes, x.purpose]),
+    [['192x192', 'any'], ['512x512', 'any'], ['512x512', 'maskable']]);
   for (const size of [180, 192, 512]) {
     const path = size === 180 ? '/app-180.png' : data.icons.find(x => x.sizes === size+'x'+size).src;
     const response = await resource(path);
@@ -3180,6 +3181,22 @@ test('standalone launch keeps a deep link and rechecks expiry, sign-out and gues
   assert.equal((await proxy.identity.login(guest)).status, 204);
   await page.goto(home);
   await page.getByRole('heading', { name: 'Shared with me' }).waitFor();
+  assert.equal(await page.getByText('Install Travel Planner').isVisible(), false);
+  // A fresh browser tab has no installed display mode or previous worker.
+  const guestTab = await browser.newPage({ viewport: { width: 320, height: 740 } });
+  guestTab.setDefaultTimeout(8000);
+  guestTab.on('pageerror', error => errors.push(error.name));
+  await guestTab.goto(home + 'planner/');
+  await guestTab.getByRole('heading', { name: 'Shared with me' }).waitFor();
+  await guestTab.getByText('Install Travel Planner', { exact: true }).click();
+  assert.match(await guestTab.locator('details[open]').innerText(), /Safari.*Chrome/);
+  await guestTab.waitForFunction(() => navigator.serviceWorker.controller);
+  const cdp = await guestTab.context().newCDPSession(guestTab);
+  const manifest = await cdp.send('Page.getAppManifest');
+  assert.deepEqual(manifest.errors, []);
+  assert.equal(JSON.parse(manifest.data).start_url, '/');
+  assert.deepEqual(await guestTab.evaluate(() => caches.keys()), []);
+  await guestTab.close();
   await owner.json({ action: 'invitations', tripId, input: { action: 'revoke', email: address(guest) } });
   await page.goto(home);
   await signedOut();
@@ -3796,18 +3813,47 @@ for (const engine of [chromium, webkit]) test(engine.name() + ' device days reop
   const read = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)), daysKey);
   const queued = await read();
   assert.equal((await load()).revision, trip.revision);
+  const waiting = 'You can record more visits once the sent visits are confirmed. Reconnect and choose Sync now.';
+  const spanish = 'Podrás registrar más visitas cuando se confirmen las enviadas. Vuelve a conectarte y elige Sincronizar ahora.';
+  const stop = page.locator('article').filter({ has: page.getByRole('heading', { name: 'Pier', exact: true }) });
+  const complete = stop.getByRole('button', { name: 'Complete Pier' });
+  // A failed access check has not sent the batch. Keep the next stop editable.
+  await page.getByRole('button', { name: 'Sync now' }).tap();
+  await page.getByText(/could not confirm/).waitFor();
+  assert.equal((await read()).sealed, false);
+  assert.ok(await complete.isEnabled());
+  assert.equal(await page.getByText(waiting, { exact: true }).count(), 0);
+  await page.reload();
+  await complete.waitFor();
+  assert.deepEqual((await read()).pending, queued.pending);
+  assert.equal(await page.getByText(waiting, { exact: true }).count(), 0);
   proxy.disconnected = false;
   proxy.dropFirstApply = true;
   await page.getByRole('button', { name: 'Sync now' }).tap();
   await page.getByText(/could not confirm/).waitFor();
   assert.deepEqual((await read()).pending, queued.pending);
+  assert.equal((await read()).sealed, true);
   assert.equal((await load()).revision, trip.revision + 1);
+  assert.ok(await stop.getByText(waiting, { exact: true }).isVisible());
+  assert.equal(await page.getByText(waiting, { exact: true }).count(), 1);
+  assert.equal(await stop.locator('button, input').count(), 0);
+  await page.locator('#language').selectOption('es');
+  await stop.getByText(spanish, { exact: true }).waitFor();
   await page.reload();
+  await stop.getByText(spanish, { exact: true }).waitFor();
+  assert.equal(await stop.locator('button, input').count(), 0);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.locator('#language').selectOption('en');
   await page.getByText('Waiting to sync', { exact: true }).waitFor();
+  assert.ok(await stop.getByText(waiting, { exact: true }).isVisible());
+  assert.deepEqual((await read()).pending, queued.pending);
   proxy.disconnected = false;
   await page.getByRole('button', { name: 'Sync now' }).tap();
   await page.getByText('Visits confirmed', { exact: true }).waitFor();
   assert.equal((await read()).pending, null);
+  assert.equal((await read()).sealed, false);
+  assert.equal(await page.getByText(waiting, { exact: true }).count(), 0);
+  assert.ok(await complete.isEnabled());
   const current = await load();
   assert.equal(current.revision, trip.revision + 1);
   assert.equal(current.visitFacts.length, 1);
@@ -4318,7 +4364,7 @@ for (const screen of ['reader', 'login']) test('offline return reports clock rev
   if (screen === 'reader') assert.deepEqual((await load()).visitFacts ?? [], []);
 });
 
-async function todayCase(t, proxy) {
+async function todayCase(t, proxy, firstMode = 'walking') {
   const root = fileURLToPath(new URL('../../', import.meta.url));
   const { client, ownerUid, guest, outsider, advance } = await setup(t, await buildClient(root, { hosted: true }), proxy);
   const owner = client(), editor = client(), viewer = client();
@@ -4327,7 +4373,7 @@ async function todayCase(t, proxy) {
   const { dayId, date } = trip.days[0];
   for (const [index, name] of ['Plaza', 'Quay', 'Tower'].entries()) {
     trip = addVisit(trip, dayId, { name, location: index === 2 ? '' : 'Road ' + index, timeZone: 'Europe/Paris',
-      time: '0' + (7 + index) + ':00', durationMinutes: 10, mode: 'walking', note: 'Owner note' });
+      time: '0' + (7 + index) + ':00', durationMinutes: 10, mode: index === 0 ? firstMode : 'walking', note: 'Owner note' });
   }
   const [first, next] = trip.days[0].visits;
   trip = configureRoute(trip, { days: [{ dayId, origin: 'Private origin' }],
@@ -5183,4 +5229,117 @@ test('guest trip list printing explains how to open the authenticated itinerary 
   assert.equal(await preview.getByLabel(shared['Payments in trip currency']).count(), 0);
   assert.equal(await preview.getByLabel(shared['Reservation status and times']).count(), 0);
   assert.ok(await preview.getByRole('button', { name: shared['Print or save PDF'] }).isEnabled());
+});
+
+test('Today gives guests the empty day clock across local calendar dates and keeps spending out of the saved reader', async t => {
+  const proxy = {};
+  const { owner, editor, viewer, load } = await todayCase(t, proxy);
+  const initial = await load();
+  const [first, second] = initial.days;
+  let trip = configureRoute(initial, { days: [
+    { dayId: first.dayId, timeZone: 'Europe/London' },
+    { dayId: second.dayId, timeZone: 'Europe/Paris', origin: 'Private departure', returnTo: 'Private arrival' },
+  ] });
+  for (const stop of first.visits) trip = confirmVisit(trip, stop.visitId, { actualDate: first.date });
+  await owner.json({ action: 'save', trip, expectedRevision: initial.revision });
+  for (const session of [editor, viewer]) {
+    const { trip: limited } = await (await session.send('/shared/api', { action: 'load' })).json();
+    assert.equal(limited.days[1].timeZone, 'Europe/Paris');
+    assert.equal(limited.days[0].timeZone, undefined);
+    assert.doesNotMatch(JSON.stringify(limited), /Private|routeData|Owner note|07:15/);
+    if (session === editor) assert.equal(limited.expenses, undefined);
+  }
+  proxy.identity = viewer;
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 740 }, hasTouch: true, timezoneId: 'Pacific/Honolulu' });
+  page.setDefaultTimeout(7000);
+  await page.clock.setFixedTime(new Date('2030-03-02T07:00:00Z'));
+  await page.goto(proxy.origin + '/shared/');
+  const card = page.getByRole('region', { name: 'Today', exact: true });
+  const checkClock = async () => {
+    await card.getByText('No stops planned for today.', { exact: true }).waitFor();
+    assert.match(await card.innerText(), /08:00 · Europe\/Paris/);
+    assert.doesNotMatch(await card.innerText(), /7\.15|Private|Google Maps|Mark visited/);
+  };
+  await checkClock();
+  assert.match(await card.innerText(), /9\.09/);
+  await page.getByText('Keep days on this device', { exact: true }).tap();
+  await page.getByRole('checkbox', { name: /^Day 2 ·/ }).check();
+  await page.getByRole('button', { name: 'Save selected days' }).tap();
+  await page.getByRole('link', { name: 'Open saved days' }).waitFor();
+  proxy.disconnected = true;
+  await page.goto(proxy.origin + '/');
+  await checkClock();
+  assert.doesNotMatch(await page.locator('body').innerText(), /Day payments|Plaza|Private|9\.09/);
+  await page.reload();
+  await checkClock();
+});
+
+test('Today opens destination-only transit directions after a guest taps the button', async t => {
+  const proxy = {};
+  await todayCase(t, proxy, 'rail');
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 740 }, hasTouch: true });
+  page.setDefaultTimeout(7000);
+  await page.clock.setFixedTime(new Date('2030-03-01T06:40Z'));
+  await page.addInitScript(() => {
+    window.opened = [];
+    window.open = (...args) => window.opened.push(args);
+  });
+  await page.goto(proxy.origin + '/shared/');
+  const directions = page.getByRole('region', { name: 'Today', exact: true })
+    .getByRole('button', { name: 'Directions in Google Maps' });
+  await directions.waitFor();
+  await directions.evaluate(button => button.click());
+  assert.deepEqual(await page.evaluate(() => window.opened), []);
+  await directions.tap();
+  const opened = await page.evaluate(() => window.opened);
+  assert.equal(opened.length, 1);
+  const [[link, target, protections]] = opened;
+  const url = new URL(link);
+  assert.equal(url.origin + url.pathname, 'https://www.google.com/maps/dir/');
+  assert.deepEqual(Object.fromEntries(url.searchParams), { api: '1', destination: 'Road 0', travelmode: 'transit' });
+  assert.deepEqual([target, protections], ['_blank', 'noopener,noreferrer']);
+});
+
+test('itinerary restore previews a changed day in both languages and saves only after owner approval', async t => {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const proxy = {};
+  const { owner, tripId, paid, load, save, shared } = await restoreCase(t, assets, proxy);
+  proxy.identity = owner;
+  const dayId = paid.days[0].dayId;
+  const changed = await save(configureRoute(paid, { days: [{ dayId, origin: 'Old harbor', startTime: '07:00',
+    returnBy: '20:00', returnTo: 'Central station', timeZone: 'UTC', returnMode: 'bus', walkingLimit: 125 }] }));
+  const browser = await webkit.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 740 } });
+  page.setDefaultTimeout(7000);
+  await page.goto(proxy.origin + '/planner/#trip=' + tripId);
+  await page.waitForFunction(() => navigator.serviceWorker.controller);
+  const click = name => page.getByRole('button', { name, exact: true }).click();
+  const dialog = page.locator('dialog.itinerary-versions');
+  await click('Itinerary versions');
+  await click('Compare revision ' + paid.revision);
+  await dialog.getByText(/Old harbor/).waitFor();
+  const text = await dialog.innerText();
+  for (const part of ['07:00', '20:00', 'Central station', 'UTC', 'bus', 'After restore']) assert.ok(text.includes(part));
+  assert.doesNotMatch(text, /New ticket|Private notebook|Sensitive code/);
+  await click('Cancel');
+  assert.deepEqual(await load(), changed);
+  await page.locator('#language').selectOption('es');
+  await click(ownerMessages['Itinerary versions']);
+  await click(ownerMessages['Compare revision {0}'].replace('{0}', paid.revision));
+  await dialog.getByText(/Hora de inicio/).first().waitFor();
+  assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth && node.offsetWidth <= innerWidth));
+  await click(ownerMessages['Restore as new revision']);
+  await dialog.waitFor({ state: 'hidden' });
+  const restored = await load();
+  assert.equal(restored.routeData.days[0].origin, '');
+  assert.equal(restored.routeData.days[0].startTime, '');
+  assert.equal(restored.routeData.days[0].walkingLimit, 125);
+  assert.deepEqual(restored.expenses, paid.expenses);
+  assert.equal(restored.revision, changed.revision + 1);
+  assert.equal((await shared()).trip.revision, restored.revision);
 });

@@ -31,6 +31,8 @@ function project({ scope, role, trip }, dayId) {
       ...(counter(lead) && lead <= 1440 && { lead }) };
   });
   const day = { dayId, offset: selected.offset, date: selected.date, visits };
+  const zone = !visits.length && advisoryZone(selected.timeZone);
+  if (zone) day.timeZone = zone;
   const ids = new Set(visits.map(v => v.visitId));
   const visitFacts = trip.visitFacts.filter(f => ids.has(f.visitId)).map(({ visitId, actualDate }) => {
     check(date(actualDate));
@@ -138,9 +140,9 @@ function batch(snapshot, key, entries) {
   return { key, base: version(trip), operation: { type: 'completeOffline', completions } };
 }
 
-// Older cached readers reject extra fields in the v2 queue. Keep its exact
-// stop shape. Only duration and a verified inferred time zone need separate
-// storage. A missing, mismatched or full cache cannot invalidate a visit.
+// Older cached readers reject extra day and stop fields in the v2 queue.
+// Keep durations and inferred clocks in separate storage. A missing,
+// mismatched or full cache cannot invalidate a visit.
 // A previous cached reader may have removed the original record without
 // knowing about timing entries. Clean both formats on the next launch.
 function dropOrphanTiming(storage) {
@@ -156,27 +158,33 @@ function dropTiming(storage, key = daysKey) {
 }
 
 function advisoryZone(value) {
-  if (!value || typeof value !== 'string' || value.length > 100) return null;
+  if (!value || typeof value !== 'string' || value.length > 100 || /^[+-]/.test(value)) return null;
   try { return new Intl.DateTimeFormat('en', { timeZone: value }).resolvedOptions().timeZone; }
   catch { return null; }
 }
 
 function canonical(value, estimates) {
-  return JSON.stringify(value, (key, data) => key === 'visits' ? data.map(({ lead, zone, ...stop }) => {
-    // Preserve the explicit timeZone field even when an optional estimate
-    // cannot be stored. The queue must remain comparable by older readers.
-    estimates?.push([lead ?? null, advisoryZone(zone)]);
-    return stop;
-  }) : data);
+  return JSON.stringify(value, (key, data) => {
+    if (key === 'days') return data.map(({ timeZone, ...day }) => day);
+    if (key !== 'visits') return data;
+    // An explicit stop timeZone belongs to the original queue.
+    return data.map(({ lead, zone, ...stop }) => {
+      estimates?.push([lead ?? null, advisoryZone(zone)]);
+      return stop;
+    });
+  });
 }
 
 function writeSelection(storage, value, slot = daysKey) {
   const estimates = [];
   storage.setItem(slot, canonical(value, estimates));
-  if (!estimates.some(([lead, inferred]) => lead !== null || inferred)) return dropTiming(storage, slot);
+  const zones = value.snapshot.trip.days.map(day => day.visits.length ? null : advisoryZone(day.timeZone));
+  const hasZones = zones.some(Boolean);
+  if (!hasZones && !estimates.some(([lead, inferred]) => lead !== null || inferred)) return dropTiming(storage, slot);
   try {
     storage.setItem(slot + ':approach', JSON.stringify({
       selection: value.selection ?? value.savedAt, revision: value.snapshot.trip.revision, estimates,
+      ...(hasZones && { zones }),
     }));
   } catch { dropTiming(storage, slot); }
 }
@@ -186,11 +194,18 @@ function addTiming(storage, value, slot = daysKey) {
     const saved = JSON.parse(storage.getItem(slot + ':approach'));
     if (!saved || saved.selection !== (value.selection ?? value.savedAt)
         || saved.revision !== value.snapshot.trip.revision) return;
-    const visits = value.snapshot.trip.days.flatMap(day => day.visits);
-    const { estimates } = saved;
+    const { days } = value.snapshot.trip;
+    const visits = days.flatMap(day => day.visits);
+    const { estimates, zones } = saved;
     if (!Array.isArray(estimates) || estimates.length !== visits.length || !estimates.every(row =>
       Array.isArray(row) && row.length === 2 && (row[1] === null || typeof row[1] === 'string')
       && (row[0] === null || (counter(row[0]) && row[0] <= 1440)))) return;
+    if (Array.isArray(zones) && zones.length === days.length) {
+      days.forEach((day, i) => {
+        const zone = !day.visits.length && advisoryZone(zones[i]);
+        if (zone) day.timeZone = zone;
+      });
+    }
     visits.forEach((stop, i) => {
       const [lead, inferred] = estimates[i];
       const zone = advisoryZone(inferred);
