@@ -1,5 +1,5 @@
 import { bindText, calendarDate, feedback, locale, money, t, travelMode } from './i18n/language.mjs';
-// Shared planner only. The host session authenticates the traveler. Never ask
+// Both online planners use the same member-bound host session. Never ask
 // the browser for a chat token or let a proposal supply an operation to save.
 import { rejected } from './client.mjs';
 
@@ -38,20 +38,51 @@ function review(panel, impact, currency) {
   for (const warning of impact.warnings) panel.append(el('small', () => feedback(warning)));
 }
 
-export function mountRemoteChat(container, { client, state, onStatus, beginApproval }) {
+export function mountRemoteChat(container, { client, state, onStatus, beginApproval, ownerSetup }) {
   const panel = el('section');
   const body = el('div');
   const message = el('p');
   message.role = 'status';
   const select = el('select');
-  const clientLabel = el('label', () => t('Chat client'));
+  let sequence = 0, previewClient, guided = false, busy = false, timer, validateSelection, focusAfter;
+  function focusStep(node) {
+    if (!guided || !node?.isConnected) return;
+    if (!node.matches('select, button, input')) node.tabIndex = -1;
+    node.focus();
+  }
+  function expired(messageKey, showRevoke) {
+    if (!panel.isConnected) return;
+    previewClient = undefined;
+    select.disabled = busy;
+    body.replaceChildren(el('p', () => t(messageKey)), button(() => t('Check access'), status));
+    if (showRevoke) body.append(revoke());
+    if (ownerSetup) focusStep(body.firstElementChild);
+  }
+  function expiry(result, messageKey, showRevoke) {
+    if (!guided) return;
+    clearTimeout(timer);
+    const remaining = result.expires - result.serverTime;
+    if (!Number.isFinite(remaining) || remaining < 0 || remaining > 900000) throw new Error();
+    timer = setTimeout(() => expired(messageKey, showRevoke), remaining);
+  }
+  const observer = new MutationObserver(() => {
+    if (panel.isConnected) return;
+    observer.disconnect();
+    clearTimeout(timer);
+  });
+  const clientLabel = el('label', () => {
+    if (previewClient != null) select.value = previewClient;
+    return t(guided ? 'Assistant provider' : 'Chat client');
+  });
   clientLabel.append(select);
-  let sequence = 0;
   let proposalsAllowed = false;
   const command = (action, input = {}) => client.extension('remoteMcp', { action, clientId: select.value, ...input });
   const unavailable = () => t('Chat unavailable or access ended. Continue planning manually below. Refresh to check the latest trip.');
 
   async function run(work) {
+    if (busy || !panel.isConnected) return;
+    busy = true;
+    focusAfter = undefined;
     const token = ++sequence;
     select.disabled = true;
     for (const button of panel.querySelectorAll('button')) button.disabled = true;
@@ -59,24 +90,59 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
     try {
       await work();
     } catch (error) {
+      if (guided) {
+        clearTimeout(timer);
+        if (error.assistantConflict === 'consent') {
+          return expired('The consent preview expired or was replaced. Check access and choose the data again.', false);
+        }
+        focusAfter = message;
+        body.replaceChildren();
+        if (select.value) body.append(button(() => t('Check access'), status), revoke());
+      }
       bindText(message, error.protectedDetails
         ? () => t('These choices affect protected details. Review the available chat permissions.') : unavailable);
     } finally {
       if (token === sequence) {
-        select.disabled = false;
+        busy = false;
+        select.disabled = previewClient != null;
         for (const button of panel.querySelectorAll('button')) button.disabled = false;
+        validateSelection?.();
+        // The previous button was removed. Focus the next step only
+        // after enabling controls and only while this dialog owns it.
+        if (ownerSetup) focusStep(focusAfter);
+        else if (focusAfter === select && document.activeElement === document.body) focusStep(select);
       }
     }
   }
   function button(text, work) {
     const control = el('button', text);
-    control.onclick = () => run(work);
+    control.type = 'button';
+    control.onclick = () => {
+      if (!control.disabled && control.isConnected) return run(work);
+    };
     return control;
   }
 
   function setup() {
+    clearTimeout(timer);
+    previewClient = undefined;
     body.replaceChildren(el('p', () => t('Read access includes day order, temporary visit IDs and fixed status. Names, addresses, notes and payments stay out of chat.')));
     const fields = {};
+    const personal = [];
+    if (guided) {
+      body.prepend(el('p', () => t('Selected trip · {0}', state.trip.title)));
+      body.append(el('small', () => t('Use your own account and quota. Travel Planner never asks for an assistant password or API key.')));
+      for (const key of ['I will use my own Claude account', 'My client supports remote MCP, OAuth and PKCE S256',
+        'Share anonymous itinerary order and fixed status']) {
+        const label = el('label', () => t(key));
+        const input = el('input');
+        input.type = 'checkbox';
+        personal.push(input);
+        label.prepend(input);
+        body.append(label);
+      }
+      body.append(el('h3', () => t('Select additional data')));
+    }
     for (const [name, label] of [
       ['dates', () => t('Calendar dates')], ['times', () => t('Visit and travel times')], ['costs', () => t('Estimates and forecast changes')],
       ['proposals', () => t('Allow proposals')],
@@ -91,35 +157,66 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
       body.append(row);
     }
     if (!proposalsAllowed) body.append(el('small', () => t('You can grant read access. Proposals are unavailable with your current access.')));
-    body.append(button(() => t('Preview chat access'), async () => {
+    const preview = button(() => t('Preview chat access'), async () => {
+      if (guided && personal.some(input => !input.checked)) return;
       const choices = Object.fromEntries(Object.entries(fields).map(([key, input]) => [key, !input.disabled && input.checked]));
-      const draft = await command('preview', { fields: choices });
-      body.replaceChildren(el('strong', () => t('Outgoing context for ') + select.value), el('pre', JSON.stringify(draft.context, null, 2)),
+      const clientId = select.value;
+      const draft = await command('preview', { clientId, fields: choices,
+        ...(guided && { personal: true, itinerary: true, tripId: state.trip.tripId, revision: state.trip.revision }) });
+      if (!panel.isConnected) return;
+      expiry(draft, 'The consent preview expired. Check access and choose the data again.', false);
+      // The consent belongs to the previewed client. A translated heading
+      // or a browser restoring the select must never retarget the grant.
+      previewClient = select.value = clientId;
+      body.replaceChildren(el('strong', () => t('Outgoing context for ') + clientId), el('pre', JSON.stringify(draft.context, null, 2)),
         el('p', () => t('Access lasts up to 15 minutes or until the trip changes. The client can retain shared data. Only you can approve a proposal here.')),
         button(() => t('Grant chat access'), async () => {
-          await command('grant', { consentId: draft.consentId });
-          await status();
+          select.value = clientId;
+          ownerSetup?.lock(true);
+          try {
+            await command('grant', { clientId, consentId: draft.consentId });
+            await status();
+          } finally { ownerSetup?.lock(false); }
         }), button(() => t('Cancel'), setup));
-    }));
+      focusAfter = body.querySelector('pre');
+      if (guided) body.prepend(el('p', () => t('Selected trip · {0}', state.trip.title)),
+        el('small', () => t('Confirm this preview within two minutes. The text below is the exact initial context.')));
+    });
+    body.append(preview);
+    focusAfter = personal[0];
+    validateSelection = () => { preview.disabled = busy || personal.some(input => !input.checked); };
+    for (const input of personal) input.onchange = validateSelection;
+    validateSelection();
   }
 
   const revoke = () => button(() => t('Revoke chat access'), async () => {
-    await command('revoke');
+    ownerSetup?.lock(true);
+    try { await command('revoke'); }
+    finally { ownerSetup?.lock(false); }
     onStatus({ enabled: false, revoked: true });
     setup();
     bindText(message, () => t('Chat access revoked.'));
+    focusAfter = message;
   });
 
   async function showReview() {
-    const impact = await command('review');
+    const clientId = select.value;
+    const impact = await command('review', { clientId });
+    if (!panel.isConnected) return;
+    if (guided) previewClient = clientId;
+    expiry(impact, 'The proposal expired. Check access and request a fresh proposal.', true);
     const { pendingId, impactDigest } = impact;
     const key = crypto.randomUUID();
     body.replaceChildren();
     review(body, impact, state.trip.currency);
+    focusAfter = body.firstElementChild;
+    if (guided) body.append(el('small', () => t('Review expires by {0}. Approval ends this grant.',
+      new Date(impact.expires).toLocaleTimeString(locale()))));
     body.append(button(() => t('Approve chat proposal'), async () => {
       const finish = beginApproval();
+      ownerSetup?.lock(true);
       try {
-        await command('approve', { pendingId, impactDigest, key });
+        await command('approve', { clientId, pendingId, impactDigest, key });
       } catch (error) {
         if (rejected(error)) {
           finish('rejected');
@@ -129,37 +226,91 @@ export function mountRemoteChat(container, { client, state, onStatus, beginAppro
         finish('unconfirmed');
         if (panel.isConnected) body.replaceChildren(button(() => t('Check for proposals'), status), revoke());
         return;
-      }
+      } finally { ownerSetup?.lock(false); }
       finish('accepted');
       if (panel.isConnected) await client.retry();
     }), button(() => t('Decline chat proposal'), async () => {
-      await command('decline', { pendingId });
+      await command('decline', { clientId, pendingId });
       onStatus({ enabled: true, pending: false });
       await status();
     }), revoke());
   }
 
   async function status() {
-    const result = await command('status');
+    const clientId = previewClient ?? select.value;
+    const result = await command('status', { clientId });
     if (!panel.isConnected) return;
-    proposalsAllowed = state.role !== 'viewer' && result.proposalsAllowed === true;
+    select.value = clientId;
+    previewClient = undefined;
+    proposalsAllowed = state.role !== 'viewer' && result.proposalsAllowed === true
+      && (!ownerSetup || ownerSetup.capabilities.proposals);
     onStatus(result);
     if (!result.enabled) return setup();
     body.replaceChildren(el('p', () => t('Chat access ends by ') + new Date(result.expires).toLocaleTimeString(locale()) + '.'),
       el('small', () => t('Connect this client through the operator’s sign-in page. Closing this panel keeps access active.')));
+    if (guided) {
+      if (result.pending) {
+        expiry({ ...result, expires: result.pendingExpires }, 'The proposal expired. Check access and request a fresh proposal.', true);
+      } else expiry(result, 'Chat access expired. Check access to begin again.', false);
+      focusAfter = body.firstElementChild;
+      body.prepend(el('strong', () => t('Selected trip · {0}', state.trip.title)));
+      if (!result.pairing) {
+        body.append(el('p', () => t('Revoke the previous grant to set up a new connection.')), revoke());
+        return;
+      }
+      body.append(el('p', () => t('In your own Claude account, add this remote MCP connector using OAuth. Leave the client secret blank.')),
+        el('code', location.origin + '/mcp'), el('p', () => t('Public client ID · {0}', clientId)),
+        el('strong', () => t('Pairing code · {0}', result.pairing)),
+        el('p', () => t("Enter this code only on this site's Connect Claude form. Never send it in chat.")),
+        el('small', () => t('Confirm only a connection you started. Revoking access cannot erase data already received.')),
+        el('p', () => [result.proposals ? t('Read access and proposals') : t('Read-only access'),
+          t('Share anonymous itinerary order and fixed status'), result.fields.dates && t('Calendar dates'),
+          result.fields.times && t('Visit and travel times'), result.fields.costs && t('Estimates and forecast changes')]
+          .filter(Boolean).join(' · ')));
+    }
     if (result.pending) body.append(button(() => t('Review chat proposal'), showReview));
     else if (result.proposals) body.append(button(() => t('Check for proposals'), status));
     body.append(revoke());
   }
 
-  select.onchange = () => run(async () => {
-    body.replaceChildren();
-    await status();
-  });
+  select.onchange = () => {
+    if (previewClient != null) select.value = previewClient;
+    if (select.disabled || !select.value) return;
+    clearTimeout(timer);
+    return run(async () => {
+      body.replaceChildren();
+      await status();
+    });
+  };
   panel.append(el('h2', () => t('Remote chat')), message, clientLabel, body);
   container.append(panel);
   void run(async () => {
-    const { clients } = await client.extension('remoteMcp', { action: 'clients' });
+    const result = await client.extension('remoteMcp', { action: 'clients' });
+    if (!panel.isConnected) return;
+    const { clients } = result;
+    guided = result.guided === true;
+    if (ownerSetup && !guided) throw new Error();
+    if (guided) {
+      if (state.role !== 'owner' || !clients.includes('claude-pilot')) throw new Error();
+      observer.observe(document.body, { subtree: true, childList: true });
+      const placeholder = el('option', () => t('Choose a provider'));
+      placeholder.value = '';
+      placeholder.disabled = true;
+      select.append(placeholder, new Option('Claude', 'claude-pilot'));
+      select.value = '';
+      bindText(clientLabel, () => t('Assistant provider'));
+      if (ownerSetup) focusAfter = select;
+      else {
+        clientLabel.remove();
+        body.append(el('strong', () => t('Selected trip · {0}', state.trip.title)),
+          button(() => t('Use this trip'), () => {
+            body.before(clientLabel);
+            body.replaceChildren();
+            focusAfter = select;
+          }));
+      }
+      return;
+    }
     for (const id of clients) select.add(new Option(id, id));
     await status();
   });

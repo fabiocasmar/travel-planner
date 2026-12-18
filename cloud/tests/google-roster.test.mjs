@@ -188,7 +188,7 @@ test('legacy and new invitations default to the itinerary and update rights with
   const grants = f.registry.firestore.collection('trips').doc(f.settings.tripId).collection('assistantGrants');
   await grants.doc('active').set({ ownerUid: uid });
   const change = { action: 'update', email, role: 'editor', expectedVersion: pending.version,
-    permissions: { spending: true, reservations: false } };
+    permissions: { spending: true, reservations: false, spendingVersion: 2 } };
   await assert.rejects(f.request(change, 'guest'), /denied/);
   for (const permissions of [{}, null, 'editor', { ...route, spending: 'true' }, { ...route, notes: true }]) {
     await assert.rejects(f.request({ ...change, permissions }));
@@ -225,7 +225,7 @@ test('an old Google membership starts restricted and cannot acquire forged or in
   const edit = { action: 'update', email, role: 'editor', expectedVersion: legacy.version, permissions };
   await f.request(edit);
   assert.equal(await f.isMember(uid), true);
-  await member.update({ permissions: { spending: true, reservations: true } });
+  await member.update({ permissions: { spending: true, reservations: true, spendingVersion: 2 } });
   assert.equal(await f.isMember(uid), false);
   await member.update({ permissions: { spending: 1, reservations: true } });
   assert.equal(await f.admit(account), false);
@@ -234,7 +234,7 @@ test('an old Google membership starts restricted and cannot acquire forged or in
 test('pending permission changes survive acceptance and an unchanged update leaves the guest session active', async () => {
   const f = await fixture();
   const { members: [pending] } = await f.invite();
-  const permissions = { spending: true, reservations: false };
+  const permissions = { spending: true, reservations: false, spendingVersion: 2 };
   const input = { action: 'update', email, role: 'viewer', expectedVersion: pending.version, permissions };
   const { members: [latest] } = await f.request(input);
   assert.notEqual(latest.version, pending.version);
@@ -260,7 +260,7 @@ test('a malformed grant is unusable and the owner can still revoke it', async ()
 test('the owner can repair divergent active memberships by reviewing and saving the same rights', async () => {
   const f = await fixture();
   const { access, tripId } = f.settings;
-  const permissions = { spending: true, reservations: false };
+  const permissions = { spending: true, reservations: false, spendingVersion: 2 };
   const rights = { email, role: 'editor', permissions };
   const initial = await f.request({ action: 'invite', ...rights });
   const { uid } = f.accounts.get(email);
@@ -273,7 +273,7 @@ test('the owner can repair divergent active memberships by reviewing and saving 
   const offer = await access.issueInvitation('owner', tripId, { recipientUid: uid, role: 'viewer' });
   await access.redeemInvitation('editor', tripId, offer.code);
   let prior = initial.members[0];
-  for (const change of [null, { permissions: { spending: true, reservations: true } }, { permissions: null }]) {
+  for (const change of [null, { permissions: { spending: true, reservations: true, spendingVersion: 2 } }, { permissions: null }]) {
     if (change) await member.update(change);
     await grant.set({ ownerUid: uid });
     assert.equal(await f.isMember(uid), false);
@@ -318,3 +318,48 @@ test('a broken guest without an active membership must be removed and invited ag
   assert.equal((await member.get()).exists, false);
   assert.deepEqual(await f.revoke(), { members: [] });
 });
+
+test('first acceptance keeps a pending legacy invitation version while a real permission change invalidates it', async () => {
+  const f = await fixture();
+  const uid = randomUUID();
+  await f.registry.collection('googleGuests').doc(uid).set({ email, role: 'editor', status: 'pending', issuedAt: start });
+  const { members: [pending] } = await f.request({ action: 'list' });
+  assert.equal(await f.admit(claims(uid, email)), true);
+  const { members: [active] } = await f.request({ action: 'list' });
+  assert.equal(active.status, 'active');
+  assert.equal(active.version, pending.version);
+  const edit = { action: 'update', email, role: 'editor', expectedVersion: pending.version,
+    permissions: { spending: true, reservations: false, spendingVersion: 2 } };
+  const { members: [changed] } = await f.request(edit);
+  assert.notEqual(changed.version, pending.version);
+  assert.deepEqual(changed.permissions, edit.permissions);
+  await assert.rejects(f.request(edit), /changed/);
+});
+
+for (const status of ['pending', 'active']) {
+  test('a previous spending grant needs owner review before sharing splits · ' + status, async () => {
+    const f = await fixture();
+    await f.invite('editor');
+    const { uid } = f.accounts.get(email);
+    const account = claims(uid, email);
+    f.tokens.set('guest', account);
+    const permissions = { spending: true, reservations: true };
+    const entry = f.registry.collection('googleGuests').doc(uid);
+    const member = f.registry.collection('members').doc(uid);
+    await entry.update({ status, permissions });
+    if (status === 'active') await member.set({ role: 'editor', permissions });
+    const read = () => f.settings.access.withTrip('guest', f.settings.tripId, 'read', scope => scope.permissions);
+    assert.ok(await f.admit(account));
+    assert.deepEqual(await read(), { spending: false, reservations: true });
+    const { members: [row] } = await f.request({ action: 'list' });
+    assert.equal(row.reviewSpending, true);
+    assert.equal(row.permissions.spending, false);
+    const edit = { action: 'update', role: 'editor', email, expectedVersion: row.version };
+    await assert.rejects(f.request({ ...edit, permissions }));
+    const approved = { ...permissions, spendingVersion: 2 };
+    const { members: [after] } = await f.request({ ...edit, permissions: approved });
+    assert.equal(after.reviewSpending, undefined);
+    assert.deepEqual(await read(), approved);
+    await assert.rejects(f.request({ ...edit, permissions: approved }), /changed/);
+  });
+}

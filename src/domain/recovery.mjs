@@ -1,20 +1,13 @@
+import { localClock } from './today.mjs';
+export { localClock };
 import { canonical } from './validation.mjs';
 import { compareForecast } from './forecast.mjs';
 import { mergeData } from './route-data.mjs';
-import { dayRules, previewInsertion, stopRules, tripLegs } from './routes.mjs';
+import { dayRules, previewInsertion, routeStatuses, stopRules, tripLegs } from './routes.mjs';
 import { validateTrip } from './trips.mjs';
 import { pendingVisits, upcomingVisits } from './visits.mjs';
 
 const preferences = ['earliest', 'walking', 'slack'];
-
-export function localClock(now, zone) {
-  const format = new Intl.DateTimeFormat('en', {
-    timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-  });
-  const parts = Object.fromEntries(format.formatToParts(now).map(part => [part.type, part.value]));
-  return { date: [parts.year, parts.month, parts.day].join('-'), time: parts.hour + ':' + parts.minute };
-}
 
 function proximity(trip, pending, neighbor) {
   if (!neighbor) return Infinity;
@@ -26,10 +19,11 @@ function proximity(trip, pending, neighbor) {
 
 // Prioritize both sides of a nearby stop, then check every remaining gap.
 // Geographic distance never supplies a missing directed transfer time.
-function gaps(trip, pending, now) {
+function gaps(trip, pending, now, dayId) {
   const result = [];
   const clocks = new Map();
   for (const day of trip.days) {
+    if (dayId && day.dayId !== dayId) continue;
     const stops = upcomingVisits(trip, day);
     const zone = dayRules(trip, day).timeZone || stops[0]?.timeZone || pending.timeZone;
     if (zone && !clocks.has(zone)) clocks.set(zone, localClock(now, zone));
@@ -111,7 +105,7 @@ function adjustedSlot(trip, pending, gap, failed) {
   return result;
 }
 
-export function searchRecovery(trip, visitId, { now, breakMinutes = 0, preference = 'earliest' } = {}) {
+export function searchRecovery(trip, visitId, { now, breakMinutes = 0, preference = 'earliest', dayId } = {}) {
   validateTrip(trip);
   const pending = pendingVisits(trip).find(visit => visit.visitId === visitId);
   if (!pending) throw new TypeError('Choose one pending visit from this trip.');
@@ -141,10 +135,10 @@ export function searchRecovery(trip, visitId, { now, breakMinutes = 0, preferenc
   }
 
   const failures = [];
-  for (const gap of gaps(draft, visit, now)) {
+  for (const gap of gaps(draft, visit, now, dayId)) {
     const preview = previewInsertion(draft, gap.day, visitId, gap.index, { now: gap.now });
     if (visit.fixed) {
-      preview.status = 'blocked';
+      preview.status = routeStatuses.blocked;
       preview.blockers.push('Change this fixed commitment manually before rescheduling.');
     }
     const option = candidate(gap, preview);
@@ -154,7 +148,7 @@ export function searchRecovery(trip, visitId, { now, breakMinutes = 0, preferenc
       if (!visit.fixed && preview.status === 'blocked') failures.push([gap, preview]);
     }
   }
-  if (!verified.length) {
+  if (!dayId && !verified.length) {
     for (const [gap, failed] of failures) {
       const preview = adjustedSlot(draft, visit, gap, failed);
       if (preview) adjustments.push(candidate(gap, preview));
@@ -182,4 +176,15 @@ export function recoverySnapshot(trip, candidate, { now, confirmAdjustment = fal
   const rest = fresh.timeline[fresh.index].breakMinutes;
   if (rest) draft.routeData = mergeData(draft.routeData, { stops: [{ visitId, breakMinutes: rest }] });
   return proposed(draft, visit, fresh);
+}
+
+// Only a real pending activity may replace a disrupted stop. Require an
+// unadjusted slot on the selected day. No change to a second day or
+// shortening of an existing visit is implied by this choice.
+export function replacementForDay(trip, dayId, visitId, now) {
+  const result = searchRecovery(trip, visitId, { now, preference: 'walking', dayId });
+  const slot = result.verified.find(item => item.dayId === dayId);
+  if (!slot) return { rejected: result.rejected };
+  const pending = trip.pendingVisits.find(visit => visit.visitId === visitId);
+  return { trip: proposed(trip, pending, slot), index: slot.index };
 }

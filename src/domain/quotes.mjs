@@ -1,6 +1,7 @@
 import { endDateFor } from './trips.mjs';
 import { requireFields, requiredText, validateId } from './validation.mjs';
 
+export const taxChoices = Object.freeze(['included', 'excluded', 'unknown']);
 const terms = {
   offer: 'Flight or property', currency: 'Currency', startDate: 'Start date', endDate: 'End date',
   people: 'Group size', baggage: 'Baggage', roomType: 'Room type', taxes: 'Taxes',
@@ -39,7 +40,7 @@ function validateQuote(quote, category) {
       && !/[?#\s\\]/.test(quote.source), 'Use a source name or a public HTTPS URL without credentials, query or fragment.');
   }
   check(category === 'flights' ? quote.roomType === '' : quote.baggage === '');
-  check(['included', 'excluded', 'unknown'].includes(quote.taxes));
+  check(taxChoices.includes(quote.taxes));
   check(quote.people === null || (Number.isSafeInteger(quote.people) && quote.people > 0));
   check(quote.currency === '' || currencies.has(quote.currency), 'Use a valid three-letter currency.');
   check(amount(quote.totalMinor) && (quote.totalMinor === null || quote.currency), 'Check the total and currency.');

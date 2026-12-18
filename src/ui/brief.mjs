@@ -1,5 +1,5 @@
 import { decimalInput, feedback, t } from '../i18n/language.mjs';
-import { historyControls } from './history.mjs';
+import { historyAssumption, historyControls } from './history.mjs';
 import { createBriefRequest, offlineBrief, proposalFromBrief } from '../domain/brief.mjs';
 import { preferenceLabels } from '../domain/preferences.mjs';
 import { modes } from '../domain/transport.mjs';
@@ -130,7 +130,8 @@ function openBrief(trip, preferences, review, storage) {
         preferences: selectedFields, selected: data.getAll('include'),
       });
       const selection = history.selection();
-      const reply = selection ? await selection.grant.suggest(request, selection.selected, t) : offlineBrief(request, t);
+      const reply = selection ? await selection.grant.suggest(request, selection.selected, t, historyAssumption)
+        : offlineBrief(request, t);
       if (token !== generation || !dialog.open) return;
       allowed = selection?.grant.allowed;
       proposal = proposalFromBrief(trip, request, reply, crypto.randomUUID());

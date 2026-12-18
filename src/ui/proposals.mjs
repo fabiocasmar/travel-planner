@@ -1,6 +1,6 @@
 import { calendarDate, feedback, t, travelMode } from '../i18n/language.mjs';
 import { approveProposal, makeProposal, previewProposal, undoProposal } from '../domain/proposals.mjs';
-import { button, editor, el, money } from './controls.mjs';
+import { button, editor, el, money, tripAlert } from './controls.mjs';
 
 function route(title, snapshot, amount) {
   const panel = el('section', null, 'comparison');
@@ -83,20 +83,23 @@ function reviewFields(trip, preview) {
 export function createReview({ trip, storage, save, index, canEdit = () => true }) {
   const current = async () => {
     const latest = await storage.loadTrip(trip.tripId);
-    if (!latest || !canEdit()) throw new Error(t('Reopen this trip and check your access.'));
+    if (latest?.tripId !== trip.tripId || !canEdit()) throw new Error(t('Reopen this trip and check your access.'));
     return latest;
   };
 
-  async function review(proposal, { onDecision = () => {}, allowed = () => true } = {}) {
+  async function review(proposal, { onDecision = () => {}, allowed = () => true, disruption, explanation } = {}) {
     const permitted = async state => await allowed(state) && canEdit();
     const state = await current();
-    const preview = await previewProposal(state, proposal, { canEdit: await permitted(state), now: Date.now() });
+    const preview = await previewProposal(state, proposal, {
+      canEdit: await permitted(state), disruption: disruption?.(), now: Date.now(),
+    });
     if (!(await permitted(state))) throw new Error(t('Reopen the active trip to review changes.'));
     if (preview.replayed) {
       editor(t('Already applied'), t('Close'), [el('p', t('This change was already applied.'), 'wide')], () => {});
       return;
     }
     const fields = reviewFields(state, preview);
+    if (explanation) fields.unshift(explanation());
     const blocked = preview.blockers.length > 0;
     const title = preview.expense ? t('Review purchase') : t('Review changes');
     const approve = preview.expense ? t('Record expense') : t('Approve changes');
@@ -106,7 +109,7 @@ export function createReview({ trip, storage, save, index, canEdit = () => true 
       const latest = await current();
       const next = await approveProposal(latest, preview, {
         canEdit: await permitted(latest), now: Date.now(), confirmAdjustment: !!data.adjustment,
-        confirmExpense: !!data.expense,
+        confirmExpense: !!data.expense, disruption: disruption?.(),
       });
       if (!(await permitted(latest))) throw new Error(t('This permission has expired.'));
       if (next !== latest) await save(next, preview.days[0]?.offset ?? index);
@@ -130,23 +133,21 @@ export function createReview({ trip, storage, save, index, canEdit = () => true 
     file.accept = '.json,application/json';
     file.id = 'proposal-file';
     file.hidden = true;
-    const error = el('p', null, 'error');
-    error.hidden = true;
-    error.role = 'alert';
-    file.onchange = async () => {
+    const error = tripAlert(trip, 'proposal');
+    const open = button(t('Review proposal file'), () => file.click());
+    error.bindPending(busy => { open.disabled = file.disabled = busy; });
+    file.onchange = () => error.run(async () => {
       const input = file.files[0];
       file.value = '';
       if (!input) return;
-      error.hidden = true;
       try {
         if (input.size > 1024 * 1024) throw new Error();
         await review(JSON.parse(await input.text()));
       } catch {
-        error.textContent = t('Cannot review this proposal. Check the trip, permissions, format and revision.');
-        error.hidden = false;
+        error.show(() => t('Cannot review this proposal. Check the trip, permissions, format and revision.'));
       }
-    };
-    panel.append(button(t('Review proposal file'), () => file.click()), file, error);
+    });
+    panel.append(open, file, error.node);
     if (trip.proposalUndo) {
       panel.append(button(t('Undo approved change'), () => editor(t('Undo approved change?'), t('Undo approval'), [
         el('p', t('Restore the previous itinerary. Completed visits and payments stay on record.'), 'wide'),
@@ -162,7 +163,7 @@ export function createReview({ trip, storage, save, index, canEdit = () => true 
   }
 
   return {
-    review, controls,
+    current, review, controls,
     recover: candidate => review(makeProposal(trip, [{ type: 'recoverVisit', candidate }], crypto.randomUUID())),
   };
 }

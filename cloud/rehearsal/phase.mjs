@@ -72,13 +72,18 @@ try {
     assert.equal(editor.trip.currency, undefined);
     assert.equal(editor.trip.reservations, undefined);
     const grant = await access.issueInvitation('owner', tripId, { recipientUid: 'editor', role: 'editor',
-      permissions: { spending: true, reservations: true } });
+      permissions: { spending: true, reservations: true, spendingVersion: 2 } });
     await access.redeemInvitation('editor', tripId, grant.code);
     editor = await request('editor');
   }
   assert.equal(editor.role, 'editor');
   assert.equal(owner.role, 'owner');
-  assert.deepEqual(editor.trip, owner.trip);
+  if (stage === 'rollback') {
+    // Applying the poll is an owner edit. The editor may see the added
+    // stop, but must never inherit permission to undo it.
+    assert.equal(owner.trip.undo, 'edit');
+    assert.deepEqual(editor.trip, { ...owner.trip, undo: null });
+  } else assert.deepEqual(editor.trip, owner.trip);
   await request('outsider', undefined, 403);
   await request('signed-out', undefined, 401);
   const files = (scope, input) => ({ action: 'extension', scope, input: { name: 'privateFiles', input } });
@@ -86,15 +91,49 @@ try {
 
   if (stage === 'upgrade') {
     assert.deepEqual(baseOf(editor.trip), state.baseline);
-    const visit = await apply({ key: 'visit', base: state.baseline,
-      operation: { type: 'complete', visitId, actualDate: date } });
-    state.payment = { key: 'lunch', base: baseOf(visit.trip), operation: {
-      type: 'expense', dayId, expense: { expenseId: randomUUID(), description: 'Lunch', amountMinor: 1200 },
-    } };
+    const completion = { key: 'visit', base: state.baseline,
+      operation: { type: 'completeOffline', completions: [{ visitId, actualDate: date }] } };
+    const visit = await apply(completion);
+    assert.equal(visit.replayed, false);
+    assert.equal((await apply(completion)).replayed, true);
+    const base = baseOf(visit.trip);
+    const { operation } = await request('editor', { action: 'reviewExpense', scope: editor.scope,
+      input: { base, dayId, travelerVersion: null, expense: {
+        expenseId: randomUUID(), description: 'Lunch', amount: '12.00', payerId: visit.trip.travelers[0].id,
+        split: 'payer', shares: [], beneficiaryIds: [], reimburse: false,
+      } } });
+    state.payment = { key: 'lunch', base, operation };
     const paid = await apply(state.payment);
     assert.equal(paid.replayed, false);
-    state.active = baseOf(paid.trip);
-    assert.equal(state.active.revision, state.baseline.revision + 2);
+    assert.equal(paid.trip.revision, state.baseline.revision + 2);
+
+    // Restore a prior schedule in the newer release. On rollback the old
+    // server must still read both the pending addition and the payment.
+    const added = await apply({ key: 'add', base: baseOf(paid.trip),
+      operation: { type: 'add', dayId, visit: { name: 'Museum' } } });
+    const { createLibrary } = await import(local('cloud/library.mjs'));
+    const { getFirestore } = createRequire(local('cloud/package.json'))('firebase-admin/firestore');
+    const library = createLibrary({ db: getFirestore(app), access, ownerUid: 'owner', pilotTripId: tripId });
+    const call = input => library({ uid: 'owner', token: 'owner' }, { ...input, tripId });
+    const { versions: [{ id }] } = await call({ action: 'itineraries' });
+    const target = { id, expectedRevision: added.trip.revision };
+    const { review } = await call({ ...target, action: 'previewItinerary' });
+    await call({ ...target, action: 'restoreItinerary', review, key: 'restore' });
+    const saved = (await request('owner')).trip;
+    assert.equal(saved.revision, state.baseline.revision + 4);
+    const poll = (actor, input) => request(actor, { action: 'poll', scope: actor === 'owner' ? owner.scope : editor.scope, input });
+    const { poll: opened } = await poll('owner', { op: 'open', key: randomUUID(), previous: null,
+      kind: 'activity', expectedRevision: saved.revision, confirmed: true, labels: ['Garden', 'Square'] });
+    await poll('editor', { op: 'vote', id: opened.id, choice: 0, version: 0 });
+    await poll('owner', { op: 'close', id: opened.id });
+    const choice = { id: opened.id, expectedRevision: saved.revision, dayId: saved.days[1].dayId };
+    const outcome = await poll('owner', { op: 'preview', ...choice });
+    await poll('owner', { ...choice, op: 'apply', review: outcome.review, key: randomUUID(), confirmed: true });
+    state.active = baseOf((await request('owner')).trip);
+    assert.equal(state.active.revision, state.baseline.revision + 5);
+    const { poll: active } = await poll('owner', { op: 'open', key: randomUUID(), previous: opened.id,
+      kind: 'destination', expectedRevision: state.active.revision, confirmed: true, labels: ['Cove', 'Bay'] });
+    await poll('editor', { op: 'vote', id: active.id, choice: 1, version: 0 });
     const backup = await request('owner', files(owner.scope, { op: 'saveRecovery', ttlMs: 86400000 }));
     state.fileId = backup.fileId;
     state.checksum = backup.sha256;
@@ -107,9 +146,12 @@ try {
       assert.deepEqual(trip.expenses.map(e => [e.expenseId, e.dayId, e.amountMinor]),
         [[state.payment.operation.expense.expenseId, dayId, 1200]]);
       assert.equal(trip.currency, 'EUR');
+      assert.equal(trip.days[1].visits[0].name, 'Garden');
+      assert.doesNotMatch(JSON.stringify(trip), /groupPoll|ballots|Cove|Square/);
     };
     const saved = await request('owner');
     verify(saved.trip);
+    assert.deepEqual(saved.trip.pendingVisits, ['Museum']);
     assert.deepEqual(baseOf(saved.trip), state.active);
     const file = await request('owner', files(owner.scope, { op: 'download', fileId: state.fileId }));
     assert.equal(file.sha256, state.checksum);
@@ -122,7 +164,7 @@ try {
     // The old build must recognize a lost acknowledgement from the newer one.
     const retry = await apply(state.payment);
     assert.equal(retry.replayed, true);
-    assert.deepEqual(retry.trip, owner.trip);
+    assert.deepEqual(retry.trip, editor.trip);
     await access.revoke('owner', tripId, 'editor');
     await request('editor', undefined, 403);
     await request('owner', { action: 'signOut', scope: owner.scope });

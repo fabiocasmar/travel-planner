@@ -4,6 +4,7 @@ import { shared } from '../../src/i18n/shared.mjs';
 import { owner } from '../../src/i18n/owner.mjs';
 import { planner as offline } from '../../src/i18n/planner.mjs';
 import { addExpense, addVisit, createTrip, updateTrip } from '../../src/domain/trips.mjs';
+import { editVisit, moveVisit } from '../../src/domain/visits.mjs';
 import { setup } from './helpers/owner-page.mjs';
 
 const planner = { ...offline, ...shared, ...owner };
@@ -744,4 +745,812 @@ test('a Spanish reload after a confirmed payment cannot revoke its receipt offli
   await page.locator('#workspace').getByText('Harbor fare', { exact: true }).first().waitFor();
   assert.equal(writes().length, 1);
   assert.deepEqual((await db.loadTrip(trip.tripId)).expenses.map(item => item.amountMinor), [875]);
+});
+
+test('Spanish passive offline checks keep selection and Save, then return focus after retry', async t => {
+  const { page, url, click, field, button, control, db, trip, writes, errors } = await setup(t);
+  await page.setViewportSize({ width: 320, height: 680 });
+  await page.goto(url);
+  await button('Edit trip').waitFor();
+  await page.locator('#language').selectOption('es');
+  await click(planner['Edit trip']);
+  const notes = field(planner.Notes);
+  const text = 'Café · Check again';
+  await notes.fill(text);
+  await notes.evaluate(node => node.setSelectionRange(1, 4));
+  const save = button(planner['Save changes']);
+  const retry = button(planner['Check again']);
+  const warning = page.getByRole('dialog').getByRole('status')
+    .filter({ hasText: planner['Could not check the latest trip. Check your connection.'] });
+  control.interrupt = true;
+  for (let i = 0; i < 2; i++) {
+    const failed = page.waitForEvent('requestfailed', req => req.postDataJSON()?.action === 'load');
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await failed;
+    await page.getByText(planner['Could not check the latest trip. Check your connection.'], { exact: true }).waitFor();
+    assert.deepEqual(await notes.evaluate(n => [document.activeElement === n, n.selectionStart, n.selectionEnd]), [true, 1, 4]);
+    assert.equal(await notes.inputValue(), text);
+    assert.ok(await save.isVisible() && await save.isEnabled());
+    assert.ok(await retry.isVisible());
+    assert.equal(await warning.innerText(), planner['Could not check the latest trip. Check your connection.']);
+    assert.equal(writes().length, 0);
+  }
+  control.interrupt = false;
+  await retry.focus();
+  await retry.scrollIntoViewIfNeeded();
+  await page.keyboard.press('Enter');
+  await retry.waitFor({ state: 'detached' });
+  assert.ok(await save.evaluate(node => {
+    const box = node.getBoundingClientRect();
+    const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+    return document.activeElement === node && node.contains(hit);
+  }));
+  await page.keyboard.press('Enter');
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  assert.deepEqual(writes().map(row => row.expectedRevision), [trip.revision]);
+  assert.equal((await db.loadTrip(trip.tripId)).planning.notes, text);
+  assert.deepEqual(errors, []);
+});
+
+for (const moved of [false, true]) {
+  test('Spanish blocked comparison isolates the changed field when the activity ' + (moved ? 'moved' : 'date changed'), async t => {
+    const { page, url, trip, db, click, field, button, writes, errors } = await setup(t);
+    const base = await db.saveTrip(addVisit(trip, trip.days[0].dayId, { name: 'Garden', note: 'Original' }), trip.revision);
+    const id = base.days[0].visits[0].visitId;
+    await page.goto(url);
+    await button('Edit activity').waitFor();
+    await page.locator('#language').selectOption('es');
+    await click(planner['Edit activity']);
+    const mine = 'Café · Unavailable';
+    await field(planner.Note).fill(mine);
+    const next = moved ? moveVisit(base, id, trip.days[1].dayId)
+      : updateTrip(editVisit(base, id, { note: 'Walk' }), { startDate: '2030-09-10', endDate: '2030-09-11' });
+    await db.saveTrip(next, base.revision);
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    const issue = moved ? 'This item was moved, removed or completed.' : 'The day changed. Check the date in a new form.';
+    await page.getByText(planner[issue], { exact: true }).waitFor();
+    const rows = page.getByRole('table', { name: planner['Review changes'] }).locator('tbody');
+    assert.equal(await rows.count(), 1);
+    assert.equal(await rows.locator('th').textContent(), planner.Note + planner['Originally · '] + 'Original');
+    assert.deepEqual(await rows.locator('td').allTextContents(), [mine, moved ? planner.Unavailable : 'Walk']);
+    assert.equal(await button(planner['Reapply reviewed changes']).count(), 0);
+    assert.ok(await button(planner['Discard draft and reload']).isVisible());
+    assert.equal(writes().length, 0);
+    assert.deepEqual(errors, []);
+  });
+}
+
+test('active trip tab labels follow the language and keep private names out of browser history', async t => {
+  const { page, url, trip, button, click } = await setup(t);
+  await page.goto(url);
+  await button('Edit trip').waitFor();
+  for (const language of ['en', 'es', 'en']) {
+    await page.locator('#language').selectOption(language);
+    const label = 'Trip · Travel Planner';
+    assert.equal(await page.title(), language === 'es' ? planner[label] : label);
+    assert.equal(await page.locator('h1').innerText(), trip.title);
+  }
+  await click('My trips');
+  await button(trip.title).waitFor();
+  assert.equal(await page.title(), 'My trips · Travel Planner');
+});
+
+test('a confirmed dated copy reports the recovered save in Spanish without inserting again', async t => {
+  const { page, url, db, button, click, field, control, writes } = await setup(t);
+  const idea = await db.saveTrip(createTrip({ title: 'Weekend idea', relativeDays: 2 }));
+  await page.goto(url.split('#')[0] + '#trip=' + idea.tripId);
+  await button('Add dates').waitFor();
+  await page.locator('#language').selectOption('es');
+  await click(planner['Add dates']);
+  await field(planner['Start date']).fill('2032-07-01');
+  await click(planner['Create dated trip']);
+  control.lostAck = true;
+  await click(planner['Apply dates']);
+  await page.getByRole('dialog').first().waitFor({ state: 'hidden' });
+  assert.equal(await page.locator('#storage-status').innerText(), planner['Saved to cloud']);
+  assert.equal(writes().length, 1);
+  assert.equal((await db.listTrips()).filter(item => item.title === idea.title && item.startDate).length, 1);
+  assert.deepEqual(await db.loadTrip(idea.tripId), idea);
+});
+
+test('a workspace switch keeps open panels, the selected weather stop and an unsaved operator link', async t => {
+  const { mergeData } = await import('../../src/domain/route-data.mjs');
+  const { page, url, db, trip, button, writes, errors } = await setup(t);
+  const day = trip.days[0].dayId;
+  const first = addVisit(trip, day, { name: 'Hill', location: 'Top', timeZone: 'Europe/Paris' });
+  const next = addVisit(first, day, { name: 'Port', location: 'Bay', city: 'City', mode: 'train', timeZone: 'Asia/Tokyo' });
+  const stops = next.days[0].visits.map(({ visitId }, index) => ({ visitId, latitude: index, longitude: index }));
+  next.routeData = mergeData(undefined, { stops });
+  const original = await db.saveTrip(next, trip.revision);
+  await page.goto(url);
+  await page.setViewportSize({ width: 320, height: 680 });
+  await button('Edit trip').waitFor();
+  const operator = page.locator('.leg input[type=url]');
+  const picker = page.locator('select[name=stop]');
+  const urlDraft = 'https://example.invalid/Café';
+  await page.locator('.leg summary').click();
+  await operator.fill(urlDraft);
+  await page.getByText('Weather & clothing', { exact: true }).click();
+  await picker.selectOption(stops[1].visitId);
+  await page.getByText('Reservations', { exact: true }).click();
+  for (const language of ['es', 'en']) {
+    await page.locator('#language').selectOption(language);
+    assert.equal(await operator.inputValue(), urlDraft);
+    assert.equal(await picker.inputValue(), stops[1].visitId);
+    assert.ok(await operator.isVisible() && await picker.isVisible());
+    assert.ok(await page.locator('#trip-bookings').evaluate(node => node.open));
+    await page.getByText(/Asia\/Tokyo · 1, 1/).waitFor();
+    assert.equal(await page.locator('.leg summary').count(), 1);
+  }
+  await page.locator('select[name=day]').selectOption('1');
+  await page.locator('#language').selectOption('es');
+  assert.equal(await operator.count(), 0);
+  assert.equal(writes().length, 0);
+  assert.deepEqual(await db.loadTrip(trip.tripId), original);
+  assert.deepEqual(errors, []);
+});
+
+test('constraint messages preserve native English detail and explain Spanish steps, lengths and dates', async t => {
+  const { page, url, button, click, field, writes } = await setup(t);
+  await page.goto(url);
+  await button('Edit trip').waitFor();
+  await page.getByText('Prepare for departure', { exact: true }).click();
+  await click('Add task');
+  const days = field('Days before departure');
+  await days.fill('1.5');
+  const before = await days.evaluate(node => node.validationMessage);
+  assert.ok(before);
+  const validate = node => {
+    node.checkValidity();
+    return node.validationMessage;
+  };
+  assert.equal(await days.evaluate(validate), before);
+  await page.keyboard.press('Escape');
+  await page.locator('#language').selectOption('es');
+  await click(planner['Add task']);
+  const translated = field(planner['Days before departure']);
+  await translated.fill('1.5');
+  assert.equal(await translated.evaluate(validate), planner['Enter a whole number.']);
+  await translated.fill('2');
+  assert.equal(await translated.evaluate(validate), '');
+  const task = field(planner.Task);
+  await task.evaluate(node => { node.minLength = 4; });
+  await task.fill('abc');
+  assert.equal(await task.evaluate(validate), planner['Use at least {0} characters.'].replace('{0}', '4'));
+  await task.evaluate(node => { node.maxLength = 5; });
+  await task.fill('abcdef');
+  await task.evaluate(node => { node.maxLength = 4; });
+  assert.equal(await task.evaluate(validate), planner['Use at most {0} characters.'].replace('{0}', '4'));
+  await task.evaluate(node => { node.pattern = '[A-Z]+'; });
+  await task.fill('abcd');
+  assert.equal(await task.evaluate(validate), planner['Use the required format.']);
+  await task.evaluate(node => {
+    node.type = 'datetime-local';
+    node.min = '2030-04-21T11:24';
+    node.value = '2030-04-21T11:23';
+    node.dispatchEvent(new InputEvent('input', { bubbles: true }));
+  });
+  assert.equal(await task.evaluate(validate), planner['Enter a value of at least {0}.'].replace('{0}', '21/04/2030 11:24'));
+  assert.equal(writes().length, 0);
+});
+
+test('Spanish private copy validation blocks a contact link and accepts a date range before sending', async t => {
+  const { page, url, click, field, button, errors } = await setup(t);
+  const attempts = [];
+  await page.route('**/planner/api', route => {
+    const body = route.request().postDataJSON();
+    if (body.action !== 'duplicate') return route.fallback();
+    attempts.push(body.options.title);
+    return route.abort();
+  });
+  await page.goto(url);
+  await button('Duplicate trip').waitFor();
+  await page.locator('#language').selectOption('es');
+  await click(planner['Duplicate trip']);
+  const name = field(planner['Copy name']);
+  const alert = page.getByRole('dialog').getByRole('alert');
+  await name.fill('https://example.invalid/');
+  await click(planner['Create private copy']);
+  assert.equal(await alert.innerText(), planner['Remove contact or booking details from the copy name.']);
+  assert.deepEqual(attempts, []);
+  const title = 'Café 2032-03-01 - 2032-03-08';
+  await name.fill(title);
+  await click(planner['Create private copy']);
+  await alert.filter({ hasText: planner['No response confirming your copy. Retry here with the same choices, or check My trips and Trash.'] }).waitFor();
+  assert.deepEqual(attempts, [title]);
+  assert.deepEqual(errors, []);
+});
+
+test('an archived trip replaces an old list when private settings finish after the write', async t => {
+  const { page, url, click, button, db, trip, writes, errors } = await setup(t);
+  await page.goto(url);
+  await button('Archive').waitFor();
+  const write = Promise.withResolvers(), settings = Promise.withResolvers();
+  const action = request => request.url().endsWith('/planner/api') ? request.postDataJSON().action : null;
+  let lists = 0;
+  await page.route('**/planner/api', async route => {
+    const type = action(route.request());
+    if (type === 'save') await write.promise;
+    if (type === 'private') await settings.promise;
+    if (type === 'list') lists++;
+    return route.fallback();
+  });
+  try {
+    const saving = page.waitForRequest(request => action(request) === 'save');
+    await click('Archive');
+    await saving;
+    const listed = page.waitForEvent('requestfinished', request => action(request) === 'list');
+    await click('My trips');
+    await listed;
+    assert.equal((await db.loadTrip(trip.tripId)).planning?.archived ?? false, false);
+    const saved = page.waitForEvent('requestfinished', request => action(request) === 'save');
+    write.resolve();
+    await saved;
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal((await db.loadTrip(trip.tripId)).planning.archived, true);
+    const language = page.locator('#language');
+    await language.selectOption('es');
+    settings.resolve();
+    const card = page.locator('#trips li').filter({ hasText: trip.title });
+    await card.getByText(planner['Review trip'], { exact: true }).waitFor({ timeout: 2500 });
+    assert.ok((await card.locator('.trip-stage').innerText()).startsWith(planner['Archived · ']));
+    assert.equal(await page.locator('h1').innerText(), planner['My trips']);
+    assert.ok(await page.locator('#workspace').isHidden());
+    assert.equal(lists, 2);
+    assert.equal(writes().length, 1);
+    assert.deepEqual(errors, []);
+  } finally {
+    write.resolve();
+    settings.resolve();
+  }
+});
+
+for (const pending of [false, true]) {
+  test('an archive error survives translation on the same trip · pending ' + pending, async t => {
+    const { page, url, click, button, errors } = await setup(t);
+    await page.goto(url);
+    const entered = Promise.withResolvers(), release = Promise.withResolvers();
+    let attempts = 0;
+    await page.route('**/planner/api', async route => {
+      if (route.request().postDataJSON().action !== 'save' || ++attempts > 1) return route.fallback();
+      entered.resolve();
+      await release.promise;
+      return route.fulfill({ status: 503, body: 'Private response' });
+    });
+    const message = 'The planner could not confirm this request. Reload before trying again.';
+    const alert = page.locator('.idea-panel > [role=alert]');
+    const menu = page.locator('#language');
+    try {
+      await click('Archive');
+      await entered.promise;
+      if (pending) await menu.selectOption('es');
+      release.resolve();
+      await alert.waitFor({ timeout: 3000 });
+      if (!pending) await menu.selectOption('es');
+      assert.equal(await alert.innerText(), planner[message]);
+      assert.equal(await alert.isVisible(), true);
+      await menu.selectOption('en');
+      assert.equal(await alert.innerText(), message);
+      assert.equal(attempts, 1);
+      await click('Archive');
+      await button('Unarchive').waitFor();
+      assert.equal(await alert.isVisible(), false);
+      assert.equal(attempts, 2);
+      assert.deepEqual(errors, []);
+    } finally { release.resolve(); }
+  });
+}
+
+test('translation keeps independent operator, travel mode and file review alerts on one trip', async t => {
+  const { page, url, db, trip, button, errors } = await setup(t);
+  const day = trip.days[0].dayId;
+  const first = addVisit(trip, day, { name: 'Hill', location: 'Top', timeZone: 'Europe/Paris' });
+  const next = addVisit(first, day, { name: 'Port', location: 'Bay', city: 'City', mode: 'train', timeZone: 'Asia/Tokyo' });
+  const original = await db.saveTrip(next, trip.revision);
+  await page.goto(url);
+  await button('Edit trip').waitFor();
+  await page.route('**/planner/api', route => route.request().postDataJSON().action === 'save'
+    ? route.fulfill({ status: 503 }) : route.fallback());
+  await page.locator('.leg summary').click();
+  await page.locator('.leg input[type=url]').fill('http://example.invalid');
+  await button('Save link').click();
+  await page.getByLabel('Travel mode to Port').selectOption('walking');
+  await page.locator('#proposal-file').setInputFiles({
+    name: 'invalid.json', mimeType: 'application/json', buffer: Buffer.from('{'),
+  });
+  const keys = [
+    'Enter a public HTTPS link without credentials.',
+    'Could not save this travel mode. Reopen the trip and try again.',
+    'Cannot review this proposal. Check the trip, permissions, format and revision.',
+  ];
+  for (const lang of ['en', 'es', 'en']) {
+    await page.locator('#language').selectOption(lang);
+    for (const key of keys) {
+      const alert = page.getByRole('alert').filter({ hasText: lang === 'es' ? planner[key] : key });
+      await alert.waitFor({ timeout: 1800 });
+    }
+  }
+  assert.deepEqual(await db.loadTrip(trip.tripId), original);
+  assert.deepEqual(errors, []);
+});
+
+for (const editing of [false, true]) {
+  test('an archive saved after reopening the same trip respects the newer view · editing ' + editing, async t => {
+    const { page, url, click, button, db, trip, errors, writes } = await setup(t);
+    await page.goto(url);
+    const entered = Promise.withResolvers(), finish = Promise.withResolvers();
+    await page.route('**/planner/api', async route => {
+      if (route.request().postDataJSON().action === 'save') {
+        entered.resolve();
+        await finish.promise;
+      }
+      return route.fallback();
+    });
+    try {
+      await click('Archive');
+      await entered.promise;
+      await click('My trips');
+      await click(trip.title);
+      await button('Archive').waitFor();
+      await page.locator('select[name=day]').selectOption('1');
+      if (editing) {
+        await click('Edit trip');
+        await page.getByLabel('Trip name', { exact: true }).fill('Keep this draft');
+      }
+      finish.resolve();
+      if (editing) {
+        const notice = 'An earlier edit was saved. Reopen this trip from My trips before making another change.';
+        await page.getByText(notice, { exact: true }).waitFor({ state: 'attached', timeout: 2000 });
+        assert.equal(await page.getByLabel('Trip name', { exact: true }).inputValue(), 'Keep this draft');
+        await click('Cancel');
+        await page.locator('#language').selectOption('es');
+        await page.getByText(planner[notice], { exact: true }).waitFor();
+        await page.locator('#language').selectOption('en');
+        await click('My trips');
+        await click(trip.title);
+        assert.equal(await page.getByText(notice, { exact: true }).isVisible(), false);
+      }
+      await button('Unarchive').waitFor({ timeout: 2000 });
+      if (!editing) assert.equal(await page.locator('select[name=day]').inputValue(), '1');
+      await click('Unarchive');
+      await button('Archive').waitFor();
+      assert.equal(writes().length, 2);
+      assert.equal((await db.loadTrip(trip.tripId)).revision, trip.revision + 2);
+      assert.deepEqual(errors, []);
+    } finally { finish.resolve(); }
+  });
+}
+
+for (const success of [false, true]) {
+  test('a translated travel mode stays locked until its write finishes · success ' + success, async t => {
+    const { page, url, db, trip, errors } = await setup(t);
+    const day = trip.days[0].dayId;
+    const first = addVisit(trip, day, { name: 'Square', location: 'West' });
+    const next = addVisit(first, day, { name: 'Bay', location: 'East', mode: 'train' });
+    const saved = await db.saveTrip(next, trip.revision);
+    await page.goto(url);
+    const mode = page.getByLabel('Travel mode to Bay');
+    const entered = Promise.withResolvers(), reply = Promise.withResolvers();
+    let writes = 0;
+    await page.route('**/planner/api', async route => {
+      if (route.request().postDataJSON().action !== 'save') return route.fallback();
+      writes++;
+      entered.resolve();
+      await reply.promise;
+      return success ? route.fallback() : route.fulfill({ status: 503 });
+    });
+    try {
+      await mode.selectOption('walking');
+      await entered.promise;
+      for (const lang of ['es', 'en']) {
+        await page.locator('#language').selectOption(lang);
+        const current = page.getByLabel((lang === 'es' ? planner['Travel mode to '] : 'Travel mode to ') + 'Bay');
+        assert.equal(await current.isDisabled(), true);
+        assert.equal(await current.inputValue(), 'walking');
+      }
+      reply.resolve();
+      if (success) await page.getByText('Saved to cloud').waitFor();
+      else await page.getByText('Could not save this travel mode. Reopen the trip and try again.').waitFor();
+      assert.equal(await mode.isDisabled(), false);
+      assert.equal(await mode.inputValue(), success ? 'walking' : 'train');
+      assert.equal(writes, 1);
+      assert.equal((await db.loadTrip(trip.tripId)).revision, saved.revision + Number(success));
+      assert.deepEqual(errors, []);
+    } finally { reply.resolve(); }
+  });
+}
+
+test('opening and reloading change history binds labels and dates to the active language without an extra read', async t => {
+  const { page, click, url } = await setup(t);
+  const held = Promise.withResolvers();
+  const at = Date.UTC(2035, 1, 8, 19, 25);
+  let reads = 0;
+  await page.route('**/planner/api', async route => {
+    if (route.request().postDataJSON().action !== 'history') return route.fallback();
+    reads++;
+    await held.promise;
+    return route.fulfill({ json: {
+      topics: ['all', 'itinerary', 'spending', 'reservations', 'private'],
+      entries: [{ at, revision: 3, author: 'editor', changes: [
+        { item: 'visit', operation: 'rescheduled', day: 2, number: 1, count: 3 },
+      ] }],
+    } });
+  });
+  await page.goto(url);
+  await page.getByRole('button', { name: 'Change history', exact: true }).waitFor();
+  await page.locator('#language').selectOption('es');
+  await click(planner['Change history']);
+  const panel = page.locator('#trip-history');
+  assert.equal(await panel.locator('h2').textContent(), planner['Trip history']);
+  assert.equal(await panel.locator('[role=status]').textContent(), planner['Loading changes…']);
+  await page.locator('#language').selectOption('en');
+  held.resolve();
+  await panel.getByText('Rescheduled · Day 2 · Stop 1 and 2 more', { exact: true }).waitFor();
+  await page.locator('#language').selectOption('es');
+  const stamp = await page.evaluate(value => new Date(value).toLocaleString('es-ES',
+    { dateStyle: 'medium', timeStyle: 'short' }), at);
+  assert.equal(await panel.locator('time').textContent(), stamp);
+  assert.ok((await panel.innerText()).includes(planner.Rescheduled));
+  assert.equal(await panel.locator('option:checked').textContent(), planner['All changes']);
+  assert.equal(reads, 1);
+  await click(planner['Change history']);
+  await page.locator('#language').selectOption('en');
+  await click('Change history');
+  await panel.getByText('Revision 3 · Editor').waitFor();
+  assert.equal(await panel.locator('h2').textContent(), 'Trip history');
+  assert.equal(reads, 2);
+});
+
+test('a Spanish owner compares version dates and literal stop data before preserving a failed restore request', async t => {
+  const { page, url, click } = await setup(t);
+  const at = Date.UTC(2030, 2, 24, 8);
+  const first = Promise.withResolvers();
+  const saves = [];
+  await page.route('**/planner/api', async route => {
+    const input = route.request().postDataJSON();
+    if (input.action === 'itineraries') {
+      return route.fulfill({ json: { versions: [{ id: 'sample', revision: 1, at }] } });
+    }
+    if (input.action === 'previewItinerary') {
+      const stop = { name: 'Trip', day: 2, time: '10:00', durationMinutes: 20, mode: 'walking', city: 'Meals', position: 1 };
+      return route.fulfill({ json: { review: 'sample', changes: [{ before: stop, after: { ...stop, day: 1 } }] } });
+    }
+    if (input.action === 'restoreItinerary') {
+      saves.push(input);
+      if (saves.length === 1) await first.promise;
+      return route.fulfill({ status: saves.length === 1 ? 503 : 409 });
+    }
+    return route.fallback();
+  });
+  await page.goto(url);
+  await page.getByRole('button', { name: 'Itinerary versions' }).waitFor();
+  await page.locator('#language').selectOption('es');
+  const dialog = page.getByRole('dialog');
+  await click(planner['Itinerary versions']);
+  const stamp = await page.evaluate(value => new Date(value).toLocaleString('es-ES',
+    { dateStyle: 'medium', timeStyle: 'short' }), at);
+  assert.equal(await dialog.locator('time').textContent(), stamp);
+  await click(planner['Compare revision {0}'].replace('{0}', '1'));
+  await dialog.locator('article').waitFor();
+  assert.equal(await dialog.getByText('Trip', { exact: true }).count(), 2);
+  for (const text of ['Meals', planner.walking, planner.Current, planner['After restore']]) {
+    assert.ok((await dialog.innerText()).includes(text));
+  }
+  await click(planner['Restore as new revision']);
+  await dialog.getByText(planner['Restoring itinerary…']).waitFor();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  assert.ok(await dialog.isVisible());
+  first.resolve();
+  const error = dialog.getByRole('alert');
+  await error.waitFor();
+  assert.ok(await error.evaluate(node => document.activeElement === node));
+  await click(planner['Retry same restore']);
+  await dialog.getByText(planner['The trip or itinerary history changed. Reopen the trip and compare again.']).waitFor();
+  assert.equal(saves.length, 2);
+  assert.deepEqual(saves[0], saves[1]);
+  assert.equal(await dialog.getByRole('button', { name: planner['Retry same restore'] }).count(), 0);
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  assert.ok(await page.getByRole('button', { name: planner['Itinerary versions'] }).evaluate(node => document.activeElement === node));
+});
+
+test('poll approval stays locked through a lost reply and retries the exact review without a second choice', async t => {
+  const { page, url, click, trip } = await setup(t);
+  const start = Promise.withResolvers(), release = Promise.withResolvers();
+  const saves = [];
+  const winner = { status: 'closed', id: 'one', kind: 'destination', labels: ['Bay', 'Lake'], counts: [1, 0], leaders: [0] };
+  await page.route('**/planner/api', async route => {
+    const body = route.request().postDataJSON();
+    if (body.action !== 'poll') return route.fallback();
+    const { input } = body;
+    if (input.op === 'load') return route.fulfill({ json: { poll: winner } });
+    if (input.op === 'preview') {
+      return route.fulfill({ json: { kind: 'destination', label: 'Bay', review: 'approved', day: null } });
+    }
+    saves.push(input);
+    if (saves.length === 1) {
+      start.resolve();
+      await release.promise;
+      return route.abort();
+    }
+    return route.fulfill({ status: 409 });
+  });
+  await page.goto(url);
+  await click('Group poll');
+  await click('Review outcome');
+  await page.getByText('Add Bay to the trip destinations?').waitFor();
+  const apply = page.getByRole('button', { name: 'Apply to trip' });
+  await apply.click();
+  await start.promise;
+  const locked = await page.getByRole('button', { name: 'Group poll' }).isDisabled();
+  await page.locator('#language').selectOption('es');
+  release.resolve();
+  assert.ok(locked);
+  await page.locator('#group-poll [role=alert]').waitFor();
+  await click(planner['Apply to trip']);
+  await page.getByText(planner['The poll or trip changed. Reopen the trip and review the outcome again.']).waitFor();
+  assert.deepEqual(saves[0], saves[1]);
+  assert.equal(saves.length, 2);
+  assert.equal(saves[1].expectedRevision, trip.revision);
+  assert.equal(await page.getByRole('button', { name: planner['Apply to trip'] }).count(), 0);
+});
+
+test('poll publication needs fresh confirmation after an edit and leaves invalid choices available for correction', async t => {
+  const { page, click, url } = await setup(t);
+  let submissions = 0;
+  await page.route('**/planner/api', async route => {
+    const body = route.request().postDataJSON();
+    if (body.action !== 'poll') return route.fallback();
+    if (body.input.op === 'load') return route.fulfill({ json: { poll: null } });
+    submissions++;
+    return route.fulfill({ status: 422 });
+  });
+  await page.goto(url);
+  await click('Group poll');
+  await click('New poll');
+  const first = page.getByLabel('Option 1', { exact: true });
+  const second = page.getByLabel('Option 2', { exact: true });
+  await first.fill('A');
+  await second.fill('B');
+  const share = page.getByLabel('These choices are safe to share with everyone on this trip.');
+  await share.check();
+  await second.fill('a');
+  assert.ok(!await share.isChecked());
+  await click('Open poll');
+  assert.equal(submissions, 0);
+  await share.check();
+  await click('Open poll');
+  await page.getByText('Use distinct public options without contact or booking details.').waitFor();
+  assert.equal(await second.inputValue(), 'a');
+  assert.equal(submissions, 1);
+});
+
+test('the saved language applies to the first library heading while loading, after failure and on retry', async t => {
+  const { page, url, click } = await setup(t);
+  await page.addInitScript(() => localStorage.setItem('travel-planner:language', 'es'));
+  const held = Promise.withResolvers();
+  await page.route('**/planner/api', async route => {
+    if (route.request().postDataJSON().action !== 'list') return route.fallback();
+    await held.promise;
+    return route.fulfill({ status: 503 });
+  });
+  await page.goto(url);
+  await page.getByText(planner['Loading your planner…'], { exact: true }).waitFor();
+  const heading = page.locator('h1');
+  const duringLoad = await heading.textContent();
+  held.resolve();
+  await page.locator('#retry-library').waitFor();
+  assert.equal(duringLoad, planner['My trips']);
+  assert.equal(await heading.textContent(), planner['My trips']);
+  await page.unroute('**/planner/api');
+  await click(planner.Retry);
+  await page.getByRole('heading', { level: 1, name: 'Harbor' }).waitFor();
+});
+
+test('pasted trip links preserve the draft review and the owner’s selected comparison fields', async t => {
+  const { page, db, trip, url, field, click, saved, writes } = await setup(t);
+  const other = await db.saveTrip(createTrip({ title: 'Another trip' }));
+  const paste = async () => {
+    await page.goto(url.replace(trip.tripId, other.tripId));
+    await page.waitForURL(url);
+    await page.getByText('Finish or cancel your edits before opening a different trip link.').waitFor();
+  };
+  await page.goto(url);
+  await click('Edit trip');
+  await field('Trip name').fill('My pending title');
+  await saved();
+  await db.saveTrip(updateTrip(trip, { title: 'A newer title' }), trip.revision);
+  await page.reload();
+  await page.locator('#draft-recovery').waitFor();
+  await paste();
+  await click('Compare changes');
+  const mine = field('Use mine for Trip name');
+  await mine.check();
+  await page.locator('.owner-conflict').waitFor();
+  await paste();
+  assert.ok(await mine.isChecked());
+  await page.getByText('My pending title', { exact: true }).waitFor();
+  assert.equal(writes().length, 0);
+});
+
+test('a standalone owner conflict also blocks pasted links until reviewed', async t => {
+  const { page, db, trip, url, click, writes } = await setup(t);
+  const other = await db.saveTrip(createTrip({ title: 'Another trip' }));
+  const next = url.replace(trip.tripId, other.tripId);
+  await page.goto(url);
+  await page.getByRole('heading', { level: 1, name: trip.title }).waitFor();
+  await db.saveTrip(updateTrip(trip, { title: 'Saved title' }), trip.revision);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.locator('.owner-conflict').waitFor();
+  assert.equal(await page.locator('#draft-recovery, dialog[open]').count(), 0);
+  await page.goto(next);
+  await page.waitForURL(url);
+  await click('Reload trip');
+  await page.getByRole('heading', { level: 1, name: 'Saved title' }).waitFor();
+  await page.goto(next);
+  await page.getByRole('heading', { level: 1, name: other.title }).waitFor();
+  assert.equal(writes().length, 0);
+});
+
+for (const destination of ['day', 'detached panel', 'editor', 'library']) {
+  test('a committed poll application respects the current owner view after switching to ' + destination, async t => {
+    const { page, db, url, click, trip, field, requests, errors } = await setup(t);
+    const entered = Promise.withResolvers(), resume = Promise.withResolvers();
+    t.after(() => resume.resolve());
+    const poll = { status: 'closed', id: 'one', kind: 'activity', labels: ['Cove', 'Bay'], counts: [1, 0], leaders: [0] };
+    await page.route('**/planner/api', async route => {
+      const { action, input } = route.request().postDataJSON();
+      if (action !== 'poll') return route.fallback();
+      if (input.op === 'load') return route.fulfill({ json: { poll } });
+      if (input.op === 'preview') return route.fulfill({ json: { kind: 'activity', label: 'Cove', day: 2, review: 'yes' } });
+      assert.equal(input.op, 'apply');
+      assert.equal(input.dayId, trip.days[1].dayId);
+      const saved = await db.saveTrip(addVisit(trip, input.dayId, { name: 'Cove' }), trip.revision);
+      entered.resolve();
+      await resume.promise;
+      await route.fulfill({ json: { revision: saved.revision, replayed: false } });
+    });
+    await page.goto(url);
+    await click('Group poll');
+    await page.getByRole('combobox', { name: 'Add to day' }).selectOption(trip.days[1].dayId);
+    await click('Review outcome');
+    await click('Apply to trip');
+    await entered.promise;
+    const picker = page.getByRole('combobox', { name: 'Trip day', exact: true });
+    await picker.selectOption('1');
+    if (destination === 'detached panel') await page.locator('#group-poll').evaluate(panel => panel.remove());
+    if (destination === 'library') {
+      await click('My trips');
+      await page.locator('#library').waitFor();
+    } else if (destination === 'editor') {
+      await click('Edit trip');
+      await field('Trip name').fill('Unsubmitted');
+    }
+    const result = page.waitForResponse(r => r.url().endsWith('/planner/api') && r.request().postDataJSON().input?.op === 'apply');
+    resume.resolve();
+    await (await result).finished();
+    if (destination === 'library') {
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert.ok(await page.locator('#library').isVisible());
+      assert.equal(requests.filter(row => row.action === 'load').length, 1);
+    } else if (destination === 'editor') {
+      await page.locator('#newer-save').waitFor();
+      assert.equal(await field('Trip name').inputValue(), 'Unsubmitted');
+    } else {
+      await page.locator('strong[id^=activity-]').filter({ hasText: /^Cove$/ }).waitFor();
+      assert.equal(await picker.inputValue(), '1');
+      await click('Edit trip');
+      await field('Trip name').fill('Updated title');
+      await click('Save changes');
+      await page.getByRole('heading', { name: 'Updated title', level: 1 }).waitFor();
+      assert.equal((await db.loadTrip(trip.tripId)).revision, trip.revision + 2);
+    }
+    assert.deepEqual(errors, []);
+  });
+}
+
+test('a conflicting poll opening retains the topic and labels and can retry against the latest authorized revision', async t => {
+  const { page, url, click, trip } = await setup(t);
+  const opens = [];
+  await page.route('**/planner/api', async route => {
+    const { action, input } = route.request().postDataJSON();
+    if (action !== 'poll') return route.fallback();
+    if (input.op === 'load') return route.fulfill({ json: { poll: null, tripRevision: trip.revision + opens.length } });
+    opens.push(input);
+    if (opens.length === 1) return route.fulfill({ status: 409 });
+    return route.fulfill({ json: { poll: { kind: input.kind, labels: input.labels, status: 'open', counts: [0, 0, 0],
+      leaders: [], mine: null, version: 0, id: 'new' } } });
+  });
+  await page.goto(url);
+  await click('Group poll');
+  await click('New poll');
+  const topic = page.getByRole('combobox', { name: 'Poll topic' });
+  await topic.selectOption('accommodation');
+  await click('Add option');
+  const labels = ['Port', 'Lake', 'Café'];
+  const field = i => page.locator('#group-poll input[type=text]').nth(i);
+  for (const [i, label] of labels.entries()) await field(i).fill(label);
+  await page.getByRole('checkbox', { name: /choices are safe/ }).check();
+  await click('Open poll');
+  await page.locator('#group-poll [role=alert]').waitFor();
+  assert.equal(await page.locator('#group-poll input[type=text]').count(), 3);
+  assert.equal(await topic.inputValue(), 'accommodation');
+  await page.locator('#language').selectOption('es');
+  await page.getByText(planner['Your options are still here. Try opening again to check the latest revision, or cancel to see the current poll.']).waitFor();
+  for (const [i, label] of labels.entries()) assert.equal(await field(i).inputValue(), label);
+  await click(planner['Open poll']);
+  await page.getByRole('radio', { name: labels[2] }).waitFor();
+  assert.deepEqual(opens.map(input => input.expectedRevision), [trip.revision, trip.revision + 1]);
+  assert.deepEqual(opens[1], { ...opens[0], expectedRevision: trip.revision + 1 });
+});
+
+test('a conflicting poll draft cannot replace a different decision and loses its controls on denial', async t => {
+  const { page, url, click, field, trip } = await setup(t);
+  const opens = [];
+  let loads = 0;
+  await page.route('**/planner/api', async route => {
+    const { action, input } = route.request().postDataJSON();
+    if (action !== 'poll') return route.fallback();
+    if (input.op === 'load') {
+      if (++loads > 2) return route.fulfill({ status: 403 });
+      const poll = loads === 1 ? null : { id: 'other', status: 'closed', kind: 'activity',
+        labels: ['Old option', 'Other option'], counts: [1, 0], leaders: [0] };
+      return route.fulfill({ json: { poll, tripRevision: trip.revision + 1 } });
+    }
+    opens.push(input);
+    return route.fulfill({ status: 409 });
+  });
+  await page.goto(url);
+  await click('Group poll');
+  await click('New poll');
+  await field('Option 1').fill('Oak');
+  await field('Option 2').fill('Elm');
+  await field('Trip day').selectOption('1');
+  await page.getByRole('checkbox', { name: /choices are safe/ }).check();
+  await click('Open poll');
+  await page.getByText(/Your options are still here/).waitFor();
+  await click('Open poll');
+  await page.getByText(/Another poll has replaced/).waitFor();
+  assert.equal(await field('Option 1').inputValue(), 'Oak');
+  assert.equal(await field('Option 2').inputValue(), 'Elm');
+  await click('Open poll');
+  await page.getByText('Poll access ended. Reopen the trip.').waitFor();
+  assert.equal(await page.locator('#group-poll input').count(), 0);
+  assert.equal(opens.length, 1);
+  assert.equal(opens[0].expectedRevision, trip.revision + 1);
+});
+
+test('a poll outcome review uses the displayed revision after a late same-trip save keeps sharing controls', async t => {
+  const { page, url, click, trip, button, errors } = await setup(t);
+  const waiting = Promise.withResolvers(), resume = Promise.withResolvers();
+  t.after(() => resume.resolve());
+  const poll = { status: 'closed', id: 'first', kind: 'activity', labels: ['Island', 'Coast'], counts: [1, 0], leaders: [0] };
+  const reviews = [];
+  await page.route('**/planner/api', async route => {
+    const { action, input } = route.request().postDataJSON();
+    if (action === 'save') {
+      waiting.resolve();
+      await resume.promise;
+    }
+    if (action !== 'poll') return route.fallback();
+    if (input.op === 'load') return route.fulfill({ json: { poll, tripRevision: trip.revision + 1 } });
+    reviews.push(input);
+    return route.fulfill({ json: { kind: 'activity', label: 'Island', day: 2, review: 'review' } });
+  });
+  await page.goto(url);
+  await click('Archive');
+  await waiting.promise;
+  await click('My trips');
+  await click(trip.title);
+  await page.locator('select[name=day]').selectOption('1');
+  resume.resolve();
+  await button('Unarchive').waitFor();
+  await click('Group poll');
+  await page.getByRole('combobox', { name: 'Add to day' }).selectOption(trip.days[1].dayId);
+  await click('Review outcome');
+  await button('Apply to trip').waitFor();
+  assert.deepEqual(reviews, [{ op: 'preview', id: poll.id, dayId: trip.days[1].dayId, expectedRevision: trip.revision + 1 }]);
+  await click('Cancel');
+  assert.deepEqual(errors, []);
 });

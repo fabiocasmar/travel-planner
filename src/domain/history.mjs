@@ -1,3 +1,4 @@
+import { domain } from '../i18n/domain.mjs';
 import { offlineBrief } from './brief.mjs';
 import { publicLabel } from './copy-template.mjs';
 import { netExpenses } from './reserved-stops.mjs';
@@ -22,6 +23,13 @@ const themes = [
   ['food', /\b(food|market|cooking)\b/i],
   ['nature', /\b(nature|park|garden|gardens)\b/i],
 ];
+
+// Approved brief suggestions are stored in the language used at creation.
+// Recognize those exact titles without rewriting a visit or its display name.
+const localizedOutings = new Map([
+  'Visit an art gallery', 'Explore a historic district', 'Browse a local food market', 'Explore a botanical garden',
+  'Visit a local history museum', 'Explore a public garden', 'Browse a craft market', 'Lunch at a food market',
+].map(title => [domain[title], title]));
 
 function walkBand(trips) {
   const walks = [];
@@ -84,7 +92,8 @@ function summarize(trips, fields) {
     for (const stop of [...trip.days.flatMap(day => day.visits), ...(trip.pendingVisits ?? [])]) {
       if (completed.has(stop.visitId)) {
         if (!fields.includes('activities')) continue;
-        const theme = themes.find(([, pattern]) => pattern.test(stop.name))?.[0];
+        const name = localizedOutings.get(stop.name) ?? stop.name;
+        const theme = themes.find(([, pattern]) => pattern.test(name))?.[0];
         if (theme) categories.set(theme, (categories.get(theme) ?? 0) + 1);
       } else if (fields.includes('skipped')) {
         try {
@@ -131,7 +140,7 @@ function suggestions(summary, target) {
 
 // Current instructions win. History never edits a trip profile, sets a budget,
 // supplies a price, or creates a completion record.
-function applySuggestions(request, choices, suggestionName) {
+function applySuggestions(request, choices, suggestionName, explain = (label, reason) => label + '. ' + reason) {
   const text = request.brief + ' ' + request.refinement;
   const preferences = { ...request.preferences };
   const accepted = [];
@@ -154,7 +163,9 @@ function applySuggestions(request, choices, suggestionName) {
   }
   const reply = offlineBrief({ ...request, preferences }, suggestionName);
   for (const choice of accepted) {
-    reply.assumptions.push(choice.label + '. ' + choice.reason);
+    // Format the two parts before joining them. Place names can contain
+    // punctuation, so the finished sentence cannot be split reliably.
+    reply.assumptions.push(explain(choice.label, choice.reason));
     if (choice.type === 'skipped') reply.days[0].visits.push({ ...choice.place, estimateMinor: null });
     if (choice.type === 'spending') reply.questions.push('What daily limit should we use to check the cost of paid outings?');
   }
@@ -190,11 +201,11 @@ export function historyPreview(target, sources, fields) {
         choices: choices.map(({ label, reason }) => ({ label, reason })),
         allowed,
         revoke() { revoked = true; },
-        async suggest(request, selected, suggestionName) {
+        async suggest(request, selected, suggestionName, explain) {
           check(request.tripId === tripId && active() && await allowed(await storage.loadTrip(tripId)),
             'History access ended or a trip changed. Preview your selection again.');
           check(new Set(selected).size === selected.length && selected.every(i => Number.isInteger(i) && choices[i]));
-          return applySuggestions(request, selected.map(i => choices[i]), suggestionName);
+          return applySuggestions(request, selected.map(i => choices[i]), suggestionName, explain);
         },
       };
     },

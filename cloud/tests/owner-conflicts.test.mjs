@@ -81,6 +81,8 @@ test('a moved activity cannot be recreated by a stale edit, and reload discards 
   const moved = await db.saveTrip(moveVisit(original, original.days[0].visits[0].visitId, trip.days[1].dayId), original.revision);
   await click('Save activity');
   await page.getByText(/moved, removed or completed/).waitFor();
+  assert.equal(await comparison(page).locator('tbody').count(), 1);
+  assert.equal(await comparison(page).locator('tbody th').first().innerText().then(text => text.split('Originally')[0].trim()), 'Activity name');
   await page.getByText('Old square', { exact: true }).waitFor();
   assert.equal(await button('Reapply reviewed changes').count(), 0);
   await click('Discard draft and reload');
@@ -218,11 +220,21 @@ test('a temporary foreground check failure leaves the original inputs available'
   await page.goto(url);
   await click('Edit trip');
   await field('Notes').fill('Still here');
+  await field('Notes').evaluate(node => node.setSelectionRange(2, 6));
+  const selection = () => field('Notes').evaluate(node => [document.activeElement === node, node.selectionStart, node.selectionEnd]);
+  assert.deepEqual(await selection(), [true, 2, 6]);
   control.interrupt = true;
   await foreground(page);
   await page.getByText(/Could not check the latest trip/).waitFor();
   assert.ok(await field('Notes').isVisible());
   assert.equal(await field('Notes').inputValue(), 'Still here');
+  assert.deepEqual(await selection(), [true, 2, 6]);
+  assert.ok(await page.getByRole('button', { name: 'Save changes' }).isVisible());
+  const second = page.waitForEvent('requestfailed', req => req.postDataJSON()?.action === 'load');
+  await foreground(page);
+  await second;
+  assert.deepEqual(await selection(), [true, 2, 6]);
+  assert.equal(await page.getByText(/Could not check the latest trip/).count(), 1);
   control.interrupt = false;
   await click('Check again');
   await page.getByText(/Could not check the latest trip/).waitFor({ state: 'hidden' });
@@ -1667,4 +1679,22 @@ test('a passive expiry keeps new text in an open task dialog without the previou
   assert.equal(writes().length, 0);
   await click('Sign in again');
   await page.getByText('Sign in', { exact: true }).waitFor();
+});
+
+test('a shifted activity date blocks reapply but compares only the changed note with the authorized record', async t => {
+  const { page, db, trip, url, click, field, button, writes } = await setup(t);
+  const before = await db.saveTrip(addVisit(trip, trip.days[0].dayId, { name: 'Garden', note: 'Original' }), trip.revision);
+  await page.goto(url);
+  await click('Edit activity');
+  await field('Note').fill('Picnic');
+  const id = before.days[0].visits[0].visitId;
+  const changed = editVisit(before, id, { note: 'Walk' });
+  await db.saveTrip(updateTrip(changed, { startDate: '2030-09-10', endDate: '2030-09-11' }), before.revision);
+  await foreground(page);
+  await page.getByText(/The day changed/).waitFor();
+  const rows = comparison(page).locator('tbody');
+  assert.equal(await rows.count(), 1);
+  assert.deepEqual(await rows.locator('td').allTextContents(), ['Picnic', 'Walk']);
+  assert.equal(await button('Reapply reviewed changes').count(), 0);
+  assert.equal(writes().length, 0);
 });
