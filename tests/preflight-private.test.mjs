@@ -74,7 +74,7 @@ function fixtures(remote = false) {
       ] },
     };
   }
-  const state = { metadata, calls: [], settings, target: config(remote) };
+  const state = { metadata, calls: [], settings, target: structuredClone(config(remote)) };
   const env = { HOME: '/private/home', PATH: '/opt/testing', CLOUDSDK_CONFIG: privatePath,
     VERCEL_TOKEN: hidden, GOOGLE_APPLICATION_CREDENTIALS: hidden, NODE_OPTIONS: hidden };
   const spawn = (file, args, options) => {
@@ -270,8 +270,63 @@ for (const remote of [false, true]) test('private preflight checks only the sele
   assert.equal(state.calls.some(call => call.args?.join(' ').includes(issuer.projectId)), remote);
 });
 
+async function expectSettingsStop(state, args) {
+  const result = await state.run(args);
+  assert.equal(result.ok, false);
+  assert.match(result.report, /^STOP\./);
+  expectRedacted(result);
+  assert.deepEqual(state.calls, []);
+  return result.report;
+}
+
+test('any issuer section requires chat scope, including falsy values and a new site', async () => {
+  for (const initial of [false, true]) {
+    const args = [...command, ...(initial ? ['--initial'] : [])];
+    for (const entry of [issuer, { projectId: issuer.projectId, origin: issuer.origin }, null, false, 0, '', [], {}]) {
+      const state = initial ? initialFixture(true) : fixtures(true);
+      state.target.vercel.issuer = entry;
+      await expectSettingsStop(state, args);
+    }
+    const missing = initial ? initialFixture() : fixtures();
+    await expectSettingsStop(missing, [...args, '--with-remote']);
+  }
+});
+
+test('a malformed issuer is rejected even with explicit chat scope and initial mode', async () => {
+  for (const initial of [false, true]) {
+    const args = [...command, '--with-remote', ...(initial ? ['--initial'] : [])];
+    for (const entry of [null, false, 0, '', [], {}, hidden,
+      { ...issuer, projectId: issuer.projectId + '/extra' }, { ...issuer, origin: 'http://issuer.example.invalid' },
+      { ...issuer, rollbackId: 'dpl_invalid/path' }, { ...issuer, token: hidden }]) {
+      const state = initial ? initialFixture(true) : fixtures(true);
+      state.target.vercel.issuer = entry;
+      await expectSettingsStop(state, args);
+    }
+  }
+});
+
+test('an issuer without its own rollback target cannot use a first-install check implicitly', async () => {
+  const state = initialFixture(true, ['issuer']);
+  await expectSettingsStop(state, command);
+  await expectSettingsStop(state, [...command, '--with-remote']);
+  assert.equal((await state.initial()).ok, true);
+});
+
+test('an issuer section and --with-remote must be selected together, with explicit recovery guidance', async () => {
+  for (const [state, args] of [[fixtures(true), command], [fixtures(), [...command, '--with-remote']]]) {
+    const report = await expectSettingsStop(state, args);
+    assert.match(report, /--with-remote/);
+    assert.match(report, /issuer/);
+  }
+});
+
 test('malformed or cross-project expectations stop before any provider call', async () => {
   for (const change of [
+    target => { target.vercel = null; },
+    target => { target.vercel = []; },
+    target => { target.vercel.role = hidden; },
+    target => { target.vercel.issuer.rollbackId = false; },
+    target => { target.vercel.issuer.rollbackId = ''; },
     target => delete target.google.ownerUid,
     target => { target.google.token = hidden; },
     target => { target.vercel.planner = { ...planner, origin: planner.origin + '/' }; },

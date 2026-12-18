@@ -223,8 +223,12 @@ Set `private_settings` to the private file path.
 Use the immutable personal user ID and Vercel IDs beginning with `team_`,
 `prj_` and `dpl_`. The rollback ID identifies the **current known-good
 production deployment** serving the alias before the candidate rollout.
-For chat only, add `issuer` alongside `planner` with the same fields for
-the second project. Never supply credentials, keys or access tokens.
+For chat, supply both `--with-remote` and an `issuer` object alongside
+`planner` with the same fields for the second project. For the planner
+alone, omit the flag and the entire `issuer` field. A null, false or empty
+value still counts as a supplied field. The preflight rejects mismatched
+modes before calling either provider. Never supply credentials, keys or
+access tokens.
 
 **Before a first deployment**, run the initial check. It still checks the
 accounts, billing, variables, authentication, database and seeded owner.
