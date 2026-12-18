@@ -295,7 +295,8 @@ async function save(next, index = 0, selected = {}, reuseExisting = false) {
   // The write belongs to its source, but the new view owns focus and status.
   site.drafts?.committed(trip.tripId);
   if (current === navigation) {
-    display(trip, index);
+    // Today can finish while the traveler is choosing another day.
+    display(trip, typeof index === 'function' ? index() : index);
     storageStatus(() => site.saved);
   } else savedAfterNavigation(trip);
   if (Object.keys(selected).length) {
