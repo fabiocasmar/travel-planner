@@ -200,9 +200,17 @@ export function renderExpense(panel, { state, draft, client, input, stale, waiti
       } catch {
         return reject('amount', 'Check the amount and currency.');
       }
-      if (draft.split === 'exact' && draft.invalidShares.size) {
-        return reject('exact-' + draft.invalidShares.values().next().value,
-          'Check the amount, shares, beneficiaries and payment details.');
+      if (draft.split === 'exact') {
+        for (const { id } of trip.travelers) {
+          const value = draft.exact.get(id);
+          if (!value?.trim()) continue;
+          try {
+            if (draft.invalidShares.has(id)) throw new TypeError();
+            parseAmount(decimalInput(value), trip.currency);
+          } catch {
+            return reject('exact-' + id, 'Check the amount, shares, beneficiaries and payment details.');
+          }
+        }
       }
       if (!draft.payerId) return reject('payerId', 'Choose who paid.');
       draft.loading = true;

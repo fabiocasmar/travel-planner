@@ -1433,6 +1433,14 @@ test('an unlinked editor reviews exact shares, changes a mistake and chooses an 
   const badShare = page.getByLabel('Share for Traveler 1 · One');
   await focused(badShare);
   assert.equal(await badShare.getAttribute('aria-invalid'), 'true');
+  for (const invalid of ['abc', '0.0225']) {
+    await badShare.fill(invalid);
+    await tap('Review expense');
+    await focused(badShare);
+    assert.equal(await badShare.getAttribute('aria-invalid'), 'true');
+    assert.equal(await badShare.getAttribute('aria-describedby'), 'draft-error');
+    assert.equal(await page.getByRole('button', { name: 'Save expense' }).count(), 0);
+  }
   await fill('Share for Traveler 1 · One', '0.024');
   assert.equal(await badShare.getAttribute('aria-invalid'), null);
   assert.equal(await page.locator('#draft-error').count(), 0);
@@ -2272,4 +2280,30 @@ test('shared focus resumes the same field after a scoped access check unless the
   await visibility(page, false);
   await text('Confirmed');
   await focused(menu);
+});
+
+test('open spending details and keyboard focus survive an incoming edit and a language switch', async t => {
+  const { phone } = await fixture(t);
+  const reader = await phone('partner'), owner = await phone('host');
+  const { page } = reader;
+  const disclosure = page.locator('#summary .spending-summary summary');
+  await disclosure.click();
+  await disclosure.focus();
+  const expanded = () => disclosure.evaluate(node => node.closest('details').open);
+  assert.equal(await expanded(), true);
+  await owner.tap('Rename Lookout');
+  await owner.fill('Activity name', 'Hilltop');
+  await owner.tap('Save activity');
+  await reader.text('Revision 2');
+  assert.equal(await expanded(), true);
+  await focused(disclosure);
+  await page.locator('#language').evaluate(input => {
+    input.value = 'es';
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  assert.equal(await expanded(), true);
+  await focused(disclosure);
+  await disclosure.click();
+  await page.locator('#language').selectOption('en');
+  assert.equal(await expanded(), false);
 });
