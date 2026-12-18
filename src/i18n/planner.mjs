@@ -317,6 +317,7 @@ export const planner = Object.fromEntries([
   ["Could not read local storage. Allow browser storage and reload to try again.", "No se pudo leer el almacenamiento local. Permite el almacenamiento en el navegador y vuelve a cargar la página."],
   ["Could not read the shortlist.", "No se pudo leer la preselección."],
   ["Could not save preferences. Check browser storage access.", "No se pudieron guardar las preferencias. Revisa los permisos de almacenamiento del navegador."],
+  ["Could not confirm an earlier change. Check the original trip before trying again.", "No se pudo confirmar un cambio anterior. Revisa el viaje original antes de volver a intentarlo."],
   ["Could not save the change.", "No se pudo guardar el cambio."],
   ["Could not save this travel mode. Reopen the trip and try again.", "No se pudo guardar el medio de transporte. Vuelve a abrir el viaje e inténtalo de nuevo."],
   ["Could not save. Please try again.", "No se pudo guardar. Inténtalo de nuevo."],

@@ -512,3 +512,105 @@ test('an offline conflict warning switches languages without clearing reviewed c
   assert.equal(await field(planner['Trip name']).inputValue(), 'Café');
   assert.equal(writes().length, 0);
 });
+
+test('the hosted all-clear note uses the selected language with no open tasks', async t => {
+  const { page, url, button } = await setup(t);
+  await page.goto(url);
+  await button('Edit trip').waitFor();
+  await page.locator('#language').selectOption('es');
+  const note = page.locator('#overview-tasks-note');
+  assert.equal(await note.innerText(), planner['All clear']);
+  await page.locator('#language').selectOption('en');
+  assert.equal(await note.innerText(), 'All clear');
+});
+
+for (const [destination, status] of [['pending library', 409], ['filtered library', 503], ['another trip', 0], ['failed library', 409]]) {
+  test('an earlier archive failure stays visible across language changes · ' + destination, async t => {
+    const { page, url, button, click, db, trip, errors } = await setup(t);
+    const neighbor = await db.saveTrip(createTrip({ title: 'Next trip', relativeDays: 1 }));
+    await page.setViewportSize({ width: 320, height: 700 });
+    await page.goto(url);
+    await button('Archive').waitFor();
+    const saveStarted = Promise.withResolvers(), finishSave = Promise.withResolvers();
+    const listStarted = Promise.withResolvers(), finishList = Promise.withResolvers();
+    let attempts = 0;
+    await page.route('**/planner/api', async route => {
+      const { action } = route.request().postDataJSON();
+      if (action === 'save') {
+        attempts++;
+        saveStarted.resolve();
+        await finishSave.promise;
+        return status ? route.fulfill({ status, body: 'Private response' }) : route.abort();
+      }
+      if (action === 'list') {
+        listStarted.resolve();
+        if (destination === 'pending library') await finishList.promise;
+        if (destination === 'failed library') return route.fulfill({ status: 503 });
+      }
+      return route.fallback();
+    });
+    const menu = page.locator('#language');
+    const workspace = page.locator('#workspace');
+    const message = 'Could not confirm an earlier change. Check the original trip before trying again.';
+    const warning = page.getByRole('alert').filter({ hasText: message });
+    try {
+      await click('Archive');
+      await saveStarted.promise;
+      await click('My trips');
+      await listStarted.promise;
+      if (destination === 'filtered library') {
+        await button('Harbor').waitFor();
+        await page.getByRole('searchbox').fill('Harbor');
+      } else if (destination === 'another trip') {
+        await click(neighbor.title);
+        await button('Edit trip').waitFor();
+        await button('Edit trip').focus();
+      } else if (destination === 'failed library') await button('Retry').waitFor();
+      const focus = await page.evaluateHandle(() => document.activeElement);
+      const finished = page.waitForEvent(status ? 'requestfinished' : 'requestfailed', req =>
+        req.url().endsWith('/planner/api') && req.postDataJSON().action === 'save');
+      finishSave.resolve();
+      await finished;
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert.ok(await warning.isVisible());
+      assert.ok(await focus.evaluate(node => node === document.activeElement));
+      if (destination === 'pending library') {
+        assert.equal(await page.locator('#storage-status').innerText(), 'Loading your planner…');
+        finishList.resolve();
+        await button('Harbor').waitFor();
+      }
+      assert.ok(await warning.isVisible());
+      await menu.selectOption('es');
+      assert.ok(await page.getByRole('alert').filter({ hasText: planner[message] }).isVisible());
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      assert.doesNotMatch(await page.locator('body').innerText(), /Private response/);
+      await menu.selectOption('en');
+      assert.ok(await warning.isVisible());
+      if (destination === 'another trip') {
+        assert.equal(await workspace.getAttribute('data-active'), neighbor.tripId);
+        assert.equal(await page.locator('h1').innerText(), neighbor.title);
+        assert.equal(new URL(page.url()).hash, '#trip=' + neighbor.tripId);
+        await click('My trips');
+        await button('Harbor').waitFor();
+      } else {
+        assert.equal(await workspace.locator('*').count(), 0);
+        assert.equal(await workspace.getAttribute('data-active'), null);
+        if (destination === 'filtered library') assert.equal(await page.getByRole('searchbox').inputValue(), 'Harbor');
+        if (destination === 'failed library') {
+          assert.ok(await button('Retry').isVisible());
+          assert.ok(await page.locator('#error').isVisible());
+        } else {
+          await click('Harbor');
+          await button('Edit trip').waitFor();
+        }
+      }
+      if (destination !== 'failed library') assert.ok(await warning.isHidden());
+      assert.equal(attempts, 1);
+      assert.deepEqual(await db.loadTrip(trip.tripId), trip);
+      assert.deepEqual(errors, []);
+    } finally {
+      finishSave.resolve();
+      finishList.resolve();
+    }
+  });
+}

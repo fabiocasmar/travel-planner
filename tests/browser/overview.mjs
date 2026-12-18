@@ -238,3 +238,21 @@ test('three undated tasks show the selected unknown deadline and two further unk
   const note = await panel.locator('#overview-tasks-note').innerText();
   assert.match(note, /Deadline unknown\s+Unknown · 2/);
 });
+
+test('the all-clear note follows the language when every preparation task is done or waived', async t => {
+  const { planner } = await import('../../src/i18n/planner.mjs');
+  let trip = createTrip({ title: 'All clear', startDate: '2030-03-01', endDate: '2030-03-01' });
+  for (const status of ['done', 'waived']) {
+    trip = saveTask(trip, { title: status, status, daysBefore: 1, time: '12:00', zone: 'UTC' });
+  }
+  const { page, fits } = await open(t, trip);
+  const note = page.locator('#overview-tasks-note');
+  await page.locator('#language').selectOption('es');
+  assert.equal(await note.innerText(), planner['All clear']);
+  assert.equal(await page.locator('h1').innerText(), trip.title);
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  assert.equal(await note.innerText(), planner['All clear']);
+  await fits();
+  await page.locator('#language').selectOption('en');
+  assert.equal(await note.innerText(), 'All clear');
+});
