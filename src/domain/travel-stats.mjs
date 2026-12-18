@@ -1,4 +1,4 @@
-import { validateJournal } from './journal.mjs';
+import { assignedCountry, validateJournal } from './journal.mjs';
 import { netExpenses } from './reserved-stops.mjs';
 import { planningOf } from './trips.mjs';
 
@@ -40,7 +40,7 @@ export function recap(trip, journal) {
     const visit = byId.get(entry.visitId);
     if (!visit || visit.date !== entry.date) continue;
     if (entry.favorite) visit.favorite = true;
-    if (entry.country) visit.country = entry.country;
+    if (assignedCountry(entry.country)) visit.country = entry.country;
   }
   const { distinctPlaces: places, visitDays: days } = counts(visits);
   const favorites = new Set(visits.filter(visit => visit.favorite).map(visit => visit.placeId)).size;
