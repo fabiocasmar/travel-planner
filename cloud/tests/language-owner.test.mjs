@@ -1073,3 +1073,50 @@ test('translation keeps independent operator, travel mode and file review alerts
   assert.deepEqual(await db.loadTrip(trip.tripId), original);
   assert.deepEqual(errors, []);
 });
+
+for (const editing of [false, true]) {
+  test('an archive saved after reopening the same trip respects the newer view · editing ' + editing, async t => {
+    const { page, url, click, button, db, trip, errors, writes } = await setup(t);
+    await page.goto(url);
+    const entered = Promise.withResolvers(), finish = Promise.withResolvers();
+    await page.route('**/planner/api', async route => {
+      if (route.request().postDataJSON().action === 'save') {
+        entered.resolve();
+        await finish.promise;
+      }
+      return route.fallback();
+    });
+    try {
+      await click('Archive');
+      await entered.promise;
+      await click('My trips');
+      await click(trip.title);
+      await button('Archive').waitFor();
+      await page.locator('select[name=day]').selectOption('1');
+      if (editing) {
+        await click('Edit trip');
+        await page.getByLabel('Trip name', { exact: true }).fill('Keep this draft');
+      }
+      finish.resolve();
+      if (editing) {
+        const notice = 'An earlier edit was saved. Reopen this trip from My trips before making another change.';
+        await page.getByText(notice, { exact: true }).waitFor({ state: 'attached', timeout: 2000 });
+        assert.equal(await page.getByLabel('Trip name', { exact: true }).inputValue(), 'Keep this draft');
+        await click('Cancel');
+        await page.locator('#language').selectOption('es');
+        await page.getByText(planner[notice], { exact: true }).waitFor();
+        await page.locator('#language').selectOption('en');
+        await click('My trips');
+        await click(trip.title);
+        assert.equal(await page.getByText(notice, { exact: true }).isVisible(), false);
+      }
+      await button('Unarchive').waitFor({ timeout: 2000 });
+      if (!editing) assert.equal(await page.locator('select[name=day]').inputValue(), '1');
+      await click('Unarchive');
+      await button('Archive').waitFor();
+      assert.equal(writes().length, 2);
+      assert.equal((await db.loadTrip(trip.tripId)).revision, trip.revision + 2);
+      assert.deepEqual(errors, []);
+    } finally { finish.resolve(); }
+  });
+}
