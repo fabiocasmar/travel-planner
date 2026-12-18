@@ -145,6 +145,15 @@ test('the multi-trip build protects its planner, includes only reviewed assets a
     [{ path: '/planner/expire-trash', schedule: '0 6 * * *' }]);
   assert.equal(match('GET', 'expire-trash').dest, '/pilot');
   assert.equal(match('POST', 'expire-trash').status, 404);
+  const publicRoute = (method, url) => routes.find(r => (!r.methods || r.methods.includes(method))
+    && new RegExp(r.src).test(url));
+  for (const path of ['/app.webmanifest', '/app-180.png', '/app-192.png', '/app-512.png', '/install-worker.js', '/install.js']) {
+    assert.equal(publicRoute('GET', path).dest, '/pilot');
+    assert.equal(publicRoute('POST', path).status, 404);
+  }
+  for (const path of ['/app-256.png', '/install.mjs', '/install.js/other']) {
+    assert.equal(publicRoute('GET', path).status, 404);
+  }
   for (const name of ['api', 'example.js', 'guest.html', 'workspace.mjs']) assert.equal(match('GET', name).status, 404);
   assert.ok(!existsSync(join(output, 'static')));
   assert.ok(!existsSync(join(output, 'functions/pilot.func/cloud/planner/example.js')));

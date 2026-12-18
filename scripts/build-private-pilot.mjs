@@ -13,7 +13,7 @@ const modules = (folder, names) => names.map(name => folder + '/' + name + '.mjs
 const files = [
   'cloud/package.json', 'cloud/package-lock.json', 'scripts/mcp-tools.mjs',
   ...modules('cloud', [
-    'access', 'activity', 'itineraries', 'files', 'pilot-host', 'pilot-login', 'pilot-runtime', 'pilot-sessions', 'plans',
+    'access', 'activity', 'itineraries', 'files', 'install', 'install-client', 'install-worker', 'pilot-host', 'pilot-login', 'pilot-runtime', 'pilot-sessions', 'plans',
     'private-host', 'manifest', 'records', 'remote-grants', 'remote-mcp', 'shared-delay', 'shared-itinerary', 'sync-handler',
   ]),
   ...modules('src/i18n', ['language', 'shared', 'domain', 'pilot']),
@@ -117,6 +117,8 @@ export function buildPrivatePilot(directory, { remote = false, google = false, p
       }
       config.crons = [{ path: '/planner/expire-trash', schedule: '0 6 * * *' }];
       config.routes.push(
+        { src: '^/(?:app[.]webmanifest|app-(?:180|192|512)[.]png|install(?:-worker)?[.]js)$',
+          methods: ['GET'], caseSensitive: true, dest: '/pilot' },
         { src: '^/planner/expire-trash$', methods: ['GET'], caseSensitive: true, dest: '/pilot' },
         { src: '^/planner/(?:(?:app|guest)[.]js|styles[.]css|(?:icon|landscape)[.]svg)?$',
           methods: ['GET'], caseSensitive: true, dest: '/pilot' },

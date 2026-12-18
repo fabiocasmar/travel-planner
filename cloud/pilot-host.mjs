@@ -2,6 +2,7 @@
 // Browsers may request a switch. Only a fresh server check can bind a session.
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { requireFields, validateId } from '../src/domain/validation.mjs';
+import { installPage, installAsset } from './install.mjs';
 import { createPrivateHost } from './private-host.mjs';
 
 const assets = new Set(['', 'style.css', 'start.mjs', 'app.mjs', 'client.mjs', 'money.mjs', 'payments.mjs', 'activity.mjs', 'itinerary.mjs', 'transport.mjs', 'offline-ui.mjs',
@@ -225,8 +226,10 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
     if (!Object.hasOwn(types, file) || (guest && file === 'app.js') || !workspace.assets.has(name)) throw new Rejected(404);
     res.setHeader('Content-Type', types[file] + '; charset=utf-8');
     res.setHeader('Content-Security-Policy', "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
-      + "script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; form-action 'none'");
-    return res.end(workspace.assets.get(name));
+      + "script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; form-action 'none'; "
+      + "manifest-src 'self'; worker-src 'self'");
+    const content = workspace.assets.get(name);
+    return res.end(file === 'index.html' ? installPage(content) : content);
   }
 
   async function handler(req, res) {
@@ -236,6 +239,7 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
     res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
     try {
       if (req.headers.host !== site.host) throw new Rejected(403);
+      if (workspace && req.method === 'GET' && installAsset(req.url, res)) return;
       if (workspace && req.method === 'GET' && req.url === '/planner/expire-trash') {
         if (typeof cleanupSecret !== 'string' || !/^[A-Za-z0-9_-]{32,128}$/.test(cleanupSecret)) throw new Rejected(403);
         const expected = Buffer.from('Bearer ' + cleanupSecret);
@@ -281,10 +285,11 @@ export function createPilotHost({ origin, access, sessions, tripId, allowedUids,
       const active = identity && (google || await membership(identity));
       if (req.url === '/') {
         if (active) return res.writeHead(303, { Location: home }).end();
-        res.setHeader('Content-Security-Policy', loginPage.csp);
+        res.setHeader('Content-Security-Policy', workspace
+          ? loginPage.csp + "; manifest-src 'self'; worker-src 'self'; img-src 'self'" : loginPage.csp);
         if (google) res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
-        return res.end(loginPage.html);
+        return res.end(workspace ? installPage(loginPage.html) : loginPage.html);
       }
       if (!active && google && req.url === '/shared/' && req.headers['sec-fetch-mode'] === 'navigate') {
         return res.writeHead(303, { Location: '/' }).end();
