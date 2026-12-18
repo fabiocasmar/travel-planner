@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { addVisit, createTrip } from '../../src/domain/trips.mjs';
 import { saveReservation } from '../../src/domain/reservations.mjs';
-import { confirmVisit, postponeVisit, undoRoute } from '../../src/domain/visits.mjs';
+import { confirmVisit, moveVisit, postponeVisit, undoRoute } from '../../src/domain/visits.mjs';
 import { reviewSchedule } from '../shared-itinerary.mjs';
 
 function weekend() {
@@ -92,4 +92,25 @@ test('an adjacent private booking cannot be inferred from detailed overnight ove
   assert.deepEqual(hidden.blockers, reviewSchedule(trip, input).blockers);
   assert.deepEqual(hidden.warnings, reviewSchedule(trip, input).warnings);
   assert.ok(visible.blockers.some(message => /protected stop/.test(message)));
+});
+
+test('a moved or postponed booking occupies its reserved day using that day’s daylight offset', () => {
+  const { trip, first, second, visit } = weekend();
+  const bookedId = second.visits[0].visitId;
+  const booked = saveReservation(trip, {
+    visitId: bookedId, dayId: second.dayId, date: second.date, time: '10:00', timeZone: 'America/New_York',
+    attendeeIds: [trip.participants[0].id], status: 'confirmed', deadline: '',
+    amountMinor: 0, depositMinor: 0, penaltyMinor: 0, feeMinor: 0, providerReference: '', paymentIds: [],
+  });
+  for (const plan of [moveVisit(booked, bookedId, first.dayId, { confirmed: true }),
+    postponeVisit(booked, bookedId, { confirmed: true })]) {
+    const review = (day, time) => reviewSchedule(plan, {
+      visitId: visit.visitId, dayId: day.dayId, changes: { time, timeZone: 'UTC' },
+    }, { reservations: true });
+    // The New York clocks advance on the second day. The provider slot
+    // starts at 14:00 UTC despite the itinerary move to the previous day.
+    assert.ok(review(second, '14:10').blockers.some(text => /protected stop/.test(text)));
+    assert.deepEqual(review(second, '14:30').blockers, []);
+    assert.deepEqual(review(first, '15:10').blockers, []);
+  }
 });

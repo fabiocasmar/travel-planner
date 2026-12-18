@@ -5,6 +5,8 @@ import { getFirestore } from 'firebase-admin/firestore';
 import { createEmulatorAccess } from '../access.mjs';
 import { createCloudTrips, baseOf } from '../plans.mjs';
 import { configureRoute } from '../../src/domain/routes.mjs';
+import { saveReservation } from '../../src/domain/reservations.mjs';
+import { moveVisit } from '../../src/domain/visits.mjs';
 import { addVisit, createTrip } from '../../src/domain/trips.mjs';
 import { makeProposal, previewProposal } from '../../src/domain/proposals.mjs';
 import { createMemoryTripStorage } from '../../src/storage/trips.mjs';
@@ -177,14 +179,20 @@ test('a restricted editor cannot restore a fare, including a known zero, or undo
     const send = async (actor, operation) => plans.apply(actor, tripId, {
       key: crypto.randomUUID(), base: baseOf(await load()), operation,
     });
-    await send('finance', edit);
+    const review = async actor => plans.reviewSchedule(actor, tripId, {
+      base: baseOf(await load()), dayId, visitId: visit.visitId, changes: edit.changes,
+    });
+    await assert.rejects(send('finance', edit), /Unexpected record fields/);
+    const { operation } = await review('finance');
+    await send('finance', { ...operation, confirmed: true });
     assert.equal((await load()).routeData.legs.length, 0);
     const undo = { type: 'undo' };
     assert.equal((await plans.load('route', tripId)).trip.undo, null);
     await assert.rejects(send('route', undo), /Undo is unavailable|access denied/);
     await send('finance', undo);
     assert.equal((await load()).routeData.legs[0].estimateMinor, amount);
-    await assert.rejects(send('route', edit), /access denied/);
+    await assert.rejects(send('route', edit), /Unexpected record fields/);
+    await assert.rejects(review('route'), /Choose an editable activity/);
     await send('finance', { type: 'add', dayId, visit: { name: 'Extra stop', estimateMinor: amount } });
     assert.equal((await plans.load('route', tripId)).trip.undo, null);
     await assert.rejects(send('route', undo), /Undo is unavailable|access denied/);
@@ -219,4 +227,63 @@ test('equal totals cannot mask an undo that swaps estimates between two activiti
   await assert.rejects(plans.apply('route', tripId, undo), /Undo is unavailable|access denied/);
   assert.deepEqual((await plans.load('owner', tripId)).trip, updated);
   assert.deepEqual((await plans.apply('owner', tripId, undo)).trip.days, trip.days);
+});
+
+test('the schedule service limits raw editor changes to one name even with confirmation or spending access', async () => {
+  const local = outline();
+  const { dayId, visits: [visit] } = local.days[0];
+  const booked = addVisit(local, dayId, { name: 'Ferry', time: '13:00', durationMinutes: 30, timeZone: 'UTC' });
+  const { trip } = await plans.migrate('owner', saveReservation(booked, {
+    visitId: booked.days[0].visits[1].visitId, dayId, date: local.days[0].date, time: '13:00', timeZone: 'UTC',
+    attendeeIds: [local.participants[0].id], status: 'confirmed', deadline: '',
+    amountMinor: 0, depositMinor: 0, penaltyMinor: 0, feeMinor: 0, providerReference: 'Private code', paymentIds: [],
+  }));
+  const { tripId } = trip;
+  const grant = await access.issueInvitation('owner', tripId, { recipientUid: 'editor', role: 'editor',
+    permissions: { spending: true, reservations: false } });
+  await access.redeemInvitation('editor', tripId, grant.code);
+  const base = baseOf(trip), { visitId } = visit;
+  const send = changes => plans.apply('editor', tripId, { key: 'rename', base,
+    operation: { type: 'edit', visitId, changes, confirmed: true } });
+  const timing = { time: '13:05', durationMinutes: 60 };
+  await assert.rejects(plans.reviewSchedule('editor', tripId, { base, visitId, dayId, changes: timing }),
+    /Choose an editable activity/);
+  for (const changes of [timing, { time: '13:05' }, { durationMinutes: 60 }, { timeZone: 'UTC' },
+    { location: 'Station' }, { city: 'Bay' }, { mode: 'bus' }, { estimateMinor: 50 },
+    { fixed: false }, { name: 'Visit', time: '13:05' }]) {
+    await assert.rejects(send(changes), /Unexpected record fields/);
+  }
+  assert.deepEqual((await plans.load('owner', tripId)).trip, trip);
+  assert.equal((await db.collection('trips').doc(tripId).collection('requests').get()).size, 0);
+  const accepted = await send({ name: 'Harbor walk' });
+  assert.equal(accepted.trip.days[0].visits[0].name, 'Harbor walk');
+  assert.equal((await send({ name: 'Harbor walk' })).replayed, true);
+  assert.equal((await plans.load('owner', tripId)).trip.revision, trip.revision + 1);
+});
+
+test('the schedule service protects a booked slot even when the stop moved more than two days away', async () => {
+  const local = outline();
+  const day = local.days[6], moved = local.days[1];
+  const route = addVisit(local, day.dayId, { name: 'Boat', durationMinutes: 45, time: '12:00', timeZone: 'UTC' });
+  const bookedId = route.days[6].visits[0].visitId;
+  const booked = saveReservation(route, {
+    visitId: bookedId, dayId: day.dayId, date: day.date, time: '12:00', timeZone: 'UTC',
+    attendeeIds: [local.participants[0].id], status: 'confirmed', deadline: '',
+    amountMinor: 0, depositMinor: 0, penaltyMinor: 0, feeMinor: 0, providerReference: 'Private code', paymentIds: [],
+  });
+  const { trip } = await plans.migrate('owner', moveVisit(booked, bookedId, moved.dayId, { confirmed: true }));
+  const grant = await access.issueInvitation('owner', trip.tripId, { recipientUid: 'editor', role: 'editor',
+    permissions: { spending: false, reservations: true } });
+  await access.redeemInvitation('editor', trip.tripId, grant.code);
+  const patch = { base: baseOf(trip), visitId: trip.days[0].visits[0].visitId, dayId: day.dayId,
+    changes: { time: '12:30', timeZone: 'UTC', durationMinutes: 10 } };
+  const result = await plans.reviewSchedule('editor', trip.tripId, patch);
+  assert.ok(result.blockers.some(text => /protected stop/.test(text)));
+  assert.equal(result.operation, null);
+  assert.doesNotMatch(JSON.stringify(result), /Private code|12:00|Boat/);
+  const { base, ...details } = patch;
+  await assert.rejects(plans.apply('editor', trip.tripId, {
+    key: 'blocked', base, operation: { type: 'reschedule', ...details, review: 'invented', confirmed: true },
+  }));
+  assert.deepEqual((await plans.load('owner', trip.tripId)).trip, trip);
 });

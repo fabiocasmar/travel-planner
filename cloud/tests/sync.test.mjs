@@ -11,6 +11,8 @@ import { createPrivateFileHandler } from '../files.mjs';
 import { createSyncHandler } from '../sync-handler.mjs';
 import { addVisit, createTrip, endDateFor, updateTrip } from '../../src/domain/trips.mjs';
 import { configureRoute } from '../../src/domain/routes.mjs';
+import { saveReservation } from '../../src/domain/reservations.mjs';
+import { moveVisit } from '../../src/domain/visits.mjs';
 import { makeProposal } from '../../src/domain/proposals.mjs';
 import { pilotCases } from '../../scripts/pilot-fixtures.mjs';
 
@@ -1316,9 +1318,11 @@ test('route-only editors can watch scenario revisions but cannot see or submit a
   const { scope } = before;
   const waiting = post('route', { action: 'watch', scope, input: { role: 'editor', revision: trip.revision } });
   const visitId = trip.days[0].visits[0].visitId;
-  const priced = await plans.apply('partner', tripId, { key: 'price', base: baseOf(trip),
-    operation: { type: 'edit', visitId, changes: { estimateMinor: 5000 } } });
-  assert.equal(priced.trip.undo, 'edit');
+  const price = { key: 'price', base: baseOf(trip),
+    operation: { type: 'edit', visitId, changes: { estimateMinor: 5000 } } };
+  await assert.rejects(plans.apply('partner', tripId, price), /Unexpected record fields/);
+  await plans.apply('host', tripId, price);
+  assert.equal((await plans.load('partner', tripId)).trip.undo, 'edit');
   const wake = await waiting;
   assert.equal(wake.status, 200);
   assert.deepEqual(await wake.json(), { changed: true });
@@ -1750,4 +1754,31 @@ test('the owner can still rename a fixed stop without changing its schedule', as
   const { trip: updated } = await plans.load('host', trip.tripId);
   assert.deepEqual(updated.days[0].visits[1], { ...trip.days[0].visits[1], name: 'Riverside gallery' });
   assert.equal(updated.revision, trip.revision + 1);
+});
+
+test('shared schedule keeps the actual booked slot protected after an owner moves the visit', async t => {
+  const local = scheduleTrip();
+  const [first, second] = local.days;
+  const bookedId = second.visits[0].visitId;
+  const booked = saveReservation(local, {
+    visitId: bookedId, dayId: second.dayId, date: second.date, time: '11:00', timeZone: 'UTC',
+    attendeeIds: [local.participants[0].id], status: 'confirmed', deadline: '',
+    amountMinor: 0, depositMinor: 0, penaltyMinor: 0, feeMinor: 0, providerReference: 'Private code', paymentIds: [],
+  });
+  const { trip, phone } = await fixture(t, { local: moveVisit(booked, bookedId, first.dayId, { confirmed: true }) });
+  const editor = await phone('partner');
+  await editor.tap('Edit schedule Lookout');
+  await editor.fill('Local time', '11:15');
+  await editor.page.getByLabel('Trip day').selectOption(second.dayId);
+  await editor.tap('Review schedule');
+  await editor.text('This schedule conflicts with a protected stop.');
+  assert.equal(await editor.page.getByRole('button', { name: 'Save schedule' }).count(), 0);
+  await editor.tap('Edit details');
+  await editor.page.getByLabel('Trip day').selectOption(first.dayId);
+  await confirmSchedule(editor);
+  await editor.text('Revision 2');
+  const saved = (await plans.load('host', trip.tripId)).trip;
+  assert.equal(saved.days[0].visits[0].time, '11:15');
+  assert.deepEqual(saved.reservations, trip.reservations);
+  assert.deepEqual(saved.days[0].visits.at(-1), trip.days[0].visits.at(-1));
 });

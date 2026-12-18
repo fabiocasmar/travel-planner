@@ -321,10 +321,7 @@ async function applyOperation(trip, op, scope) {
     case 'edit':
       fields(op, ['visitId', 'changes'], ['confirmed']);
       validateVisitInput(op.changes);
-      if (scope.role !== 'owner') {
-        editableVisit(trip, op.visitId);
-        check(!Object.hasOwn(op.changes, 'fixed'));
-      }
+      if (scope.role !== 'owner') editableVisit(trip, op.visitId);
       return editVisit(trip, op.visitId, op.changes, { confirmed: op.confirmed });
     case 'add': {
       fields(op, ['dayId', 'visit'], ['confirmed']);
@@ -483,6 +480,9 @@ export async function applySharedRequest(scope, input) {
       || (type === 'edit' && Object.hasOwn(changes ?? {}, 'estimateMinor'))) {
     check(scope.permissions.spending, 'Trip access denied.');
   }
+  // Keep the service boundary as narrow as the phone endpoint, including
+  // replays. A guest schedule patch needs a fresh reviewed operation.
+  if (type === 'edit' && scope.role !== 'owner') requireFields(changes, ['name']);
   validateId(request.key);
   const hash = digest(type === 'reschedule' ? [request, scope.membershipVersion] : request);
   const { tx, trip, role, uid } = scope;

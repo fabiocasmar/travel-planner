@@ -18,8 +18,7 @@ export function editableVisit(trip, visitId) {
   return { day, visit };
 }
 
-function interval(trip, day, visit, clocks) {
-  const record = activeReservation(trip, visit.visitId);
+function interval(trip, day, visit, clocks, record) {
   const time = record?.time || visit.time;
   if (!time) return;
   const zone = record?.timeZone || visit.timeZone || dayRules(trip, day).timeZone || '';
@@ -38,11 +37,19 @@ function conflicts(trip, day, visit, warnings, blockers) {
   const slot = interval(trip, day, visit, clocks);
   if (slot === null) blockers.add('This local time is missing or repeated. Choose another time.');
   if (!slot) return;
-  for (const neighbor of trip.days) {
-    if (Math.abs(neighbor.offset - day.offset) > 2) continue;
+  // A reservation stays on the provider's day even after the visit is
+  // moved or postponed. Resolve the actual day before filtering nearby
+  // dates and before converting the local time across daylight changes.
+  const days = new Map(trip.days.map(item => [item.dayId, item]));
+  const confirmed = new Map((trip.reservations ?? []).filter(item => item.status === 'confirmed')
+    .map(item => [item.visitId, item]));
+  for (const neighbor of [...trip.days, { visits: trip.pendingVisits ?? [] }]) {
     for (const other of upcomingVisits(trip, neighbor)) {
       if (other.visitId === visit.visitId) continue;
-      const row = interval(trip, neighbor, other, clocks);
+      const record = confirmed.get(other.visitId);
+      const actual = record ? days.get(record.dayId) : neighbor;
+      if (!actual.dayId || Math.abs(actual.offset - day.offset) > 2) continue;
+      const row = interval(trip, actual, other, clocks, record);
       if (!row || slot.from >= row.to || slot.to <= row.from) continue;
       if (row.protectedStop) blockers.add('This schedule conflicts with a protected stop.');
       else warnings.add('This activity overlaps another visit.');
@@ -79,7 +86,11 @@ export function reviewSchedule(trip, { dayId, visitId, changes }, permissions = 
   // restricted. Its visible itinerary supplies the only allowed clocks.
   conflicts(guestPlanningView(next, permissions), day, updated, warnings, blockers);
   for (const id of new Set([source.dayId, dayId])) {
-    const result = validateRoute(next, next.days.find(item => item.dayId === id));
+    // Route validation treats a reservation as fixed where its visit
+    // appears. Only apply bookings for this day to the route itself.
+    const route = next.reservations?.length
+      ? { ...next, reservations: next.reservations.filter(row => row.dayId === id) } : next;
+    const result = validateRoute(route, next.days.find(item => item.dayId === id));
     if (result.blockers.length) blockers.add('Resolve the route conflicts before saving this schedule.');
     if (result.missing.length) warnings.add('Some route details are missing. Check travel times and opening hours.');
   }
