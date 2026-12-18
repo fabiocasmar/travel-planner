@@ -91,7 +91,12 @@ export function sourceCheck(root, target) {
     ancestor(merge, target);
     const { rollback } = gates.deployment;
     check(rollback !== merge && git('cat-file', '-t', rollback).toString().trim() === 'commit');
-    ancestor(rollback, merge);
+    // A review head is an ancestor of its merge, but redeploying its
+    // identical tree cannot roll back the release. Follow deployment
+    // history along first parents, excluding the incoming branch.
+    check(git('rev-parse', '--verify', rollback + '^{tree}').toString().trim() !== tree);
+    const previous = git('rev-list', '--first-parent', merge).toString().trim().split('\n').slice(1);
+    check(previous.includes(rollback));
     return true;
   };
 }

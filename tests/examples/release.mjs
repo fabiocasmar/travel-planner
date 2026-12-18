@@ -30,7 +30,9 @@ function checkout(t, parent = tmpdir(), source = process.cwd()) {
   git('add', '.');
   git('commit', '-qm', 'Fixture');
   const before = git('rev-parse', 'HEAD');
-  git('commit', '-qm', 'Candidate', '--allow-empty');
+  writeFileSync(join(root, 'cloud/synthetic.mjs'), 'export const release = 0;\n');
+  git('add', 'cloud/synthetic.mjs');
+  git('commit', '-qm', 'Candidate');
   return { root, git, before };
 }
 
@@ -144,6 +146,30 @@ test('a clean Git checkout still rejects a changed license or missing reviewed e
   await assert.rejects(privatePackages(root, true));
 });
 
+for (const invalid of ['review head', 'same tree', 'side branch']) {
+  test('rollback requires an earlier distinct mainline tree · ' + invalid, t => {
+    const { root, git } = checkout(t);
+    const before = git('rev-parse', 'HEAD');
+    const candidate = git('rev-parse', 'HEAD^{tree}');
+    writeFileSync(join(root, 'cloud/fixture.mjs'), 'export const version = 1;\n');
+    git('add', 'cloud/fixture.mjs');
+    const earlier = git('write-tree');
+    git('restore', '--source=HEAD', '--staged', '--worktree', 'cloud/fixture.mjs');
+    assert.notEqual(earlier, candidate);
+    assert.equal(git('rev-parse', before + '^{tree}'), candidate);
+    const parent = git('commit-tree', earlier, '-p', before, '-m', 'Previous deployment');
+    const side = git('commit-tree', earlier, '-p', before, '-m', 'Feature work');
+    const revision = git('commit-tree', candidate, '-p', side, '-m', 'Reviewed change');
+    const merge = git('commit-tree', candidate, '-p', parent, '-p', revision, '-m', 'Integration');
+    git('update-ref', 'HEAD', merge);
+    const inspect = sourceCheck(root, merge);
+    const record = { revision, merge, tree: candidate, gates: { deployment: { rollback: parent } } };
+    assert.equal(inspect(record), true);
+    record.gates.deployment.rollback = { 'review head': revision, 'same tree': before, 'side branch': side }[invalid];
+    assert.throws(() => inspect(record), /Missing or conflicting release evidence/);
+  });
+}
+
 test('release evidence must point to local commit objects with the reviewed trees and a known rollback', t => {
   const { root, git, before } = checkout(t);
   const head = git('rev-parse', 'HEAD');
@@ -160,11 +186,10 @@ for (const relation of ['review outside merge', 'merge outside target', 'unrelat
     const { root, git, before } = checkout(t);
     const target = git('rev-parse', 'HEAD');
     const tree = git('rev-parse', 'HEAD^{tree}');
-    // These are local commit objects with identical content. Only the
-    // requested ancestry relation distinguishes each rejected record.
+    // A matching candidate tree cannot substitute for the right history.
     const side = git('commit-tree', tree, '-p', before, '-m', 'Sibling');
     const later = git('commit-tree', tree, '-p', target, '-m', 'After candidate');
-    const record = { revision: before, merge: target, tree, gates: { deployment: { rollback: before } } };
+    const record = { revision: target, merge: target, tree, gates: { deployment: { rollback: before } } };
     const inspect = sourceCheck(root, target);
     assert.equal(inspect(record), true);
     if (relation === 'review outside merge') record.revision = side;
@@ -197,7 +222,9 @@ test('the local CLI binds a synthetic evidence digest to both packages and rejec
   const data = fixture();
   let rollback = before;
   for (const record of data.records) {
-    git('commit', '-qm', 'Synthetic ' + record.id, '--allow-empty');
+    writeFileSync(join(root, 'cloud/synthetic.mjs'), 'export const release = ' + record.issue + ';\n');
+    git('add', 'cloud/synthetic.mjs');
+    git('commit', '-qm', 'Synthetic ' + record.id);
     const revision = git('rev-parse', 'HEAD'), tree = git('rev-parse', 'HEAD^{tree}');
     Object.assign(record, { revision, tree, merge: revision });
     Object.assign(record.gates.review, { revision, tree });

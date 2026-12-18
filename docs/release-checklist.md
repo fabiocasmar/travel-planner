@@ -100,6 +100,10 @@ For #150 repeat these four workflows on the exact reviewed candidate.
   and permission checks on the isolated private deployment before marking
   the live rollback as passed.
 
+A different Git tree is necessary for rollback. Check the changed runtime
+modules and live recovery evidence separately. Changes limited to tests
+or documentation cannot establish that the previous server ran.
+
 ### Input contract
 
 Use the ignored file `.private/release-evidence.json`, readable only by the
@@ -141,7 +145,7 @@ the test fixtures into a release record.
 | `regression` | `verify`, `mobile` and `cloud` suite results using exactly `npm run verify`, `npm run test:mobile` and `npm run test:cloud` respectively. |
 | `review` | `model` is `Claude Opus 5.5`, `result` is `clean`, `findings` is zero and both `revision` and `tree` match the reviewed source. Repeat after changes. |
 | `pullRequest` | `number` greater than 150, linked `issue`, `head` and `approved` matching the reviewed revision, `merged` matching the merge commit, `mergeTree` matching the approved tree, `state` set to `merged`, CI `run` and `checks`. The checks object has `planner`, `mobile` and `firestore`, each `success`. |
-| `deployment` | `environment` is `private`, `result` is `ready`, `revision` is the merge commit and `tree` is its reviewed tree. `artifact` and `serving` are independently confirmed matching SHA-256 digests of the private build. `rollback` is an earlier compatible commit. |
+| `deployment` | `environment` is `private`, `result` is `ready`, `revision` is the merge commit and `tree` is its reviewed tree. `artifact` and `serving` are independently confirmed matching SHA-256 digests of the private build. `rollback` is an earlier compatible commit on the merge’s first-parent chain with a different Git tree. |
 | `live` | `workflow` and `regression` are `passed`. `revision` and `serving` match deployment. R38 alone also requires `owner`, `guest`, `offline` and `rollback`, each `passed`. |
 | `closure` | The matching `issue`, `state` set to `completed`, verified evidence `comment`, `sanitized` set to true, and zero `findings` and `openGates`. |
 
