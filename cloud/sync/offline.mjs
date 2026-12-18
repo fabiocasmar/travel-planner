@@ -191,7 +191,7 @@ export function deviceDays(storage, clock = Date.now) {
       if (!sameMember(current, input) && !(input.role === 'viewer' && sameGrant(current, input))) return;
       const previous = current.snapshot.trip.revision;
       // Viewer permissions can change without a new trip revision. Rebuild
-      // even at the same revision to drop reservation-derived lock flags.
+      // even at the same revision to drop lock flags from hidden bookings.
       if (input.trip.revision < previous || (input.trip.revision === previous && input.role !== 'viewer')) return;
       const snapshot = refreshed(current.snapshot.trip, input);
       if (snapshot && JSON.stringify(snapshot) === JSON.stringify(current.snapshot)) return;
