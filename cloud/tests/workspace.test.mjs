@@ -5734,6 +5734,48 @@ for (const delayed of [false, true]) {
   });
 }
 
+test('guest trip list printing explains how to open the authenticated itinerary in both languages', async t => {
+  const { spawnSync } = await import('node:child_process');
+  const { shared } = await import('../../src/i18n/shared.mjs');
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const { client, ownerUid, guest, tripId, advance } = await setup(t, assets);
+  const owner = client(), visitor = client();
+  assert.equal((await owner.login(ownerUid)).status, 204);
+  await owner.json({ action: 'invitations', tripId,
+    input: { action: 'invite', email: address(guest), role: 'viewer',
+      permissions: { spending: false, reservations: false } } });
+  advance();
+  assert.equal((await visitor.login(guest)).status, 204);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 720 }, hasTouch: true });
+  page.setDefaultTimeout(6000);
+  await routeSession(page, visitor);
+  await page.goto(origin + '/planner/');
+  await page.locator('#trips button').waitFor();
+  assert.equal(await page.locator('link[rel=stylesheet]').getAttribute('href'), '/shared/style.css');
+  const hint = 'Open a shared trip to choose days and print its itinerary.';
+  for (const language of ['en', 'es']) {
+    await page.locator('#language').selectOption(language);
+    const expected = language === 'en' ? hint : shared[hint];
+    const pdf = await page.pdf({ format: 'A4', displayHeaderFooter: true });
+    assert.equal(await page.locator('body').getAttribute('data-print-hint'), expected);
+    const text = spawnSync('pdftotext', ['-', '-'], { input: pdf, encoding: 'utf8' });
+    if (text.error?.code !== 'ENOENT') {
+      assert.equal(text.status, 0);
+      assert.equal(text.stdout.replace(/\s+/g, ' ').trim(), expected);
+    }
+  }
+  await page.locator('#trips button').tap();
+  await page.waitForURL(origin + '/shared/');
+  await page.getByRole('button', { name: shared['Print itinerary'] }).tap();
+  const preview = page.getByRole('dialog', { name: shared['Print preview'] });
+  await preview.locator('.itinerary-paper').waitFor();
+  assert.equal(await preview.getByLabel(shared['Payments in trip currency']).count(), 0);
+  assert.equal(await preview.getByLabel(shared['Reservation status and times']).count(), 0);
+  assert.ok(await preview.getByRole('button', { name: shared['Print or save PDF'] }).isEnabled());
+});
+
 test('Today gives guests the empty day clock across local calendar dates and keeps spending out of the saved reader', async t => {
   const proxy = {};
   const { owner, editor, viewer, load } = await todayCase(t, proxy);
@@ -6024,6 +6066,37 @@ test('an unconfirmed delivery needs a separate removal decision and keeps its wa
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   assert.deepEqual(await read(), sealed);
   assert.equal((await load()).visitFacts.length, 1);
+});
+
+test('saved reader direct printing shows only a localized connection hint, even with two offline days', async t => {
+  const { spawnSync } = await import('node:child_process');
+  const proxy = {};
+  await deviceCase(t, proxy);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 700 } });
+  await keepTwo(page, proxy);
+  await page.locator('#language').selectOption('es');
+  proxy.disconnected = true;
+  await page.goto(proxy.origin + '/shared/saved.html');
+  await page.locator('#saved-age').waitFor();
+  assert.match(await page.locator('#reader').innerText(), /Pier/);
+  assert.equal(await page.locator('link[rel=stylesheet]').getAttribute('href'), '/shared/offline-reader/style.css');
+  const hint = 'Open the shared trip online to choose days and print its itinerary.';
+  for (const language of ['es', 'en']) {
+    if (language === 'en') await page.locator('#language').selectOption(language);
+    const expected = language === 'en' ? hint : sharedMessages[hint];
+    assert.equal(await page.locator('#print-itinerary').count(), 0);
+    const bytes = await page.pdf({ format: 'A4', displayHeaderFooter: true });
+    const extracted = spawnSync('pdftotext', ['-', '-'], { input: bytes, encoding: 'utf8' });
+    if (extracted.error?.code !== 'ENOENT') {
+      assert.equal(extracted.status, 0);
+      assert.equal(extracted.stdout.replace(/\s+/g, ' ').trim(), expected);
+    }
+    assert.ok(expected);
+    assert.equal(await page.locator('body').getAttribute('data-print-hint'), expected);
+    assert.match(await page.locator('#reader').innerText(), /Pier/);
+  }
 });
 
 for (const [entry, code] of [

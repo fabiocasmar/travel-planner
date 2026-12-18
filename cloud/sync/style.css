@@ -99,3 +99,11 @@ input[aria-invalid=true], select[aria-invalid=true] { border-color: #872f21; }
 .today-card .today-actions button { max-width: 100%; min-height: 44px; margin: 0; font-size: 1rem; }
 .today-card [hidden] { display: none; }
 .today-card h2:focus-visible { outline: 3px solid #995117; outline-offset: 3px; }
+
+/* Native print on the live page must not expose other days or account data.
+   The selected itinerary has its own isolated print document. */
+@media print {
+  @page { margin: 0; }
+  body > * { display: none !important; }
+  body::before { content: attr(data-print-hint); display: block; padding: 20mm; }
+}

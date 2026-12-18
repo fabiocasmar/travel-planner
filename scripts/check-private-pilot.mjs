@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 const shared = ['/shared/', '/shared/style.css', '/shared/start.mjs', '/shared/app.mjs',
   '/shared/client.mjs', '/shared/money.mjs', '/shared/payments.mjs', '/shared/activity.mjs', '/shared/itinerary.mjs', '/shared/transport.mjs', '/shared/offline-ui.mjs',
-  '/shared/domain/today.mjs', '/shared/ui/today.mjs',
+  '/shared/domain/today.mjs', '/shared/ui/today.mjs', '/shared/ui/print.mjs',
   '/shared/i18n/language.mjs', '/shared/i18n/shared.mjs', '/shared/i18n/domain.mjs', '/shared/api'];
 const unavailable = ['/shared/offline-worker.mjs', '/shared/integrations/private-files.mjs'];
 

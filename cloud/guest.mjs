@@ -7,6 +7,7 @@ const list = document.getElementById('trips');
 let status = 'Checking invitations…';
 const actions = new Map();
 function redraw() {
+  document.body.dataset.printHint = t('Open a shared trip to choose days and print its itinerary.');
   message.textContent = t(status);
   for (const [button, { label, title }] of actions) {
     button.textContent = t(label);

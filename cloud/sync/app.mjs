@@ -1,4 +1,5 @@
 import { calendarDate, decimalInput, decimalText, feedback, money, t, watchValues } from './i18n/language.mjs';
+import { createSharedPrinter } from './ui/print.mjs';
 import { todayCard } from './ui/today.mjs';
 import { baseOf, createSyncClient } from './client.mjs';
 import { parseAmount, sharedPayment } from './money.mjs';
@@ -9,10 +10,11 @@ const byId = name => document.getElementById(name);
 const panel = byId('draft');
 const refreshValues = watchValues(panel);
 const signOut = byId('sign-out');
+const sharedPrinter = createSharedPrinter();
 let state, draft, client;
 
 export function refreshLanguage() {
-  if (!state) return;
+  if (!state) return sharedPrinter();
   if (draft?.type === 'expense' || draft?.type === 'settlement') refreshAmounts(draft);
   // Extension labels update in place. Only the sync client should decide
   // whether suspended owner panels can resume after an access check.
@@ -798,7 +800,8 @@ function render() {
     next.id = 'spending-details';
     next.parentElement.open = Boolean(scope && spendingOpenFor === scope);
   }
-  if (!resume && availableControl(focused)) return;
+  // Reattaching the same print button after a live edit can leave focus on the body.
+  if (!resume && document.activeElement === focused && availableControl(focused)) return;
   const { key, id, field, start, end, direction } = target;
   const match = key ? openers.get(key) : id ? byId(id)
     : field && [...panel.querySelectorAll('input,select')].find(item => item.name === field);
@@ -813,6 +816,7 @@ function render() {
 }
 
 function renderPage() {
+  const print = sharedPrinter(state);
   const { phase, trip, role, change } = state;
   const status = byId('status'), summary = byId('summary'), plan = byId('plan');
   const labels = { refreshFailed: state.pending
@@ -854,6 +858,7 @@ function renderPage() {
     summary.append(el('small', person ? t('Your traveler · ') + t('Traveler ') + person.number
       + (person.name ? ' · ' + person.name : '') : t('Your traveler is unresolved.')));
   }
+  if (print) summary.append(print);
   if (trip.spending && trip.currency) summary.append(spendingSummary(trip, {
     owner: role === 'owner', trigger: phase === 'confirmed' && !state.pending && !draft ? trigger : null,
   }));

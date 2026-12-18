@@ -1052,21 +1052,30 @@ test('absent selection after another tab removes a copy does not imply the saved
 
 test('starting either reader removes only orphaned estimates left by a previous cached release', () => {
   const oldKey = 'travel-planner:single-day:v1';
-  for (const active of [oldKey, daysKey]) {
-    const { storage, values, snapshot, reopen } = personalDays();
+  for (const active of [oldKey, daysKey]) for (const elapsed of [0, 1]) {
+    const { storage, values, snapshot } = personalDays();
     Object.assign(snapshot.trip.days[0].visits[0], { lead: 15, timeZone: '', zone: 'Europe/Paris' });
-    // Use the fixture clock so a later millisecond cannot create an age record.
-    const open = active === oldKey ? () => offlineStore(storage) : reopen;
+    let now = 1000;
+    const clock = () => now;
+    const open = () => active === oldKey ? offlineStore(storage, clock) : deviceDays(storage, clock);
     const other = active === oldKey ? daysKey : oldKey;
     if (active === oldKey) open().save(snapshot, 'day0');
     else open().save(snapshot, ['day0']);
     values.set(other + ':approach', 'orphan');
+    now += elapsed;
     const store = open();
     assert.equal(values.has(other + ':approach'), false);
     assert.equal(store.read().snapshot.trip.days[0].visits[0].lead, 15);
+    // An older reader can remove the selection directly. A later read of
+    // a multi-day selection also records a separate clock observation.
+    const stamps = active === daysKey && elapsed
+      ? [[daysKey + ':clock', JSON.stringify([1000, now])]] : [];
     storage.removeItem(active);
-    assert.equal(values.size, 1);
+    assert.equal(values.has(active + ':approach'), true);
+    assert.equal(values.size, 1 + stamps.length);
     open();
+    assert.deepEqual([...values], stamps);
+    store.clear();
     assert.equal(values.size, 0);
   }
 });
