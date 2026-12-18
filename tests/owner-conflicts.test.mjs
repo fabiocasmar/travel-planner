@@ -72,7 +72,8 @@ test('the copy after denial omits unchanged values, linked names, keys and autom
     { name: 'equal-other-id', label: 'Share with Another name', value: false },
     { name: 'estimate', label: 'Estimate · EUR', value: '' },
   ] });
-  assert.match(input, /New note/);
+  assert.match(input, /Note · Edited \(saved text hidden\)/);
+  assert.doesNotMatch(input, /New note/);
   assert.match(input, /Fixed time.*No/);
   assert.match(input, /7.35/);
   assert.match(input, /Share 2.*No/);
@@ -87,8 +88,9 @@ test('a partial list edit or appended note never copies an intact saved value', 
     { name: 'destinations', label: 'Destinations', value: 'New city, Saved city' },
     { name: 'notes', label: 'Notes', value: 'Existing details\nCheck ferry' },
   ] });
-  assert.match(input, /Travelers.*New/);
-  assert.match(input, /New city/);
+  assert.match(input, /Travelers · Edited \(saved text hidden\)/);
+  assert.match(input, /Destinations · Edited \(saved text hidden\)/);
+  assert.doesNotMatch(input, /New city/);
   assert.match(input, /Check ferry/);
   assert.doesNotMatch(input, /Saved|Old|First city|Existing details/);
 });
@@ -162,4 +164,59 @@ test('only uncertain new activities require consent when a saved ID disappears a
   assert.ok(locateDraft(draft, { ...removed, pendingVisits: saved.days[0].visits }).blocked);
   assert.ok(locateDraft({ ...draft, itemId: visitId }, removed).blocked);
   assert.ok(!locateDraft({ ...draft, itemId: visitId }, removed).confirmInsert);
+});
+
+function copyText(name, before, value) {
+  return unsavedInput({ base: fields({ [name]: before }), fields: [{ name, value, label: 'Field' }] });
+}
+
+test('a redacted copy never repeats saved words after replacements, case changes or removals', () => {
+  const before = 'Private entry 4821, meet at lobby';
+  for (const name of ['title', 'name', 'note', 'notes', 'timeWindow', 'location', 'city', 'timeZone', 'description', 'travelers', 'destinations']) {
+    for (const edited of [
+      'Private entry 4821, meet at gate',
+      'Private entry 4821, meet at LOBBY',
+      'Private entry 4821',
+      'Private 4821, meet at lobby',
+      'Private 4821, at lobby',
+      'Prvate entry 421, met at loby',
+      'New Private entry 4821 at lobby plus a different ending',
+      'Stop 4821 now',
+      before.toUpperCase(),
+    ]) {
+      const copy = copyText(name, before, edited);
+      assert.equal(copy, 'Field · Edited (saved text hidden)', name + ' / ' + edited);
+    }
+  }
+});
+
+test('a redacted copy distinguishes new insertions from ambiguous changes in saved text and lists', () => {
+  const previous = 'Private details';
+  assert.equal(copyText('note', previous, previous + ' at noon'), 'Field · … at noon');
+  assert.equal(copyText('notes', previous, 'Remember ' + previous), 'Field · Remember …');
+  assert.equal(copyText('description', previous, 'New ' + previous + ' today'), 'Field · New … today');
+  assert.equal(copyText('title', previous, 'Private local details'), 'Field · …local …');
+  assert.equal(copyText('travelers', 'First, Last', 'First, New, Last'), 'Field · …New, …');
+  assert.equal(copyText('destinations', 'Private stop', 'Private stop, New stop'), 'Field · …, New …');
+  assert.equal(copyText('travelers', 'First, Bailey', 'First, Barbara, Bailey'), 'Field · Edited (saved text hidden)');
+  assert.equal(copyText('notes', previous, ''), 'Field · Empty');
+  assert.equal(copyText('notes', previous, previous), '');
+});
+
+test('new input remains literal when the original field was empty or absent', () => {
+  for (const name of ['title', 'name', 'note', 'notes', 'timeWindow', 'location', 'city', 'timeZone', 'description', 'travelers', 'destinations']) {
+    for (const before of ['', undefined]) {
+      const text = 'Café, midnight\nMy new text';
+      assert.equal(copyText(name, before, text), 'Field · ' + text);
+    }
+  }
+});
+
+test('a redacted copy also omits repeated saved names and codes inside an addition', () => {
+  assert.doesNotMatch(copyText('travelers', 'Private, Old', 'Private, Old, Private'), /Private|Old/);
+  assert.doesNotMatch(copyText('destinations', 'First, Last', 'LAST, First, Last'), /first|last/i);
+  const saved = 'Private entry 4821';
+  for (const value of [saved + ' ' + saved, saved + ' ' + saved.toUpperCase(), 'Ticket 4821 · ' + saved]) {
+    assert.doesNotMatch(copyText('notes', saved, value), /private|entry|4821/i);
+  }
 });

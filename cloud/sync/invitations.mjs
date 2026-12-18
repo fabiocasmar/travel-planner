@@ -48,6 +48,7 @@ export function mountInvitations(container, { client, state }) {
   panel.onkeydown = event => {
     if (event.key === 'Escape' && !event.defaultPrevented) {
       event.preventDefault();
+      if (toggle.disabled) return;
       close();
       toggle.focus();
     }
@@ -318,6 +319,9 @@ export function mountInvitations(container, { client, state }) {
   async function run(input) {
     const current = ++sequence;
     const listing = input.action === 'list';
+    // Closing invalidates a pending response. Let the owner dismiss a
+    // read, but keep the result of an invite or removal reachable.
+    toggle.disabled = !listing;
     const message = el('p');
     message.tabIndex = -1;
     message.role = 'status';
@@ -354,6 +358,8 @@ export function mountInvitations(container, { client, state }) {
           : t('Could not confirm the change. Check access before trying again.'));
       panel.replaceChildren(message, button(() => t('Refresh access'), () => run({ action: 'list' })));
       if (here) message.focus();
+    } finally {
+      if (sequence === current) toggle.disabled = false;
     }
   }
 
