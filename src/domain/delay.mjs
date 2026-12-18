@@ -247,10 +247,10 @@ function disruptedContext(trip, dayId, query) {
   check(day?.date && Number.isFinite(now), 'Choose a dated day.');
   check(!reservationMismatch(trip, day), 'Resolve the reservation conflict before comparing routes.');
   const active = upcomingVisits(trip, day);
-  const rules = dayRules(trip, day);
-  const zone = rules.timeZone || active[0]?.timeZone;
-  check(zone && rules.origin, 'Set the current start location and day time zone in Route settings.');
   check(active.length > 0, 'This day has no unfinished stops.');
+  const rules = dayRules(trip, day);
+  const zone = rules.timeZone || active[0].timeZone;
+  check(zone && rules.origin, 'Set the current start location and day time zone in Route settings.');
   check(['rain', 'delay', 'fatigue', 'cancel'].includes(reason), stalePlan);
   const clock = routeClock(trip, day, zone);
   check(validClock(baseTime) && Number.isInteger(delayMinutes) && delayMinutes >= 0 && delayMinutes < 1440,

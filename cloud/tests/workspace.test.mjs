@@ -48,11 +48,14 @@ async function setup(t, assets = new Map([['index.html', 'Owner planner'], ['app
   const tripId = pilot.tripId;
   let clock = Date.now();
   const now = () => clock;
-  const verify = async uid => ({
-    uid, email: address(uid), email_verified: true, auth_time: Math.floor(clock / 1000),
-    exp: Math.floor(clock / 1000) + 3600,
-    firebase: { sign_in_provider: 'google.com', identities: { 'google.com': [uid] } },
-  });
+  const verify = async uid => {
+    if (browser?.accountError && uid === guest) throw Object.assign(new Error(), { code: browser.accountError });
+    return {
+      uid, email: address(uid), email_verified: true, auth_time: Math.floor(clock / 1000),
+      exp: Math.floor(clock / 1000) + 3600,
+      firebase: { sign_in_provider: 'google.com', identities: { 'google.com': [uid] } },
+    };
+  };
   const auth = { verifyIdToken: verify, getUserByEmail: async email => ({ uid: email === address(outsider) ? outsider : guest, email }) };
   const access = createEmulatorAccess({ app, now, verifyIdToken: async (uid, checkRevoked) => {
     if (browser?.identityUnavailable && uid === guest && checkRevoked) throw new Error('Identity service unavailable');
@@ -75,6 +78,7 @@ async function setup(t, assets = new Map([['index.html', 'Owner planner'], ['app
     // Forward only that fixture's credentials from the dedicated local origin.
     if (browser && /(?:Chrome|AppleWebKit)\//.test(req.headers['user-agent'])) {
       if (browser.disconnected) return req.socket.destroy();
+      if (browser.unavailable && req.url === '/shared/api') return res.writeHead(503).end();
       if (browser.dropFirstApply && req.url === '/shared/api') {
         let body = '';
         req.on('data', chunk => { body += chunk; });
@@ -3474,6 +3478,82 @@ test('weather consent cancellation aborts an outstanding request and ignores its
   assert.deepEqual(errors, []);
 });
 
+for (const engine of [chromium, webkit]) test(engine.name() + ' weather consent stays focused across manual expiry and resets on stop change', async t => {
+  const { page, panel, forecast, requests, errors, tap, manual } = await forecastClient(t, engine, forecastResponse);
+  await manual(5);
+  await tap('Review forecast request');
+  const check = forecast.getByRole('checkbox', { name: 'Allow one request to Open-Meteo' });
+  const confirm = forecast.getByRole('button', { name: 'Get forecast' });
+  await check.check();
+  await confirm.focus();
+  await page.clock.fastForward(61 * 60000);
+  await panel.getByText('Last saved weather', { exact: true }).waitFor();
+  assert.equal(await confirm.count(), 1);
+  assert.equal(await confirm.evaluate(node => node === document.activeElement), true);
+  assert.equal(await check.isChecked(), true);
+  assert.equal(await confirm.isEnabled(), true);
+  await panel.getByRole('combobox', { name: 'Weather stop' }).selectOption({ index: 1 });
+  await forecast.getByRole('button', { name: 'Review forecast request' }).waitFor();
+  assert.equal(await check.count(), 0);
+  await tap('Review forecast request');
+  assert.equal(await check.isChecked(), false);
+  assert.equal(await confirm.isDisabled(), true);
+  await tap('Cancel request');
+  await forecast.getByRole('button', { name: 'Review forecast request' }).waitFor();
+  assert.equal(requests.length, 0);
+  assert.deepEqual(errors, []);
+});
+
+for (const engine of [chromium, webkit]) test(engine.name() + ' weather consent keeps keyboard focus on tab return and advice expiry', async t => {
+  const { page, panel, forecast, requests, errors, allow, manual } = await forecastClient(t, engine, forecastResponse);
+  const focused = control => control.evaluate(node => node === document.activeElement);
+  const resume = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  const forget = forecast.getByRole('button', { name: 'Forget forecast' });
+  const review = forecast.getByRole('button', { name: 'Review forecast request' });
+  const title = forecast.getByRole('heading', { name: 'Optional forecast' });
+  await manual(5.99);
+  await allow();
+  await forget.focus();
+  const advice = await forecast.getByText(/Manual entry takes priority/).elementHandle();
+  await resume();
+  assert.ok(await focused(forget));
+  assert.ok(await advice.evaluate(node => node.isConnected));
+  await page.clock.fastForward(40000);
+  await panel.getByText('Last saved weather', { exact: true }).waitFor();
+  assert.match(await forecast.innerText(), /Warm coat/);
+  assert.ok(await focused(forget));
+  await page.clock.fastForward(60 * 60000);
+  await forecast.getByText(/Forecast expired/).waitFor();
+  assert.ok(await focused(title));
+  await review.focus();
+  await resume();
+  assert.ok(await focused(review));
+  const picker = panel.getByRole('combobox', { name: 'Weather stop' });
+  await picker.focus();
+  await page.clock.setSystemTime(new Date('2040-08-10T02:01:00Z'));
+  await resume();
+  await forecast.getByText(/No forecast for this hour/).waitFor();
+  assert.ok(await focused(picker));
+  assert.doesNotMatch(await forecast.innerText(), /Request another forecast/);
+  assert.equal(requests.length, 1);
+  assert.deepEqual(errors, []);
+});
+
+for (const engine of [chromium, webkit]) test(engine.name() + ' weather consent rejects an expired review without suggesting a provider retry', async t => {
+  const { page, forecast, requests, errors, tap, manual } = await forecastClient(t, engine, forecastResponse);
+  await tap('Review forecast request');
+  await page.clock.fastForward(151 * 60000);
+  await forecast.getByRole('checkbox', { name: 'Allow one request to Open-Meteo' }).check();
+  await tap('Get forecast');
+  await forecast.getByText(/No forecast for this hour/).waitFor();
+  assert.doesNotMatch(await forecast.innerText(), /Forecast unavailable|Try again/);
+  assert.match(await forecast.innerText(), /No request was sent/);
+  assert.ok(await forecast.getByRole('heading').evaluate(node => node === document.activeElement));
+  await manual();
+  assert.equal(requests.length, 0);
+  assert.deepEqual(errors, []);
+});
+
 test('weather consent expiry hides advice without polling and manual input recovers after a rate limit', async t => {
   let limited = false;
   const { page, forecast, allow, requests, errors, manual } = await forecastClient(t, chromium, route =>
@@ -3569,6 +3649,90 @@ test('weather consent cannot retry after one minute when the browser cannot read
   assert.equal(await panel.getByRole('button', { name: 'Review forecast request' }).count(), 0);
   assert.equal(requests.length, 1);
 });
+
+for (const [engine, state, leave, nested] of [
+  [chromium, 'pending', 'library', false], [webkit, 'fresh', 'library', false],
+  [chromium, 'pending', 'library', true], [webkit, 'pending', 'language', true],
+  [chromium, 'fresh', 'language', true], [webkit, 'fresh', 'library', true],
+  [chromium, 'limited', 'library', true],
+]) {
+  test(engine.name() + ' weather consent releases a ' + state + ' forecast on ' + leave
+    + ' navigation · nested ' + nested, async t => {
+    const held = Promise.withResolvers();
+    t.after(() => held.resolve());
+    const { page, owner, trip, panel, forecast, allow, requests, errors } = await forecastClient(t, engine, async route => {
+      if (state === 'pending') await held.promise;
+      if (state === 'limited') return route.fulfill({ status: 429, headers: forecastHeaders, body: '' });
+      await forecastResponse(route).catch(() => {});
+    });
+    const review = forecast.getByRole('button', { name: 'Review forecast request' });
+    await review.waitFor();
+    if (nested) {
+      // A layout wrapper can be removed with its panel still attached.
+      await panel.locator('summary').tap();
+      await page.waitForFunction(() => !document.querySelector('#trip-weather .forecast-request button'));
+      await panel.evaluate(node => {
+        const wrapper = document.createElement('section');
+        node.before(wrapper);
+        wrapper.append(node);
+      });
+      await panel.locator('summary').tap();
+      await review.waitFor();
+    }
+    const old = await forecast.elementHandle();
+    await page.evaluate(() => {
+      const request = window.fetch;
+      window.fetch = (url, options) => {
+        if (String(url).startsWith('https://api.open-meteo.com/')) window.forecastSignal = options.signal;
+        return request(url, options);
+      };
+    });
+    await allow();
+    if (state === 'pending') await forecast.getByRole('button', { name: 'Revoke consent' }).waitFor();
+    if (state === 'fresh') await forecast.getByText(/Fetched 0 min ago/).waitFor();
+    if (state === 'limited') await forecast.getByText(/request limit/).waitFor();
+    assert.equal(await page.evaluate(() => window.forecastSignal.aborted), false);
+    if (leave === 'library') {
+      await page.getByRole('button', { name: 'My trips', exact: true }).tap();
+      await page.getByRole('button', { name: trip.title, exact: true }).waitFor();
+    } else await page.locator('#language').selectOption('es');
+    assert.equal(await old.evaluate(node => node.isConnected), false);
+    if (state === 'pending') assert.equal(await page.evaluate(() => window.forecastSignal.reason), 'revoked');
+    const cleared = () => old.evaluate(node => node.querySelector('[role=status]').textContent === ''
+      && !node.querySelector('button, a, input'));
+    assert.ok(await cleared(), 'The old panel must release consent, forecast and cooldown UI immediately');
+    held.resolve();
+    if (leave === 'library') {
+      await page.getByRole('button', { name: trip.title, exact: true }).tap();
+      await page.getByText('Weather & clothing', { exact: true }).tap();
+    } else await page.locator('#language').selectOption('en');
+    await page.clock.fastForward(61000);
+    if (state === 'limited') await forecast.getByText(/request limit/).waitFor();
+    else await review.waitFor();
+    assert.ok(await cleared(), 'A detached timer or late response cannot refill the old panel');
+    assert.doesNotMatch(await forecast.innerText(), /Fetched|Warm coat|Rain shell|Revoke consent/);
+    assert.equal(requests.length, 1);
+    assert.deepEqual((await owner.json({ action: 'load', tripId: trip.tripId })).trip, trip);
+    assert.deepEqual(errors, []);
+  });
+}
+
+for (const engine of [chromium, webkit]) {
+  test(engine.name() + ' weather consent waits fifteen minutes for an exposed malformed Retry-After', async t => {
+    const { page, forecast, allow, requests, errors } = await forecastClient(t, engine, route =>
+      route.fulfill({ status: 429, headers: { ...forecastHeaders, 'Retry-After': '1.5',
+        'Access-Control-Expose-Headers': 'Retry-After' }, body: '' }));
+    await allow();
+    await forecast.getByText(/request limit/).waitFor();
+    const review = forecast.getByRole('button', { name: 'Review forecast request' });
+    await page.clock.fastForward(14 * 60000);
+    assert.equal(await review.count(), 0);
+    await page.clock.fastForward(2 * 60000);
+    await review.waitFor();
+    assert.equal(requests.length, 1);
+    assert.deepEqual(errors, []);
+  });
+}
 
 test('the geographic map requests only visible tiles after explicit consent and drops the street layer on error or disconnect', { timeout: 25000 }, async t => {
   const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
@@ -4018,12 +4182,13 @@ test('reader logout closes the other shared tab even if disconnected without a b
   assert.doesNotMatch(await live.locator('body').innerText(), /Coast|Seaside|Pier|Third day secret/);
 });
 
-async function queuedDevice(t) {
+async function queuedDevice(t, now) {
   const proxy = {};
   const fixture = await deviceCase(t, proxy);
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 320, height: 700 } });
+  if (now) await page.clock.setFixedTime(new Date(now));
   await keepTwo(page, proxy);
   proxy.disconnected = true;
   await page.goto(proxy.origin + '/shared/saved.html');
@@ -4238,6 +4403,7 @@ for (const reason of ['switch', 'missing']) test('offline edge signs out the act
     assert.equal(await read(), null);
   }
   assert.equal((await editor.send('/shared/api', { action: 'load' })).status, 200);
+  if (reason === 'switch') page.once('dialog', prompt => prompt.accept());
   await page.getByRole('button', { name: 'Sign out' }).click();
   await page.getByText('Signed out', { exact: true }).waitFor();
   assert.equal(await read(), null);
@@ -4341,7 +4507,7 @@ test('device grant explains the sign-in limit and disables completion during a l
 });
 
 for (const cause of ['selection', 'permissions']) test('offline return keeps the verified original days after ' + cause + ' and stops on revocation', async t => {
-  const device = await queuedDevice(t);
+  const device = await queuedDevice(t, '2039-01-11T08:00Z');
   const { page, proxy, editor, owner, guest, read, saved, load, revoke, advance } = device;
   if (cause === 'selection') {
     const other = await guestTrip(owner, 'Other destination');
@@ -4354,6 +4520,19 @@ for (const cause of ['selection', 'permissions']) test('offline return keeps the
   assert.doesNotMatch(await page.locator('body').innerText(), /Seaside|Pier|Other destination/);
   proxy.disconnected = true;
   await page.goto(proxy.origin + '/');
+  const card = page.locator('#mobile-today');
+  const prompt = cause === 'permissions' ? 'Visits queued. Sign in to sync.' : 'Visits queued. Open the saved trip to sync.';
+  await card.getByRole('status').waitFor();
+  await page.getByRole('button', { name: 'Complete Seaside' }).waitFor();
+  assert.equal(await card.getByRole('status').innerText(), prompt);
+  if (cause === 'permissions') {
+    assert.match(await page.locator('#message').innerText(), /Permissions changed. Sign in again/);
+    assert.doesNotMatch(await page.locator('body').innerText(), /select this trip|Open the saved trip to sync/);
+    await page.getByRole('link', { name: 'Sign in to sync' }).waitFor();
+  }
+  await page.locator('#language').selectOption('es');
+  assert.equal(await card.getByRole('status').innerText(), sharedMessages[prompt]);
+  await page.locator('#language').selectOption('en');
   await page.getByRole('button', { name: 'Complete Seaside' }).click();
   await page.getByText('Visit queued on this device', { exact: true }).waitFor();
   const stored = await read();
@@ -4437,6 +4616,49 @@ async function todayCase(t, proxy, firstMode = 'walking') {
   }
   if (proxy) proxy.identity = editor;
   return { owner, editor, viewer, tripId, load: async () => (await owner.json({ action: 'load', tripId })).trip };
+}
+
+for (const result of ['conflict', 'invalid', 'response lost']) {
+  test('Today handles a hosted planner visit save · ' + result, async t => {
+    const { owner, tripId, load } = await todayCase(t);
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 320, height: 720 }, hasTouch: true });
+    page.setDefaultTimeout(6000);
+    await page.clock.setFixedTime(new Date('2030-03-01T06:40Z'));
+    await routeSession(page, owner, data => data?.action === 'save' && result === 'response lost');
+    await page.goto(origin + '/planner/#trip=' + tripId);
+    const card = page.locator('#mobile-today');
+    await card.getByRole('heading', { name: 'Plaza' }).waitFor();
+    if (result === 'conflict') {
+      const trip = await load();
+      await owner.json({ action: 'save', trip: updateTrip(trip, { title: 'Another title' }), expectedRevision: trip.revision });
+    }
+    if (result === 'invalid') {
+      await page.route(origin + '/planner/api', route => route.request().postDataJSON().action === 'save'
+        ? route.fulfill({ status: 422, json: {} }) : route.fallback(), { times: 1 });
+    }
+    const mark = card.locator('#today-done');
+    await mark.tap();
+    const alert = card.getByRole('alert');
+    await alert.waitFor();
+    assert.equal(await mark.isEnabled(), false);
+    const message = result === 'conflict' ? 'This trip changed elsewhere. Reopen the trip and try again.'
+      : result === 'invalid' ? 'The planner could not accept this change. Check the details and try again.'
+      : 'Visit not confirmed. Reopen the trip to check before trying again.';
+    assert.equal(await alert.innerText(), message);
+    assert.equal((await load()).visitFacts?.length ?? 0, result === 'response lost' ? 1 : 0);
+    const reload = card.getByRole('button', { name: 'Reload trip' });
+    await reload.tap();
+    await reload.waitFor({ state: 'hidden' });
+    if (result !== 'response lost') {
+      await card.getByRole('heading', { name: 'Plaza' }).waitFor();
+      if (result === 'conflict') await page.getByRole('heading', { name: 'Another title', level: 1 }).waitFor();
+      await mark.tap();
+    }
+    await card.getByRole('heading', { name: 'Quay' }).waitFor();
+    assert.equal((await load()).visitFacts.length, 1);
+  });
 }
 
 test('Today respects booking and spending grants while the owner, viewer and editor follow three stops', async t => {
@@ -4931,6 +5153,40 @@ test('Today omits a cleared origin from the shared and saved departure estimates
   assert.equal((await owner.json({ action: 'load', tripId })).trip.routeData.legs.length, 1);
 });
 
+test('Today identifies an omitted date in the saved reader in both languages', async t => {
+  const proxy = {};
+  await deviceCase(t, proxy);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 720 }, hasTouch: true });
+  page.setDefaultTimeout(6500);
+  await page.clock.setFixedTime(new Date('2039-01-09T12:00Z'));
+  await page.goto(proxy.origin + '/shared/');
+  const card = page.locator('#mobile-today');
+  const status = card.getByRole('status');
+  await card.getByText('No stops scheduled for today.', { exact: true }).waitFor();
+  await page.clock.setFixedTime(new Date('2039-01-10T12:00Z'));
+  await card.dispatchEvent('minute');
+  await card.getByRole('heading', { name: 'Seaside' }).waitFor();
+  await page.getByText('Keep days on this device', { exact: true }).tap();
+  await page.getByRole('checkbox', { name: /^Day 2 ·/ }).check();
+  await page.getByRole('button', { name: 'Save selected days' }).tap();
+  await page.getByRole('link', { name: 'Open saved days' }).waitFor();
+  proxy.disconnected = true;
+  await page.goto(proxy.origin + '/shared/saved.html');
+  const message = 'This copy doesn’t include today. Open the live trip to check for stops.';
+  assert.equal(await status.innerText(), message);
+  await page.locator('#language').selectOption('es');
+  assert.equal(await status.innerText(), sharedMessages[message]);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Seaside|Third day secret/);
+  assert.equal(await card.getByRole('button').count(), 0);
+  assert.ok(await card.evaluate(node => node.scrollWidth <= node.clientWidth));
+  await page.clock.setFixedTime(new Date('2039-01-11T08:00Z'));
+  await card.dispatchEvent('minute');
+  await card.getByRole('heading', { name: 'Pier' }).waitFor();
+  assert.equal(await status.innerText(), sharedMessages['Next stop']);
+});
+
 test('Today checks pending visits against the displayed saved day when dates differ or the clock advances', async t => {
   const proxy = {};
   await deviceCase(t, proxy);
@@ -5144,8 +5400,12 @@ for (const engine of [chromium, webkit]) {
     assert.deepEqual(await load(), original);
     await planner.getByRole('combobox', { name: 'Add to day', exact: true }).selectOption(original.days[1].dayId);
     await tap(planner, 'Review outcome');
-    await tap(planner, 'Apply to trip');
+    await planner.getByRole('button', { name: 'Apply to trip' }).press('Enter');
     await shared.locator('#plan').getByText('Café walk', { exact: true }).waitFor();
+    const ownerPanel = planner.locator('#group-poll');
+    await ownerPanel.getByText('Applied in revision 2.', { exact: true }).waitFor({ timeout: 3000 });
+    assert.ok(await ownerPanel.locator('#poll-title').evaluate(node => node === document.activeElement));
+    assert.equal(await ownerPanel.getByRole('button', { name: 'Apply to trip' }).count(), 0);
     const saved = await load();
     assert.equal(saved.revision, original.revision + 1);
     assert.deepEqual(saved.days[1].visits.map(row => row.name), ['Café walk']);
@@ -6559,6 +6819,317 @@ test('an unconfirmed delivery needs a separate removal decision and keeps its wa
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   assert.deepEqual(await read(), sealed);
   assert.equal((await load()).visitFacts.length, 1);
+});
+
+for (const [engine, language, reason] of [[chromium, 'en', 'delay'], [webkit, 'es', 'rain']]) {
+  test('disrupted day reports completion immediately when the visit supplied the time zone · ' + language, async t => {
+    const { planner } = await import('../../src/i18n/planner.mjs');
+    const label = text => language === 'en' ? text : planner[text];
+    const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+    const { client, ownerUid } = await setup(t, assets);
+    const owner = client(), other = client();
+    await owner.login(ownerUid);
+    await other.login(ownerUid);
+    const { trip, dayId, book } = gallery();
+    const draft = configureRoute(trip, { days: [{ dayId, timeZone: null }] });
+    const initial = (await owner.json({ action: 'save', trip: draft, expectedRevision: null })).trip;
+    const { tripId } = initial;
+    const browser = await engine.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 320, height: 720 }, hasTouch: true, serviceWorkers: 'block' });
+    page.setDefaultTimeout(5500);
+    await page.clock.install({ time: new Date(evening) });
+    await routeSession(page, owner);
+    await page.goto(origin + '/planner/#trip=' + tripId);
+    if (language === 'es') await page.locator('#language').selectOption('es');
+    const tap = name => page.getByRole('button', { name: label(name), exact: true }).tap();
+    await tap('Replan this day');
+    const panel = page.getByRole('dialog', { name: label('Replan this day') });
+    const observed = panel.getByLabel(label('I see rain at this stop'));
+    if (reason === 'rain') {
+      await panel.locator('[name=reason]').selectOption(reason);
+      await panel.locator('[name=target]').selectOption(book);
+      await observed.check();
+    }
+    await panel.locator('[name=delay]').fill('50');
+    await tap('Compare options');
+    const options = panel.locator('section.panel');
+    await options.first().waitFor();
+    let done = initial;
+    for (const visit of initial.days[0].visits) {
+      if (initial.visitFacts.some(row => row.visitId === visit.visitId)) continue;
+      done = confirmVisit(done, visit.visitId, { actualDate: initial.startDate });
+    }
+    const latest = (await other.json({ action: 'save', trip: done, expectedRevision: initial.revision })).trip;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await tap('Compare options');
+      const alert = panel.getByRole('alert').filter({ hasText: /\S/ });
+      await alert.waitFor();
+      assert.equal(await alert.innerText(), label('This day has no unfinished stops.'));
+      assert.equal(await options.count(), 0);
+      assert.equal(await panel.locator('[name=delay]').inputValue(), '50');
+    }
+    if (reason === 'rain') {
+      assert.equal(await observed.isChecked(), false);
+      assert.equal(await panel.locator('[name=target] option').count(), 0);
+    }
+    assert.deepEqual((await owner.json({ action: 'load', tripId })).trip, latest);
+  });
+}
+
+for (const outcome of ['lost approval', 'delayed approval', 'delayed decline']) {
+  test('guided shared proposal expiry cannot overwrite a decision · ' + outcome, { timeout: 30000 }, async t => {
+    const { page, tap, start, consentPreview, grant, assistant, calls, trip, load, owner, advance } = await guidedPhone(t, chromium);
+    await start();
+    await consentPreview();
+    const token = await grant();
+    await tap('Close');
+    await assistant.submit(token);
+
+    const action = outcome === 'delayed decline' ? 'decline' : 'approve';
+    const lost = outcome === 'lost approval';
+    const committed = Promise.withResolvers(), deliver = Promise.withResolvers();
+    const refresh = Promise.withResolvers();
+    let deciding = false;
+    // Delay the reread triggered by the real loopback listener so it cannot
+    // detach the panel before the proposal timer fires.
+    await page.route(origin + '/shared/api', async route => {
+      const body = route.request().postDataJSON();
+      if (deciding && body.action === 'load') await refresh.promise;
+      if (body.input?.input?.action !== action) return route.fallback();
+      deciding = true;
+      const result = await owner.send('/shared/api', body);
+      const reply = await result.text();
+      committed.resolve(result.status);
+      if (lost) return route.abort();
+      await deliver.promise;
+      return route.fulfill({ status: result.status, contentType: 'application/json', body: reply }).catch(() => {});
+    });
+    try {
+      await tap('Open shared view');
+      await tap('Remote chat');
+      await page.clock.install({ time: Date.now() });
+      await tap('Use this trip');
+      await page.getByRole('combobox', { name: 'Assistant provider' }).selectOption('claude-pilot');
+      await tap('Review chat proposal');
+      const button = page.getByRole('button', { name: action === 'approve' ? 'Approve chat proposal' : 'Decline chat proposal' });
+      await button.tap();
+      assert.equal(await committed.promise, 200);
+      const chat = page.locator('#extensions');
+      if (lost) await chat.getByText(/Approval unconfirmed/).waitFor();
+      else assert.ok(await button.isDisabled());
+      advance(125000);
+      await page.clock.fastForward(125000);
+      assert.doesNotMatch(await chat.innerText(), /proposal expired|request a fresh proposal/i);
+      const reply = !lost && page.waitForResponse(response => response.url() === origin + '/shared/api'
+        && response.request().postDataJSON()?.input?.input?.action === action);
+      deliver.resolve();
+      if (reply) assert.equal((await reply).status(), 200);
+      if (lost) {
+        assert.match(await chat.innerText(), /Approval unconfirmed. Check the latest itinerary first/);
+        assert.ok(await chat.getByRole('button', { name: 'Check for proposals' }).isVisible());
+        assert.ok(await chat.getByRole('button', { name: 'Revoke chat access' }).isVisible());
+        assert.equal(await chat.getByRole('button', { name: 'Approve chat proposal' }).count(), 0);
+      } else if (action === 'approve') {
+        refresh.resolve();
+        await page.getByText('Revision ' + (trip.revision + 1), { exact: true }).waitFor();
+        assert.doesNotMatch(await chat.innerText(), /unconfirmed|proposal expired/i);
+      } else {
+        await chat.getByRole('button', { name: 'Check for proposals' }).waitFor();
+        advance(800000);
+        await page.clock.fastForward(800000);
+        await chat.getByText(/Chat access expired/).waitFor();
+      }
+      assert.equal(calls.filter(name => name === action).length, 1);
+      const latest = await load();
+      if (action === 'approve') {
+        assert.equal(latest.revision, trip.revision + 1);
+        assert.deepEqual(latest.days.map(day => day.visits.map(item => item.visitId)), [[], [trip.days[0].visits[0].visitId]]);
+        assert.deepEqual(latest.expenses, trip.expenses);
+      } else assert.deepEqual(latest, trip);
+    } finally {
+      deliver.resolve();
+      refresh.resolve();
+    }
+  });
+}
+
+test('saved reader direct printing shows only a localized connection hint, even with two offline days', async t => {
+  const { spawnSync } = await import('node:child_process');
+  const proxy = {};
+  await deviceCase(t, proxy);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 700 } });
+  await keepTwo(page, proxy);
+  await page.locator('#language').selectOption('es');
+  proxy.disconnected = true;
+  await page.goto(proxy.origin + '/shared/saved.html');
+  await page.locator('#saved-age').waitFor();
+  assert.match(await page.locator('#reader').innerText(), /Pier/);
+  assert.equal(await page.locator('link[rel=stylesheet]').getAttribute('href'), '/shared/offline-reader/style.css');
+  const hint = 'Open the shared trip online to choose days and print its itinerary.';
+  for (const language of ['es', 'en']) {
+    if (language === 'en') await page.locator('#language').selectOption(language);
+    const expected = language === 'en' ? hint : sharedMessages[hint];
+    assert.equal(await page.locator('#print-itinerary').count(), 0);
+    const bytes = await page.pdf({ format: 'A4', displayHeaderFooter: true });
+    const extracted = spawnSync('pdftotext', ['-', '-'], { input: bytes, encoding: 'utf8' });
+    if (extracted.error?.code !== 'ENOENT') {
+      assert.equal(extracted.status, 0);
+      assert.equal(extracted.stdout.replace(/\s+/g, ' ').trim(), expected);
+    }
+    assert.ok(expected);
+    assert.equal(await page.locator('body').getAttribute('data-print-hint'), expected);
+    assert.match(await page.locator('#reader').innerText(), /Pier/);
+  }
+});
+
+for (const [entry, code] of [
+  ['login', 'auth/user-disabled'], ['reader', 'auth/user-disabled'],
+  ['login', 'auth/user-not-found'], ['reader', 'auth/user-not-found'],
+]) test('reader isolation clears days on ' + entry + ' after ' + code, async t => {
+  const { page, proxy, read, load } = await queuedDevice(t);
+  proxy.accountError = code;
+  if (entry === 'reader') await page.getByRole('button', { name: 'Sync now' }).click();
+  else await page.goto(proxy.origin + '/');
+  await page.getByText(/Access ended|Sign in again/).first().waitFor();
+  assert.equal(Boolean(await read()), false);
+  await page.waitForFunction(async () => !await caches.has('travel-planner-reader-v2'));
+  assert.doesNotMatch(await page.locator('body').innerText(), /Seaside|Pier/);
+  assert.deepEqual((await load()).visitFacts ?? [], []);
+});
+
+test('reader isolation login offers sign-in when another trip was selected before expiry', async t => {
+  const { page, proxy, read, saved, advance } = await queuedDevice(t);
+  await page.evaluate(key => {
+    const current = JSON.parse(localStorage.getItem(key));
+    localStorage.setItem(key, JSON.stringify({ ...current, paused: 'elsewhere' }));
+  }, daysKey);
+  advance(31 * 60000);
+  await page.goto(proxy.origin + '/');
+  const status = page.getByText(/Sign in again|Another trip is selected/);
+  await status.waitFor();
+  assert.match(await status.innerText(), /Sign in again/);
+  assert.equal(await page.getByRole('link', { name: 'Open saved days' }).count(), 0);
+  assert.equal((await read()).paused, 'elsewhere');
+  assert.deepEqual((await read()).pending, saved.pending);
+});
+
+test('reader isolation never supplies cached reader scripts to a live page after a network failure', async t => {
+  const { page, proxy, advance } = await queuedDevice(t);
+  // The guest bundle imports the shared catalog during startup. Use a
+  // fresh login page so a previous module evaluation cannot mask failure.
+  advance(31 * 60000);
+  await page.goto(proxy.origin + '/');
+  await page.getByText(/Sign in again to sync saved days/).waitFor();
+  await page.waitForFunction(() => navigator.serviceWorker.controller);
+  proxy.disconnected = true;
+  const imported = await page.evaluate(async () => {
+    try { await import('/shared/i18n/shared.mjs'); return true; } catch { return false; }
+  });
+  assert.equal(imported, false);
+  await page.goto(proxy.origin + '/');
+  await page.getByRole('heading', { name: 'Seaside', exact: true }).waitFor();
+  await page.getByText('Waiting to sync', { exact: true }).waitFor();
+});
+
+for (const entry of ['login', 'reader']) test('reader isolation requires a new session after a token reset on ' + entry, async t => {
+  const { page, proxy, read, saved, load, editor, guest, trip } = await queuedDevice(t);
+  // A token reset can require a new login while the membership remains valid.
+  proxy.accountError = 'auth/id-token-revoked';
+  if (entry === 'reader') await page.getByRole('button', { name: 'Sync now' }).click();
+  else await page.goto(proxy.origin + '/');
+  const status = page.getByText(/Access ended|Sign in again/).first();
+  await status.waitFor();
+  assert.match(await status.innerText(), /Sign in again.*queued visits/);
+  assert.deepEqual((await read()).pending, saved.pending);
+  assert.deepEqual((await load()).visitFacts ?? [], []);
+  proxy.accountError = null;
+  await editor.login(guest);
+  await editor.json({ action: 'select', tripId: trip.tripId });
+  await page.goto(proxy.origin + '/shared/saved.html');
+  await page.getByText('Visits confirmed', { exact: true }).waitFor();
+  assert.equal((await load()).visitFacts.length, 1);
+  assert.equal((await read()).pending, null);
+});
+
+for (const role of ['viewer', 'editor']) test('reader isolation login avoids inventing queued work for role ' + role, async t => {
+  const proxy = {};
+  const device = await deviceCase(t, proxy);
+  proxy.identity = device[role];
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await keepTwo(page, proxy);
+  device.advance(31 * 60000);
+  await page.goto(proxy.origin + '/');
+  const status = page.getByText(/Sign in again/);
+  await status.waitFor();
+  assert.equal(await status.innerText(), 'Sign in again to check saved days.');
+  assert.doesNotMatch(await page.locator('body').innerText(), /queued|Seaside|Pier/);
+  assert.equal(await page.evaluate(key => JSON.parse(localStorage.getItem(key)).pending, daysKey), null);
+});
+
+for (const entry of ['owner', 'guest', 'shared', 'reader']) test('sign-out review protects the saved batch on the ' + entry + ' page', async t => {
+  const { page, proxy, owner, editor, saved, read, load, trip } = await queuedDevice(t);
+  if (entry !== 'reader') {
+    // Another tab can finish queuing while the online user is already
+    // looking at their library. Recreate the same validated record.
+    await page.evaluate(key => localStorage.removeItem(key), daysKey);
+    if (entry === 'owner') {
+      await owner.json({ action: 'select', tripId: trip.tripId });
+      proxy.identity = owner;
+    }
+    await page.goto(proxy.origin + (entry === 'shared' ? '/shared/' : '/planner/'));
+    await page.getByRole('button', { name: 'Sign out' }).waitFor();
+    if (entry === 'shared') await page.getByText('Keep days on this device', { exact: true }).waitFor();
+    if (entry === 'owner') await page.getByRole('heading', { name: 'My trips' }).waitFor();
+    await page.evaluate(([key, value]) => localStorage.setItem(key, JSON.stringify(value)), [daysKey, saved]);
+  }
+  const signOut = page.getByRole('button', { name: 'Sign out' });
+  const prompts = [];
+  page.on('dialog', async dialog => {
+    prompts.push(dialog.message());
+    if (prompts.length === 1) await dialog.dismiss();
+    else await dialog.accept();
+  });
+  await signOut.click();
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0], /unsent visits/);
+  assert.deepEqual(await read(), saved);
+  assert.equal((await proxy.identity.send('/shared/api', { action: 'load' })).status, 200);
+  await page.evaluate(key => {
+    const current = JSON.parse(localStorage.getItem(key));
+    localStorage.setItem(key, JSON.stringify({ ...current, sealed: true }));
+  }, daysKey);
+  await signOut.click();
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[1], /already be saved/);
+  if (['owner', 'guest'].includes(entry)) await page.waitForURL(proxy.origin + '/');
+  else await page.getByText('Signed out', { exact: true }).waitFor();
+  assert.equal(await read(), null);
+  assert.equal((await proxy.identity.send('/shared/api', { action: 'load' })).status, 401);
+  if (entry !== 'owner') assert.deepEqual((await load()).visitFacts ?? [], []);
+});
+
+test('an interrupted access check with no queue explains how to retry on the planner and reader', async t => {
+  const proxy = {};
+  await deviceCase(t, proxy);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 740 } });
+  await keepTwo(page, proxy);
+  proxy.unavailable = true;
+  for (const path of ['/planner/', '/shared/saved.html']) {
+    await page.goto(proxy.origin + path);
+    const status = page.getByText(/Sync could not|Offline · showing|Could not check saved days/);
+    await status.waitFor();
+    assert.equal(await status.innerText(), 'Could not check saved days. Try again when connected.');
+  }
+  proxy.unavailable = false;
+  await page.getByRole('button', { name: 'Sync now' }).click();
+  await page.getByText('Saved days checked', { exact: true }).waitFor();
 });
 
 for (const source of ['same day', 'UTC', 'named zone']) test('Spanish booking import keeps raw calendar data off the host and recovers one save after a lost reply · '
