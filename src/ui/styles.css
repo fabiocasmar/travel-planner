@@ -283,3 +283,7 @@ button.trip-link {
   #trip-controls label:not(.trip-search) svg { display: none; }
   #page-heading .primary button { font-size: 14px; }
 }
+
+.settlements { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 8px; overflow-wrap: anywhere; }
+.settlements h3 { margin: 12px 0 6px; }
+.settlements .row { margin: 8px 0; }

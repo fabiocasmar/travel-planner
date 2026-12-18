@@ -2,7 +2,8 @@ import { site } from './site.mjs';
 import { reconciliationTools } from './reconciliation.mjs';
 import { addExpense, expenseCategories, parseAmount } from '../domain/trips.mjs';
 import {
-  allocationsOf, correctExpense, ledgerSummary, setPersonalBudgets, sharedFund, splitEqually,
+  allocationsOf, correctExpense, groupBalances, ledgerSummary, recordSettlement, reverseSettlement,
+  setPersonalBudgets, sharedFund, splitEqually,
 } from '../domain/ledger.mjs';
 import { button, decimal, editor, el, field, money, select } from './controls.mjs';
 
@@ -201,9 +202,60 @@ export function renderLedger(trip, day, save) {
     ledger.append(el('small', 'Shared fund · Paid ' + money(totals.sharedPaidMinor, currency)
       + ' · Allocated ' + money(totals.sharedSpentMinor, currency)));
   }
-  for (const debt of totals.debts) {
-    ledger.append(el('p', names.get(debt.fromId) + ' owes ' + names.get(debt.toId) + ' ' + money(debt.amountMinor, currency)));
+  if (trip.expenses.some(item => item.reimburse) || trip.settlements?.length) {
+    ledger.append(settlementPanel(trip, totals, save));
   }
   ledger.append(button('Personal budgets', () => budgetsForm(trip, day, save), 'quiet'));
   return ledger;
+}
+
+function settlementPanel(trip, totals, save) {
+  const { currency } = trip;
+  const { accounts, plan } = groupBalances(trip, totals);
+  const names = new Map(trip.participants.map(({ id, name }, index) =>
+    [id, 'Traveler ' + (index + 1) + (name ? ' · ' + name : '')]));
+  const panel = el('section', null, 'settlements');
+  const amount = value => money(value, currency);
+  const instruction = 'Record only repayments already made. No money will be sent. Trip spending stays unchanged.';
+  panel.append(el('h3', 'Group balances · ' + currency),
+    el('small', 'Tracked shares include refunds and recorded settlements.'));
+  for (const { id, balanceMinor } of accounts) {
+    const status = balanceMinor > 0 ? 'Receives ' + amount(balanceMinor)
+      : balanceMinor < 0 ? 'Pays ' + amount(-balanceMinor) : 'Even';
+    panel.append(el('small', names.get(id) + ' · ' + status));
+  }
+  if (!plan.length) panel.append(el('p', 'All tracked balances are settled.'));
+  else panel.append(el('h3', 'Settlement plan'), el('small', instruction));
+  for (const item of plan) {
+    const line = names.get(item.fromId) + ' owes ' + names.get(item.toId) + ' · ' + amount(item.amountMinor);
+    const row = el('div', null, 'row');
+    row.append(el('strong', line), button('Record settlement', () => {
+      const settlementId = crypto.randomUUID();
+      editor('Record settlement', 'Confirm settlement', [
+        el('p', line, 'wide'),
+        field('Settlement amount', 'amount', decimal(item.amountMinor, currency), { inputMode: 'decimal', required: true }),
+        el('p', instruction, 'wide'),
+      ], data => {
+        const amountMinor = parseAmount(data.amount, currency);
+        if (!amountMinor || amountMinor > item.amountMinor) {
+          throw new TypeError('Enter a positive amount within the outstanding balance.');
+        }
+        return save(recordSettlement(trip, { ...item, amountMinor, settlementId, currency }));
+      });
+    }, 'quiet'));
+    panel.append(row);
+  }
+  if (trip.settlements?.length) panel.append(el('h3', 'Settlement history'));
+  for (const item of trip.settlements ?? []) {
+    const line = names.get(item.fromId) + ' paid ' + names.get(item.toId) + ' · ' + amount(item.amountMinor);
+    const row = el('div', null, 'row');
+    row.append(el('span', line));
+    if (item.reversed) row.append(el('small', 'Reversed'));
+    else row.append(button('Reverse settlement', () => editor('Reverse settlement', 'Confirm reversal', [
+      el('p', line, 'wide'),
+      el('p', 'This restores the balance. No money will be sent. Trip spending stays unchanged.', 'wide'),
+    ], () => save(reverseSettlement(trip, item.settlementId))), 'quiet'));
+    panel.append(row);
+  }
+  return panel;
 }

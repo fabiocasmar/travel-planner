@@ -54,6 +54,8 @@ function validateOperation(op) {
   switch (op?.type) {
     case 'add': requireFields(op.visit, ['name']); break;
     case 'edit': requireFields(op.changes, ['name']); break;
+    case 'settlement': requireFields(op, ['type', 'settlement']); break;
+    case 'reverseSettlement': requireFields(op, ['type', 'settlementId']); break;
     case 'approveDelay': requireFields(op, ['type', 'query', 'candidateId']); break;
     case 'complete':
     case 'undo': break;

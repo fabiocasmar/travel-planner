@@ -26,13 +26,16 @@ function labels(trip) {
   return id => people.get(id);
 }
 
+function decimal(minor, currency) {
+  const digits = new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions().maximumFractionDigits;
+  const value = String(Math.abs(minor)).padStart(digits + 1, '0');
+  return (minor < 0 ? '-' : '') + (digits ? value.slice(0, -digits) + '.' + value.slice(-digits) : value);
+}
+
 export function money(minor, currency) {
   if (!currency || minor == null) return 'Unknown';
   const format = new Intl.NumberFormat('en', { style: 'currency', currency, currencyDisplay: 'code' });
-  const digits = format.resolvedOptions().maximumFractionDigits;
-  const value = String(Math.abs(minor)).padStart(digits + 1, '0');
-  const decimal = digits ? value.slice(0, -digits) + '.' + value.slice(-digits) : value;
-  return format.format((minor < 0 ? '-' : '') + decimal);
+  return format.format(decimal(minor, currency));
 }
 
 export function paymentDetails(trip, item) {
@@ -53,7 +56,7 @@ export function paymentDetails(trip, item) {
   return details;
 }
 
-export function spendingSummary(trip) {
+export function spendingSummary(trip, { owner = false, begin } = {}) {
   const name = labels(trip);
   const data = trip.spending;
   const amount = value => money(value, trip.currency);
@@ -71,8 +74,41 @@ export function spendingSummary(trip) {
     row({ id: fund, paidMinor: data.sharedPaidMinor, spentMinor: data.sharedSpentMinor });
   }
   view.append(people);
-  for (const { fromId, toId, amountMinor } of data.debts) {
-    view.append(el('small', name(fromId) + ' owes ' + name(toId) + ' · ' + amount(amountMinor)));
+  if (trip.balances) {
+    view.append(el('h2', (owner ? 'Group balances · ' : 'Estimated balances · ') + trip.currency),
+      el('small', owner ? 'Tracked shares include refunds and recorded settlements.'
+        : 'Estimate before refunds and settlements. Only the owner can confirm balances.'));
+    for (const { id, balanceMinor } of trip.balances.accounts) {
+      const status = balanceMinor > 0 ? 'Receives ' + amount(balanceMinor)
+        : balanceMinor < 0 ? 'Pays ' + amount(-balanceMinor) : 'Even';
+      view.append(el('small', name(id) + ' · ' + status));
+    }
+    if (!trip.balances.plan.length) {
+      view.append(el('p', owner ? 'All tracked balances are settled.' : 'No estimated balance.'));
+    } else if (owner) view.append(el('h2', 'Settlement plan'));
+  }
+  for (const entry of trip.balances?.plan ?? data.debts) {
+    const line = name(entry.fromId) + ' owes ' + name(entry.toId) + ' · ' + amount(entry.amountMinor);
+    const row = el('div', null, 'line');
+    row.append(el('strong', line));
+    if (owner && begin && trip.balances) row.append(button('Record settlement', () => begin({
+      type: 'settlement', title: 'Record settlement', entry, line,
+      amount: decimal(entry.amountMinor, trip.currency), settlementId: crypto.randomUUID(),
+    })));
+    view.append(row);
+  }
+  if (owner && trip.settlements?.length) {
+    view.append(el('h2', 'Settlement history'));
+    for (const item of trip.settlements) {
+      const row = el('div', null, 'line');
+      const line = name(item.fromId) + ' paid ' + name(item.toId) + ' · ' + amount(item.amountMinor);
+      row.append(el('span', line));
+      if (item.reversed) row.append(el('small', 'Reversed'));
+      else if (begin) row.append(button('Reverse settlement', () => begin({
+        type: 'reverseSettlement', title: 'Reverse settlement', settlementId: item.settlementId, line,
+      })));
+      view.append(row);
+    }
   }
   return view;
 }

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { threePayments } from '../../tests/settlement-fixture.mjs';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import test, { after } from 'node:test';
@@ -1458,3 +1459,78 @@ for (const action of ['compare', 'approve', 'replay']) {
     assert.equal((await apply(request)).status, 403);
   });
 }
+
+test('only the owner can record and reverse a settlement, even on replay or after revocation', async t => {
+  const { post, trip } = await fixture(t, { local: threePayments(true) });
+  const load = async uid => (await post(uid, { action: 'load' })).json();
+  const owner = await load('host'), guest = await load('partner'), viewer = await load('reader');
+  const values = view => view.trip.balances.accounts.map(person => person.balanceMinor);
+  assert.deepEqual(values(owner), [100, 100, -200]);
+  assert.deepEqual(values(guest), [300, 0, -300]);
+  const fromId = trip.participants[2].id, toId = trip.participants[0].id;
+  const settlement = { fromId, toId, amountMinor: 100, currency: 'EUR', settlementId: 'first-transfer' };
+  const operation = { type: 'settlement', settlement };
+  const request = { key: 'record-one', base: baseOf(trip), operation };
+  const apply = (uid, user, input) => post(uid, { action: 'apply', scope: user.scope, input });
+  const send = input => apply('host', owner, input);
+  for (const [uid, user] of [['partner', guest], ['reader', viewer]]) {
+    assert.equal((await apply(uid, user, request)).status, 403);
+  }
+  for (const patch of [{ amountMinor: 101 }, { amountMinor: -1 }, { currency: 'JPY' }, { fromId: 'shared-fund' }]) {
+    const invalid = { ...operation, settlement: { ...settlement, ...patch } };
+    assert.equal((await send({ ...request, operation: invalid })).status, 422);
+  }
+  const original = (await plans.load('host', trip.tripId)).trip;
+  const first = await send(request);
+  assert.equal(first.status, 200);
+  await first.body.cancel();
+  const retry = await (await send(request)).json();
+  assert.equal(retry.replayed, true);
+  assert.equal(retry.trip.settlements.length, 1);
+  assert.deepEqual(values(retry), [0, 100, -100]);
+  const repeated = await send({ ...request, key: 'resubmitted', base: baseOf(retry.trip) });
+  assert.equal(repeated.status, 200);
+  assert.equal((await repeated.json()).trip.revision, retry.trip.revision);
+  assert.equal((await send({ ...request, key: 'stale' })).status, 409);
+  assert.equal((await send({ ...request, operation: { ...operation, settlement: { ...settlement, amountMinor: 1 } } })).status, 409);
+  const newer = await load('partner');
+  assert.deepEqual(newer.trip.balances, guest.trip.balances);
+  assert.deepEqual(newer.trip.spending, guest.trip.spending);
+  assert.doesNotMatch(JSON.stringify(newer), /first-transfer|settlements|Private entry|refund/i);
+  const preview = await access.withTrip('host', trip.tripId, 'owner',
+    scope => previewGuest(scope, 'editor', { spending: true, reservations: true }));
+  assert.deepEqual(preview.trip, newer.trip);
+  const undo = { key: 'reverse-one', base: baseOf(retry.trip), operation: {
+    type: 'reverseSettlement', settlementId: settlement.settlementId,
+  } };
+  assert.equal((await apply('partner', guest, undo)).status, 403);
+  await access.revoke('host', trip.tripId, 'partner');
+  assert.equal((await apply('partner', guest, request)).status, 403);
+  assert.equal((await apply('partner', guest, undo)).status, 403);
+  for (const replayed of [false, true]) {
+    const response = await send(undo);
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.replayed, replayed);
+    assert.deepEqual(values(result), values(owner));
+    assert.ok(result.trip.settlements[0].reversed);
+  }
+  const saved = (await plans.load('host', trip.tripId)).trip;
+  assert.equal(saved.revision, original.revision + 2);
+  assert.deepEqual(saved.expenses, original.expenses);
+  assert.deepEqual(saved.reservations, original.reservations);
+  assert.equal(saved.currentVersionId, original.currentVersionId);
+});
+
+test('the owner planner rejects overpayments and attempts to erase settlement history', async t => {
+  const { trip } = await fixture(t, { local: threePayments() });
+  const library = createLibrary({ db, access, ownerUid: 'host', pilotTripId: trip.tripId });
+  const save = next => library({ uid: 'host', token: 'host' }, { action: 'save', trip: next, expectedRevision: next.revision });
+  const entry = { settlementId: 'entry', fromId: trip.participants[2].id, toId: trip.participants[0].id,
+    currency: 'EUR', amountMinor: 300, reversed: false };
+  await assert.rejects(save({ ...trip, settlements: [{ ...entry, amountMinor: 301 }] }), /outstanding/);
+  const { trip: saved } = await save({ ...trip, settlements: [entry] });
+  await assert.rejects(save({ ...saved, settlements: [] }));
+  await assert.rejects(save({ ...saved, settlements: [{ ...entry, amountMinor: 299 }] }));
+  assert.deepEqual((await plans.load('host', trip.tripId)).trip, saved);
+});

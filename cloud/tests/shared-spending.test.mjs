@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setCommitment, setForecastSettings } from '../../src/domain/forecast.mjs';
-import { ledgerSummary } from '../../src/domain/ledger.mjs';
+import { groupBalances, ledgerSummary, recordSettlement, reverseSettlement } from '../../src/domain/ledger.mjs';
 import { recordRefund, saveReservation } from '../../src/domain/reservations.mjs';
 import { configureRoute } from '../../src/domain/routes.mjs';
 import { addExpense, addVisit, createTrip, validateTrip } from '../../src/domain/trips.mjs';
+import { joinTrip, splitTrip } from '../records.mjs';
 import { sharedView } from '../plans.mjs';
 
 function outing() {
@@ -84,4 +85,23 @@ test('shared forecasts ignore private cash, deadlines, closed days and manual co
   const unknown = addVisit(trip, dayId, { name: 'Walk' });
   assert.equal(view(unknown).spending.incomplete, true);
   assert.deepEqual(view(setForecastSettings(unknown, { closedDayIds: [dayId] })), view(unknown));
+});
+
+test('settlement records round-trip independently and are excluded from every guest projection', () => {
+  const trip = outing();
+  const [entry] = groupBalances(trip).plan;
+  const saved = recordSettlement(trip, { ...entry, settlementId: 'private-record', currency: trip.currency });
+  const reversed = reverseSettlement(saved, 'private-record');
+  for (const value of [trip, saved, reversed]) {
+    assert.deepEqual(joinTrip(splitTrip(value)), value);
+    for (const role of ['editor', 'viewer']) for (const reservations of [false, true]) {
+      const visible = sharedView(value, role, { spending: true, reservations });
+      assert.deepEqual(visible, sharedView(trip, role, { spending: true, reservations }));
+      const hidden = sharedView(value, role, { spending: false, reservations });
+      assert.doesNotMatch(JSON.stringify(hidden), /settlement|private-record|balanceMinor|fromId|toId|spending/i);
+    }
+  }
+  const missing = splitTrip(saved);
+  missing.delete('settlement-private-record');
+  assert.throws(() => joinTrip(missing));
 });

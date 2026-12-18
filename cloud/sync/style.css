@@ -41,3 +41,6 @@ article .line { margin-top: 8px; }
 .spending-summary p, .payment-details p { margin-bottom: 4px; }
 .spending-summary h2 { font-size: 19px; }
 .payment-details p { justify-content: space-between; }
+
+.spending-summary h2:not(:first-child) { margin-top: 16px; }
+.spending-summary .line { margin-top: 8px; overflow-wrap: anywhere; }
