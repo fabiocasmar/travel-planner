@@ -1,6 +1,9 @@
 export const domain = Object.fromEntries([
   ["Remove personal names or private text before exporting.", "Quita los nombres personales o el texto privado antes de exportar."],
   ["Remove private details or use Export template to review each place.", "Quita los datos privados o usa Exportar plantilla para revisar cada lugar."],
+  ["Use single timed events. Remove recurring events, alarms, links, attachments and unsupported calendar properties or parameters.", "Usa eventos individuales con hora. Elimina eventos recurrentes, alarmas, enlaces, archivos adjuntos y propiedades o parámetros de calendario no compatibles."],
+  ["Check the calendar time zone definition. Use a recognized zone such as Europe/Madrid or UTC.", "Revisa la definición de la zona horaria del calendario. Usa una zona reconocida como Europe/Madrid o UTC."],
+  ["Use either an end time or a positive duration for each event.", "Para cada evento, indica la hora de finalización o una duración positiva."],
   ["Choose a nonempty file of up to 64 KiB.","Elige un archivo que no esté vacío y no supere los 64 KiB."],
   ["Remove empty entries and place --- only between reservations.","Elimina las entradas vacías y coloca --- solo entre reservas."],
   ["Keep each reservation in the file to 16,384 characters or fewer.","Usa un máximo de 16.384 caracteres por reserva en el archivo."],

@@ -1,4 +1,5 @@
 import { owner as ownerMessages } from '../../src/i18n/owner.mjs';
+import { exportHeader } from '../../tests/import-calendar-fixture.mjs';
 import { planner as plannerMessages } from '../../src/i18n/planner.mjs';
 import assert from 'node:assert/strict';
 import { redactedRecap } from '../../src/domain/travel-stats.mjs';
@@ -8231,12 +8232,12 @@ for (const source of ['same day', 'UTC', 'named zone']) test('Spanish booking im
     timeZone: crossing ? 'Europe/Madrid' : 'UTC' });
   plan = addVisit(plan, plan.days[1 - target].dayId, { name: 'Harbor', time: '11:00', timeZone: 'UTC' });
   const { trip } = await owner.json({ action: 'save', trip: plan, expectedRevision: null });
-  const calendar = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Example//Test//EN',
+  const calendar = ['BEGIN:VCALENDAR', 'VERSION:2.0', ...(named ? exportHeader : ['PRODID:-//Example//Test//EN']),
     ...[name, 'Harbor'].flatMap((label, index) => ['BEGIN:VEVENT', 'SUMMARY:' + label.replace(',', '\\,'),
       'UID:private-fixture-' + index, 'DTSTAMP:20300101T100000Z',
-      named && !index ? 'DTSTART;TZID=America/New_York:20310418T183000'
+      named && !index ? 'DTSTART;VALUE=DATE-TIME;TZID="America/New_York":20310418T183000'
         : 'DTSTART:' + (crossing && !index ? '20310418T223000Z' : '203104' + (crossing ? 18 : 18 + index) + 'T110000Z'),
-      'STATUS:CONFIRMED', 'LOCATION:Private file content',
+      'STATUS:CONFIRMED', 'LOCATION:Private file content', ...(named ? ['DURATION:PT90M'] : []),
       'DESCRIPTION:Total: USD 12.50\\nDeposit: USD 0\\nPenalty: USD 0\\nGuests: River'
         + (crossing && !index ? '\\nCancel by: 2031-04-17 ' + (named ? '18:15' : '22:15Z') : ''), 'END:VEVENT']),
     'END:VCALENDAR'].join('\r\n');
@@ -8264,13 +8265,24 @@ for (const source of ['same day', 'UTC', 'named zone']) test('Spanish booking im
     await page.getByLabel('Archivo de reservas').setInputFiles({ name: 'private-fixture.ics',
       mimeType: 'text/calendar', buffer });
     await click('Leer archivo');
-    await page.getByLabel('Incluir reserva 1').waitFor();
+    const include = page.getByLabel('Incluir reserva 1');
+    await include.or(dialog.getByRole('alert')).first().waitFor();
+    assert.ok(await include.isVisible(), 'A timed export should reach the reservation review');
+    if (named) {
+      await dialog.getByText(plannerMessages['Calendar times use this device’s time zone rules. Embedded offsets and rules are ignored. Verify each local time and deadline.'], { exact: true }).waitFor();
+      assert.doesNotMatch(await dialog.innerText(), /Private calendar label|VTIMEZONE|RRULE/);
+    }
   };
   await page.goto(url);
   await read();
   await page.getByLabel('Incluir reserva 1').check();
   assert.equal(await page.getByLabel('Coste total').first().inputValue(), '12,50');
   await click('Revisar selección');
+  if (named) {
+    const preview = await dialog.getByRole('status').innerText();
+    assert.match(preview, /19\/04\/2031 · 00:30 · Europe\/Madrid/);
+    assert.match(preview, /18\/04\/2031 00:15 Europe\/Madrid/);
+  }
   await page.getByRole('checkbox', { name: /Verifiqué con el proveedor la fecha/ }).check();
   assert.equal(writes.length, 0);
   await click('Guardar reservas seleccionadas');
@@ -8299,7 +8311,8 @@ for (const source of ['same day', 'UTC', 'named zone']) test('Spanish booking im
   assert.equal(saved.visitId, trip.days[target].visits[0].visitId);
   if (crossing) assert.deepEqual([saved.date, saved.time, saved.timeZone, saved.deadline],
     ['2031-04-19', '00:30', 'Europe/Madrid', '2031-04-18T00:15']);
-  assert.doesNotMatch(JSON.stringify([requests, loaded]), /private-fixture|Private file content|BEGIN:VCALENDAR|PRODID|DESCRIPTION:Total/);
+  assert.ok(requests.every(([url]) => new URL(url).origin === origin));
+  assert.doesNotMatch(JSON.stringify([requests, loaded]), /private-fixture|Private file content|Private calendar label|BEGIN:VCALENDAR|PRODID|DESCRIPTION:Total|VTIMEZONE|TZOFFSET|RRULE/);
 });
 
 test('a hosted community template crosses owner sessions without copying grants or changing the source', async t => {

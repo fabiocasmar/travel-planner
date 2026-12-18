@@ -36,6 +36,23 @@ async function fixture() {
   const workspace = provider => createWorkspace({ db, access: provider, ownerUid: uid, tripId: pilot.tripId, auth, now });
   const owner = { uid, token: uid };
   const send = (input, identity = owner) => workspace(access).dispatch(identity, input);
+  // Let both real transactions finish their reads before either commits.
+  // A commit racing a still-open Trash query can leave the emulator retrying
+  // that query on a closed transaction. Keep the write race and SDK retries.
+  const race = (...inputs) => {
+    const ready = Promise.withResolvers();
+    let prepared = 0;
+    const competing = workspace({
+      withTrip: (token, id, role, work) => access.withTrip(token, id, role, async scope => {
+        const result = await work(scope);
+        if (++prepared === inputs.length) ready.resolve();
+        await ready.promise;
+        return result;
+      }),
+    });
+    // A validation or access failure must also release the other request.
+    return inputs.map(input => competing.dispatch(owner, input).finally(ready.resolve));
+  };
   const abort = input => workspace({
     withTrip: (token, id, role, work) => access.withTrip(token, id, role, async scope => {
       await work(scope);
@@ -44,7 +61,7 @@ async function fixture() {
   }).dispatch(owner, input);
   const save = async trip => (await send({ action: 'save', trip, expectedRevision: trip.revision || null })).trip;
   const create = title => save(createTrip({ title, relativeDays: 1 }));
-  return { uid, pilot, access, plans, send, save, create, now, advance: ms => { clock += ms; }, abort,
+  return { uid, pilot, access, plans, send, race, save, create, now, advance: ms => { clock += ms; }, abort,
     items: db.collection('plannerTrash').doc(uid).collection('items') };
 }
 
@@ -344,8 +361,24 @@ for (const compressed of [true, false]) {
   });
 }
 
+test('a malformed or stale deletion still fails without blocking the other Trash request', async () => {
+  const { race, send, create } = await fixture();
+  const a = await create('Keep');
+  const b = await create('Return');
+  const [invalid, deleted] = await Promise.allSettled(race({ ...remove(a), extra: true }, remove(b)));
+  assert.ok(invalid.reason instanceof TypeError);
+  assert.equal(deleted.status, 'fulfilled');
+  const [{ trashId }] = (await send(trash)).entries;
+  const outdated = { ...remove(a), expectedRevision: a.revision + 1 };
+  const [stale, restored] = await Promise.allSettled(race(outdated, restore(trashId)));
+  assert.match(stale.reason.message, /Trip changed/);
+  assert.deepEqual(restored.value, { tripId: b.tripId });
+  assert.deepEqual((await send({ action: 'load', tripId: a.tripId })).trip, a);
+  assert.deepEqual((await send(trash)).entries, []);
+});
+
 test('restore and delete serialize the last-entry expiry marker and My trips sweeps the surviving copy', async t => {
-  const { send, create, items, uid, now, advance } = await fixture();
+  const { send, race, create, items, uid, now, advance } = await fixture();
   const a = await create('Back');
   const b = await create('Removed');
   await send(remove(a));
@@ -363,9 +396,13 @@ test('restore and delete serialize the last-entry expiry marker and My trips swe
     }
     return set.call(this, ref, data, ...rest);
   });
-  await Promise.all([send(restore(trashId)), send(remove(b))]);
+  assert.deepEqual(await Promise.all(race(restore(trashId), remove(b))), [{ tripId: a.tripId }, {}]);
   assert.equal((await marker.get()).get('trashExpiresAt'), now() + 30 * day);
-  assert.equal((await items.get()).size, 1);
+  const remaining = await items.get();
+  assert.equal(remaining.size, 1);
+  assert.equal(remaining.docs[0].get('title'), b.title);
+  await assert.rejects(send({ action: 'load', tripId: b.tripId }), /denied/);
+  assert.deepEqual((await send({ action: 'load', tripId: a.tripId })).trip, { ...a, revision: a.revision + 1 });
   advance(30 * day);
   await send({ action: 'list' });
   assert.ok((await items.get()).empty);
@@ -427,4 +464,26 @@ test('private journal writes require current owner and revisions and stay separa
   assert.deepEqual(deleted.entries, []);
   await assert.rejects(send({ ...fresh, revision: restored.revision, change: { type: 'edit', entry } }), /changed/i);
   assert.doesNotMatch(JSON.stringify(await send(fresh)), /Hidden memory/);
+});
+
+test('a legacy journal code survives Trash recovery and remains correctable on the same visit', async () => {
+  const { journalTrip, reflection } = await import('../../tests/journal-fixture.mjs');
+  const { save, send } = await fixture();
+  const trip = await save(journalTrip());
+  const { tripId } = trip;
+  const entry = { ...reflection(trip), country: 'EU', reflection: '  First line\r\nSecond line  ' };
+  const book = { tripId, revision: 'previous', entries: [entry] };
+  await db.doc('trips/' + tripId + '/ownerOptions/journal').set(book);
+  await send(remove(trip));
+  const [deleted] = (await send(trash)).entries;
+  await send(restore(deleted.trashId));
+  const { trip: active } = await send({ action: 'load', tripId });
+  const read = { action: 'journal', tripId, tripRevision: active.revision };
+  const restored = await send(read);
+  assert.notEqual(restored.revision, book.revision);
+  assert.deepEqual(restored.entries, book.entries);
+  const edit = country => send({ ...read, revision: restored.revision, change: { type: 'edit', entry: { ...entry, country } } });
+  await assert.rejects(edit('UN'), /country or region/);
+  assert.deepEqual(await send(read), restored);
+  assert.deepEqual((await edit('PT')).entries, [{ ...entry, country: 'PT' }]);
 });

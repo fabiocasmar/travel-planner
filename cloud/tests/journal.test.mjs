@@ -9,6 +9,9 @@ import { createEmulatorAccess } from '../access.mjs';
 import { createCloudTrips } from '../plans.mjs';
 import { buildClient } from '../../scripts/build.mjs';
 import { createWorkspace } from '../workspace.mjs';
+import { owner } from '../../src/i18n/owner.mjs';
+import { shared } from '../../src/i18n/shared.mjs';
+import { planner } from '../../src/i18n/planner.mjs';
 import { setPlanning } from '../../src/domain/ideas.mjs';
 import { journalTrip, largeJournalTrip, reflection } from '../../tests/journal-fixture.mjs';
 
@@ -47,6 +50,12 @@ async function hostedJournal(t, initial, others) {
     if (request.method() === 'POST') {
       const body = request.postDataJSON();
       calls.push(body);
+      if (faults.reject && body.action === 'journal' && body.change) {
+        return route.fulfill({ status: faults.reject, body: 'Private response detail' });
+      }
+      if (faults.oversized && body.action === 'delete') {
+        return route.fulfill({ status: 413, json: { code: 'TRASH_SIZE' } });
+      }
       if (faults.invalid && body.action === 'journal') return route.fulfill({ json: { entries: 'invalid' } });
       if (faults.denied && body.action === 'journal') return route.fulfill({ status: 403 });
       try {
@@ -208,4 +217,86 @@ test('hosted journal protects an unmatched visit during edits and verifies expli
   const unlinked = await dispatch({ ...read, revision: edited.revision, change: { type: 'unlink', entry: detached } });
   assert.deepEqual(unlinked.entries, [detached]);
   assert.deepEqual((await dispatch({ action: 'load', tripId })).trip, latest);
+});
+
+for (const language of ['en', 'es']) {
+  const catalog = { ...planner, ...shared, ...owner };
+  const label = key => language === 'en' ? key : catalog[key];
+  test('rejected journal writes retain a correctable draft and submit only on explicit retry · ' + language, async t => {
+    const { trip, page, dispatch, faults, calls, errors, click } = await hostedJournal(t, journalTrip(), []);
+    const read = { action: 'journal', tripId: trip.tripId, tripRevision: trip.revision };
+    const entry = reflection(trip);
+    const initial = await dispatch({ ...read, revision: null, change: { type: 'add', entry } });
+    await page.locator('#language').selectOption(language);
+    await click(label('Travel journal'));
+    await click(label('Edit entry'));
+    const dialog = page.getByRole('dialog', { name: label('Travel journal') });
+    const note = dialog.locator('textarea');
+    const text = '  Revised Café\nVisit  ';
+    const writes = () => calls.filter(call => call.action === 'journal' && call.change);
+    await note.fill(text);
+    await dialog.locator('input[name=country]').fill('fr');
+    let attempts = 0;
+    const rejections = [
+      [413, 'This change is too large. Try a smaller trip or update.'],
+      [422, 'The planner could not accept this change. Check the details and try again.'],
+    ];
+    if (language === 'es') rejections.reverse();
+    for (const [code, message] of rejections) {
+      faults.reject = code;
+      await click(label('Save entry'));
+      const warning = dialog.getByRole('alert');
+      assert.equal(await warning.innerText(), label(message));
+      assert.ok(await warning.evaluate(node => node === document.activeElement));
+      assert.equal(await note.inputValue(), text);
+      assert.equal(await dialog.locator('input[name=country]').inputValue(), 'fr');
+      assert.equal(await dialog.locator('select[name=visit]').inputValue(), entry.visitId);
+      assert.ok(await dialog.locator('input[name=favorite]').isChecked());
+      assert.ok(await dialog.getByRole('button', { name: label('Save entry') }).isEnabled());
+      assert.deepEqual(await dispatch(read), initial);
+      assert.equal(writes().length, ++attempts);
+    }
+    faults.reject = null;
+    await note.fill('Updated');
+    await click(label('Save entry'));
+    await dialog.locator('article').waitFor();
+    assert.deepEqual((await dispatch(read)).entries, [{ ...entry, reflection: 'Updated', country: 'FR' }]);
+    assert.equal(writes().length, 3);
+    assert.deepEqual(errors, []);
+  });
+
+  test('hosted journal deletion distinguishes Trash recovery and permanent removal · ' + language, async t => {
+    const { added: [trip], page, faults, calls, errors, click } = await hostedJournal(t, journalTrip(), [journalTrip('Extra')]);
+    await click('My trips');
+    await click(trip.title);
+    await page.locator('#language').selectOption(language);
+    await click(label('Delete trip'));
+    const prompt = page.getByRole('dialog', { name: label('Delete trip?') });
+    const recovery = 'The journal moves to Trash with this trip. Restore both within 30 days. Trip backups exclude journal entries.';
+    const permanent = 'Deleting this trip also removes its journal. Trip backups exclude journal entries.';
+    assert.ok(!(await prompt.innerText()).includes(label(permanent)));
+    assert.ok((await prompt.innerText()).includes(label(recovery)));
+    faults.oversized = true;
+    await click(label('Confirm deletion'));
+    const second = page.getByRole('dialog', { name: label('Delete without recovery?') });
+    assert.ok((await second.innerText()).includes(label(permanent)));
+    assert.ok(!(await second.innerText()).includes(label(recovery)));
+    await click(label('Cancel'));
+    assert.equal(calls.filter(call => call.action === 'delete').length, 1);
+    assert.ok(!calls.some(call => call.confirmedPermanent));
+    assert.deepEqual(errors, []);
+  });
+}
+
+test('the journal service rejects a group code before writing', async () => {
+  const uid = crypto.randomUUID();
+  const { trip } = await createCloudTrips(access).migrate(uid, journalTrip());
+  const { tripId } = trip;
+  const workspace = createWorkspace({ db, access, ownerUid: uid, tripId });
+  const dispatch = input => workspace.dispatch({ uid, token: uid }, input);
+  const read = { action: 'journal', tripId, tripRevision: trip.revision };
+  await assert.rejects(dispatch({ ...read, revision: null, change: {
+    type: 'add', entry: { ...reflection(trip), country: 'EU' },
+  } }), /country or region/);
+  assert.deepEqual((await dispatch(read)).entries, []);
 });

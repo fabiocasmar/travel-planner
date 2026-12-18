@@ -271,3 +271,78 @@ for (const [engine, language] of [[chromium, 'en'], [webkit, 'es']]) {
     assert.deepEqual(errors, []);
   });
 }
+
+for (const [engine, language] of [[chromium, 'en'], [webkit, 'es']]) {
+  const label = key => language === 'en' ? key : planner[key];
+  async function openBook(t) {
+    const { page, errors } = await journalPage(t, engine);
+    const trip = journalTrip();
+    await page.locator('#restore-file').setInputFiles({ name: 'trip.json', mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(toBackup(trip))) });
+    await page.getByRole('heading', { name: trip.title, exact: true }).waitFor();
+    await page.locator('#language').selectOption(language);
+    const click = key => page.getByRole('button', { name: label(key), exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: label('Travel journal') });
+    await click('Travel journal');
+    return { trip, page, errors, click, dialog };
+  }
+
+  test('entry removal only mentions a favorite if marked and trip removal stays permanent locally · ' + language, async t => {
+    const { trip, page, errors, click, dialog } = await openBook(t);
+    const date = trip.visitFacts[0].actualDate;
+    const display = language === 'en' ? date : '07/06/2032';
+    for (const kind of ['reflection', 'linked', 'favorite']) {
+      await click('Add entry');
+      if (kind === 'reflection') await dialog.locator('input[name=date]').fill(date);
+      else await dialog.locator('select[name=visit]').selectOption(trip.visitFacts[0].visitId);
+      if (kind === 'favorite') await dialog.locator('input[name=favorite]').check();
+      await dialog.locator('textarea').fill('Keep until confirmed');
+      await click('Save entry');
+      const question = 'Remove this entry dated {0} and its favorite mark?';
+      await click('Delete entry');
+      const actual = await dialog.locator('p:visible').innerText();
+      assert.equal(actual === label(question).replace('{0}', display), kind === 'favorite');
+      if (kind !== 'favorite') assert.equal(actual, label('Remove this entry dated {0}?').replace('{0}', display));
+      await click('Cancel');
+      await click('Show reflection');
+      await dialog.getByText('Keep until confirmed').waitFor();
+      await click('Delete entry');
+      await click('Confirm removal');
+      await dialog.getByText(label('No journal entries yet.')).waitFor();
+    }
+    await click('Close journal');
+    await click('Delete trip');
+    const confirm = page.getByRole('dialog', { name: label('Delete trip?') });
+    const permanent = 'Deleting this trip also removes its journal. Trip backups exclude journal entries.';
+    assert.ok((await confirm.innerText()).includes(label(permanent)));
+    await click('Cancel');
+    assert.deepEqual(errors, []);
+  });
+
+  test('country checks preserve the reflection without relying on runtime display names · ' + language, async t => {
+    const { trip, page, errors, click, dialog } = await openBook(t);
+    await click('Add entry');
+    await dialog.locator('select[name=visit]').selectOption(trip.visitFacts[0].visitId);
+    const note = dialog.locator('textarea');
+    const code = dialog.locator('input[name=country]');
+    await note.fill('  Café\nSecond line  ');
+    for (const invalid of ['EU', 'XA', 'ß']) {
+      await code.fill(invalid);
+      await click('Save entry');
+      assert.equal(await dialog.locator('p[role=alert]').textContent(),
+        label('Use a recognized two-letter country or region code, or leave it blank.'));
+      assert.equal(await note.inputValue(), '  Café\nSecond line  ');
+    }
+    await page.evaluate(() => { Intl.DisplayNames.prototype.of = () => undefined; });
+    await code.fill('tw');
+    await click('Save entry');
+    await dialog.locator('article').getByText(/TW/).waitFor();
+    await click('Trip recap');
+    await dialog.locator('.journal-report li').getByText('TW', { exact: true }).waitFor();
+    await click('Entries');
+    await click('Edit entry');
+    assert.equal(await note.inputValue(), '  Café\nSecond line  ');
+    assert.equal(await code.inputValue(), 'TW');
+    assert.deepEqual(errors, []);
+  });
+}
