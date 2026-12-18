@@ -1,3 +1,4 @@
+import { configureRoute } from '../../src/domain/routes.mjs';
 import { owner as ownerMessages } from '../../src/i18n/owner.mjs';
 import assert from 'node:assert/strict';
 import { shared as sharedMessages } from '../../src/i18n/shared.mjs';
@@ -3262,3 +3263,41 @@ for (const delayed of [false, true]) {
     assert.deepEqual(restored.expenses, paid.expenses);
   });
 }
+
+test('itinerary restore previews a changed day in both languages and saves only after owner approval', async t => {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const { owner, tripId, paid, load, save, shared } = await restoreCase(t, assets);
+  const dayId = paid.days[0].dayId;
+  const changed = await save(configureRoute(paid, { days: [{ dayId, origin: 'Old harbor', startTime: '07:00',
+    returnBy: '20:00', returnTo: 'Central station', timeZone: 'UTC', returnMode: 'bus', walkingLimit: 125 }] }));
+  const browser = await webkit.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 740 } });
+  page.setDefaultTimeout(7000);
+  await routeSession(page, owner);
+  await page.goto(origin + '/planner/#trip=' + tripId);
+  const click = name => page.getByRole('button', { name, exact: true }).click();
+  const dialog = page.locator('dialog.itinerary-versions');
+  await click('Itinerary versions');
+  await click('Compare revision ' + paid.revision);
+  await dialog.getByText(/Old harbor/).waitFor();
+  const text = await dialog.innerText();
+  for (const part of ['07:00', '20:00', 'Central station', 'UTC', 'bus', 'After restore']) assert.ok(text.includes(part));
+  assert.doesNotMatch(text, /New ticket|Private notebook|Sensitive code/);
+  await click('Cancel');
+  assert.deepEqual(await load(), changed);
+  await page.locator('#language').selectOption('es');
+  await click(ownerMessages['Itinerary versions']);
+  await click(ownerMessages['Compare revision {0}'].replace('{0}', paid.revision));
+  await dialog.getByText(/Hora de inicio/).first().waitFor();
+  assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth && node.offsetWidth <= innerWidth));
+  await click(ownerMessages['Restore as new revision']);
+  await dialog.waitFor({ state: 'hidden' });
+  const restored = await load();
+  assert.equal(restored.routeData.days[0].origin, '');
+  assert.equal(restored.routeData.days[0].startTime, '');
+  assert.equal(restored.routeData.days[0].walkingLimit, 125);
+  assert.deepEqual(restored.expenses, paid.expenses);
+  assert.equal(restored.revision, changed.revision + 1);
+  assert.equal((await shared()).trip.revision, restored.revision);
+});
