@@ -97,8 +97,22 @@ try {
     state.payment = { key: 'lunch', base, operation };
     const paid = await apply(state.payment);
     assert.equal(paid.replayed, false);
-    state.active = baseOf(paid.trip);
-    assert.equal(state.active.revision, state.baseline.revision + 2);
+    assert.equal(paid.trip.revision, state.baseline.revision + 2);
+
+    // Restore a prior schedule in the newer release. On rollback the old
+    // server must still read both the pending addition and the payment.
+    const added = await apply({ key: 'add', base: baseOf(paid.trip),
+      operation: { type: 'add', dayId, visit: { name: 'Museum' } } });
+    const { createLibrary } = await import(local('cloud/library.mjs'));
+    const { getFirestore } = createRequire(local('cloud/package.json'))('firebase-admin/firestore');
+    const library = createLibrary({ db: getFirestore(app), access, ownerUid: 'owner', pilotTripId: tripId });
+    const call = input => library({ uid: 'owner', token: 'owner' }, { ...input, tripId });
+    const { versions: [{ id }] } = await call({ action: 'itineraries' });
+    const target = { id, expectedRevision: added.trip.revision };
+    const { review } = await call({ ...target, action: 'previewItinerary' });
+    await call({ ...target, action: 'restoreItinerary', review, key: 'restore' });
+    state.active = baseOf((await request('owner')).trip);
+    assert.equal(state.active.revision, state.baseline.revision + 4);
     const backup = await request('owner', files(owner.scope, { op: 'saveRecovery', ttlMs: 86400000 }));
     state.fileId = backup.fileId;
     state.checksum = backup.sha256;
@@ -114,6 +128,7 @@ try {
     };
     const saved = await request('owner');
     verify(saved.trip);
+    assert.deepEqual(saved.trip.pendingVisits, ['Museum']);
     assert.deepEqual(baseOf(saved.trip), state.active);
     const file = await request('owner', files(owner.scope, { op: 'download', fileId: state.fileId }));
     assert.equal(file.sha256, state.checksum);

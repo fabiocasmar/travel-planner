@@ -47,7 +47,7 @@ test('rules allow verified trip members to get only their shared marker, never l
   const batch = db.batch();
   batch.create(db.doc('trips/spring'), marker);
   batch.create(db.doc('trips/autumn'), { tripId: 'autumn' });
-  batch.create(db.doc('tripAccess/spring'), { ownerUid: 'host' });
+  batch.create(db.doc('tripAccess/spring'), { ownerUid: 'host', itineraries: 'private route history' });
   for (const [uid, role] of [['host', 'owner'], ['guest', 'viewer'], ['partner', 'editor']]) {
     batch.create(db.doc('tripAccess/spring/members/' + uid), { role });
   }

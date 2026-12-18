@@ -1,6 +1,7 @@
 import { mountActivity } from '../../cloud/sync/activity.mjs';
 import { mountInvitations } from '../../cloud/sync/invitations.mjs';
 import { confirmOversizedDeletion, trashButton } from './cloud-trash.mjs';
+import { versionsButton } from './itineraries.mjs';
 import { usageButton } from './cloud-usage.mjs';
 import { createTripStorage, plannerUsage, request, requestedTrip, signOut as endSession } from '../storage/cloud.mjs';
 import { usePrivateWeather } from '../storage/weather.mjs';
@@ -31,7 +32,7 @@ function setup({ home }) {
   window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
 }
 
-function sharing(container, tripId) {
+function sharing(container, tripId, revision, openTrip) {
   const controls = el('div', null, 'sharing');
   const shared = button('Open shared view', async () => {
     shared.disabled = true;
@@ -51,6 +52,7 @@ function sharing(container, tripId) {
   container.append(controls);
   const activity = el('div', null, 'history-control');
   mountActivity(activity, input => request({ action: 'history', tripId, input }));
+  activity.prepend(versionsButton(request, tripId, revision, openTrip));
   container.append(activity);
 }
 

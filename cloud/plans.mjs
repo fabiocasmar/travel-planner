@@ -1,5 +1,6 @@
 // This adapter runs behind the trusted application boundary. Never pass a
 // client-supplied role, transaction callback, snapshot replacement or clock.
+import { retainItineraries } from './itineraries.mjs';
 import { historyPage, revisionActivity } from './activity.mjs';
 import { invalidate } from './manifest.mjs';
 import { requireFields, validateId } from '../src/domain/validation.mjs';
@@ -48,7 +49,7 @@ export function tripSummary(value) {
   const { stage, timeWindow, archived } = planningOf(value);
   const summary = { tripId, title, destinations, startDate, endDate, revision, planning: { stage, timeWindow, archived },
     days: days.map(({ dayId, date, offset }) => ({ dayId, date, offset })) };
-  // Leave room in the registry for the 32 KiB log, the owner and
+  // Leave room in the registry for the 32 KiB log, 48 KiB recovery history, owner and
   // Firestore's per-document overhead, including unusually long trips.
   check(Buffer.byteLength(JSON.stringify(summary)) <= 950000, 'Trip summary exceeds the shared storage limit.');
   return summary;
@@ -76,7 +77,8 @@ export function writeSharedPlan(scope, next, old, operation, sourceHash = null) 
     tx.create(trip, marker(next));
   } else {
     tx.set(trip, marker(next));
-    tx.update(scope.db.collection('tripAccess').doc(trip.id), { summary: tripSummary(next), activity });
+    const itineraries = retainItineraries(scope, old.value, next);
+    tx.update(scope.db.collection('tripAccess').doc(trip.id), { summary: tripSummary(next), activity, itineraries });
   }
   if (!old || old.value.currentVersionId !== next.currentVersionId) {
     tx.create(trip.collection('versions').doc(next.currentVersionId), {

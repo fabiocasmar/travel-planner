@@ -7,13 +7,14 @@ import { pilotCases } from '../../scripts/pilot-fixtures.mjs';
 import { buildClient } from '../../scripts/build.mjs';
 import { exportJWK, generateKeyPair } from 'jose';
 import { createPilotConsent } from '../pilot-consent.mjs';
-import { chromium } from 'playwright-core';
+import { chromium, webkit } from 'playwright-core';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getFirestore, Transaction, DocumentReference } from 'firebase-admin/firestore';
 import { addVisit, addExpense, createTrip, updateTrip } from '../../src/domain/trips.mjs';
+import { editVisit, moveVisit } from '../../src/domain/visits.mjs';
 import { makeProposal } from '../../src/domain/proposals.mjs';
 import { recordRefund, saveReservation } from '../../src/domain/reservations.mjs';
 import { setForecastSettings } from '../../src/domain/forecast.mjs';
@@ -44,7 +45,7 @@ async function setup(t, assets = new Map([['index.html', 'Owner planner'], ['app
     firebase: { sign_in_provider: 'google.com', identities: { 'google.com': [uid] } },
   });
   const auth = { verifyIdToken: verify, getUserByEmail: async email => ({ uid: email === address(outsider) ? outsider : guest, email }) };
-  const access = createEmulatorAccess({ app, verifyIdToken: verify });
+  const access = createEmulatorAccess({ app, verifyIdToken: verify, now });
   const sessions = createPilotSessions({ db, key: randomBytes(32), now });
   assets.set('guest.html', readFileSync(new URL('../guest.html', import.meta.url)));
   assets.set('guest.js', readFileSync(new URL('../guest.mjs', import.meta.url)));
@@ -1919,4 +1920,213 @@ test('two roles in the trip history stay ordered after reload and lose older pay
   assert.deepEqual((await owner.json(query)).entries.map(entry => entry.changes[0].operation),
     ['revoked', 'edited', 'joined', 'invited']);
   assert.deepEqual(errors, []);
+});
+
+async function restoreCase(t, assets) {
+  const { client, ownerUid, guest, advance, registry } = await setup(t, assets);
+  const owner = client(), visitor = client();
+  await owner.login(ownerUid);
+  const first = await guestTrip(owner, 'Harbor walk');
+  const { tripId } = first;
+  const invite = input => owner.json({ action: 'invitations', tripId, input });
+  const email = address(guest);
+  await invite({ action: 'invite', email, role: 'editor', permissions: { spending: true, reservations: false } });
+  advance();
+  await visitor.login(guest);
+  await visitor.json({ action: 'select', tripId });
+  const shared = async () => (await visitor.send('/shared/api', { action: 'load' })).json();
+  const { scope } = await shared();
+  const edit = { key: randomUUID(), base: baseOf(first), operation: { type: 'edit',
+    visitId: first.days[0].visits[1].visitId, changes: { name: 'Garden' } } };
+  const apply = input => visitor.send('/shared/api', { action: 'apply', scope, input });
+  assert.equal((await apply(edit)).status, 200);
+  const load = async () => (await owner.json({ action: 'load', tripId })).trip;
+  const save = async trip => (await owner.json({ action: 'save', trip, expectedRevision: trip.revision })).trip;
+  const paid = await save(addExpense(await load(), first.days[0].dayId, { description: 'New ticket', amountMinor: 435 }));
+  const list = { action: 'itineraries', tripId };
+  const ref = registry.firestore.collection('tripAccess').doc(tripId);
+  return { owner, visitor, tripId, first, paid, scope, shared, apply, edit, load, save, list, ref, advance, ownerUid,
+    revoke: () => invite({ action: 'revoke', email }) };
+}
+
+test('itinerary restore checks the exact owner review, protects bookings and payments, and isolates stale, replayed and revoked sessions', async t => {
+  const { owner, visitor, tripId, first, paid, shared, apply, edit, load, save, list, ref, revoke } = await restoreCase(t);
+  const history = await owner.json(list);
+  assert.deepEqual(history.versions.map(v => v.revision), [1]);
+  assert.doesNotMatch(JSON.stringify(history), /Park|Garden|Private|Sensitive|ticket/);
+  const compare = { action: 'previewItinerary', tripId, expectedRevision: paid.revision, id: history.versions[0].id };
+  const preview = await owner.json(compare);
+  assert.deepEqual(preview.changes.map(c => [c.before.name, c.after.name]), [['Garden', 'Park']]);
+  assert.doesNotMatch(JSON.stringify(preview), /Private|Sensitive|ticket|Pier|amount/);
+  assert.deepEqual(await load(), paid);
+  const restore = { ...compare, action: 'restoreItinerary', review: preview.review, key: randomUUID() };
+  for (const request of [list, compare, restore]) {
+    assert.equal((await visitor.api(request)).status, 403);
+    assert.equal((await owner.api({ ...request, trip: first })).status, 422);
+  }
+  assert.ok((await apply({ key: randomUUID(), base: baseOf(paid), operation: { type: 'restoreItinerary' } })).status >= 400);
+  const wrong = await guestTrip(owner, 'Another trip');
+  assert.equal((await owner.api({ ...compare, tripId: wrong.tripId, expectedRevision: wrong.revision })).status, 409);
+  assert.equal((await owner.api({ ...restore, review: 'not-reviewed' })).status, 409);
+  const later = await save(addExpense(paid, paid.days[0].dayId, { description: 'Late expense', amountMinor: 230 }));
+  assert.equal((await owner.api(restore)).status, 409);
+  assert.equal((await owner.api({ ...restore, expectedRevision: later.revision })).status, 409);
+  const latest = await owner.json({ ...compare, expectedRevision: later.revision });
+  const approved = { ...restore, review: latest.review, expectedRevision: later.revision };
+  const attempts = await Promise.all([owner.json(approved), owner.json(approved)]);
+  assert.deepEqual(attempts.map(row => row.replayed).sort(), [false, true]);
+  assert.ok(attempts.every(row => row.revision === later.revision + 1));
+  const current = await load();
+  assert.equal(current.revision, later.revision + 1);
+  assert.equal(current.routeRevision, later.routeRevision + 1);
+  assert.equal(current.factsRevision, later.factsRevision);
+  assert.notEqual(current.currentVersionId, first.currentVersionId);
+  assert.deepEqual(current.days, first.days);
+  assert.deepEqual(current.reservations, later.reservations);
+  assert.deepEqual(current.expenses, later.expenses);
+  assert.equal((await shared()).trip.revision, current.revision);
+  assert.doesNotMatch(JSON.stringify(await shared()), /Garden|Sensitive|itineraries|Personal visit/);
+  assert.equal((await apply(edit)).status, 200);
+  assert.equal((await shared()).trip.days[0].visits[1].name, 'Park');
+  const event = await owner.json({ action: 'history', tripId, input: { topic: 'itinerary', before: null } });
+  assert.equal(event.entries[0].changes[0].operation, 'restored');
+  assert.equal((await owner.api({ ...approved, review: 'changed' })).status, 409);
+  await revoke();
+  assert.equal((await visitor.api(approved)).status, 401);
+  const moved = await save(moveVisit(current, first.days[0].visits[0].visitId, first.days[1].dayId, { confirmed: true }));
+  assert.deepEqual(await owner.json({ ...compare, expectedRevision: moved.revision }), { reason: 'protected' });
+  assert.equal((await owner.json(approved)).replayed, true);
+  assert.deepEqual(await load(), moved);
+  const membership = ref.collection('members').doc((await ref.get()).get('ownerUid'));
+  await membership.delete();
+  for (const request of [list, compare, approved]) assert.equal((await owner.api(request)).status, 403);
+});
+
+test('itinerary restore expires, rejects races and starts empty after Trash recovery', async t => {
+  const { owner, tripId, paid, load, list, ref, advance, ownerUid } = await restoreCase(t);
+  const compare = { action: 'previewItinerary', tripId, expectedRevision: paid.revision, id: (await owner.json(list)).versions[0].id };
+  const input = { ...compare, action: 'restoreItinerary', review: (await owner.json(compare)).review, key: randomUUID() };
+  const after = editVisit(paid, paid.days[0].visits[1].visitId, { name: 'Revised garden' });
+  const responses = await Promise.all([owner.api(input), owner.api({ action: 'save', expectedRevision: paid.revision, trip: after })]);
+  assert.deepEqual(responses.map(value => value.status).sort(), [200, 409]);
+  const current = await load();
+  assert.equal(current.revision, paid.revision + 1);
+  assert.deepEqual(current.expenses, paid.expenses);
+  const request = { ...compare, expectedRevision: current.revision, id: (await owner.json(list)).versions[0].id };
+  const preview = await owner.json(request);
+  assert.ok(preview.review);
+  advance(30 * 86400000);
+  await owner.login(ownerUid);
+  assert.deepEqual((await owner.json(list)).versions, []);
+  assert.equal((await owner.api({ ...request, action: 'restoreItinerary', key: randomUUID(), review: preview.review })).status, 409);
+  await owner.json({ action: 'delete', tripId, expectedRevision: current.revision });
+  assert.equal((await ref.get()).exists, false);
+  assert.equal((await owner.api(input)).status, 403);
+  const { entries: [row] } = await owner.json({ action: 'trash' });
+  await owner.json({ action: 'restoreTrash', trashId: row.trashId });
+  assert.deepEqual((await owner.json(list)).versions, []);
+  assert.equal((await owner.api(input)).status, 409);
+  assert.deepEqual((await load()).days, current.days);
+});
+
+for (const engine of [chromium, webkit]) test('itinerary restore on mobile ' + engine.name() + ' compares, cancels and retries one lost reply across two roles', async t => {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const { owner, visitor, tripId, paid, load } = await restoreCase(t, assets);
+  const browser = await engine.launch();
+  t.after(() => browser.close());
+  const open = () => browser.newPage({ viewport: { width: 320, height: 740 }, hasTouch: true });
+  const planner = await open(), shared = await open();
+  const errors = [], saves = [];
+  for (const page of [planner, shared]) {
+    page.setDefaultTimeout(7000);
+    page.on('pageerror', error => errors.push(error.name));
+  }
+  await routeSession(planner, owner, (data, result) => {
+    if (data?.action !== 'restoreItinerary') return false;
+    saves.push(data);
+    return saves.length === 1 && result.status === 200;
+  });
+  await routeSession(shared, visitor);
+  const button = name => planner.getByRole('button', { name, exact: true });
+  const dialog = planner.getByRole('dialog', { name: 'Itinerary versions' });
+  const compare = async () => {
+    await button('Itinerary versions').tap();
+    await dialog.getByRole('button', { name: 'Compare revision 1' }).tap();
+    await dialog.getByText('Garden', { exact: true }).waitFor();
+    await dialog.getByText('Park', { exact: true }).waitFor();
+    assert.doesNotMatch(await dialog.innerText(), /New ticket|Private notebook|Sensitive code/);
+    assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth && node.offsetWidth <= innerWidth));
+  };
+  await shared.goto(origin + '/shared/');
+  await shared.getByRole('button', { name: 'Rename Garden' }).waitFor();
+  assert.equal(await shared.getByRole('button', { name: 'Itinerary versions' }).count(), 0);
+  await planner.goto(origin + '/planner/#trip=' + tripId);
+  await compare();
+  await button('Cancel').tap();
+  await dialog.waitFor({ state: 'hidden' });
+  assert.equal(saves.length, 0);
+  assert.deepEqual(await load(), paid);
+  await compare();
+  await button('Restore as new revision').tap();
+  await dialog.getByRole('alert').waitFor();
+  await button('Retry same restore').tap();
+  await dialog.waitFor({ state: 'hidden' });
+  await planner.locator('strong[id^=activity-]').filter({ hasText: /^Park$/ }).waitFor();
+  assert.equal(saves.length, 2);
+  assert.deepEqual(saves[0], saves[1]);
+  assert.equal((await load()).revision, paid.revision + 1);
+  assert.deepEqual((await load()).expenses, paid.expenses);
+  await shared.getByText('Revision 4', { exact: true }).waitFor();
+  await shared.getByRole('button', { name: 'Rename Park' }).waitFor();
+  await shared.getByText(/New ticket/).first().waitFor();
+  await planner.reload();
+  await button('Itinerary versions').tap();
+  await dialog.getByRole('button', { name: 'Compare revision 3' }).waitFor();
+  await planner.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  assert.ok(await button('Itinerary versions').evaluate(node => node === document.activeElement));
+  assert.deepEqual(errors, []);
+});
+
+test('itinerary restore requires a new comparison after an offline attempt meets a newer expense', async t => {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const { owner, tripId, paid, load, save } = await restoreCase(t, assets);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 680 } });
+  await routeSession(page, owner);
+  const requests = [];
+  await page.route('**/planner/api', async route => {
+    const body = route.request().postDataJSON();
+    if (body.action === 'restoreItinerary') {
+      requests.push(body);
+      if (requests.length === 1) return route.abort();
+    }
+    return route.fallback();
+  });
+  page.setDefaultTimeout(7000);
+  await page.goto(origin + '/planner/#trip=' + tripId);
+  const click = name => page.getByRole('button', { name, exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Itinerary versions' });
+  await click('Itinerary versions');
+  await click('Compare revision 1');
+  await click('Restore as new revision');
+  await dialog.getByText(/restore is unconfirmed/).waitFor();
+  assert.deepEqual(await load(), paid);
+  const updated = await save(addExpense(paid, paid.days[1].dayId, { description: 'New amount', amountMinor: 975 }));
+  await click('Retry same restore');
+  await dialog.getByText(/history changed/).waitFor();
+  assert.deepEqual(requests[0], requests[1]);
+  assert.equal(await dialog.getByRole('button', { name: /Retry|Restore as/ }).count(), 0);
+  assert.deepEqual(await load(), updated);
+  await click('Reload trip');
+  await page.getByText('Garden', { exact: true }).first().waitFor();
+  await click('Itinerary versions');
+  await click('Compare revision 1');
+  await dialog.getByText('Compare revision 4 with revision 1.').waitFor();
+  await click('Restore as new revision');
+  await dialog.waitFor({ state: 'hidden' });
+  assert.notEqual(requests[2].key, requests[0].key);
+  assert.equal((await load()).revision, updated.revision + 1);
+  assert.deepEqual((await load()).expenses, updated.expenses);
 });

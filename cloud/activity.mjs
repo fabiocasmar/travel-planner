@@ -100,7 +100,7 @@ function differences(before, next, operation, reviewedVisitId) {
     else groups.set(key, { item, operation: action, ...(number && { number }), ...(day && { day }) });
   }
   const routeAction = { approve: 'approved', approveDelay: 'approved', undo: 'undone',
-    reschedule: 'rescheduled' }[operation];
+    reschedule: 'rescheduled', restoreItinerary: 'restored' }[operation];
   if (changed(before, next, ['title', 'startDate', 'endDate']) || before.days.length !== next.days.length) {
     add('trip', 'edited');
   }

@@ -102,7 +102,7 @@ export function showTrip(container, trip, index, { home, save, remove, download,
     settings.append(el('small', 'Backups preserve reservation status and payments. Provider confirmation codes stay ' + site.privateLocation + '.'));
   }
   container.replaceChildren(toolbar, el('p', summary.filter(Boolean).join('  ·  '), 'summary'));
-  site.sharing?.(container, trip.tripId);
+  site.sharing?.(container, trip.tripId, trip.revision, openTrip);
   if (!day) {
     container.append(settings);
     return;
