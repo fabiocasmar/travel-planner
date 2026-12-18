@@ -555,7 +555,7 @@ function itinerary(day, editable) {
   for (const item of payments) section.append(paymentDetails(trip, item));
   if (editable && !trip.offlineDay) {
     const tools = el('div', null, 'line');
-    tools.append(trigger(t('Add activity'), {
+    if (day.scheduleEditable !== false) tools.append(trigger(t('Add activity'), {
       type: 'add', title: () => t('Add activity for day ') + number, dayId, name: '',
     }, t('Add activity for day ') + number));
     if (day.delay && state.phase === 'confirmed') {

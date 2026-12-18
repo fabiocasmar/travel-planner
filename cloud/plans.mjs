@@ -132,6 +132,29 @@ function undoPreservesPrices(value) {
   }
 }
 
+// Undo is another schedule change. Check the actual inverse on both
+// versions, including moved stops, day settings and transfer details.
+function undoKeepsSchedule(value, permissions) {
+  if (canUseReservationTiming(value, permissions.reservations) || (!value.routeUndo && !value.proposalUndo)) return true;
+  function protectedDays(plan) {
+    return plan.days.filter(day => !canUseReservationTiming(plan, false, day)).map(day => {
+      const ids = new Set(day.visits.map(v => v.visitId));
+      return {
+        day: { ...day, visits: day.visits.map(({ name, ...visit }) => visit) },
+        rules: plan.routeData?.days.filter(row => row.dayId === day.dayId) ?? [],
+        legs: plan.routeData?.legs.filter(row => row.dayId === day.dayId) ?? [],
+        stops: plan.routeData?.stops.filter(row => ids.has(row.visitId)) ?? [],
+      };
+    });
+  }
+  try {
+    const next = value.proposalUndo ? undoProposal(value, { canEdit: true }) : undoRoute(value);
+    return digest(protectedDays(value)) === digest(protectedDays(next));
+  } catch {
+    return false;
+  }
+}
+
 // A guest may undo operations made through the shared editor. Never let
 // them roll back a private planner edit, which could restore an earlier
 // itinerary or discard the owner's private notes.
@@ -139,7 +162,7 @@ async function canUndo({ tx, trip, role, permissions }, value) {
   if (role === 'owner' || (!value.routeUndo && !value.proposalUndo)) return true;
   const version = await tx.get(trip.collection('versions').doc(value.currentVersionId));
   return ['move', 'edit', 'add', 'approveDelay', 'approve'].includes(version.get('operation'))
-    && (permissions.spending || undoPreservesPrices(value));
+    && (permissions.spending || undoPreservesPrices(value)) && undoKeepsSchedule(value, permissions);
 }
 
 function hideUndo(value) {
@@ -177,7 +200,7 @@ function checkMoveAccess(trip, scope, move) {
 function checkVisitAccess(trip, scope, operation, fields) {
   // The phone endpoint accepts only a name. Direct service callers can
   // submit more fields and must pass the same checks as a schedule move.
-  if (Object.keys(fields).some(key => key !== 'name' && key !== 'estimateMinor')) {
+  if (operation.type === 'add' || Object.keys(fields).some(key => key !== 'name' && key !== 'estimateMinor')) {
     checkMoveAccess(trip, scope, operation);
   }
 }
@@ -245,7 +268,7 @@ export function sharedView(trip, role, permissions) {
     pendingVisits: pendingVisits(trip).map(visit => visit.name),
     days: days.map(day => ({
       dayId: day.dayId, offset: day.offset, date: day.date,
-      ...(role === 'editor' && { scheduleEditable: canUseReservationTiming(trip, bookings, day) }),
+      ...(role === 'editor' && !canUseReservationTiming(trip, bookings, day) && { scheduleEditable: false }),
       delay: role !== 'viewer' && canUseReservationTiming(trip, bookings, day) ? delaySettings(trip, day) : null,
       visits: day.visits.map(({ visitId, name, location, city, timeZone, time, durationMinutes, mode, fixed }) =>
         ({ visitId, name, location, city, timeZone, time, durationMinutes, mode,
@@ -529,7 +552,10 @@ export async function applySharedRequest(scope, input, contention) {
   // Timing depends on the current day. A later booking cannot invalidate
   // a matching receipt or turn a revision conflict into a lost session.
   if (type === 'approveDelay') checkDelayAccess(current.value, scope.permissions, request.operation.query);
-  check(undoable || request.operation?.type !== 'undo', 'Undo is unavailable.');
+  if (!undoable && type === 'undo') {
+    checkProtectedDetails(undoKeepsSchedule(current.value, scope.permissions));
+    throw new TypeError('Undo is unavailable.');
+  }
   const next = await applyOperation(current.value, request.operation, scope);
   if (next === current.value) {
     tx.create(receipt, { hash, revision: next.revision, versionId: next.currentVersionId });

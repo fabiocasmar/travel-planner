@@ -279,7 +279,7 @@ export function mountInvitations(container, { client, state }) {
         const number = day.offset + 1;
         const tools = el('div');
         tools.className = 'line';
-        tools.append(sample('Add activity', 'Add activity for day ', number));
+        if (day.scheduleEditable !== false) tools.append(sample('Add activity', 'Add activity for day ', number));
         if (day.delay) tools.append(sample('Compare after a delay', 'Compare after a delay on day ', number));
         if (day.date && trip.currency && trip.travelers) tools.append(sample('Add expense', 'Add expense for day ', number));
         view.append(tools);
