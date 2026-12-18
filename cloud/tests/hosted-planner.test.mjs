@@ -692,6 +692,9 @@ test('a pasted trip link switches the current tab without replacing an unsaved e
   await title(north.title);
   await page.goto(base + '#trip=unlisted');
   await title('My trips');
+  // The heading changes immediately. Wait for the authorized list
+  // before checking that the unknown destination has been cleared.
+  await page.waitForURL(base);
   assert.equal(page.url(), base);
   assert.deepEqual(loads, [north.tripId, south.tripId, north.tripId]);
   assert.deepEqual(faults, []);

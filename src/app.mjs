@@ -168,7 +168,9 @@ async function home(requested) {
   // trip, no redraw should offer its editor again, especially after delete.
   if (activeTrip) {
     clearWorkspace();
-    site.setTrip?.(null);
+    // Keep a pasted destination through a reload while the authorized
+    // library and private settings are still loading.
+    site.setTrip?.(typeof requested === 'string' ? requested : null);
     document.querySelector('h1').textContent = t('My trips');
   }
   storageStatus(() => site.loading ?? '');
