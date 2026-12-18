@@ -317,7 +317,7 @@ function locked(action) {
 // comparing the base. Never retry a different payload under the same key.
 export async function reconcileDays(store, request, hosted = false, inspectOnly = false, review = {}) {
   let current = store.read();
-  if (!current) return 'removed';
+  if (!current) return 'absent';
   const { scope, trip } = current.snapshot;
   const replace = next => locked(() => store.replace(current, next));
   const revoke = () => locked(() => {

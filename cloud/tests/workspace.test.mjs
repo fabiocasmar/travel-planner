@@ -3398,3 +3398,29 @@ test('receipt review allows explicit confirmation after a real interleaved owner
   assert.deepEqual(submissions[0].operation, submissions[1].operation);
   assert.equal(submissions[1].base.revision, 2);
 });
+
+for (const status of [401, 403]) test('absent selection after a failed first save never announces a date change · ' + status, async t => {
+  const proxy = {};
+  await deviceCase(t, proxy);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 700 } });
+  page.setDefaultTimeout(9000);
+  await page.goto(proxy.origin + '/shared/');
+  await page.getByText('Keep days on this device', { exact: true }).click();
+  await page.getByRole('checkbox', { name: /^Day 1 ·/ }).check();
+  let checks = 0;
+  await page.route('**/shared/api', async route => {
+    if (route.request().postDataJSON().action !== 'load') return route.continue();
+    checks++;
+    await route.fulfill({ status, json: {} });
+  });
+  await page.getByRole('button', { name: 'Save selected days' }).click();
+  const alert = page.locator('.device-days').getByRole('alert').filter({ hasText: 'Could not save these days' });
+  await alert.waitFor();
+  assert.ok(await alert.evaluate(node => document.activeElement === node));
+  assert.equal(checks, 1);
+  assert.equal(await page.evaluate(key => localStorage.getItem(key), daysKey), null);
+  assert.equal(await page.locator('.device-days').getByRole('status').count(), 0);
+  assert.doesNotMatch(await page.locator('.device-days').innerText(), /dates changed|local copy was removed/);
+});

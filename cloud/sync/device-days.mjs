@@ -180,7 +180,7 @@ export function dayControls({ t, locale, calendarDate, bindText }, planner = fal
         bindText(status, () => t('Select between 1 and 14 days.'));
         return status.focus();
       }
-      failure = undefined;
+      failure = notice = undefined;
       alert.remove();
       loading = group.disabled = save.disabled = true;
       try {
@@ -199,9 +199,11 @@ export function dayControls({ t, locale, calendarDate, bindText }, planner = fal
         changed();
         panel.querySelector('a')?.focus();
       } catch (error) {
-        if ([401, 403].includes(error.status)) void reconcileDays(store, syncRequest, planner, true).then(checked, render);
         try {
           if (!store.read()) await caches.delete(daysCache);
+          else if ([401, 403].includes(error.status)) {
+            void reconcileDays(store, syncRequest, planner, true).then(checked, render);
+          }
         } catch { /* Show the same visible failure if cleanup is blocked. */ }
         if (closed || current.scope !== state?.scope) return;
         loading = false;
