@@ -1088,3 +1088,14 @@ test('reader isolation refreshes a changed viewer grant without a trip revision'
   store.refresh(snapshot);
   assert.deepEqual(store.read(), saved);
 });
+
+test('an interrupted access check distinguishes an empty selection from a waiting confirmation', async () => {
+  const { store, snapshot } = personalDays();
+  store.save(snapshot, ['day0']);
+  const original = store.read();
+  for (const status of [429, 503, undefined]) {
+    const fail = async () => { throw Object.assign(new Error(), { status }); };
+    assert.equal(await reconcileDays(store, fail), 'unchecked');
+    assert.deepEqual(store.read(), original);
+  }
+});

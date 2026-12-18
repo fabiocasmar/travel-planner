@@ -3981,6 +3981,38 @@ test('reader safeguards distinguish an unverified self-hosted identity from expl
   assert.equal((await post('partner', { action: 'load' })).status, 403);
 });
 
+test('Today identifies an omitted date in the self-hosted one-day copy in both languages', async t => {
+  const { phone, origin, trip } = await fixture(t);
+  const device = await phone('partner', undefined, 320);
+  await device.page.clock.setFixedTime(new Date('2038-04-01T14:00:00'));
+  await device.page.reload();
+  await device.page.locator('#mobile-today').getByRole('heading', { name: 'Lookout' }).waitFor();
+  await device.page.getByText('Offline access', { exact: true }).click();
+  await device.page.getByLabel('Day to keep offline').selectOption(trip.days[1].dayId);
+  await device.tap('Save day offline');
+  await device.page.getByText(/Saved day · Revision 1/).waitFor();
+  await device.context.setOffline(true);
+  await device.page.close();
+  const page = await device.context.newPage();
+  page.setDefaultTimeout(6500);
+  await page.goto(origin + '/shared/');
+  await page.getByText(/Saved day · Revision 1/).waitFor();
+  const card = page.locator('#mobile-today');
+  const status = card.getByRole('status');
+  const message = 'This copy doesn’t include today. Open the live trip to check for stops.';
+  assert.equal(await status.innerText(), message);
+  await page.locator('#language').selectOption('es');
+  assert.equal(await status.innerText(), shared[message]);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Lookout|Gallery/);
+  assert.equal(await card.getByRole('button').count(), 0);
+  assert.ok(await card.evaluate(node => node.scrollWidth <= node.clientWidth));
+  await page.clock.setFixedTime(new Date('2038-04-02T08:00:00'));
+  await card.dispatchEvent('minute');
+  assert.equal(await status.innerText(), shared['No stops planned for today.']);
+  await page.locator('#language').selectOption('en');
+  assert.equal(await status.innerText(), 'No stops planned for today.');
+});
+
 test('Today advances one self-hosted saved day during a queued visit and confirms it after another restart', async t => {
   const { phone, origin, trip } = await fixture(t);
   const device = await phone('host');
