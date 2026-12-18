@@ -465,13 +465,31 @@ export async function reconcileDays(store, request, hosted = false, inspectOnly 
       return await replace({ ...current, sealed: false, conflict: true }) ? 'conflict' : 'changed';
     }
     if (current.pending && [400, 409, 422].includes(error?.status)) return conflict();
-    return current.paused ?? 'waiting';
+    return current.paused ?? (current.pending ? 'waiting' : 'unchecked');
   }
 }
 
 function dropReader() {
   try { void globalThis.caches?.delete(daysCache).catch(() => {}); }
   catch { /* The reader contains only public code and no trip data. */ }
+}
+
+// Prompt only for an explicit exit. A revoked session or a logout in
+// another tab must still clear the browser without a second prompt.
+export function confirmSavedSignOut(t) {
+  let raw, saved;
+  try {
+    raw = localStorage.getItem(daysKey);
+    saved = JSON.parse(raw);
+  } catch { return true; } // Unavailable storage must not prevent sign-out.
+  if (!saved?.pending) return true;
+  const message = saved.sealed
+    ? t('Sign out and remove the saved days? Sent visits may already be saved on the trip. Check before recording them again.')
+    : t('Sign out and remove the saved days? This discards unsent visits.');
+  if (!window.confirm(message)) return false;
+  // Another tab may have added a stop or received a response during the prompt.
+  try { return raw === localStorage.getItem(daysKey); }
+  catch { return true; }
 }
 
 export function forgetDeviceDays() {
