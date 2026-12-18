@@ -1745,3 +1745,63 @@ test('a poll opening rechecked after a conflict retries the same request after a
   await panel.getByText('Poll opened.', { exact: true }).waitFor();
   assert.deepEqual(errors, []);
 });
+
+for (const mode of ['inline', 'editor', 'newer alert']) {
+  test('an ordinary save with poll totals clears only an earlier warning and keeps keyboard focus · ' + mode, async t => {
+    const { page, db, trip, url, button, errors, writes } = await setup(t);
+    const next = url.replace(trip.tripId, (await db.saveTrip(createTrip({ title: 'Other' }))).tripId);
+    const entered = Promise.withResolvers(), release = Promise.withResolvers();
+    t.after(() => release.resolve());
+    await page.route('**/planner/api', async route => {
+      const { action } = route.request().postDataJSON();
+      if (action === 'poll') return route.fulfill({ json: { poll: ownerVote() } });
+      if (action === 'save' && mode === 'newer alert') {
+        entered.resolve();
+        await release.promise;
+      }
+      return route.fallback();
+    });
+    await page.goto(url);
+    await button('Group poll').press('Enter');
+    const panel = page.locator('#group-poll');
+    await panel.getByText('Total votes · 1', { exact: true }).waitFor();
+    const warning = page.locator('#error');
+    const blocked = async () => {
+      await page.goto(next);
+      await page.waitForURL(url);
+      await warning.waitFor();
+      assert.match(await warning.innerText(), /Finish or cancel/);
+    };
+    await button('Edit trip').press('Enter');
+    await blocked();
+    if (mode === 'editor') {
+      await button('Save changes').press('Enter');
+      // The close event restores focus after the dialog leaves the accessibility tree.
+      await page.locator('dialog[aria-label="Edit trip"]').waitFor({ state: 'detached' });
+    } else {
+      await button('Cancel').press('Enter');
+      await button('Archive').press('Enter');
+    }
+    const ballot = panel.getByRole('radio', { name: 'Lake' });
+    if (mode === 'newer alert') {
+      await entered.promise;
+      await ballot.press('Space');
+      await blocked();
+      await ballot.focus();
+      release.resolve();
+    }
+    await page.getByText('Saved to cloud', { exact: true }).waitFor();
+    assert.equal(writes().length, 1);
+    assert.ok(await panel.isVisible());
+    if (mode === 'newer alert') {
+      assert.ok(await ballot.isChecked());
+      assert.ok(await ballot.evaluate(node => node === document.activeElement));
+      assert.ok(await warning.isVisible());
+    } else {
+      if (mode === 'inline') assert.ok(await page.locator('h1').evaluate(node => node === document.activeElement));
+      else assert.ok(await button('Edit trip').evaluate(node => node === document.activeElement));
+      assert.ok(await warning.isHidden());
+    }
+    assert.deepEqual(errors, []);
+  });
+}
