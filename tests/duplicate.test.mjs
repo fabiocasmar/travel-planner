@@ -159,13 +159,21 @@ test('a concurrent save, stale preview or repeated submission never overwrites a
 
 test('reference detection handles tight separators independently of generic label checks', () => {
   const sample = 'SAMPLE' + '5'.repeat(3);
-  for (const separator of [':', '#', '=', '-', ' · ', ' ', '']) {
-    for (const prefix of ['Booking', 'Booking ref', 'Confirmation', 'Reservation ID', 'PNR', 'Record locator']) {
+  for (const separator of [':', '#', '=', '-', ' · ', '.', '. ', '.: ', ' ', '']) {
+    for (const prefix of ['Booking', 'Booking ref', 'Confirmation', 'Reservation ID', 'PNR', 'Record locator', 'Confirmation no', 'Reservation nr', 'Booking num']) {
       const text = 'Gate · ' + prefix + separator + sample;
       assert.ok(plans.hasBookingReference(text));
     }
   }
-  for (const label of ['Port', 'Bookingham village', 'Reservations', 'Confirm attendance']) {
+  for (const marker of ['Booking ref.', 'Confirmation no.', 'Reservation nr.', 'Booking num.', 'Reserva núm.']) {
+    assert.equal(plans.hasBookingReference(marker + ' ' + sample), true);
+  }
+  for (const marker of ['Booking no.', 'Confirmation no:', 'Reservation nr#', 'Reserva noº']) {
+    assert.equal(plans.hasBookingReference(marker + ' ALPHABET'), true);
+  }
+  for (const label of ['Port', 'Bookingham village', 'Reservations', 'Confirm attendance',
+    'Booking office no. 5 entrance', 'Reservation desk at noon', 'Reserva natural',
+    'Reservation no longer needed', 'Booking no later than Friday', 'Reserva no necesaria', 'Reserva no requerida']) {
     assert.equal(plans.hasBookingReference(label), false);
   }
 });
@@ -246,6 +254,7 @@ test('one hosted dialog keeps an insert identity while a later dialog can create
   const second = { ...options, attemptId: crypto.randomUUID() };
   const copy = await plans.duplicateTrip(source, first);
   assert.equal((await plans.duplicateTrip(source, { ...first })).tripId, copy.tripId);
+  assert.equal((await plans.duplicateTrip(source, { ...first, title: 'Renamed', locations: true })).tripId, copy.tripId);
   assert.notEqual((await plans.duplicateTrip(source, second)).tripId, copy.tripId);
   assert.ok(!JSON.stringify(copy).includes(first.attemptId));
   for (const attemptId of ['', null, 3, {}, 'bad/path', 'x'.repeat(101)]) {

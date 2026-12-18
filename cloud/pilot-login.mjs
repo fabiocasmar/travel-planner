@@ -62,7 +62,17 @@ const bindings = [...document.querySelectorAll('title,h1,.mode,#hint,label,.remi
   return () => { child.data = t(key); };
 });
 const failure = () => t('Could not sign in. Check your test account details and try again.');
+function validate(input) {
+  input.setCustomValidity('');
+  if (input.validity.valueMissing) input.setCustomValidity(t('Please complete this field.'));
+  else if (input.validity.typeMismatch) input.setCustomValidity(t('Enter a valid email address.'));
+}
+for (const input of [email, password]) {
+  input.addEventListener('invalid', () => validate(input));
+  input.addEventListener('input', () => input.setCustomValidity(''));
+}
 function draw() {
+  for (const input of [email, password]) if (input.validity.customError) validate(input);
   document.documentElement.lang = menu.value;
   menu.setAttribute('aria-label', t('Language'));
   for (const render of bindings) render();

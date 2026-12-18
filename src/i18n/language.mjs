@@ -15,6 +15,11 @@ export function t(key, ...values) {
   return values.length ? message.replace(/\{(\d+)\}/g, (_, index) => values[index]) : message;
 }
 
+// Keep custom labels literal even when they happen to match a UI message.
+// This module also runs in the shared client without the planner domain.
+const transportIds = new Set(['walking', 'vehicle', 'cycling', 'transit', 'subway', 'bus', 'train', 'ferry', 'cable-car']);
+export const travelMode = value => transportIds.has(value) ? t(value) : value;
+
 // Recompute only explicitly bound application labels. A language switch
 // must keep the live control, its input and any pending request attached.
 // Detached panels are not retained, even if a request finishes after exit.

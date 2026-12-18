@@ -2,6 +2,8 @@ import { domain } from './domain.mjs';
 
 export const planner = Object.fromEntries([
   ...Object.entries(domain),
+  ["Retry", "Reintentar"],
+  ["Redacted activity names are saved as “Unnamed activity”.", "Los nombres ocultos se guardan como “Unnamed activity” (actividad sin nombre)."],
   [" ({0} selected)", " ({0} seleccionados)"],
   [" Its reservation will stay active with the provider.", " La reserva seguirá activa con el proveedor."],
   [" Leave the end date blank to use the current length of {0} days.", " Deja en blanco la fecha de fin para mantener la duración actual de {0} días."],
@@ -1121,6 +1123,8 @@ export const planner = Object.fromEntries([
   [" tasks", " tareas"],
   ["{0} excluded to protect contact or booking details.", "Elementos excluidos para proteger los datos de contacto o reserva · {0}."],
   ["Date pending", "Fecha pendiente"],
+  ["Could not confirm the copy. Check My trips before trying again.", "No se pudo confirmar la copia. Revisa Mis viajes antes de volver a intentarlo."],
+  ["Copy saved. Open My trips to find it.", "Copia guardada. Abre Mis viajes para encontrarla."],
   ["Copy saved. Reload My trips to see it.", "Copia guardada. Vuelve a cargar Mis viajes para verla."],
   ["This copy already exists. Check My trips or choose another name.", "Esta copia ya existe. Revisa Mis viajes o elige otro nombre."],
   ["Choose a date or leave it blank and review the copy options.", "Elige una fecha o déjala en blanco y revisa las opciones de la copia."],

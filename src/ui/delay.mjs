@@ -1,4 +1,4 @@
-import { calendarDate, feedback, t } from '../i18n/language.mjs';
+import { calendarDate, feedback, t, travelMode } from '../i18n/language.mjs';
 import { compareDelay } from '../domain/delay.mjs';
 import { makeProposal } from '../domain/proposals.mjs';
 import { localClock } from '../domain/recovery.mjs';
@@ -32,7 +32,7 @@ function timeline(trip, route) {
   for (const row of route.timeline) {
     const leg = route.legs.find(l => l.legId === row.legId);
     details.append(el('p', [row.number + '. ' + row.name, row.fixed && t('Fixed'),
-      leg && minutes(leg.minutes) + ' ' + (t(leg.mode || 'travel')),
+      leg && minutes(leg.minutes) + ' ' + (travelMode(leg.mode) || t('travel')),
       !route.missing.length && t('Arrive ') + row.arrival, minutes(row.durationMinutes) + t(' visit'),
       row.breakMinutes && minutes(row.breakMinutes) + t(' rest')].filter(Boolean).join(' · ')));
   }

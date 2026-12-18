@@ -133,7 +133,7 @@ function duplicateForm(trip, duplicate) {
   function render() {
     preview.replaceChildren(el('h3', t('Copy preview')), status);
     try {
-      const { trip: copy, excluded } = inspectDuplicate(trip, options(Object.fromEntries(new FormData(form))), t);
+      const { trip: copy, excluded } = inspectDuplicate(trip, options(Object.fromEntries(new FormData(form))));
       const dates = copy.startDate ? calendarDate(copy.startDate) + ' – ' + calendarDate(copy.endDate) : t('Undated');
       const tasks = preparation(copy);
       const count = copy.days.reduce((n, day) => n + day.visits.length, copy.pendingVisits?.length ?? 0);
@@ -144,6 +144,10 @@ function duplicateForm(trip, duplicate) {
       if (excluded.labels) omissions.push(excluded.labels === 1 ? t('1 label') : excluded.labels + t(' labels'));
       if (excluded.tasks) omissions.push(excluded.tasks === 1 ? t('1 task') : excluded.tasks + t(' tasks'));
       if (omissions.length) preview.append(el('p', t('{0} excluded to protect contact or booking details.', omissions.join(t(' and '))), 'notice'));
+      if (excluded.labels && [...copy.days.flatMap(day => day.visits), ...(copy.pendingVisits ?? [])]
+        .some(visit => visit.name === 'Unnamed activity')) {
+        preview.append(el('small', t('Redacted activity names are saved as “Unnamed activity”.')));
+      }
       if (copy.destinations.length) preview.append(el('p', copy.destinations.join(' · ')));
       if (copy.budgetMinor != null) preview.append(el('p', t('Budget · ') + money(copy.budgetMinor, copy.currency)));
       const list = el('ul');

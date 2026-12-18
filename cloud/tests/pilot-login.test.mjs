@@ -135,6 +135,14 @@ test('password pilot language stays on the device and retains the typed email', 
   await page.locator('#email').fill(email);
   await language.selectOption('es');
   assert.equal(await page.locator('#email').inputValue(), email);
+  const input = page.locator('#email');
+  const password = page.locator('#password');
+  await input.fill('invalid');
+  await page.locator('button').click();
+  assert.equal(await input.evaluate(field => field.validationMessage), pilot['Enter a valid email address.']);
+  assert.equal(await password.evaluate(field => field.validationMessage), pilot['Please complete this field.']);
+  await input.fill(email);
+  assert.equal(await input.evaluate(field => field.validationMessage), '');
   assert.notEqual(await page.locator('button').innerText(), 'Sign in');
   await page.reload();
   assert.equal(await language.inputValue(), 'es');

@@ -1,4 +1,4 @@
-import { bindText, calendarDate, feedback, locale, money, t } from './i18n/language.mjs';
+import { bindText, calendarDate, feedback, locale, money, t, travelMode } from './i18n/language.mjs';
 // Shared planner only. The host session authenticates the traveler. Never ask
 // the browser for a chat token or let a proposal supply an operation to save.
 import { rejected } from './client.mjs';
@@ -27,7 +27,7 @@ function review(panel, impact, currency) {
         const detail = () => [stop.time, stop.name, stop.city, stop.location, stop.timeZone, stop.fixed && t('Fixed'),
           stop.meal && t('Meal'), stop.durationMinutes && stop.durationMinutes + t(' min'),
           stop.rest && stop.rest + t(' min rest'), amount(stop.estimateMinor, currency)];
-        if (index || stop.travel != null) section.append(el('small', () => [t(stop.mode) || t('Travel'),
+        if (index || stop.travel != null) section.append(el('small', () => [travelMode(stop.mode) || t('Travel'),
           stop.travel == null ? t('Unknown duration') : stop.travel + t(' min'), amount(stop.fare, currency)].join(' · ')));
         section.append(el('p', () => detail().filter(Boolean).join(' · ')));
       }
