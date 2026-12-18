@@ -1,3 +1,5 @@
+import { deflateRawSync, inflateRawSync } from 'node:zlib';
+import { digest } from '../records.mjs';
 import { saveReservation } from '../../src/domain/reservations.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -170,4 +172,24 @@ test('invalid rows are discarded individually without losing good versions on a 
   }
   const overCount = { ...scope, itineraries: JSON.stringify([null, ...rows]) };
   assert.deepEqual(listItineraries(overCount), valid);
+});
+
+test('a historical stop missing both its live visit and place identity is blocked as missing', () => {
+  const before = initial();
+  const later = editVisit(before, id(before), { name: 'Later' });
+  const scope = save(before, later);
+  const absent = undoRoute(before);
+  absent.revision = later.revision + 1;
+  const [row] = JSON.parse(scope.itineraries);
+  const source = JSON.parse(inflateRawSync(Buffer.from(row.data, 'base64')));
+  delete source.days[0][0].placeId;
+  row.data = deflateRawSync(JSON.stringify(source)).toString('base64');
+  row.id = digest([row.at, row.revision, row.data]);
+  const damaged = { ...scope, itineraries: JSON.stringify([row]) };
+  assert.deepEqual(review(damaged, absent), { preview: { reason: 'missing' } });
+  assert.deepEqual(review(damaged, later), { preview: { reason: 'missing' } });
+  // Current writers validate each visit and cannot produce this row.
+  const invalid = structuredClone(before);
+  delete invalid.days[0].visits[0].placeId;
+  assert.throws(() => retainItineraries(context, invalid, later), TypeError);
 });

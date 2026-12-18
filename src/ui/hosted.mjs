@@ -52,7 +52,7 @@ function setup({ home, isEditing }) {
   window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
 }
 
-function sharing(container, tripId, revision, openTrip) {
+function sharing(container, tripId, readRevision, openTrip) {
   const controls = el('div', null, 'sharing');
   const shared = button(t('Open shared view'), async () => {
     shared.disabled = true;
@@ -74,7 +74,7 @@ function sharing(container, tripId, revision, openTrip) {
   const group = el('div', null, 'trip-sharing');
   const activity = el('div', null, 'history-control');
   mountActivity(activity, input => request({ action: 'history', tripId, input }));
-  activity.prepend(versionsButton(request, tripId, revision, openTrip));
+  activity.prepend(versionsButton(request, tripId, readRevision, openTrip));
   group.append(controls, activity);
   container.append(group);
 }

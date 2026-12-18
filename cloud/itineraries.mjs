@@ -101,7 +101,8 @@ export function compareItinerary(scope, current, id) {
   const restored = structuredClone(current);
   const oldVisits = [...saved.days.flat(), ...saved.pending];
   for (const { visitId, placeId } of oldVisits) {
-    if (remaining.get(visitId)?.visit.placeId !== placeId) return blocked('missing');
+    const row = remaining.get(visitId);
+    if (!row || !placeId || row.visit.placeId !== placeId) return blocked('missing');
     remaining.delete(visitId);
   }
   const recover = old => {

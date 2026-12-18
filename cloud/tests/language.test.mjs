@@ -54,6 +54,8 @@ test('private conflict and itinerary restore translations stay in the hosted own
     'This schedule conflicts with current constraints or a protected stop. Choose another version.',
     'The trip or itinerary history changed. Reopen the trip and compare again.',
     'This itinerary is unavailable. Check your access and reopen the trip.',
+    'This version is too large to restore. Choose another version.',
+    'This version cannot be restored. Choose another version.',
   ]) {
     assert.ok(owner[key]?.trim() && owner[key] !== key, key);
     assert.ok(!Object.hasOwn(planner, key) && !Object.hasOwn(shared, key), key);
