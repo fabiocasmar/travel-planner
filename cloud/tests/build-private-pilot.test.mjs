@@ -39,7 +39,7 @@ test('the private bundle routes only the login and authenticated surface to one 
   const match = (method, path) => routes.find(route =>
     (!route.methods || route.methods.includes(method)) && new RegExp(route.src).test(path));
   for (const [method, paths] of [
-    ['GET', ['/', '/shared/', '/shared/start.mjs', '/shared/style.css', '/shared/app.mjs', '/shared/client.mjs', '/shared/money.mjs', '/shared/payments.mjs', '/shared/activity.mjs', '/shared/itinerary.mjs', '/shared/transport.mjs', '/shared/offline-ui.mjs',
+    ['GET', ['/', '/shared/', '/shared/start.mjs', '/shared/style.css', '/shared/app.mjs', '/shared/client.mjs', '/shared/money.mjs', '/shared/payments.mjs', '/shared/activity.mjs', '/shared/polls.mjs', '/shared/itinerary.mjs', '/shared/transport.mjs', '/shared/offline-ui.mjs',
       '/shared/domain/today.mjs', '/shared/ui/today.mjs', '/shared/ui/print.mjs',
       '/shared/i18n/language.mjs', '/shared/i18n/shared.mjs', '/shared/i18n/domain.mjs']],
     ['POST', ['/session', '/logout', '/shared/api']],
@@ -54,7 +54,7 @@ test('the private bundle routes only the login and authenticated surface to one 
     maxDuration: 45, regions: ['iad1'], shouldAddHelpers: false,
   });
   const func = join(output, 'functions/pilot.func');
-  for (const path of ['cloud/pilot-runtime.mjs', 'cloud/activity.mjs', 'cloud/itineraries.mjs', 'cloud/sync/activity.mjs', 'cloud/shared-itinerary.mjs',
+  for (const path of ['cloud/pilot-runtime.mjs', 'cloud/activity.mjs', 'cloud/polls.mjs', 'cloud/sync/polls.mjs', 'cloud/itineraries.mjs', 'cloud/sync/activity.mjs', 'cloud/shared-itinerary.mjs',
     'cloud/sync/itinerary.mjs', 'cloud/sync/index.html', 'scripts/mcp-tools.mjs', 'src/domain/trips.mjs', 'src/domain/today.mjs', 'src/domain/today-plan.mjs', 'src/ui/print.mjs']) {
     assert.ok(existsSync(join(func, path)));
   }

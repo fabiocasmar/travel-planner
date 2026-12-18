@@ -1,4 +1,5 @@
 export const domain = Object.fromEntries([
+  ["Option {0}", "Opción {0}"],
   ["This day has no unfinished stops.","No quedan paradas sin completar en este día."],
   ["The open forecast shows less than 40% rain. Confirm that you see rain at this stop to continue.","El pronóstico abierto indica menos del 40% de probabilidad de lluvia. Confirma que ves llover en esta parada para continuar."],
   ["Manual weather shows less than 40% rain. Update or remove it in Weather & clothing to use the forecast, or confirm that you see rain.","El pronóstico manual indica menos del 40% de probabilidad de lluvia. Actualízalo o elimínalo en Tiempo y ropa para usar el pronóstico, o confirma que está lloviendo."],

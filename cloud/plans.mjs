@@ -53,7 +53,8 @@ export function tripSummary(value) {
   const { stage, timeWindow, archived } = planningOf(value);
   const summary = { tripId, title, destinations, startDate, endDate, revision, openTasks: openTaskCount(value), planning: { stage, timeWindow, archived },
     days: days.map(({ dayId, date, offset }) => ({ dayId, date, offset })) };
-  // Leave room in the registry for the 32 KiB log, 48 KiB recovery history, owner and
+  // Leave room in the registry for the 32 KiB log, 48 KiB recovery history,
+  // 12 KiB group poll, owner and
   // Firestore's per-document overhead, including unusually long trips.
   check(Buffer.byteLength(JSON.stringify(summary)) <= 950000, 'Trip summary exceeds the shared storage limit.');
   return summary;
@@ -88,6 +89,7 @@ export function writeSharedPlan(scope, next, old, operation, sourceHash = null) 
     if (itineraries !== scope.itineraries && (scope.itineraries !== undefined || itineraries !== '[]')) {
       registry.itineraries = itineraries;
     }
+    if (scope.appliedGroupPoll) registry.groupPoll = scope.appliedGroupPoll;
     if (activity !== scope.activity) registry.activity = activity;
     tx.update(scope.db.collection('tripAccess').doc(trip.id), registry);
   }

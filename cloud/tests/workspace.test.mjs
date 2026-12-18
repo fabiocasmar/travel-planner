@@ -5576,6 +5576,171 @@ test('one planner revision privately groups only the traveler links it actually 
   assert.doesNotMatch(JSON.stringify(visible), /access|unlinked|details|private/);
 });
 
+for (const outcome of ['applied', 'conflict', 'interrupted', 'day change']) {
+  test('destination poll preserves the decision after ' + outcome, async t => {
+    const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+    const { client, ownerUid } = await setup(t, assets);
+    const owner = client();
+    assert.equal((await owner.login(ownerUid)).status, 204);
+    const original = await guestTrip(owner, 'Two days');
+    const { tripId } = original;
+    const poll = input => owner.json({ action: 'poll', tripId, input });
+    const label = 'Portland, Oregon';
+    const { poll: { id } } = await poll({ op: 'open', kind: 'destination', previous: null,
+      key: crypto.randomUUID(), confirmed: true, expectedRevision: original.revision, labels: [label, 'Paris'] });
+    await poll({ op: 'vote', id, choice: 0, version: 0 });
+    await poll({ op: 'close', id });
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    const click = name => page.getByRole('button', { name, exact: true }).click();
+    const load = async () => (await owner.json({ action: 'load', tripId })).trip;
+    page.setDefaultTimeout(5000);
+    await routeSession(page, owner);
+    await page.goto(origin + '/planner/#trip=' + tripId);
+    await click('Group poll');
+    await click('Review outcome');
+    if (outcome === 'applied') {
+      await click('Apply to trip');
+      await page.getByText('Applied in revision 2.', { exact: true }).waitFor();
+      const expected = [...original.destinations, label];
+      assert.deepEqual((await load()).destinations, expected);
+      await click('Edit trip');
+      await page.getByLabel('Trip name').fill('Updated name');
+      await click('Save changes');
+      await page.getByRole('heading', { level: 1, name: 'Updated name' }).waitFor();
+      assert.deepEqual((await load()).destinations, expected);
+      return;
+    }
+    const started = Promise.withResolvers(), release = Promise.withResolvers();
+    t.after(() => release.resolve());
+    await page.route('**/*', async route => {
+      const body = route.request().method() === 'POST' && route.request().postDataJSON();
+      if (body?.action !== 'poll' || body.input.op !== 'apply') return route.fallback();
+      started.resolve();
+      await release.promise;
+      if (outcome === 'interrupted') return route.abort();
+      return route.fulfill({ status: 409, json: {} });
+    });
+    await click('Apply to trip');
+    await started.promise;
+    await page.locator('select[name=day]').selectOption('1');
+    if (outcome === 'day change') {
+      release.resolve();
+      await page.locator('#group-poll [role=alert]').filter({ hasText: /poll or trip changed/ }).waitFor();
+      assert.equal(await page.locator('select[name=day]').inputValue(), '1');
+      assert.ok(await page.locator('#earlier-save').isHidden());
+      assert.deepEqual(await load(), original);
+      return;
+    }
+    await click('My trips');
+    await page.locator('#workspace #group-poll').waitFor({ state: 'detached' });
+    release.resolve();
+    await page.locator('#earlier-save').waitFor();
+    assert.equal(await page.locator('#group-poll').count(), 0);
+    assert.deepEqual(await load(), original);
+  });
+}
+
+for (const engine of [chromium, webkit]) {
+  test('group poll on mobile ' + engine.name() + ' keeps public choices separate, counts changed votes and needs final approval', async t => {
+    const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+    const { client, ownerUid, guest, advance } = await setup(t, assets);
+    const owner = client(), traveler = client();
+    await owner.login(ownerUid);
+    const original = await guestTrip(owner, 'Two days');
+    const { tripId } = original;
+    const invite = input => owner.json({ action: 'invitations', tripId, input });
+    await invite({ action: 'invite', email: address(guest), role: 'viewer' });
+    advance();
+    assert.equal((await traveler.login(guest)).status, 204);
+    await traveler.json({ action: 'select', tripId });
+    const browser = await engine.launch();
+    t.after(() => browser.close());
+    // WebKit workers can bypass the test's synthetic per-role session
+    // bridge. Real workers run separately against the loopback host.
+    const phone = () => browser.newPage({ hasTouch: true, viewport: { width: 320, height: 740 },
+      ...(engine === webkit && { serviceWorkers: 'block' }) });
+    const planner = await phone(), shared = await phone();
+    const errors = [];
+    for (const page of [planner, shared]) {
+      page.setDefaultTimeout(5000);
+      page.on('pageerror', error => errors.push(error.name));
+    }
+    await routeSession(planner, owner);
+    await routeSession(shared, traveler);
+    await planner.goto(origin + '/planner/#trip=' + tripId);
+    const tap = (page, name) => page.getByRole('button', { name, exact: true }).tap();
+    const open = label => planner.getByLabel(label, { exact: true });
+    const load = async () => (await owner.json({ action: 'load', tripId })).trip;
+    await tap(planner, 'Group poll');
+    await tap(planner, 'New poll');
+    await planner.getByRole('combobox', { name: 'Poll topic', exact: true }).selectOption('activity');
+    await open('Option 1').fill('Gallery');
+    await open('Option 2').fill('Café walk');
+    await planner.locator('#language').selectOption('es');
+    assert.equal(await open(sharedMessages['Option {0}'].replace('{0}', '2')).inputValue(), 'Café walk');
+    await planner.locator('#language').selectOption('en');
+    await open('These choices are safe to share with everyone on this trip.').check();
+    await tap(planner, 'Open poll');
+    await planner.getByRole('radio', { name: 'Gallery', exact: true }).waitFor();
+    await shared.goto(origin + '/shared/');
+    await tap(shared, 'Group poll');
+    const poll = shared.locator('#group-poll');
+    await poll.getByRole('radio', { name: 'Gallery', exact: true }).check();
+    assert.equal(await poll.getByRole('button', { name: /Open poll|Close poll|Review outcome/ }).count(), 0);
+    await shared.locator('#language').selectOption('es');
+    assert.ok(await poll.getByRole('radio', { name: 'Gallery', exact: true }).isChecked());
+    await tap(shared, sharedMessages['Save vote']);
+    await poll.getByText(sharedMessages['Vote saved.'], { exact: true }).waitFor();
+    await poll.getByRole('radio', { name: 'Café walk', exact: true }).check();
+    await tap(shared, sharedMessages['Change vote']);
+    await poll.getByText(sharedMessages['Your vote · {0}'].replace('{0}', 'Café walk'), { exact: true }).waitFor();
+    assert.doesNotMatch(await poll.innerText(), /Private|Sensitive|Ferry ticket|amount|@/);
+    for (const page of [planner, shared]) {
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    }
+    await tap(planner, 'Refresh poll');
+    await planner.getByText('Leading · Café walk', { exact: true }).waitFor();
+    await planner.getByRole('radio', { name: 'Gallery', exact: true }).check();
+    await tap(planner, 'Save vote');
+    await planner.getByText('Tie · Gallery, Café walk', { exact: true }).waitFor();
+    await planner.getByRole('radio', { name: 'Café walk', exact: true }).check();
+    await tap(planner, 'Change vote');
+    await planner.getByText('Leading · Café walk', { exact: true }).waitFor();
+    await tap(planner, 'Close poll');
+    await planner.getByText('Winner · Café walk', { exact: true }).waitFor();
+    await tap(shared, sharedMessages['Refresh poll']);
+    await poll.getByText(sharedMessages['Winner · {0}'].replace('{0}', 'Café walk')).waitFor();
+    assert.equal(await poll.getByRole('radio').count(), 0);
+    await planner.getByRole('combobox', { name: 'Add to day', exact: true }).selectOption(original.days[1].dayId);
+    await tap(planner, 'Review outcome');
+    await tap(planner, 'Cancel');
+    assert.deepEqual(await load(), original);
+    await planner.getByRole('combobox', { name: 'Add to day', exact: true }).selectOption(original.days[1].dayId);
+    await tap(planner, 'Review outcome');
+    await planner.getByRole('button', { name: 'Apply to trip' }).press('Enter');
+    await shared.locator('#plan').getByText('Café walk', { exact: true }).waitFor();
+    const ownerPanel = planner.locator('#group-poll');
+    await ownerPanel.getByText('Applied in revision 2.', { exact: true }).waitFor({ timeout: 3000 });
+    assert.ok(await ownerPanel.locator('#poll-title').evaluate(node => node === document.activeElement));
+    assert.equal(await ownerPanel.getByRole('button', { name: 'Apply to trip' }).count(), 0);
+    const saved = await load();
+    assert.equal(saved.revision, original.revision + 1);
+    assert.deepEqual(saved.days[1].visits.map(row => row.name), ['Café walk']);
+    assert.deepEqual(saved.reservations, original.reservations);
+    assert.deepEqual(saved.expenses, original.expenses);
+    await planner.reload();
+    await tap(planner, 'Group poll');
+    await planner.getByText('Applied in revision 2.', { exact: true }).waitFor();
+    assert.equal(await planner.getByRole('button', { name: 'Apply to trip' }).count(), 0);
+    await invite({ action: 'revoke', email: address(guest) });
+    await shared.getByText(sharedMessages['Access ended'], { exact: true }).waitFor();
+    assert.equal(await shared.locator('#group-poll').count(), 0);
+    assert.deepEqual(errors, []);
+  });
+}
+
 for (const [role, change, names] of [
   ['owner', 'a reorder that reuses IDs', ['One', 'Three', 'Two']],
   ['editor', 'a rename with the same ID', ['One', 'New label', 'Three']],
@@ -8467,6 +8632,60 @@ for (const outcome of ['accepted', 'rejected', 'lost approval', 'revoke failed',
     await page.getByText('Harbor museum', { exact: true }).first().waitFor();
   });
 }
+
+test('an unreadable poll has a private, explicit owner replacement path on mobile', async t => {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const { client, ownerUid, tripId, registry, guest, advance } = await setup(t, assets);
+  const owner = client();
+  await owner.login(ownerUid);
+  await owner.json({ action: 'invitations', tripId, input: { action: 'invite', email: address(guest), role: 'viewer' } });
+  advance();
+  const viewer = client();
+  assert.equal((await viewer.login(guest)).status, 204);
+  await viewer.json({ action: 'select', tripId });
+  const damaged = JSON.stringify({ labels: ['Hidden result'], ballots: { member: 'Hidden ballot' } });
+  await registry.update({ groupPoll: damaged });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 680 } });
+  page.setDefaultTimeout(4000);
+  const shared = await browser.newPage();
+  shared.setDefaultTimeout(4000);
+  await routeSession(shared, viewer);
+  await shared.goto(origin + '/shared/');
+  await shared.getByRole('button', { name: 'Group poll', exact: true }).click();
+  const guestPanel = shared.locator('#group-poll');
+  await guestPanel.getByRole('alert').waitFor();
+  assert.doesNotMatch(await guestPanel.innerText(), /Hidden result|Hidden ballot/);
+  assert.equal(await guestPanel.getByRole('button', { name: 'Replace unreadable poll' }).count(), 0);
+  assert.match(await guestPanel.getByRole('alert').innerText(), /Ask the owner/);
+  await routeSession(page, owner);
+  const button = name => page.getByRole('button', { name, exact: true });
+  await page.goto(origin + '/planner/#trip=' + tripId);
+  await button('Group poll').press('Enter');
+  const panel = page.locator('#group-poll');
+  const error = panel.locator('[role=alert]');
+  await error.waitFor();
+  assert.doesNotMatch(await panel.innerText(), /Hidden result|Hidden ballot/);
+  await button('Replace unreadable poll').press('Enter');
+  await panel.getByLabel('Option 1').fill('Gallery');
+  await panel.getByLabel('Option 2').fill('Beach');
+  await panel.getByLabel('These choices are safe to share with everyone on this trip.').check();
+  await button('Open poll').press('Enter');
+  const consent = 'I understand that replacing this unreadable poll deletes its votes and results.';
+  assert.ok(await panel.getByLabel(consent).evaluate(node => node === document.activeElement));
+  assert.equal((await registry.get()).get('groupPoll'), damaged);
+  await page.locator('#language').selectOption('es');
+  assert.ok(await panel.getByLabel(sharedMessages[consent]).isVisible());
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await panel.getByLabel(sharedMessages[consent]).press('Space');
+  await button(sharedMessages['Open poll']).press('Enter');
+  await panel.getByRole('radio', { name: 'Gallery' }).waitFor();
+  assert.deepEqual(JSON.parse((await registry.get()).get('groupPoll')).labels, ['Gallery', 'Beach']);
+  assert.ok(await error.isHidden());
+  await guestPanel.getByRole('button', { name: 'Refresh poll' }).click();
+  await guestPanel.getByRole('radio', { name: 'Beach' }).waitFor();
+});
 
 for (const [operation, loss] of [['approve', 'denied'], ['revokeAssistant', 'missing'], ['grant', 'expired']]) {
   test('guided assistant retires pending access on a foreground restriction · ' + loss, async t => {

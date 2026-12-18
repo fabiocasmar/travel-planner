@@ -1,3 +1,4 @@
+import { groupPoll } from './polls.mjs';
 // This handler is mounted explicitly by a trusted host. It never accepts a
 // trip ID, Firebase credential or role as a selector from the browser.
 import { createHash } from 'node:crypto';
@@ -146,6 +147,7 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
   const features = ['privateFiles', 'remoteMcp'].filter(name => typeof extensions[name] === 'function');
   const canInvite = typeof extensions.invitations === 'function';
   const available = new Map(assets);
+  available.set('/shared/polls.mjs', ['polls.mjs', 'text/javascript']);
   // Only explicit multi-day consent installs these reader files. Keep
   // them outside the baseline shared interface and its one-day cache.
   available.set('/shared/saved.html', ['saved.html', 'text/html']);
@@ -192,6 +194,8 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
     switch (action) {
       case 'load':
         return { ...project(await plans.load(token, tripId, scope, canInvite), scope), ...reader, features: visible };
+      case 'poll':
+        return groupPoll(access, { token, tripId, scope }, input);
       case 'history':
         return plans.history(token, tripId, input, scope);
       case 'watch': {

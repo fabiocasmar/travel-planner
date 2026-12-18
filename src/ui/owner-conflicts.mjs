@@ -1,5 +1,5 @@
 import { bindText, feedback, t } from '../i18n/language.mjs';
-import { action, displayInput, fieldLabel, fieldValue, live, readField, restoreField } from './draft-fields.mjs';
+import { action, alignDestinations, displayInput, fieldLabel, fieldValue, live, readField, restoreField } from './draft-fields.mjs';
 import { compareFields, locateDraft, unsavedInput } from '../domain/owner-conflicts.mjs';
 import { request, signInAgain } from '../storage/cloud.mjs';
 import { el } from './controls.mjs';
@@ -39,7 +39,7 @@ function currentForm(trip, draft, { day, item }) {
   // Use the actual field builders, including dynamic selects and constraints.
   // A detached form has no save action, draft listeners or persisted state.
   const form = el('form');
-  form.append(...(draft.kind === 'trip' ? tripFields(trip, draft.idea)
+  form.append(...(draft.kind === 'trip' ? tripFields(trip, draft.idea, draft)
     : draft.kind === 'activity' ? activityFields(trip, item) : expenseFields(trip, day, item)));
   return form;
 }
@@ -319,13 +319,12 @@ function checkFailed(subject, message, { offline = false, expired = false, passi
   if (subject?.form && unconfirmed) section.append(action(() => t('Reopen planner'), () => location.reload()));
 }
 
-function review(subject, trip) {
+function review(subject, trip, draft) {
   if (subject.reviewed === trip.revision) {
     subject.section.querySelector('[role=status]')?.remove();
     return;
   }
   subject.reviewed = trip.revision;
-  const draft = subject.read();
   const target = locateDraft(draft, trip);
   const fields = target.blocked && !target.item ? null : snapshot(currentForm(trip, draft, target), trip);
   const section = render(subject, () => t('Trip changed · revision {0} → {1}', draft.revision, trip.revision));
@@ -402,8 +401,8 @@ async function check({ reload, discard, revision, plan, selected, consent, denie
     if (trip.revision === latest.revision) return banner?.remove();
     return notice('Trip changed. Reload to see the latest edits.', true);
   }
-  const draft = subject.read();
-  if (latest.revision === draft.revision) {
+  const pending = subject.read();
+  if (latest.revision === pending.revision) {
     dateReview?.querySelector('[data-date-status]')?.remove();
     if (subject.form) {
       const restoreFocus = subject.section.contains(document.activeElement);
@@ -417,9 +416,10 @@ async function check({ reload, discard, revision, plan, selected, consent, denie
   // Approval was for the previous revision. Close the pending date review
   // and require a fresh impact check after the owner resolves the conflict.
   dateReview?.close();
-  if (!plan || revision !== latest.revision) return review(subject, latest);
+  const draft = alignDestinations(pending, latest.destinations);
+  if (!plan || revision !== latest.revision) return review(subject, latest, draft);
   const target = locateDraft(draft, latest);
-  if (target.blocked || (target.confirmInsert && !consent?.checked)) return review(subject, latest);
+  if (target.blocked || (target.confirmInsert && !consent?.checked)) return review(subject, latest, draft);
   const form = currentForm(latest, draft, target);
   restore(form, plan.patch(selected));
   const fields = snapshot(form, latest);

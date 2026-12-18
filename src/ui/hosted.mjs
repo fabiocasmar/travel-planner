@@ -1,3 +1,4 @@
+import { mountPoll } from '../../cloud/sync/polls.mjs';
 import { mountStreets } from './street-map.mjs';
 import { confirmSavedSignOut } from '../../cloud/sync/offline.mjs';
 import { mountActivity } from '../../cloud/sync/activity.mjs';
@@ -57,7 +58,10 @@ function setup({ home, isEditing }) {
   window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
 }
 
-function sharing(container, tripId, readTrip, openTrip) {
+function sharing(container, tripId, readTrip, openTrip, pollApplied, pollFailed) {
+  // Sharing controls can outlive a same-trip save. Read the displayed
+  // days and revision at review time, then pin the submitted decision.
+  const readRevision = () => readTrip()?.revision;
   const controls = el('div', null, 'sharing');
   const shared = button(t('Open shared view'), async () => {
     shared.disabled = true;
@@ -79,8 +83,14 @@ function sharing(container, tripId, readTrip, openTrip) {
   const group = el('div', null, 'trip-sharing');
   const activity = el('div', null, 'history-control');
   mountActivity(activity, input => request({ action: 'history', tripId, input }));
-  activity.prepend(versionsButton(request, tripId, () => readTrip()?.revision, openTrip));
-  group.append(controls, activity);
+  activity.prepend(versionsButton(request, tripId, readRevision, openTrip));
+  const polls = el('div', null, 'history-control');
+  mountPoll(polls, {
+    role: 'owner', trip: readTrip, request: input => request({ action: 'poll', tripId, input }),
+    applied: (revision, panel) => pollApplied(tripId, revision, panel),
+    applyFailed: pollFailed,
+  });
+  group.append(controls, activity, polls);
   container.append(group);
 }
 
