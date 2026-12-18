@@ -28,7 +28,12 @@ function el(tag, text, className) {
 function action(label, click, name) {
   const button = el('button', label);
   if (name) button.setAttribute('aria-label', name);
-  button.onclick = click;
+  // WebKit may activate a button without focusing it. Establish focus at
+  // activation so a later body focus means the guest has moved on.
+  button.onclick = event => {
+    if (panel.contains(button)) button.focus({ preventScroll: true });
+    return click(event);
+  };
   return button;
 }
 
@@ -113,9 +118,26 @@ function begin(fields) {
   else focusDraft();
 }
 
+// File proposals specify an absolute slot. Manual choices instead refer
+// to the stop that should follow the moved visit, or to the current end.
+function moveSlot() {
+  const destination = state.trip.days.find(day => day.dayId === draft.dayId);
+  const others = destination?.visits.filter(visit => visit.visitId !== draft.visitId) ?? [];
+  const completed = new Set(state.trip.visitFacts.map(fact => fact.visitId));
+  let index = draft.index;
+  if (draft.manual) {
+    const anchor = draft.beforeVisitId;
+    if (!destination || completed.has(anchor)) index = -1;
+    else index = anchor == null ? others.length : others.findIndex(visit => visit.visitId === anchor);
+  }
+  return { destination, others, completed, index };
+}
+
 function boundMove() {
   const { revision, currentVersionId, ...revisions } = draft.base;
-  const { visitId, dayId, index } = draft;
+  const { visitId, dayId } = draft;
+  const { index } = moveSlot();
+  if (index < 0) return null;
   return {
     schemaVersion: 1, tripId: state.trip.tripId, parentVersionId: currentVersionId, ...revisions,
     idempotencyKey: crypto.randomUUID(),
@@ -123,13 +145,35 @@ function boundMove() {
   };
 }
 
+// A reply can resize the draft above the itinerary or rebuild the plan.
+// Keep a visible reading position by record identity, without moving focus.
+const readingTargets = new Map();
+function readingTarget(id, node) {
+  readingTargets.set(id, node);
+  return node;
+}
+
+function readingPosition() {
+  const id = draft?.reading;
+  if (!id || document.activeElement !== document.body) return;
+  const before = readingTargets.get(id)?.getBoundingClientRect();
+  if (!before || before.bottom <= 0 || before.top >= innerHeight) return;
+  return () => {
+    const after = readingTargets.get(id)?.getBoundingClientRect();
+    if (after && document.activeElement === document.body) window.scrollBy(0, after.top - before.top);
+  };
+}
+
 function refreshReview() {
-  const here = panel.contains(document.activeElement) || document.activeElement === document.body;
+  const here = panel.contains(document.activeElement);
+  const resume = readingPosition();
   renderDraft();
   if (here) focusDraft();
+  else resume?.();
 }
 
 async function preview(proposal = boundMove()) {
+  if (!proposal) return render();
   const current = draft;
   current.loading = true;
   current.error = '';
@@ -137,10 +181,10 @@ async function preview(proposal = boundMove()) {
   try {
     const result = await client.preview(proposal);
     if (draft !== current) return;
-    if (result.replayed) current.error = 'Already applied. Close this draft.';
+    if (result.replayed) reportDraftError(current, 'Already applied. Close this draft.');
     else current.preview = result;
   } catch {
-    current.error = 'Cannot review this version. Check the latest trip and recompute.';
+    reportDraftError(current, 'Cannot review this version. Check the latest trip and recompute.');
     current.conflict = true;
   } finally {
     if (draft === current) {
@@ -183,9 +227,9 @@ async function compareDelay() {
     current.report = await client.delay(current.base, current.query);
   } catch (error) {
     current.conflict = error.status === 409;
-    current.error = error.protectedDetails ? 'This change affects protected details. Ask the owner to review it.'
+    reportDraftError(current, error.protectedDetails ? 'This change affects protected details. Ask the owner to review it.'
       : current.conflict ? 'The plan changed. Check the latest day before comparing again.'
-      : 'Cannot compare. Check the connection, upcoming departure, delay and saved route settings.';
+      : 'Cannot compare. Check the connection, upcoming departure, delay and saved route settings.');
   } finally {
     if (draft === current) {
       current.loading = false;
@@ -272,31 +316,52 @@ function renderDelay(stale, waiting) {
   if (!waiting) controls.append(cancel);
 }
 
-function moveFields() {
+const moveErrorId = destination => destination ? 'move-position-error' : 'move-day-error';
+
+function moveFields(stale) {
   const days = state.trip.days.filter(day => day.scheduleEditable !== false);
   const picker = input(t('Move to day'), 'dayId', 'select',
     days.map(day => [day.dayId, t('Day ') + (day.offset + 1)]));
   const position = input(t('Position'), 'index', 'select', []);
   function populate() {
-    const visits = days.find(day => day.dayId === picker.value)?.visits ?? [];
-    const others = visits.filter(visit => visit.visitId !== draft.visitId);
+    const { destination, others, completed, index } = moveSlot();
     position.replaceChildren();
-    for (const [index, visit] of others.entries()) {
-      if (state.trip.visitFacts.some(fact => fact.visitId === visit.visitId)) continue;
-      position.add(new Option(t('Before ') + visit.name, index));
+    if (index < 0) {
+      const control = destination ? position : picker;
+      const prompt = destination ? t('Choose a position') : t('Choose a day from this trip.');
+      control.add(Object.assign(new Option(prompt, ''), { disabled: true }), 0);
+      control.value = '';
+      control.setAttribute('aria-invalid', 'true');
+      control.setAttribute('aria-describedby', moveErrorId(destination));
+      if (!destination) {
+        position.disabled = true;
+        return;
+      }
+    }
+    for (const [slot, visit] of others.entries()) {
+      if (!completed.has(visit.visitId)) position.add(new Option(t('Before ') + visit.name, slot));
     }
     position.add(new Option(t('Last'), others.length));
-    position.value = String(draft.index ?? others.length);
-    // The domain preserves an omitted index on the same day. Here the
-    // displayed default is Last, including on a one-day itinerary.
-    if (visits.length !== others.length && draft.index === undefined) draft.index = others.length;
+    position.value = index < 0 ? '' : String(index);
+  }
+  function selectAnchor(visitId, dayChanged = false) {
+    draft.beforeVisitId = visitId;
+    if (stale) {
+      // A changed choice needs a new preview. Recompute availability and
+      // keep keyboard focus on the field that initiated the change.
+      draft.preview = null;
+      draft.error = '';
+      render();
+    } else if (dayChanged) populate();
   }
   picker.oninput = () => {
     draft.dayId = picker.value;
-    draft.index = undefined;
-    populate();
+    selectAnchor(null, true);
   };
-  position.oninput = () => { draft.index = Number(position.value); };
+  position.oninput = () => {
+    if (position.value === '') return;
+    selectAnchor(moveSlot().others[Number(position.value)]?.visitId ?? null);
+  };
   populate();
 }
 
@@ -316,10 +381,18 @@ panel.addEventListener('input', ({ target }) => {
   byId('draft-error')?.remove();
 });
 
+// Only a new error gets a live announcement. Background renders retain
+// the visible text and field relation. Rejected writes use focus instead.
+function reportDraftError(current, message, announce = true) {
+  current.error = message;
+  current.announceError = announce;
+}
+
 function showDraftError() {
   const notice = el('p', feedback(draft.error), 'notice');
   notice.id = 'draft-error';
-  notice.role = 'alert';
+  if (draft.announceError) notice.role = 'alert';
+  draft.announceError = false;
   notice.tabIndex = -1;
   panel.append(notice);
   const invalid = [...panel.querySelectorAll('input,select')].find(control => control.name === draft.invalidField);
@@ -333,7 +406,7 @@ function renderDraft() {
   queueMicrotask(refreshValues);
   if (!draft) return clearDraft();
   if (state.refreshing && !state.showSavedDay) return hideDraft();
-  const { type, visitId, dayId, base, index } = draft;
+  const { type, visitId, dayId, base } = draft;
   // The resumed read may already contain this tab's unacknowledged write.
   // Only the replay receipt can settle that edit or establish a conflict.
   const stale = draft.conflict || (!state.pending && base.revision !== state.trip.revision);
@@ -359,7 +432,7 @@ function renderDraft() {
   if (type === 'reschedule') {
     const current = draft;
     return renderSchedule(panel, {
-      state, draft, client, el, command, input, stale, waiting, showDraftError,
+      state, draft, client, el, command, input, stale, waiting, reportDraftError, showDraftError,
       refresh() {
         if (draft === current) refreshReview();
       },
@@ -378,8 +451,10 @@ function renderDraft() {
     if (!state.trip.travelers) return clearDraft();
     return renderExpense(panel, {
       state, draft, client, input, stale, waiting, sharedPayment, parseAmount, showDraftError,
-      refresh() {
+      refresh(reply = false) {
         if (draft !== current) return;
+        if (draft.error) draft.announceError = true;
+        if (reply && !panel.contains(document.activeElement)) return refreshReview();
         renderDraft();
         const invalid = panel.querySelector('[aria-invalid=true]');
         if (invalid) invalid.focus();
@@ -395,7 +470,7 @@ function renderDraft() {
       },
     });
   }
-  const destination = type === 'move' ? state.trip.days.find(day => day.dayId === dayId) : undefined;
+  const { destination, index } = type === 'move' ? moveSlot() : {};
   const lockedMove = type === 'move' && (destination?.scheduleEditable === false
     || state.trip.days.some(day => day.scheduleEditable === false && day.visits.some(visit => visit.visitId === visitId)));
   if (lockedMove && !waiting) {
@@ -407,7 +482,7 @@ function renderDraft() {
   const delivered = position >= 0 && (index === undefined || position === index);
   // moveVisit removes the source before inserting at the requested index.
   const unavailable = index !== undefined &&
-    (!destination || index > destination.visits.length - (position >= 0 ? 1 : 0));
+    (!destination || index < 0 || index > destination.visits.length - (position >= 0 ? 1 : 0));
   let save, label;
   switch (type) {
     case 'edit':
@@ -421,17 +496,15 @@ function renderDraft() {
       };
       break;
     case 'move':
-      if (index !== undefined && destination && (!draft.manual || draft.preview)) {
+      if (draft.manual && (!draft.preview || stale)) moveFields(stale);
+      if (index !== undefined && destination && (!draft.manual || (draft.preview && !stale))) {
         panel.append(el('p', t('Day ') + (destination.offset + 1) + t(' · Position ') + (index + 1)));
       }
       if (draft.preview) {
-        comparison(draft.preview);
+        if (!draft.manual || !stale) comparison(draft.preview);
         label = t('Approve move');
         save = () => ({ type: 'approve', preview: draft.preview });
-      } else {
-        if (draft.manual) moveFields();
-        label = t('Review move');
-      }
+      } else label = t('Review move');
       break;
     case 'complete':
       input(t('Actual date'), 'actualDate', 'date');
@@ -483,7 +556,13 @@ function renderDraft() {
       break;
   }
   if (draft.error && !unavailable && !(stale && delivered)) showDraftError();
-  if (unavailable) {
+  if (unavailable && draft.manual) {
+    const notice = el('p', destination
+      ? t('The chosen position is unavailable. Choose another position before reviewing.')
+      : t('The chosen day is no longer in this trip. Choose another day.'), 'notice');
+    notice.id = moveErrorId(destination);
+    panel.append(notice);
+  } else if (unavailable) {
     panel.append(el('p', t('Position ') + (index + 1) + t(' is no longer available. Cancel this draft and review a revised proposal.'), 'notice'));
   }
   if (stale) {
@@ -529,7 +608,7 @@ function renderDraft() {
       if (type === 'move' && !draft.preview) return void preview();
       void client.apply(save(), base);
     } catch (error) {
-      draft.error = error.message;
+      reportDraftError(draft, error.message);
       draft.invalidField = type === 'complete' ? 'actualDate' : type === 'settlement' ? 'amount' : 'name';
       renderDraft();
       panel.querySelector('[aria-invalid]')?.focus();
@@ -543,30 +622,64 @@ function renderDraft() {
   if (waiting) for (const control of panel.querySelectorAll('button,input,select')) control.disabled = true;
 }
 
+let proposalErrorScope;
+let fileAttempt = 0;
 function reviewFile() {
+  const scope = state.scope;
+  const tripId = state.trip.tripId;
   const wrapper = el('label', t('Review proposal file'));
   const file = el('input');
   file.type = 'file';
   file.id = 'shared-proposal';
   file.accept = '.json,application/json';
+  const notice = el('small');
+  notice.id = 'shared-proposal-error';
+  function describe(input, message, announce) {
+    input.setAttribute('aria-invalid', 'true');
+    input.setAttribute('aria-describedby', message.id);
+    if (announce) message.role = 'alert';
+    message.hidden = false;
+    message.textContent = t('Choose a single move proposal for this trip.');
+  }
+  notice.hidden = true;
+  if (proposalErrorScope === scope && scope) describe(file, notice, false);
   file.onchange = async () => {
     const source = file.files[0];
     if (!source) return;
+    file.value = '';
+    const attempt = ++fileAttempt;
+    const current = () => attempt === fileAttempt && state.scope === scope && state.trip?.tripId === tripId
+      && state.role !== 'viewer' && !draft && !state.pending && !state.refreshing && !state.trip.offlineDay;
+    proposalErrorScope = null;
+    file.removeAttribute('aria-invalid');
+    file.removeAttribute('aria-describedby');
+    notice.hidden = true;
+    notice.removeAttribute('role');
+    notice.textContent = '';
     try {
       if (source.size > 1024 * 1024) throw new Error();
       const proposal = JSON.parse(await source.text());
-      if (proposal.tripId !== state.trip.tripId || proposal.operations?.length !== 1
+      if (!current()) return;
+      if (proposal.tripId !== tripId || proposal.operations?.length !== 1
         || proposal.operations[0]?.type !== 'moveVisit') throw new Error();
       const { visitId, dayId, index } = proposal.operations[0];
       if (index !== undefined && (!Number.isSafeInteger(index) || index < 0)) throw new Error();
       begin({ type: 'move', title: () => t('Review move'), visitId, dayId, index });
       await preview(proposal);
     } catch {
-      wrapper.append(el('small', t('Choose a single move proposal for this trip.')));
+      if (!current()) return;
+      proposalErrorScope = scope;
+      // A language change or background refresh may have rebuilt
+      // the picker while the browser read the selected file.
+      const input = byId('shared-proposal');
+      const message = byId('shared-proposal-error');
+      if (input && message) describe(input, message, true);
     }
   };
   wrapper.append(file);
-  return wrapper;
+  const group = document.createDocumentFragment();
+  group.append(wrapper, notice);
+  return group;
 }
 
 function itinerary(day, editable) {
@@ -576,7 +689,8 @@ function itinerary(day, editable) {
   const completed = new Set(trip.visitFacts.map(fact => fact.visitId));
   const reorder = visits.filter(visit => !completed.has(visit.visitId)).length > 1;
   const section = el('section');
-  section.append(el('h2', [t('Day ') + number, calendarDate(date)].filter(Boolean).join(' · ')));
+  const heading = el('h2', [t('Day ') + number, calendarDate(date)].filter(Boolean).join(' · '));
+  section.append(readingTarget('day:' + dayId, heading));
   if (day.scheduleEditable === false) section.append(el('small', t('Schedule changes are unavailable on this day.')));
   for (const visit of visits) {
     const { visitId, name, time, location, fixed } = visit;
@@ -604,7 +718,7 @@ function itinerary(day, editable) {
         row.append(tools);
       }
     }
-    section.append(row);
+    section.append(readingTarget('visit:' + visitId, row));
   }
   const bookings = trip.reservations?.filter(r => r.dayId === dayId) ?? [];
   if (bookings.length) section.append(el('h2', t('Reservations')));
@@ -612,8 +726,10 @@ function itinerary(day, editable) {
     section.append(el('p', [r.name, t(r.status), calendarDate(r.date), r.time, r.timeZone].join(' · ')));
   }
   const payments = trip.expenses?.filter(e => e.dayId === dayId) ?? [];
-  if (payments.length) section.append(el('h2', t('Paid')));
-  for (const item of payments) section.append(paymentDetails(trip, item));
+  if (payments.length) section.append(readingTarget('paid:' + dayId, el('h2', t('Paid'))));
+  for (const item of payments) {
+    section.append(readingTarget('expense:' + item.expenseId, paymentDetails(trip, item)));
+  }
   if (editable && !trip.offlineDay) {
     const tools = el('div', null, 'line');
     if (day.scheduleEditable !== false) tools.append(trigger(t('Add activity'), {
@@ -648,6 +764,7 @@ function render() {
   };
   suspendedFocus = undefined;
   openers.clear();
+  readingTargets.clear();
   // The guest preview may contain another spending breakdown. Only
   // restore the current trip's disclosure, never a previous role's data.
   const scope = state.trip && state.scope + ':' + state.role + ':' + state.trip.tripId;
@@ -699,10 +816,13 @@ function renderPage() {
     return hideDraft();
   }
   if (!trip) {
+    proposalErrorScope = null;
+    fileAttempt++;
     clearDraft();
     signOut.hidden = ['closed', 'denied', 'signingOut', 'signedOut', 'signOutIncomplete'].includes(phase);
     return;
   }
+  if (role === 'viewer' || state.scope !== proposalErrorScope) proposalErrorScope = null;
   if (role === 'viewer') clearDraft();
   if (change) status.append(el('span', t(change)));
   const meta = el('div', null, 'line');
@@ -732,7 +852,7 @@ function renderPage() {
     const pending = el('section');
     pending.append(el('h2', t('Pending visits')));
     for (const name of trip.pendingVisits) pending.append(el('p', name));
-    plan.append(pending);
+    plan.append(readingTarget('pending-visits', pending));
   }
   renderDraft();
 }
@@ -767,7 +887,8 @@ export function mountSharedTrip({
     onChange(next) {
       const submitted = state?.pending && next.phase === 'confirmed' && draft;
       const reviewed = ['conflict', 'rejected'].includes(state?.phase) && next.phase === 'confirmed';
-      const here = panel.contains(document.activeElement) || document.activeElement === document.body;
+      const here = panel.contains(document.activeElement);
+      const resume = readingPosition();
       if (submitted) clearDraft();
       if (!draft && state?.pending?.operation.type === 'complete' && ['conflict', 'rejected'].includes(next.phase)) {
         rejectedCompletion = state.pending;
@@ -780,8 +901,8 @@ export function mountSharedTrip({
       }
       if (draft && next.phase === 'conflict') draft.conflict = true;
       if (draft && next.phase === 'rejected') {
-        draft.error = next.protectedDetails ? 'This change affects protected details. Ask the owner to review it.'
-          : 'The change was rejected. Check your draft.';
+        reportDraftError(draft, next.protectedDetails ? 'This change affects protected details. Ask the owner to review it.'
+          : 'The change was rejected. Check your draft.', false);
         if (['delay', 'expense', 'reschedule'].includes(draft.type)) draft.conflict = true;
       }
       // A rejected edit triggers a scoped re-read. Keep the owner inputs
@@ -809,7 +930,7 @@ export function mountSharedTrip({
         const error = byId('draft-error');
         if (error) error.focus();
         else focusDraft();
-      }
+      } else resume?.();
     },
   });
   signOut.onclick = () => client.signOut().catch(() => {
@@ -820,6 +941,14 @@ export function mountSharedTrip({
   });
   const visibility = () => client.setHidden(document.hidden);
   const { signal } = events;
+  document.addEventListener('pointerup', event => {
+    if (!draft) return;
+    draft.reading = undefined;
+    if ((!draft.loading && !state.pending) || panel.contains(event.target)) return;
+    // WebKit can leave the waiting heading focused after tapping plain text.
+    if (panel.contains(document.activeElement)) document.activeElement.blur();
+    draft.reading = [...readingTargets].find(([, node]) => node.contains(event.target))?.[0];
+  }, { signal });
   window.addEventListener('online', client.connected, { signal });
   window.addEventListener('offline', client.disconnected, { signal });
   window.addEventListener('pagehide', client.close, { signal });

@@ -305,32 +305,32 @@ export function showTrip(container, trip, index, { home, save, duplicate, remove
     jump.setAttribute('aria-controls', map.id);
     toolbar.insertBefore(jump, toolbar.lastElementChild);
   }
-  const sections = [['Plan', visits]];
+  const sections = [['plan', t('Plan'), visits]];
   if (day.date) {
     const expenses = section(t('Expenses'), trip.currency && button(t('Add expense'), () => expenseForm(trip, day, persist)));
     expenses.append(trip.currency ? renderLedger(trip, day, persist)
       : el('p', t('Choose a currency in Edit trip to record expenses.')));
     grid.append(visits, expenses);
     container.append(grid, renderReservations(trip, day, save), renderWeather(trip, day, preferences));
-    sections.push(['Costs', expenses]);
+    sections.push(['costs', t('Costs'), expenses]);
   } else {
     container.append(visits);
   }
   container.append(route);
-  sections.push(['Route', route]);
+  sections.push(['route', t('Route'), route]);
   if (forecast) {
     container.append(forecast);
-    sections.push(['Forecast', forecast]);
+    sections.push(['forecast', t('Forecast'), forecast]);
   }
   container.append(settings);
-  sections.push(['Trip', settings]);
-  for (const [label, panel] of sections) {
+  sections.push(['trip', t('Trip'), settings]);
+  for (const [id, label, panel] of sections) {
     const heading = panel.querySelector('h2');
     heading.tabIndex = -1;
-    heading.id = 'heading-' + label.toLowerCase();
-    panel.id = 'section-' + label.toLowerCase();
+    heading.id = 'heading-' + id;
+    panel.id = 'section-' + id;
     panel.setAttribute('aria-labelledby', heading.id);
-    const shortcut = button(t(label), () => {
+    const shortcut = button(label, () => {
       heading.focus({ preventScroll: true });
       panel.scrollIntoView({ block: 'start' });
     }, 'quiet');

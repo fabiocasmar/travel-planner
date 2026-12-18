@@ -550,7 +550,6 @@ export function createCloudTrips(access) {
       if (pendingWrites.get(slot) === turn.promise) pendingWrites.delete(slot);
     }
   }
-
   return {
     async migrate(token, input) {
       const copy = sharedCopy(input);

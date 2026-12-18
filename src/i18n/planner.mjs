@@ -2,6 +2,7 @@ import { domain } from './domain.mjs';
 
 export const planner = Object.fromEntries([
   ...Object.entries(domain),
+  ["An earlier edit was saved. Reopen this trip from My trips before making another change.", "Se guardó un cambio anterior. Vuelve a abrir este viaje desde Mis viajes antes de realizar otro cambio."],
   ["Retry", "Reintentar"],
   ["Redacted activity names are saved as “Unnamed activity”.", "Los nombres ocultos se guardan como “Unnamed activity” (actividad sin nombre)."],
   [" ({0} selected)", " ({0} seleccionados)"],
@@ -995,7 +996,6 @@ export const planner = Object.fromEntries([
   ["Upcoming", "Próximos"],
   ["Update option", "Actualizar opción"],
   ["Update weather", "Actualizar pronóstico"],
-  ["Use Reconcile charge to change the recorded amount or date.", "Usa Conciliar cargo para cambiar el importe o la fecha registrados."],
   ["Use a public HTTPS page without login or tracking details. Recheck the evidence after edits.", "Usa una página HTTPS pública sin datos de acceso ni rastreo. Vuelve a verificar la información después de editar."],
   ["Use a public HTTPS page without query or fragment. Saved privately for this trip.", "Usa una página HTTPS pública sin parámetros ni fragmentos. Se guarda de forma privada para este viaje."],
   ["Use a public source name or HTTPS page. Exclude personal details and account links.", "Indica el nombre de una fuente pública o una página HTTPS. Omite datos personales y enlaces de cuentas."],
@@ -1082,11 +1082,8 @@ export const planner = Object.fromEntries([
   ["Choose activities from the displayed itinerary. Review names, locations and times before sharing. Notes, payments and confirmation codes stay out of the file.", "Elige actividades del itinerario. Revisa los nombres, los lugares y las horas antes de compartir. El archivo excluye las notas, los pagos y los códigos de confirmación."],
   ["Export calendar", "Exportar calendario"],
   ["Download .ics", "Descargar .ics"],
-  ["Choose at least one activity.", "Elige al menos una actividad."],
   ["Open the planner over HTTPS or from the local file to export.", "Para exportar, abre el planificador mediante HTTPS o desde el archivo local."],
   ["Could not create the calendar file. Check the itinerary and try again.", "No se pudo crear el archivo de calendario. Revisa el itinerario y vuelve a intentarlo."],
-  ["Check the selected activities and their local times.", "Revisa las actividades seleccionadas y sus horas locales."],
-  ["Check your device date.", "Revisa la fecha de tu dispositivo."],
   ["Today", "Hoy"],
   ["Tomorrow", "Mañana"],
   ["In {0} days", "En {0} días"],
@@ -1132,6 +1129,4 @@ export const planner = Object.fromEntries([
   ["Copy saved. Open My trips to find it.", "Copia guardada. Abre Mis viajes para encontrarla."],
   ["Copy saved. Reload My trips to see it.", "Copia guardada. Vuelve a cargar Mis viajes para verla."],
   ["This copy already exists. Check My trips or choose another name.", "Esta copia ya existe. Revisa Mis viajes o elige otro nombre."],
-  ["Choose a date or leave it blank and review the copy options.", "Elige una fecha o déjala en blanco y revisa las opciones de la copia."],
-  ["Remove contact or booking details from the copy name.", "Elimina los datos de contacto o reserva del nombre de la copia."],
 ]);

@@ -143,11 +143,12 @@ for (const language of ['en', 'es']) {
     t.after(() => browser.close());
     const page = await browser.newPage({ viewport: { width: 320, height: 600 }, hasTouch: true });
     page.setDefaultTimeout(5000);
+    const invitations = [['Hill', 'editor'], ['Bay', 'editor'], ['Open to edit', 'viewer']];
     await page.route('**/*', route => {
       const { pathname, origin: requestOrigin } = new URL(route.request().url());
       assert.equal(requestOrigin, origin);
       if (pathname === '/planner/api') return route.request().postDataJSON().action === 'list'
-        ? route.fulfill({ json: { trips: ['Hill', 'Bay'].map(title => ({ title, role: 'editor', tripId: title })) } })
+        ? route.fulfill({ json: { trips: invitations.map(([title, role]) => ({ title, role, tripId: title })) } })
         : route.fulfill({ status: 409 });
       const files = {
         '/guest/': '../guest.html', '/guest/guest.js': '../guest.mjs', '/shared/style.css': '../sync/style.css',
@@ -160,14 +161,23 @@ for (const language of ['en', 'es']) {
         body: readFileSync(new URL(file, import.meta.url)) });
     });
     await page.goto(origin + '/guest/');
-    await page.locator('#language').selectOption(language);
-    const buttons = page.getByRole('button', { name: text('Open to edit'), exact: true });
-    await buttons.last().waitFor();
-    assert.equal((await treeNode(page, 'button', text('Open to edit'))).description, 'Hill');
+    await page.locator('#trips button').last().waitFor();
+    for (const locale of [language === 'en' ? 'es' : 'en', language]) {
+      await page.locator('#language').selectOption(locale);
+      for (const [title, role] of invitations) {
+        const label = role === 'editor' ? 'Open to edit' : 'View trip';
+        const action = locale === 'es' ? shared[label] : label;
+        const name = action + ' · ' + title;
+        const node = await treeNode(page, 'button', name);
+        assert.ok(!node.description);
+        assert.equal(await page.getByRole('button', { name, exact: true }).innerText(), action);
+      }
+    }
     await scale(page);
-    await buttons.last().tap();
+    const button = page.getByRole('button', { name: text('Open to edit') + ' · Bay', exact: true });
+    await button.tap();
     await page.getByText(text('Could not open this trip. Refresh to check access.')).waitFor();
-    await focused(buttons.last());
+    await focused(button);
     await scale(page, 'zoom');
   });
 }
@@ -284,4 +294,58 @@ test('a dismissed Spanish copy hands focus to the section while its action remai
   await page.getByText(planner['Could not confirm the copy. Check My trips before trying again.']).waitFor();
   await focused(target);
   assert.ok(await duplicate.isEnabled());
+});
+
+test('an invalid invitation stays described across language changes without shifting the desktop controls', async t => {
+  const { page, url, button } = await setup(t);
+  await page.route('**/planner/api', route => route.request().postDataJSON().action === 'invitations'
+    ? route.fulfill({ json: { members: [] } }) : route.fallback());
+  await page.goto(url);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await button('Manage access').click();
+  const form = page.locator('.sharing form');
+  const field = form.locator('input[type=email]');
+  const controls = form.locator('input[type=email], select, button.primary');
+  // Native validation may scroll the form into view. Compare field
+  // placement within the grid. The action row follows the new message.
+  const row = () => controls.evaluateAll(nodes => {
+    const form = nodes[0].form.getBoundingClientRect();
+    return nodes.map(node => {
+      const rect = node.getBoundingClientRect();
+      return [rect.left - form.left, rect.width, rect.bottom - form.top];
+    });
+  });
+  await field.fill('missing');
+  const before = await row();
+  assert.equal(before.length, 3);
+  const native = await field.evaluate(node => node.validationMessage);
+  await button('Invite').click();
+  const notice = form.locator('.field-error');
+  await notice.waitFor();
+  const after = await row();
+  assert.equal(before[0][2], before[1][2]);
+  assert.deepEqual(after.slice(0, 2), before.slice(0, 2));
+  assert.deepEqual(after[2].slice(0, 2), before[2].slice(0, 2));
+  assert.ok(await notice.evaluate(node => {
+    const note = node.getBoundingClientRect();
+    const form = node.closest('form');
+    return note.top >= form.querySelector('input[type=email]').getBoundingClientRect().bottom
+      && note.bottom <= form.querySelector('.access-choices').getBoundingClientRect().top
+      && note.bottom < form.querySelector('button.primary').getBoundingClientRect().top;
+  }));
+  const link = await field.getAttribute('aria-describedby');
+  assert.ok(link.includes(await notice.getAttribute('id')));
+  for (const language of ['es', 'en']) {
+    await page.locator('#language').selectOption(language);
+    assert.equal(await field.getAttribute('aria-invalid'), 'true');
+    assert.equal(await field.getAttribute('aria-describedby'), link);
+    const explanation = language === 'es' ? planner['Enter a valid email address.'] : native;
+    assert.equal(await notice.innerText(), explanation);
+    assert.equal(await field.evaluate(node => node.validationMessage), explanation);
+    await fits(page);
+  }
+  await field.fill(['guest', 'example.invalid'].join('@'));
+  assert.equal(await notice.count(), 0);
+  assert.equal(await field.getAttribute('aria-invalid'), null);
+  assert.equal(await field.evaluate(node => node.validity.valid), true);
 });

@@ -135,7 +135,10 @@ function ambiguous(value) {
 }
 
 export function refreshAmounts(draft) {
-  const convert = value => /^\d+[.,]\d*$/.test(value) ? decimalText(value.replace(',', '.')) : value;
+  const convert = value => {
+    const trimmed = value.trim();
+    return /^\d+[.,]\d*$/.test(trimmed) ? decimalText(trimmed.replace(',', '.')) : value;
+  };
   if (!draft.invalidSeparator) draft.amount = convert(draft.amount);
   for (const [id, value] of draft.exact ?? []) if (!draft.invalidShares.has(id)) draft.exact.set(id, convert(value));
 }
@@ -284,7 +287,7 @@ export function renderExpense(panel, { state, draft, client, input, stale, waiti
         }
       } finally {
         draft.loading = false;
-        refresh();
+        refresh(true);
       }
     }, true));
   }

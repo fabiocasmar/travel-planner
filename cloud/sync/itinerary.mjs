@@ -50,7 +50,7 @@ function describe(trip, fields) {
 }
 
 export function renderSchedule(panel, {
-  state, draft, client, el, input, command, stale, waiting, refresh, cancel, rebase, showDraftError,
+  state, draft, client, el, input, command, stale, waiting, refresh, cancel, rebase, reportDraftError, showDraftError,
 }) {
   const { trip } = state;
   const source = trip.days.find(day => day.visits.some(visit => visit.visitId === draft.visitId));
@@ -93,8 +93,9 @@ export function renderSchedule(panel, {
     for (const message of [...blockers, ...warnings]) notice(message);
     if (!blockers.length && operation) {
       const submit = button('schedule-save', 'Save schedule', () => {
-        if (submit.disabled) return;
-        submit.disabled = true;
+        // apply synchronously replaces this button with the pending view.
+        // Keep focus until then and ignore a second click on the old node.
+        if (submit.disabled || !submit.isConnected) return;
         void client.apply({ ...operation, confirmed: true }, draft.base);
       });
       submit.disabled = !online || (warnings.length > 0 && !draft.accepted);
@@ -140,7 +141,7 @@ export function renderSchedule(panel, {
       if (draft.loading || !picker.reportValidity() || !duration.reportValidity()) return;
       const patch = changes(draft);
       if (draft.dayId === draft.original.dayId && Object.keys(patch).length === 0) {
-        draft.error = 'Change a schedule detail before reviewing.';
+        reportDraftError(draft, 'Change a schedule detail before reviewing.');
         return refresh();
       }
       draft.loading = true;
@@ -153,8 +154,8 @@ export function renderSchedule(panel, {
         });
       } catch (error) {
         if (error.status === 409) draft.conflict = true;
-        else draft.error = error.status === 422 ? 'Check your details or ask the owner about protected stops.'
-          : 'Could not review the schedule. Reconnect and try again.';
+        else reportDraftError(draft, error.status === 422 ? 'Check your details or ask the owner about protected stops.'
+          : 'Could not review the schedule. Reconnect and try again.');
       } finally {
         draft.loading = false;
         refresh();
