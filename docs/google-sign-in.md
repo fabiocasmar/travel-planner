@@ -41,6 +41,31 @@ link. A trip ID in the link only selects from authorized trips. Use the
 primary Google address, without a forwarding alias. If an invitation was
 added after signing in, sign out and sign back in with the invited account.
 
+## Recover an unfinished form
+
+While creating or editing a trip, activity or expense, wait for **Draft saved
+in this tab** before reloading. After a session expires, sign in again as the
+same owner in the same tab. Open the original trip if prompted. Choose
+**Recover draft**, check your entries and save. Select profile fields and
+confirm any warnings again. If the saved trip changed, use **Review draft**
+to compare and copy the details you still need. Check for a saved trip or
+payment before entering it again.
+
+The tab can hold one encrypted draft per owner for 30 minutes after the last
+successful draft update. Another form cannot replace it. **Discard draft**,
+canceling the original editor or saving successfully removes that draft.
+Explicit sign-out clears draft access for tabs in this browser profile.
+It leaves other browsers and devices signed in with their own drafts.
+Automatic login expiry lets the same owner sign in again to recover the form.
+
+If **Draft recovery unavailable** appears, keep the form open and save
+manually. A failed draft update discards the earlier copy when storage
+permits. Check recovered values before saving. If sign-out is unconfirmed,
+retry it before leaving the device. Recovery depends on browser cookies,
+tab storage and encryption. Closing the tab, switching devices or leaving
+before encryption finishes can lose recent edits. Only **Saved to cloud**
+confirms that the trip was updated.
+
 ## Invite or remove someone
 
 The owner opens **Manage access**, enters the exact Google account email,

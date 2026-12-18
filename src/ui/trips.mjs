@@ -23,7 +23,7 @@ import { button, decimal, editor, el, field, money, select } from './controls.mj
 const parts = text => text ? text.split(',').map(value => value.trim()) : [];
 
 
-export function tripForm(trip, idea, save, preferences) {
+export function tripForm(trip, idea, save, preferences, recovered) {
   const currency = field('Currency', 'currency', trip?.currency, { maxLength: 3 });
   currency.querySelector('input').setAttribute('list', 'currencies');
   const people = field('Travelers', 'travelers', trip?.participants.map(p => p.name).join(', '),
@@ -45,6 +45,9 @@ export function tripForm(trip, idea, save, preferences) {
   if (chooser.hasChildNodes()) inputs.push(chooser);
   const title = trip ? 'Edit trip' : idea ? 'Save an idea' : 'Create my trip';
   const submit = trip ? 'Save changes' : idea ? 'Save idea' : 'Create trip';
+  // Keep insert-only retries on the original ID even after a lost response.
+  const tripId = trip?.tripId ?? recovered?.tripId ?? (site.drafts && crypto.randomUUID());
+  const persist = !trip && tripId ? (next, ...args) => save({ ...next, tripId }, ...args) : save;
   editor(title, submit, inputs, data => {
     const currency = data.currency.trim().toUpperCase();
     const input = {
@@ -52,8 +55,8 @@ export function tripForm(trip, idea, save, preferences) {
       currency, budgetMinor: data.budget.trim() ? parseAmount(data.budget, currency) : null,
       participants: parts(data.travelers),
     };
-    return savePlan(trip, input, data, save, selected());
-  });
+    return savePlan(trip, input, data, persist, selected());
+  }, site.drafts?.watch({ kind: 'trip', tripId, revision: trip?.revision ?? 0, idea }, recovered));
 }
 
 function section(heading, action) {

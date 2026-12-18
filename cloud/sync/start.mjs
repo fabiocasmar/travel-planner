@@ -1,5 +1,6 @@
 import { createOfflineDay } from './offline-ui.mjs';
 import { mountSharedTrip } from './app.mjs';
+import { syncRequest } from './client.mjs';
 
 const accessPanel = document.createElement('div');
 let accessScope, unmountAccess;
@@ -169,6 +170,52 @@ function mountChat(container, { state, client }) {
 
 const offline = await createOfflineDay();
 if (offline.planner) {
+  let owner = false, signOut;
+  offline.request = async (action, ...args) => {
+    try {
+      return await syncRequest(action, ...args);
+    } catch (error) {
+      // The shared API cannot authorize an expired session. Only an explicit
+      // owner sign-out may use the host's same-origin logout in that case.
+      if (action !== 'signOut' || !owner || error.status !== 401) throw error;
+      const response = await fetch('/logout', { method: 'POST', credentials: 'same-origin', redirect: 'error' });
+      if (response.status !== 204) throw error;
+      return { ended: true };
+    }
+  };
+  const clearDraft = () => {
+    try {
+      // Only the originating owner's opaque slot can be removed here.
+      const slot = sessionStorage.getItem('planner-owner-sign-out');
+      if (slot?.startsWith('planner-draft:v1:')) sessionStorage.removeItem(slot);
+      sessionStorage.removeItem('planner-owner-sign-out');
+    } catch { /* Blocked tab storage must not suppress the sign-out signal. */ }
+  };
+  const signal = 'planner-owner-sign-out';
+  const otherTabSignedOut = () => {
+    if (!owner) return;
+    clearDraft();
+    location.replace('/');
+  };
+  try {
+    signOut = new BroadcastChannel(signal);
+    signOut.onmessage = event => { if (event.data === 'signedOut') otherTabSignedOut(); };
+  } catch { /* Storage events can still reach active tabs. */ }
+  window.addEventListener('storage', event => {
+    if (event.key === signal && event.newValue === 'signedOut') otherTabSignedOut();
+  });
+  offline.onChange = state => {
+    if (state.role) owner = state.role === 'owner';
+    if (!owner || state.phase !== 'signedOut') return;
+    clearDraft();
+    try {
+      if (signOut) return signOut.postMessage('signedOut');
+    } catch { /* Channel closed during navigation. */ }
+    try {
+      localStorage.setItem(signal, 'signedOut');
+      localStorage.removeItem(signal);
+    } catch { /* Logout already cleared this browser's draft cookie. */ }
+  };
   const library = document.createElement('button');
   library.type = 'button';
   library.textContent = 'My trips';

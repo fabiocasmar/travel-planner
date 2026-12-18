@@ -41,7 +41,7 @@ async function setup(t, assets = new Map([['index.html', 'Owner planner'], ['app
   const sessions = createPilotSessions({ db, key: randomBytes(32), now });
   assets.set('guest.html', readFileSync(new URL('../guest.html', import.meta.url)));
   assets.set('guest.js', readFileSync(new URL('../guest.mjs', import.meta.url)));
-  const google = createWorkspace({ db, auth, access, ownerUid, tripId, now, assets });
+  const google = createWorkspace({ db, auth, access, ownerUid, tripId, now, assets, draftSecret: randomBytes(32) });
   const { publicKey } = await generateKeyPair('ES256');
   const remote = { db, issuer: 'https://issuer.invalid', jwks: { keys: [await exportJWK(publicKey)] },
     bindingKey: randomBytes(32), exchangeKey: randomBytes(32).toString('base64url'), createConsent: createPilotConsent };
@@ -57,14 +57,18 @@ async function setup(t, assets = new Map([['index.html', 'Owner planner'], ['app
   await once(server, 'listening');
   t.after(async () => { server.closeAllConnections(); server.close(); await deleteApp(app); });
   function client() {
-    let cookie = '';
-    const send = async (path, data, from = origin) => {
+    const cookies = new Map();
+    const send = async (path, data, from = origin, cookie = [...cookies.values()].join('; ')) => {
       const result = await fetch('http://127.0.0.1:' + server.address().port + path, {
         headers: { host: 'trips.invalid', origin: from, 'Content-Type': 'application/json', cookie },
         method: data ? 'POST' : 'GET', body: JSON.stringify(data), redirect: 'manual',
       });
-      const changed = result.headers.get('set-cookie');
-      if (changed) cookie = changed.split(';')[0];
+      for (const value of result.headers.getSetCookie()) {
+        const pair = value.split(';')[0];
+        const name = pair.split('=')[0];
+        if (value.includes('Max-Age=0')) cookies.delete(name);
+        else cookies.set(name, pair);
+      }
       return result;
     };
     const api = value => send('/planner/api', value);
@@ -73,14 +77,320 @@ async function setup(t, assets = new Map([['index.html', 'Owner planner'], ['app
       assert.equal(response.status, 200, value.action);
       return response.json();
     };
-    return { send, api, json, login: token => send('/session', { token }) };
+    return { send, api, json, cookies, expireCookie: () => cookies.delete('__Host-pilot'), login: token => send('/session', { token }) };
   }
   const sweep = key => fetch('http://127.0.0.1:' + server.address().port + '/planner/expire-trash', {
     headers: key ? { Authorization: 'Bearer ' + key } : {},
   });
-  return { client, ownerUid, guest, outsider, tripId, sweep, cleanupSecret,
+  return { client, ownerUid, guest, outsider, tripId, sweep, cleanupSecret, ownerDoc: db.doc('plannerPrivate/' + ownerUid),
     items: db.collection('plannerTrash').doc(ownerUid).collection('items'), advance: (duration = 2000) => { clock += duration; } };
 }
+
+test('only the verified owner receives the same draft key after the session expires', async t => {
+  const { client, ownerUid, tripId, advance, guest, outsider, ownerDoc } = await setup(t);
+  const owner = client(), editor = client();
+  const read = { action: 'private' };
+  assert.equal((await owner.api(read)).status, 401);
+  const marker = '__Host-draft-reset';
+  const denied = await client().login(outsider);
+  assert.equal(denied.status, 403);
+  assert.deepEqual(denied.headers.getSetCookie(), []);
+  const initial = await owner.login(ownerUid);
+  assert.equal(initial.headers.getSetCookie().length, 2);
+  const draftCookie = initial.headers.getSetCookie().find(value => value.startsWith(marker + '='));
+  assert.match(draftCookie, /^__Host-draft-reset=[A-Za-z0-9_-]{43}; Path=\/; Secure; HttpOnly; SameSite=Strict$/);
+  const original = owner.cookies.get(marker);
+  const first = await owner.json(read);
+  assert.ok(typeof first.draftKey === 'string' && Buffer.from(first.draftKey, 'base64').length === 32);
+  assert.deepEqual(first.entries, []);
+  assert.equal(Object.hasOwn(await owner.json({ action: 'list' }), 'draftKey'), false);
+  await owner.json({ action: 'invitations', tripId, input: { action: 'invite', email: address(guest), role: 'editor' } });
+  advance();
+  await editor.login(guest);
+  assert.equal(editor.cookies.has(marker), false);
+  assert.equal((await editor.api(read)).status, 403);
+  assert.equal((await owner.send('/planner/api', read, origin, original)).status, 401);
+  const session = owner.cookies.get('__Host-pilot');
+  for (const value of [session, session + '; ' + marker + '=bad', [session, original, original].join('; ')]) {
+    const response = await owner.send('/planner/api', read, origin, value);
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.deepEqual(body.entries, []);
+    assert.equal(Object.hasOwn(body, 'draftKey'), false);
+    assert.equal(Object.hasOwn(body, 'draftScope'), false);
+  }
+  for (const session of [owner, editor]) {
+    const projection = await session.send('/shared/api', { action: 'load' });
+    assert.equal(projection.status, 200);
+    assert.ok(!(await projection.text()).includes(first.draftKey));
+  }
+  assert.equal((await owner.send('/logout', {}, 'https://elsewhere.invalid')).status, 403);
+  assert.equal((await editor.send('/logout', {})).status, 204);
+  assert.ok((await owner.json(read)).draftKey === first.draftKey);
+  advance(31 * 60000);
+  assert.equal((await owner.api(read)).status, 401);
+  owner.expireCookie();
+  const renewal = await owner.login(ownerUid);
+  assert.equal(renewal.headers.getSetCookie().length, 1);
+  assert.ok(owner.cookies.get(marker) === original);
+  assert.ok((await owner.json(read)).draftKey === first.draftKey);
+  const other = client();
+  await other.login(ownerUid);
+  const separate = await other.json(read);
+  assert.ok(separate.draftKey !== first.draftKey);
+  assert.ok(separate.draftScope === first.draftScope);
+  const before = (await ownerDoc.get()).data();
+  const logout = await owner.send('/logout', {});
+  assert.equal(logout.status, 204);
+  assert.ok(logout.headers.getSetCookie().includes(marker + '=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0'));
+  assert.equal(owner.cookies.size, 0);
+  assert.deepEqual((await ownerDoc.get()).data(), before);
+  assert.ok((await other.json(read)).draftKey === separate.draftKey);
+  await owner.login(ownerUid);
+  const renewed = await owner.json(read);
+  assert.ok(owner.cookies.get(marker) !== original);
+  assert.ok(renewed.draftKey !== first.draftKey && renewed.draftKey !== separate.draftKey);
+  assert.ok(renewed.draftScope === first.draftScope);
+  const { scope } = await (await owner.send('/shared/api', { action: 'load' })).json();
+  assert.equal((await owner.send('/shared/api', { action: 'signOut', scope, input: {} })).status, 200);
+  assert.equal(owner.cookies.size, 0);
+  assert.ok((await other.json(read)).draftKey === separate.draftKey);
+  assert.deepEqual((await ownerDoc.get()).data(), before);
+});
+
+test('failed session removal leaves both browser cookies intact until a successful retry', async t => {
+  const { client, ownerUid } = await setup(t);
+  const owner = client();
+  await owner.login(ownerUid);
+  const read = { action: 'private' };
+  const { draftKey } = await owner.json(read);
+  const failure = t.mock.method(DocumentReference.prototype, 'delete', async () => { throw new Error('Unavailable'); });
+  const denied = await owner.send('/logout', {});
+  failure.mock.restore();
+  assert.equal(denied.status, 503);
+  assert.deepEqual(denied.headers.getSetCookie(), []);
+  assert.equal(owner.cookies.size, 2);
+  assert.ok((await owner.json(read)).draftKey === draftKey);
+  assert.equal((await owner.send('/logout', {})).status, 204);
+  assert.equal(owner.cookies.size, 0);
+  assert.equal((await owner.api(read)).status, 401);
+});
+
+async function routeSession(page, session, drop, nativeCookies = false) {
+  // Route the synthetic HTTPS origin to our loopback edge with a real session.
+  await page.route('**/*', async route => {
+    const request = route.request(), url = new URL(request.url());
+    if (url.origin !== origin) return route.abort();
+    const data = request.method() === 'POST' ? request.postDataJSON() ?? {} : undefined;
+    try {
+      const cookie = nativeCookies ? (await request.headerValue('cookie')) ?? '' : undefined;
+      const response = await session.send(url.pathname, data, origin, cookie);
+      if (drop?.(data, response)) {
+        await response.text();
+        return route.abort();
+      }
+      const headers = {};
+      for (const key of ['content-type', 'content-security-policy']) {
+        if (response.headers.has(key)) headers[key] = response.headers.get(key);
+      }
+      if (nativeCookies) {
+        const set = response.headers.getSetCookie();
+        if (set.length) headers['set-cookie'] = set.join('\n');
+      }
+      await route.fulfill({ status: response.status, headers, body: await response.text() });
+    } catch { await route.abort().catch(() => {}); }
+  });
+}
+
+test('a signed-in owner recovers after expiry and can review a lost expense response without charging twice', async t => {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const { client, ownerUid, advance } = await setup(t, assets);
+  const owner = client();
+  await owner.login(ownerUid);
+  const { trip } = await owner.json({ action: 'save', expectedRevision: null,
+    trip: createTrip({ title: 'Holiday', currency: 'EUR', startDate: '2032-05-02', endDate: '2032-05-03' }) });
+  const url = origin + '/planner/#trip=' + trip.tripId;
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 375, height: 760 } });
+  page.setDefaultTimeout(8000);
+  const button = name => page.getByRole('button', { name, exact: true });
+  let lost = false;
+  await routeSession(page, owner, (data, response) => {
+    if (!lost && data?.action === 'save' && response.status === 200) return lost = true;
+  });
+  await page.goto(url);
+  await button('Add expense').click();
+  await page.getByLabel('Description').fill('Boat ride');
+  await page.getByLabel('Amount', { exact: true }).fill('15');
+  advance(31 * 60000);
+  await button('Save expense').click();
+  await page.waitForURL(origin + '/#trip=' + trip.tripId);
+  await owner.login(ownerUid);
+  await page.goto(url);
+  await button('Recover draft').click();
+  assert.equal(await page.getByLabel('Description').inputValue(), 'Boat ride');
+  await button('Save expense').click();
+  await page.getByRole('alert').filter({ hasText: /No response/ }).waitFor();
+  assert.ok(lost);
+  await page.reload();
+  await page.getByText(/trip changed/i).waitFor();
+  assert.equal(await button('Recover draft').count(), 0);
+  const saved = await owner.json({ action: 'load', tripId: trip.tripId });
+  assert.deepEqual(saved.trip.expenses.map(item => item.amountMinor), [1500]);
+  await button('Discard draft').click();
+  await button('Edit trip').click();
+  await page.getByLabel('Trip name').fill('Private unfinished title');
+  await page.getByText(/Draft saved in this tab/).waitFor();
+  await page.reload();
+  await button('Recover draft').waitFor();
+  await button('Open shared view').click();
+  await page.waitForURL(origin + '/shared/');
+  await page.getByRole('heading', { name: 'Holiday', level: 1 }).waitFor();
+  assert.equal(await page.getByText(/Private unfinished title/).count(), 0);
+  await button('Sign out').click();
+  await page.getByText('Signed out', { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => sessionStorage.length), 0);
+});
+
+test('signing out on one device leaves a second browser draft available after reload and reauthentication', async t => {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const { client, ownerUid, tripId, advance } = await setup(t, assets);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const url = origin + '/planner/#trip=' + tripId;
+  async function device() {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    page.setDefaultTimeout(7000);
+    const owner = client();
+    await routeSession(page, owner, undefined, true);
+    // A local sign-in page substitutes for the Google popup. Chromium
+    // accepts, sends and expires the actual host's Secure HttpOnly cookies.
+    await page.route(origin + '/test-login', route => route.fulfill({ contentType: 'text/html', body: '<main></main>' }));
+    const login = async () => {
+      await page.goto(origin + '/test-login');
+      const status = await page.evaluate(async token => (await fetch('/session', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }),
+      })).status, ownerUid);
+      assert.equal(status, 204);
+      assert.equal(await page.evaluate(() => document.cookie), '');
+      const cookies = await context.cookies();
+      assert.equal(cookies.length, 2);
+      for (const cookie of cookies) assert.ok(cookie.secure && cookie.httpOnly && cookie.sameSite === 'Strict');
+      await page.goto(url);
+      await page.getByRole('button', { name: 'Add activity' }).waitFor();
+    };
+    await login();
+    return { page, owner, login };
+  }
+  const first = await device(), second = await device();
+  const { page, owner } = second;
+  const button = name => page.getByRole('button', { name, exact: true });
+  await button('Add activity').click();
+  await page.getByLabel('Activity name').fill('Private itinerary draft');
+  await page.getByText(/Draft saved in this tab/).waitFor();
+  await first.page.getByRole('button', { name: 'Sign out' }).click();
+  await first.page.waitForURL(origin + '/');
+  assert.equal((await first.page.context().cookies()).length, 0);
+  await page.reload();
+  await button('Add activity').waitFor();
+  assert.equal(await button('Recover draft').count(), 1);
+  await button('Recover draft').click();
+  assert.equal(await page.getByLabel('Activity name').inputValue(), 'Private itinerary draft');
+  await page.getByLabel('Activity name').fill('Later change');
+  await page.getByText(/Draft saved in this tab/).waitFor();
+  advance(31 * 60000);
+  await page.context().clearCookies({ name: '__Host-pilot' });
+  await button('Save activity').click();
+  await page.waitForURL(origin + '/#trip=' + tripId);
+  await second.login();
+  await button('Recover draft').click();
+  assert.equal(await page.getByLabel('Activity name').inputValue(), 'Later change');
+  assert.equal((await owner.json({ action: 'load', tripId })).trip.days[0].visits.length, 0);
+});
+
+for (const mode of ['fresh', 'expired', 'cookie removed']) test('a parked tab cannot recover after explicit logout with ' + mode + ' session', async t => {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const { client, ownerUid, tripId, advance } = await setup(t, assets);
+  const owner = client();
+  await owner.login(ownerUid);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const context = await browser.newContext();
+  await context.addInitScript(() => { window.BroadcastChannel = undefined; });
+  context.setDefaultTimeout(7000);
+  const planner = await context.newPage(), second = await context.newPage();
+  await routeSession(planner, owner);
+  await routeSession(second, owner);
+  const url = origin + '/planner/#trip=' + tripId;
+  await planner.goto(url);
+  await planner.getByRole('button', { name: 'Add activity' }).click();
+  await planner.getByLabel('Activity name').fill('Unfinished visit');
+  await planner.getByText(/Draft saved in this tab/).waitFor();
+  await second.goto(origin + '/planner/');
+  // Sign out belongs to the static shell. Finish both authenticated
+  // library reads before moving the server clock past the session limit.
+  await second.getByRole('button', { name: 'Original trip', exact: true }).waitFor();
+  await second.getByRole('button', { name: 'Sign out' }).waitFor();
+  advance(31 * 60000);
+  await planner.getByRole('button', { name: 'Save activity' }).click();
+  await planner.waitForURL(origin + '/#trip=' + tripId);
+  await planner.getByText('Sign in', { exact: true }).waitFor();
+  assert.ok(await planner.evaluate(() => sessionStorage.length > 0));
+  if (mode === 'fresh') await owner.login(ownerUid);
+  if (mode === 'cookie removed') owner.expireCookie();
+  await second.getByRole('button', { name: 'Sign out' }).click();
+  await second.waitForURL(origin + '/');
+  assert.equal(owner.cookies.size, 0);
+  await owner.login(ownerUid);
+  await planner.goto(url);
+  await planner.getByRole('button', { name: 'Add activity' }).waitFor();
+  assert.equal(await planner.getByRole('button', { name: 'Recover draft' }).count(), 0);
+  assert.equal(await planner.getByRole('button', { name: 'Discard draft' }).count(), 0);
+  assert.equal(await planner.evaluate(() => sessionStorage.length), 0);
+  assert.equal((await owner.json({ action: 'load', tripId })).trip.days[0].visits.length, 0);
+});
+
+async function checkSharedSignOut(t, fallback, expired = false) {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const { client, ownerUid, tripId } = await setup(t, assets);
+  const owner = client();
+  await owner.login(ownerUid);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const context = await browser.newContext();
+  context.setDefaultTimeout(6000);
+  if (fallback) await context.addInitScript(() => { window.BroadcastChannel = undefined; });
+  const planner = await context.newPage(), shared = await context.newPage();
+  await routeSession(planner, owner);
+  await routeSession(shared, owner);
+  await planner.goto(origin + '/planner/#trip=' + tripId);
+  await planner.getByRole('button', { name: 'Edit trip' }).click();
+  await planner.getByLabel('Trip name').fill('Private title');
+  await planner.getByText(/Draft saved in this tab/).waitFor();
+  await shared.goto(origin + '/shared/');
+  await shared.getByRole('heading', { name: 'Original trip', level: 1 }).waitFor();
+  assert.equal(await shared.evaluate(() => sessionStorage.length), 0);
+  if (expired) owner.expireCookie();
+  await shared.getByRole('button', { name: 'Sign out' }).click();
+  await shared.getByText('Signed out', { exact: true }).waitFor();
+  assert.equal(owner.cookies.size, 0);
+  await planner.waitForURL(origin + '/');
+  assert.equal(await planner.evaluate(() => sessionStorage.length), 0);
+  await owner.login(ownerUid);
+  await planner.goto(origin + '/planner/#trip=' + tripId);
+  await planner.getByRole('button', { name: 'Edit trip' }).waitFor();
+  assert.equal(await planner.getByRole('button', { name: 'Recover draft' }).count(), 0);
+  assert.equal(await planner.evaluate(() => localStorage.length), 0);
+}
+
+test('sign-out from a directly opened shared view clears an open owner planner draft in another tab',
+  t => checkSharedSignOut(t, false));
+test('shared sign-out also clears active editors without BroadcastChannel', t => checkSharedSignOut(t, true));
+test('explicit shared sign-out still clears the browser when its session cookie has expired',
+  t => checkSharedSignOut(t, false, true));
+
 
 test('a committed deletion still succeeds if too little session time remains to switch trips', async t => {
   const { client, ownerUid, advance } = await setup(t);
@@ -219,20 +529,7 @@ test('a guest follows a private link, edits one itinerary and sees no other trip
   page.setDefaultTimeout(10000);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  // Route the synthetic HTTPS origin to our loopback edge with a real session.
-  await page.route('**/*', async route => {
-    const request = route.request(), url = new URL(request.url());
-    if (url.origin !== origin) return route.abort();
-    const data = request.method() === 'POST' ? request.postDataJSON() : undefined;
-    try {
-      const response = await editor.send(url.pathname, data);
-      const headers = {};
-      for (const key of ['content-type', 'content-security-policy']) {
-        if (response.headers.has(key)) headers[key] = response.headers.get(key);
-      }
-      await route.fulfill({ status: response.status, headers, body: await response.text() });
-    } catch { await route.abort().catch(() => {}); }
-  });
+  await routeSession(page, editor);
   const button = name => page.getByRole('button', { name, exact: true });
   await page.goto(origin + '/planner/#trip=' + tripId);
   await page.waitForURL(origin + '/shared/');
@@ -456,7 +753,14 @@ test('measured library reads include sessions, membership and collection access 
   assert.equal(changed.total, cold.total);
   assert.deepEqual(changed.value.trips.map(row => row.title), ['Updated']);
   const empty = await measure('empty private', { action: 'private' });
+  // The key is browser-specific and needs no extra Firestore document.
   assert.equal(empty.data, 2);
+  const after = await measure('unchanged private', { action: 'private',
+    manifest: { revisions: [], stamp: empty.value.stamp } });
+  assert.equal(after.data, 1);
+  assert.equal(after.value.replace, false);
+  assert.ok(empty.value.draftKey && after.value.draftKey === empty.value.draftKey);
+  assert.ok(empty.value.draftScope && after.value.draftScope === empty.value.draftScope);
 });
 
 async function trashPage(t) {

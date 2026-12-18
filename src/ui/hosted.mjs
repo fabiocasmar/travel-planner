@@ -6,12 +6,14 @@ import { usePrivateWeather } from '../storage/weather.mjs';
 import { loadPrivate, readPrivate, savePrivate } from '../storage/cloud-private.mjs';
 import { button, el } from './controls.mjs';
 import { reportError } from './views.mjs';
+import { drafts } from './drafts.mjs';
 
 async function signOut(event) {
   const control = event.currentTarget;
   control.disabled = true;
   try {
     await endSession();
+    drafts.signedOut();
     location.replace('/');
   } catch {
     control.disabled = false;
@@ -50,7 +52,8 @@ function sharing(container, tripId) {
 
 export const site = {
   mode: 'cloud', readPrivate, savePrivate,
-  createTripStorage, loadPrivate, setup, sharing, requestedTrip, confirmOversizedDeletion,
+  createTripStorage, setup, sharing, requestedTrip, drafts, confirmOversizedDeletion,
+  loadPrivate: async () => drafts.connect(await loadPrivate()),
   loading: 'Loading your planner…',
   setTrip: tripId => history.replaceState(null, '', location.pathname + (tripId ? '#trip=' + tripId : '')),
   saved: 'Saved to cloud',
