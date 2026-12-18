@@ -31,6 +31,12 @@ function action(label, click, name) {
   return button;
 }
 
+// A changing language or revision can change the wording and order of
+// actions. Identify each action by purpose, independent of its label.
+function command(key, label, click) {
+  return Object.assign(action(label, click), { id: 'shared-' + key });
+}
+
 function input(label, key, type = 'text', options) {
   const field = el('label', label);
   const control = el(type === 'select' ? 'select' : 'input');
@@ -106,7 +112,9 @@ function cancelDraft() {
 }
 
 panel.onkeydown = event => {
-  if (event.key === 'Escape' && draft && !state.pending && !draft.loading) {
+  // The offline notice offers explicit discard only. There are no visible
+  // edits for the user to inspect before pressing Escape.
+  if (event.key === 'Escape' && draft && byId('draft-heading') && !state.pending && !draft.loading) {
     event.preventDefault();
     cancelDraft();
   }
@@ -132,11 +140,17 @@ function boundMove() {
   };
 }
 
+function refreshReview() {
+  const here = panel.contains(document.activeElement) || document.activeElement === document.body;
+  renderDraft();
+  if (here) focusDraft();
+}
+
 async function preview(proposal = boundMove()) {
   const current = draft;
   current.loading = true;
   current.error = '';
-  renderDraft();
+  refreshReview();
   try {
     const result = await client.preview(proposal);
     if (draft !== current) return;
@@ -148,9 +162,7 @@ async function preview(proposal = boundMove()) {
   } finally {
     if (draft === current) {
       current.loading = false;
-      const here = panel.contains(document.activeElement) || document.activeElement === document.body;
-      renderDraft();
-      if (here) focusDraft();
+      refreshReview();
     }
   }
 }
@@ -168,7 +180,6 @@ function comparison(preview) {
 function focusDraft() {
   const heading = panel.querySelector('h2');
   if (!heading) return;
-  heading.tabIndex = -1;
   heading.focus();
   panel.scrollIntoView({ block: 'start' });
 }
@@ -182,7 +193,7 @@ async function compareDelay() {
   current.error = '';
   current.conflict = false;
   current.report = current.selected = null;
-  renderDraft();
+  refreshReview();
   try {
     current.report = await client.delay(current.base, current.query);
   } catch (error) {
@@ -192,8 +203,7 @@ async function compareDelay() {
   } finally {
     if (draft === current) {
       current.loading = false;
-      renderDraft();
-      focusDraft();
+      refreshReview();
     }
   }
 }
@@ -216,7 +226,7 @@ function renderDelay(stale, waiting) {
     panel.append(row);
     return row;
   }
-  const cancel = action(report ? t('Decline') : t('Cancel draft'), cancelDraft);
+  const cancel = command('cancel', report ? t('Decline') : t('Cancel draft'), cancelDraft);
   const controls = el('div', null, 'line');
   if (waiting) {
     const status = el('p', draft.loading ? t('Comparing routes…') : t('Waiting for confirmation…'));
@@ -227,7 +237,7 @@ function renderDelay(stale, waiting) {
     panel.append(el('p', t('Use the saved starting location. Enter the local departure time or add a delay to it.')));
     input(t('Local time · ') + draft.zone, 'baseTime', 'time');
     Object.assign(input(t('Delay (min)'), 'delayMinutes', 'number'), { min: 0, max: 1439 });
-    if (!stale) controls.append(action(t('Compare options'), compareDelay));
+    if (!stale) controls.append(command('compare-delay', t('Compare options'), compareDelay));
   } else {
     const { startTime, zone, target, targetTime, targetZone, dueBy, availableMinutes, bufferMinutes } = report;
     if (selected) panel.append(el('h3', t('Review shared changes')));
@@ -242,7 +252,7 @@ function renderDelay(stale, waiting) {
       row.append(el('p', prefix + amount(option.knownDeltaMinor)));
       if (option.pending.length) row.append(el('p', t('Pending · ') + option.pending.join(', ')));
       if (!option.candidateId) row.append(el('small', t('This route cannot be verified.')));
-      else if (!selected) row.append(action(t('Review ') + title, () => {
+      else if (!selected) row.append(command('review-' + option.kind, t('Review ') + title, () => {
         draft.selected = option;
         renderDraft();
         focusDraft();
@@ -250,13 +260,13 @@ function renderDelay(stale, waiting) {
     }
     if (selected) {
       panel.append(el('p', t('Approval updates the shared itinerary. Skipped stops stay pending. Reservations stay unchanged.')));
-      const submit = action(t('Approve changes'), () => {
+      const submit = command('approve-delay', t('Approve changes'), () => {
         void client.apply({ type: 'approveDelay', candidateId: selected.candidateId, query }, base);
       });
       submit.className = 'primary';
       controls.append(submit);
     }
-    controls.append(action(selected ? t('Back to options') : t('Change timing'), () => {
+    controls.append(command('timing', selected ? t('Back to options') : t('Change timing'), () => {
       if (selected) draft.selected = null;
       else draft.report = null;
       renderDraft();
@@ -271,7 +281,7 @@ function renderDelay(stale, waiting) {
   }
   if (stale) {
     panel.append(el('p', t('Review the latest plan and departure time before approving.'), 'notice'));
-    if (!waiting && !offline) controls.append(action(t('Recompute options'), compareDelay));
+    if (!waiting && !offline) controls.append(command('recompute-delay', t('Recompute options'), compareDelay));
   }
   if (!waiting) controls.append(cancel);
 }
@@ -331,13 +341,16 @@ function renderDraft() {
     if (waiting) return hideDraft();
     panel.hidden = false;
     panel.removeAttribute('aria-labelledby');
-    panel.replaceChildren(el('p', t('An unsaved draft is waiting for reconnection. Discard it to complete a visit offline.')),
-      action(t('Discard hidden draft'), cancelDraft));
+    const notice = el('p', t('An unsaved draft is waiting for reconnection. Discard it to complete a visit offline.'));
+    notice.id = 'hidden-draft';
+    notice.tabIndex = -1;
+    panel.replaceChildren(notice, command('discard-hidden', t('Discard hidden draft'), cancelDraft));
     return;
   }
   panel.hidden = false;
   const heading = el('h2', state.showSavedDay ? t('Complete ') + latest.name : draft.title());
   heading.id = 'draft-heading';
+  heading.tabIndex = -1;
   panel.setAttribute('aria-labelledby', heading.id);
   panel.replaceChildren(heading);
   if (type === 'delay') return renderDelay(stale, waiting);
@@ -424,7 +437,7 @@ function renderDraft() {
           || draft.undoKind !== trip.undo) {
         panel.append(el('small', t('A newer route replaced this change. Cancel the draft to review the latest route.')));
       } else if (state.phase === 'confirmed' && trip.revision > base.revision) {
-        panel.append(action(t('Review latest records'), () => {
+        panel.append(command('review-latest', t('Review latest records'), () => {
           draft.base = baseOf(trip);
           draft.conflict = false;
           draft.error = '';
@@ -438,7 +451,7 @@ function renderDraft() {
       panel.append(el('small', index === undefined ? t('This visit is already on the chosen day.')
         : t('This visit is already in the requested position.')));
     } else if (!unavailable) {
-      panel.append(action(type === 'move' ? t('Recompute proposal') : t('Compare with latest'), () => {
+      panel.append(command('compare-latest', type === 'move' ? t('Recompute proposal') : t('Compare with latest'), () => {
         draft.base = baseOf(state.trip);
         draft.conflict = false;
         draft.error = '';
@@ -449,7 +462,7 @@ function renderDraft() {
       }));
     }
   }
-  const submit = action(label, () => {
+  const submit = command('submit', label, () => {
     try {
       if (type === 'move' && !draft.preview) return void preview();
       void client.apply(save(), base);
@@ -464,7 +477,7 @@ function renderDraft() {
   submit.className = 'primary';
   submit.disabled = Boolean(stale || unavailable || draft.preview?.blockers.length);
   const row = el('div', null, 'line');
-  row.append(submit, action(t('Cancel draft'), cancelDraft));
+  row.append(submit, command('cancel', t('Cancel draft'), cancelDraft));
   panel.append(row);
   if (waiting) for (const control of panel.querySelectorAll('button,input,select')) control.disabled = true;
 }
@@ -473,6 +486,7 @@ function reviewFile() {
   const wrapper = el('label', t('Review proposal file'));
   const file = el('input');
   file.type = 'file';
+  file.id = 'shared-proposal';
   file.accept = '.json,application/json';
   file.onchange = async () => {
     const source = file.files[0];
@@ -550,19 +564,35 @@ function itinerary(day, editable) {
   return section;
 }
 
+let suspendedFocus;
+
 function render() {
   const focused = document.activeElement;
-  const field = panel.contains(focused) && focused.name;
-  const key = [...openers].find(([, node]) => node === focused)?.[0];
+  const status = byId('status');
+  // While access is checked the plan is absent. Remember only the control
+  // identity and selection range, and stop tracking if the user moves on.
+  const resume = focused === status && suspendedFocus;
+  const target = resume || {
+    key: [...openers].find(([, node]) => node === focused)?.[0],
+    id: focused.id,
+    field: panel.contains(focused) && focused.name,
+    start: focused.selectionStart, end: focused.selectionEnd, direction: focused.selectionDirection,
+  };
+  suspendedFocus = undefined;
   openers.clear();
   renderPage();
-  if (focused.isConnected) return;
-  if (key) openers.get(key)?.focus({ preventScroll: true });
-  if (!field) return;
-  const current = [...panel.querySelectorAll('input,select')].find(item => item.name === field);
-  if (!current || current.disabled) return;
-  current.focus({ preventScroll: true });
-  if (focused.selectionStart != null) current.setSelectionRange(focused.selectionStart, focused.selectionEnd);
+  if (focused.isConnected && !resume) return;
+  const { key, id, field, start, end, direction } = target;
+  const match = key ? openers.get(key) : id ? byId(id)
+    : field && [...panel.querySelectorAll('input,select')].find(item => item.name === field);
+  if (match && !match.disabled && !match.closest('[hidden],[inert]')) {
+    match.focus({ preventScroll: true });
+    if (field && start != null) match.setSelectionRange(start, end, direction);
+    return;
+  }
+  const fallback = byId('draft-heading') ?? byId('hidden-draft') ?? byId('shared-title') ?? status;
+  if (fallback === status && state.refreshing && state.trip) suspendedFocus = target;
+  fallback.focus({ preventScroll: true });
 }
 
 function renderPage() {
@@ -579,8 +609,9 @@ function renderPage() {
     : phase === 'confirmed' && state.skippedEdit ? labels.rejected
     : phase === 'confirmed' && conflict ? t('Conflict · draft not saved') : labels[phase];
   status.className = phase === 'confirmed' && !conflict && !state.skippedEdit ? 'line' : 'line waiting';
+  status.tabIndex = -1;
   status.replaceChildren(el('strong', label));
-  if (state.refreshing || phase === 'pending' || phase === 'offline') status.append(action(t('Retry'), client.retry));
+  if (state.refreshing || phase === 'pending' || phase === 'offline') status.append(command('retry', t('Retry'), client.retry));
   summary.replaceChildren();
   plan.replaceChildren();
   if (state.refreshing && !state.showSavedDay) {
@@ -597,7 +628,7 @@ function renderPage() {
   const meta = el('div', null, 'line');
   meta.append(el('span', t('Revision ') + trip.revision), el('span', t('Route ') + trip.routeRevision),
     el('span', t('Visits ') + trip.factsRevision), el('span', t(role)));
-  summary.append(Object.assign(el('h1', trip.title), { tabIndex: -1 }), meta, el('small', t('Active version ') + trip.currentVersionId));
+  summary.append(Object.assign(el('h1', trip.title), { id: 'shared-title', tabIndex: -1 }), meta, el('small', t('Active version ') + trip.currentVersionId));
   const scenario = trip.selectedScenario;
   if (scenario) summary.append(el('small', t('Scenario ') + scenario.scenarioId + ' · ' + scenario.revisionId));
   const editable = role !== 'viewer' && !state.pending && !draft;
@@ -685,7 +716,7 @@ export function mountSharedTrip({
       }
       onChange?.(next);
       if (submitted && here) returnToPlan(submitted);
-      else if (reviewed && here && draft && document.activeElement === document.body) {
+      else if (reviewed && here && draft && [document.body, byId('draft-heading')].includes(document.activeElement)) {
         const error = byId('draft-error');
         if (error) error.focus();
         else focusDraft();

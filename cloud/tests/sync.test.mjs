@@ -1689,3 +1689,205 @@ test('a full browser after an offline restart keeps the unpersisted completion t
   await page.getByText('Revision 2', { exact: true }).waitFor();
   assert.equal((await plans.load('host', trip.tripId)).trip.visitFacts.length, 1);
 });
+
+async function renameInBackground(trip, page, label = key => key) {
+  const { trip: latest } = await plans.load('host', trip.tripId);
+  const visitId = trip.days[0].visits[1].visitId;
+  await plans.apply('host', trip.tripId, {
+    key: crypto.randomUUID(), base: baseOf(latest),
+    operation: { type: 'edit', visitId, changes: { name: 'Gallery ' + latest.revision } },
+  });
+  await page.getByText(label('Revision ') + (latest.revision + 1), { exact: true }).waitFor({ timeout: 20000 });
+}
+
+for (const [language, engine] of [['en', chromium], ['es', webkit]]) {
+  test('shared focus follows live draft buttons and falls back when Save is disabled · ' + language, async t => {
+    const { phone, trip } = await fixture(t);
+    const browser = await engine.launch();
+    t.after(() => browser.close());
+    const { page, tap } = await phone('partner', browser);
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.locator('#language').selectOption(language);
+    const label = key => language === 'es' ? shared[key] : key;
+    const button = key => page.getByRole('button', { name: label(key), exact: true });
+    await tap(label('Rename ') + 'Lookout');
+    await page.getByLabel(label('Activity name'), { exact: true }).fill('My private draft');
+    if (language === 'en') await page.keyboard.press('Tab');
+    else await button('Save activity').focus();
+    await focused(button('Save activity'));
+    await renameInBackground(trip, page, label);
+    assert.ok(await button('Save activity').isDisabled());
+    await focused(page.locator('#draft-heading'));
+    for (const key of ['Cancel draft', 'Compare with latest']) {
+      await button(key).focus();
+      await renameInBackground(trip, page, label);
+      await focused(button(key));
+    }
+    await fits(page);
+    await page.keyboard.press('Escape');
+    await focused(page.getByRole('button', { name: label('Rename ') + 'Lookout', exact: true }));
+    assert.equal((await plans.load('host', trip.tripId)).trip.days[0].visits[0].name, 'Lookout');
+  });
+}
+
+test('shared focus preserves the proposal picker then the completion fallback heading across revisions', async t => {
+  const { phone, trip } = await fixture(t);
+  const { page, tap, text } = await phone('partner');
+  await scale(page);
+  const file = page.getByLabel('Review proposal file', { exact: true });
+  await keyboardTarget(page, file);
+  await renameInBackground(trip, page);
+  await focused(file);
+  await tap('Complete Lookout');
+  await tap('Confirm visit');
+  await text('Revision 3');
+  const heading = page.locator('#summary h1');
+  await focused(heading);
+  const scroll = await page.evaluate(() => scrollY);
+  await renameInBackground(trip, page);
+  await focused(heading);
+  assert.equal(await page.evaluate(() => scrollY), scroll);
+  await page.locator('#language').focus();
+  await renameInBackground(trip, page);
+  await focused(page.locator('#language'));
+  await fits(page);
+});
+
+test('shared focus stays on Retry while access is checked and lands on the heading when it disappears', async t => {
+  const { phone } = await fixture(t);
+  const { page, text } = await phone('partner');
+  await page.setViewportSize({ width: 320, height: 640 });
+  await visibility(page, true);
+  let reads = 0;
+  const held = Promise.withResolvers();
+  await page.route('**/shared/api', async route => {
+    if (sharedAction(route.request()) === 'load') {
+      if (++reads === 1) return route.fulfill({ status: 422, body: '{}' });
+      await held.promise;
+    }
+    return route.continue();
+  });
+  await visibility(page, false);
+  await text('Access check failed · select Retry');
+  const retry = page.getByRole('button', { name: 'Retry', exact: true });
+  try {
+    await retry.focus();
+    await page.keyboard.press('Enter');
+    await text('Connecting…');
+    await visibleFocus(retry);
+  } finally { held.resolve(); }
+  await text('Confirmed');
+  await focused(page.locator('#summary h1'));
+  assert.equal(reads, 2);
+});
+
+test('shared focus stays with the selected delay action as the language changes', async t => {
+  const { phone } = await fixture(t, { local: dinnerTrip() });
+  const { page, tap, fill } = await phone('partner');
+  await page.setViewportSize({ width: 320, height: 640 });
+  const change = language => page.locator('#language').evaluate((input, language) => {
+    input.value = language;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }, language);
+  const button = name => page.getByRole('button', { name, exact: true });
+  await tap('Compare after a delay on day 1');
+  await fill('Delay (min)', '50');
+  await button('Compare options').focus();
+  await change('es');
+  await focused(button(shared['Compare options']));
+  await page.keyboard.press('Enter');
+  await button(shared['Review '] + shared['Keep one more stop']).focus();
+  await change('en');
+  await focused(button('Review Keep one more stop'));
+  await page.keyboard.press('Enter');
+  await button('Back to options').focus();
+  await change('es');
+  await focused(button(shared['Back to options']));
+  await fits(page);
+});
+
+test('shared focus and Escape preserve an unseen draft until reconnection or explicit discard', async t => {
+  const { phone, trip } = await fixture(t);
+  const { page, tap, text, fill } = await phone('partner');
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.getByText('Offline access', { exact: true }).click();
+  await tap('Save day offline');
+  await page.getByText(/Saved day · Revision 1/).waitFor();
+  await tap('Rename Lookout');
+  await fill('Activity name', 'Offline draft');
+  const offline = async () => {
+    await page.evaluate(() => window.dispatchEvent(new Event('offline')));
+    await visibility(page, true);
+    await visibility(page, false);
+    await text('Offline · waiting to check access');
+  };
+  const discard = page.getByRole('button', { name: 'Discard hidden draft', exact: true });
+  await offline();
+  await discard.focus();
+  await page.keyboard.press('Escape');
+  assert.ok(await discard.isVisible());
+  await focused(discard);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Offline draft/);
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await text('Confirmed');
+  assert.equal(await page.getByLabel('Activity name', { exact: true }).inputValue(), 'Offline draft');
+  await offline();
+  await discard.focus();
+  await page.keyboard.press('Enter');
+  await tap('Complete Gallery');
+  await page.keyboard.press('Escape');
+  await focused(page.getByRole('button', { name: 'Complete Gallery', exact: true }));
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await text('Confirmed');
+  assert.equal(await page.locator('#draft input').count(), 0);
+  assert.deepEqual((await plans.load('host', trip.tripId)).trip, trip);
+});
+
+for (const request of ['preview', 'delay']) {
+  test('shared focus stays in the waiting editor without stealing focus on ' + request + ' completion', async t => {
+    const delay = request === 'delay';
+    const { phone } = await fixture(t, { local: delay ? dinnerTrip() : museumWeekend() });
+    const { page, tap, fill } = await phone('partner');
+    await page.setViewportSize({ width: 320, height: 640 });
+    const held = Promise.withResolvers();
+    await page.route('**/shared/api', async route => {
+      if (sharedAction(route.request()) === request) await held.promise;
+      return route.continue();
+    });
+    await tap(delay ? 'Compare after a delay on day 1' : 'Move Lookout');
+    if (delay) await fill('Delay (min)', '50');
+    const menu = page.locator('#language');
+    try {
+      const waiting = page.waitForRequest(req => sharedAction(req) === request);
+      await page.getByRole('button', { name: delay ? 'Compare options' : 'Review move', exact: true }).press('Enter');
+      await waiting;
+      await focused(page.locator('#draft-heading'));
+      await page.keyboard.press('Escape');
+      assert.ok(await page.locator('#draft-heading').isVisible());
+      await menu.focus();
+    } finally { held.resolve(); }
+    await page.getByRole('button', { name: delay ? 'Review Keep one more stop' : 'Approve move' }).waitFor();
+    await focused(menu);
+  });
+}
+
+test('shared focus resumes the same field after a scoped access check unless the user moved on', async t => {
+  const { phone } = await fixture(t);
+  const { page, tap, fill, text } = await phone('partner');
+  const field = page.getByLabel('Activity name', { exact: true }), menu = page.locator('#language');
+  await tap('Rename Gallery');
+  await fill('Activity name', 'North gallery');
+  await field.evaluate(node => node.setSelectionRange(1, 4, 'backward'));
+  await visibility(page, true);
+  await focused(page.locator('#status'));
+  await visibility(page, false);
+  await text('Confirmed');
+  await focused(field);
+  assert.deepEqual(await field.evaluate(node => [node.selectionStart, node.selectionEnd, node.selectionDirection]),
+    [1, 4, 'backward']);
+  await visibility(page, true);
+  await menu.focus();
+  await visibility(page, false);
+  await text('Confirmed');
+  await focused(menu);
+});
