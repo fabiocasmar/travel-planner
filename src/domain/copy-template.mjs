@@ -3,10 +3,14 @@ import { mergeData } from './route-data.mjs';
 import { validateTemplate } from './template.mjs';
 import { createTrip, createVisit, endDateFor, validateTrip } from './trips.mjs';
 
+export function hasContactDetails(value) {
+  return /\S+@\S+|(?:https?:\/\/|www\.)|(?:\d[\s().+-]*){9,}/i.test(value);
+}
+
 // Local files bypass the build's privacy check. Reject obvious contact or
 // reservation details even when they appear inside an allowed label.
 export function publicLabel(value) {
-  if (/\S+@\S+|(?:https?:\/\/|www\.)|(?:\d[\s().+-]*){9,}/i.test(value)
+  if (hasContactDetails(value)
       || /\b(?:booking|reservation|confirmation|pnr)\s+(?=[a-z\d-]*\d)[a-z\d-]{5,}\b/i.test(value)
       || /\b(?:booking|reservation|confirmation|pnr)\s*(?:code|ref(?:erence)?|id|number)?\s*[:#=-]\s*[\w-]{4,}/i.test(value)) {
     throw new TypeError('Remove contact, link or booking details from the template before copying.');

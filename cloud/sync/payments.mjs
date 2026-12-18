@@ -1,55 +1,49 @@
+import { bindText, decimalInput, decimalText, money, t } from './i18n/language.mjs';
+
 // Only the shared spending projection enters these controls. Neither account
 // names nor travel order establish who paid. A review never writes a payment.
 const fund = 'shared-fund';
 
 function el(tag, text, className) {
   const node = document.createElement(tag);
-  if (text != null) node.textContent = text;
+  if (typeof text === 'function') bindText(node, text);
+  else if (text != null) node.textContent = text;
   if (className) node.className = className;
   return node;
 }
 
 function button(label, click, primary = false) {
-  const node = el('button', label, primary ? 'primary' : '');
+  const node = el('button', t(label), primary ? 'primary' : '');
+  node.id = 'expense-' + label.toLowerCase().replaceAll(' ', '-');
   node.type = 'button';
   node.onclick = click;
   return node;
 }
 
 function traveler(person) {
-  return 'Traveler ' + person.number + (person.name ? ' · ' + person.name : '');
+  return person.name ? t('Traveler {0} · {1}', person.number, person.name) : t('Traveler {0}', person.number);
 }
 
 function labels(trip) {
-  const people = new Map(trip.travelers.map(person => [person.id, traveler(person)]));
-  people.set(fund, 'Shared fund');
-  return id => people.get(id);
-}
-
-export function money(minor, currency) {
-  if (!currency || minor == null) return 'Unknown';
-  const format = new Intl.NumberFormat('en', { style: 'currency', currency, currencyDisplay: 'code' });
-  const digits = format.resolvedOptions().maximumFractionDigits;
-  const value = String(Math.abs(minor)).padStart(digits + 1, '0');
-  const decimal = digits ? value.slice(0, -digits) + '.' + value.slice(-digits) : value;
-  return format.format((minor < 0 ? '-' : '') + decimal);
+  const people = new Map(trip.travelers.map(person => [person.id, person]));
+  return id => id === fund ? t('Shared fund') : traveler(people.get(id));
 }
 
 export function paymentDetails(trip, item) {
   const details = el('div', null, 'payment-details');
   const line = el('p', null, 'line');
-  line.append(el('span', item.description), el('strong', money(item.amountMinor, trip.currency)));
+  line.append(el('span', item.description), el('strong', () => trip.currency && item.amountMinor != null ? money(item.amountMinor, trip.currency) : t('Unknown')));
   details.append(line);
   // An older host may return only the original receipt fields.
   if (!trip.travelers || !item.allocations) return details;
   const name = labels(trip);
-  details.append(el('small', 'Paid by · ' + name(item.payerId)));
+  details.append(el('small', () => t('Paid by · {0}', name(item.payerId))));
   for (const share of item.allocations) {
-    details.append(el('small', name(share.budgetOwnerId) + ' · ' + money(share.amountMinor, trip.currency)));
+    details.append(el('small', () => name(share.budgetOwnerId) + ' · ' + money(share.amountMinor, trip.currency)));
   }
   const benefits = item.beneficiaryIds ?? item.allocations.map(part => part.budgetOwnerId);
-  details.append(el('small', 'Benefits · ' + benefits.map(name).join(', ')),
-    el('small', item.reimburse ? 'Reimbursements tracked' : 'No reimbursements'));
+  details.append(el('small', () => t('Benefits · {0}', benefits.map(name).join(', '))),
+    el('small', () => item.reimburse ? t('Reimbursements tracked') : t('No reimbursements')));
   return details;
 }
 
@@ -58,36 +52,37 @@ export function spendingSummary(trip) {
   const data = trip.spending;
   const amount = value => money(value, trip.currency);
   const view = el('div', null, 'spending-summary');
-  view.append(el('h2', 'Shared spending'),
-    el('p', 'Paid · ' + amount(data.paidMinor)),
-    el('p', (data.incomplete ? 'Forecast so far · ' : 'Forecast · ') + amount(data.knownMinor)),
-    el('small', 'Payments are shown before refunds. The forecast adds route estimates. Check with the owner before settling.'));
+  view.append(el('h2', () => t('Shared spending')),
+    el('p', () => t('Paid · {0}', amount(data.paidMinor))),
+    el('p', () => t(data.incomplete ? 'Forecast so far · {0}' : 'Forecast · {0}', amount(data.knownMinor))),
+    el('small', () => t('Payments are shown before refunds. The forecast adds route estimates. Check with the owner before settling.')));
   const people = el('details');
-  people.append(el('summary', 'Paid and spent by traveler'));
+  people.append(el('summary', () => t('Paid and spent by traveler')));
   const row = ({ id, paidMinor, spentMinor }) => people.append(el('small',
-    name(id) + ' · Paid ' + amount(paidMinor) + ' · Spent ' + amount(spentMinor)));
+    () => t('{0} · Paid {1} · Spent {2}', name(id), amount(paidMinor), amount(spentMinor))));
   for (const account of data.accounts) row(account);
   if (data.sharedPaidMinor || data.sharedSpentMinor) {
     row({ id: fund, paidMinor: data.sharedPaidMinor, spentMinor: data.sharedSpentMinor });
   }
   view.append(people);
   for (const { fromId, toId, amountMinor } of data.debts) {
-    view.append(el('small', name(fromId) + ' owes ' + name(toId) + ' · ' + amount(amountMinor)));
+    view.append(el('small', () => t('{0} owes {1} · {2}', name(fromId), name(toId), amount(amountMinor))));
   }
   return view;
 }
 
 export function expenseDraft({ trip, traveler: link, travelerVersion }, dayId, number) {
   const verified = travelerVersion && link && trip.travelers.some(person => person.id === link.id);
-  return { type: 'expense', title: 'Day ' + number, dayId, expenseId: crypto.randomUUID(),
+  return { type: 'expense', title: () => t('Add expense for day ') + number, dayId, expenseId: crypto.randomUUID(),
     description: '', amount: '', payerId: verified ? link.id : '', travelerVersion: travelerVersion ?? null,
-    split: 'payer', equal: new Set(), exact: new Map(), benefits: new Set(), reimburse: false };
+    split: 'payer', invalidShares: new Set(), equal: new Set(), exact: new Map(), benefits: new Set(), reimburse: false };
 }
 
-function toggle(parent, label, checked, change) {
+function toggle(parent, key, label, checked, change) {
   const wrapper = el('label', null, 'payment-toggle');
   const control = el('input');
   control.type = 'checkbox';
+  control.name = key;
   control.checked = checked;
   control.onchange = () => change(control.checked);
   wrapper.append(control, el('span', label));
@@ -95,14 +90,28 @@ function toggle(parent, label, checked, change) {
   return control;
 }
 
+// Only convert a decimal accepted by the language in which it was
+// entered. An ambiguous grouping separator stays invalid until edited.
+function ambiguous(value) {
+  return value.includes(decimalText('.') === ',' ? '.' : ',');
+}
+
+export function refreshAmounts(draft) {
+  const convert = value => /^\d+[.,]\d*$/.test(value) ? decimalText(value.replace(',', '.')) : value;
+  if (!draft.invalidSeparator) draft.amount = convert(draft.amount);
+  for (const [id, value] of draft.exact) if (!draft.invalidShares.has(id)) draft.exact.set(id, convert(value));
+}
+
 function edit(panel, trip, draft, input) {
   const options = trip.travelers.map(person => [person.id, traveler(person)]);
-  input('Description', 'description').maxLength = 300;
-  input('Amount', 'amount').inputMode = 'decimal';
-  panel.append(el('small', trip.currency + ' · Enter the total paid.'));
-  const payer = input('Paid by', 'payerId', 'select', [['', 'Choose who paid'], ...options, [fund, 'Shared fund']]);
-  const split = input('Split', 'split', 'select',
-    [['payer', 'Payer only'], ['equal', 'Equal shares'], ['exact', 'Exact amounts']]);
+  input(t('Description'), 'description').maxLength = 300;
+  const total = input(t('Amount'), 'amount');
+  total.inputMode = 'decimal';
+  total.addEventListener('input', () => { draft.invalidSeparator = ambiguous(total.value); });
+  panel.append(el('small', t('{0} · Enter the total paid.', trip.currency)));
+  const payer = input(t('Paid by'), 'payerId', 'select', [['', t('Choose who paid')], ...options, [fund, t('Shared fund')]]);
+  const split = input(t('Split'), 'split', 'select',
+    [['payer', t('Payer only')], ['equal', t('Equal shares')], ['exact', t('Exact amounts')]]);
   const shares = el('div');
   panel.append(shares);
   const choose = (set, id) => on => on ? set.add(id) : set.delete(id);
@@ -110,18 +119,23 @@ function edit(panel, trip, draft, input) {
     draft.split = split.value;
     shares.replaceChildren();
     if (draft.split === 'equal') {
-      shares.append(el('small', 'Choose who shares the cost. Extra minor units go in traveler order.'));
+      shares.append(el('small', t('Choose who shares the cost. Extra minor units go in traveler order.')));
       for (const [id, label] of options) {
-        toggle(shares, 'Share with ' + label, draft.equal.has(id), choose(draft.equal, id));
+        toggle(shares, 'equal-' + id, t('Share with {0}', label), draft.equal.has(id), choose(draft.equal, id));
       }
     } else if (draft.split === 'exact') {
-      shares.append(el('small', 'Leave out a traveler by leaving the share blank.'));
+      shares.append(el('small', t('Leave out a traveler by leaving the share blank.')));
       for (const [id, label] of options) {
-        const row = el('label', 'Share for ' + label);
+        const row = el('label', t('Share for {0}', label));
         const control = el('input');
         control.inputMode = 'decimal';
         control.value = draft.exact.get(id) ?? '';
-        control.oninput = () => draft.exact.set(id, control.value);
+        control.name = 'exact-' + id;
+        control.oninput = () => {
+          draft.exact.set(id, control.value);
+          if (ambiguous(control.value)) draft.invalidShares.add(id);
+          else draft.invalidShares.delete(id);
+        };
         row.append(control);
         shares.append(row);
       }
@@ -130,12 +144,12 @@ function edit(panel, trip, draft, input) {
   split.onchange = updateShares;
   updateShares();
   const benefits = el('fieldset');
-  benefits.append(el('legend', 'Who benefits?'), el('small', 'Leave unchecked to use the selected shares.'));
+  benefits.append(el('legend', t('Who benefits?')), el('small', t('Leave unchecked to use the selected shares.')));
   for (const [id, label] of options) {
-    toggle(benefits, 'Benefits ' + label, draft.benefits.has(id), choose(draft.benefits, id));
+    toggle(benefits, 'benefits-' + id, t('Benefits {0}', label), draft.benefits.has(id), choose(draft.benefits, id));
   }
   panel.append(benefits);
-  const repay = toggle(panel, 'Track reimbursements', draft.reimburse, on => { draft.reimburse = on; });
+  const repay = toggle(panel, 'reimburse', t('Track reimbursements'), draft.reimburse, on => { draft.reimburse = on; });
   payer.onchange = () => {
     draft.payerId = payer.value;
     repay.disabled = payer.value === fund;
@@ -147,17 +161,17 @@ function edit(panel, trip, draft, input) {
 function requestFor(draft) {
   const { expenseId, description, amount, payerId, split, reimburse, equal, exact, benefits } = draft;
   const shares = split === 'equal' ? [...equal].map(id => ({ id })) : split === 'exact'
-    ? [...exact].filter(([, value]) => value.trim()).map(([id, amount]) => ({ id, amount })) : [];
-  return { expenseId, description, amount, payerId, split, shares, beneficiaryIds: [...benefits], reimburse };
+    ? [...exact].filter(([, value]) => value.trim()).map(([id, amount]) => ({ id, amount: decimalInput(amount) })) : [];
+  return { expenseId, description, amount: decimalInput(amount), payerId, split, shares, beneficiaryIds: [...benefits], reimburse };
 }
 
-export function renderExpense(panel, { state, draft, client, input, stale, waiting, cancel, restart, refresh, sharedPayment }) {
+export function renderExpense(panel, { state, draft, client, input, stale, waiting, cancel, restart, refresh, sharedPayment, parseAmount, showDraftError }) {
   const { trip } = state;
   const offline = state.phase === 'offline';
   const controls = el('div', null, 'line');
   const changed = stale || draft.travelerVersion !== (state.travelerVersion ?? null);
   if (changed && !waiting) {
-    panel.append(el('p', 'The trip or traveler link changed. Check the payer and split again.', 'notice'));
+    panel.append(el('p', t('The trip or traveler link changed. Check the payer and split again.'), 'notice'));
     if (!offline && trip.days.some(day => day.dayId === draft.dayId && day.date)) {
       controls.append(button('Review latest travelers', restart, true));
     }
@@ -166,18 +180,31 @@ export function renderExpense(panel, { state, draft, client, input, stale, waiti
     return;
   }
   if (draft.review) {
-    panel.append(el('h3', 'Review expense'),
+    panel.append(el('h3', t('Review expense')),
       paymentDetails(trip, { ...draft.review.expense, ...draft.review.assignment }));
-    if (draft.review.offlineInput) panel.append(el('small', 'The server will check this split before saving when you reconnect.'));
+    if (draft.review.offlineInput) panel.append(el('small', t('The server will check this split before saving when you reconnect.')));
     controls.append(button('Save expense', () => client.apply(draft.review, draft.base), true),
       button('Edit expense', () => { draft.review = null; refresh(); }));
   } else {
     edit(panel, trip, draft, input);
     controls.append(button('Review expense', async () => {
-      if (!draft.payerId) {
-        draft.error = 'Choose who paid.';
-        return refresh();
+      function reject(field, message) {
+        draft.invalidField = field;
+        draft.error = message;
+        refresh();
       }
+      draft.invalidField = '';
+      if (!draft.description.trim()) return reject('description', 'Please complete this field.');
+      try {
+        if (draft.invalidSeparator || !parseAmount(decimalInput(draft.amount), trip.currency)) throw new TypeError();
+      } catch {
+        return reject('amount', 'Check the amount and currency.');
+      }
+      if (draft.split === 'exact' && draft.invalidShares.size) {
+        return reject('exact-' + draft.invalidShares.values().next().value,
+          'Check the amount, shares, beneficiaries and payment details.');
+      }
+      if (!draft.payerId) return reject('payerId', 'Choose who paid.');
       draft.loading = true;
       draft.error = '';
       refresh();
@@ -199,11 +226,7 @@ export function renderExpense(panel, { state, draft, client, input, stale, waiti
       }
     }, true));
   }
-  if (draft.error) {
-    const message = el('p', draft.error, 'notice');
-    message.role = 'alert';
-    panel.append(message);
-  }
+  if (draft.error) showDraftError();
   panel.append(controls);
   if (waiting) {
     for (const control of panel.querySelectorAll('button,input,select')) control.disabled = true;
