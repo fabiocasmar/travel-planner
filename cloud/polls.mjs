@@ -3,7 +3,7 @@
 import { publicLabel } from '../src/domain/copy-template.mjs';
 import { addVisit, updateTrip } from '../src/domain/trips.mjs';
 import { requireFields, requiredText, validateId } from '../src/domain/validation.mjs';
-import { guestPermissions } from './access.mjs';
+import { readGuestPermissions } from './access.mjs';
 import { readSharedPlan, submitRevision, writeSharedPlan } from './plans.mjs';
 import { checkTrip, digest } from './records.mjs';
 import { approvalScheduleAllowed } from './shared-itinerary.mjs';
@@ -94,7 +94,7 @@ async function tally(scope, registry, poll, input) {
     const role = row.get('role');
     if (row.id === ownerUid ? role !== 'owner' : !['editor', 'viewer'].includes(role)) continue;
     if (role !== 'owner') {
-      try { guestPermissions(row.get('permissions')); } catch { continue; }
+      try { readGuestPermissions(row.get('permissions')); } catch { continue; }
     }
     const { seconds, nanoseconds } = row.createTime;
     const slot = digest([poll.id, row.id, seconds, nanoseconds]).slice(0, 32);

@@ -16,7 +16,7 @@ test('guest permission choices require exactly two explicit booleans and default
     { ...none, spending: 1 }, { ...none, reservations: 'true' }, { ...none, privateNotes: true }]) {
     assert.throws(() => guestPermissions(value), TypeError);
   }
-  const granted = { spending: true, reservations: true };
+  const granted = { spending: true, reservations: true, spendingVersion: 2 };
   assert.deepEqual(guestPermissions(granted), granted);
   assert.notEqual(guestPermissions(granted), granted);
 });
@@ -84,7 +84,7 @@ test('a hidden booking and its reminder cannot change a spending-only delay esti
   trip.reservations = [];
   const query = { dayId, baseTime: clock.baseTime, delayMinutes: clock.delayMinutes };
   const scope = { uid: 'guest', role: 'editor', membershipVersion: 'version', now: () => clock.now,
-    permissions: { spending: true, reservations: false } };
+    permissions: { spending: true, reservations: false, spendingVersion: 2 } };
   const baseline = delayReport(trip, query, scope);
   assert.equal(baseline.options[0].knownDeltaMinor, -2700);
   const other = trip.days[1];

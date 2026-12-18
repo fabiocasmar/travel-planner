@@ -1325,3 +1325,70 @@ test('poll publication needs fresh confirmation after an edit and leaves invalid
   assert.equal(await second.inputValue(), 'a');
   assert.equal(submissions, 1);
 });
+
+test('the saved language applies to the first library heading while loading, after failure and on retry', async t => {
+  const { page, url, click } = await setup(t);
+  await page.addInitScript(() => localStorage.setItem('travel-planner:language', 'es'));
+  const held = Promise.withResolvers();
+  await page.route('**/planner/api', async route => {
+    if (route.request().postDataJSON().action !== 'list') return route.fallback();
+    await held.promise;
+    return route.fulfill({ status: 503 });
+  });
+  await page.goto(url);
+  await page.getByText(planner['Loading your planner…'], { exact: true }).waitFor();
+  const heading = page.locator('h1');
+  const duringLoad = await heading.textContent();
+  held.resolve();
+  await page.locator('#retry-library').waitFor();
+  assert.equal(duringLoad, planner['My trips']);
+  assert.equal(await heading.textContent(), planner['My trips']);
+  await page.unroute('**/planner/api');
+  await click(planner.Retry);
+  await page.getByRole('heading', { level: 1, name: 'Harbor' }).waitFor();
+});
+
+test('pasted trip links preserve the draft review and the owner’s selected comparison fields', async t => {
+  const { page, db, trip, url, field, click, saved, writes } = await setup(t);
+  const other = await db.saveTrip(createTrip({ title: 'Another trip' }));
+  const paste = async () => {
+    await page.goto(url.replace(trip.tripId, other.tripId));
+    await page.waitForURL(url);
+    await page.getByText('Finish or cancel your edits before opening a different trip link.').waitFor();
+  };
+  await page.goto(url);
+  await click('Edit trip');
+  await field('Trip name').fill('My pending title');
+  await saved();
+  await db.saveTrip(updateTrip(trip, { title: 'A newer title' }), trip.revision);
+  await page.reload();
+  await page.locator('#draft-recovery').waitFor();
+  await paste();
+  await click('Compare changes');
+  const mine = field('Use mine for Trip name');
+  await mine.check();
+  await page.locator('.owner-conflict').waitFor();
+  await paste();
+  assert.ok(await mine.isChecked());
+  await page.getByText('My pending title', { exact: true }).waitFor();
+  assert.equal(writes().length, 0);
+});
+
+test('a standalone owner conflict also blocks pasted links until reviewed', async t => {
+  const { page, db, trip, url, click, writes } = await setup(t);
+  const other = await db.saveTrip(createTrip({ title: 'Another trip' }));
+  const next = url.replace(trip.tripId, other.tripId);
+  await page.goto(url);
+  await page.getByRole('heading', { level: 1, name: trip.title }).waitFor();
+  await db.saveTrip(updateTrip(trip, { title: 'Saved title' }), trip.revision);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.locator('.owner-conflict').waitFor();
+  assert.equal(await page.locator('#draft-recovery, dialog[open]').count(), 0);
+  await page.goto(next);
+  await page.waitForURL(url);
+  await click('Reload trip');
+  await page.getByRole('heading', { level: 1, name: 'Saved title' }).waitFor();
+  await page.goto(next);
+  await page.getByRole('heading', { level: 1, name: other.title }).waitFor();
+  assert.equal(writes().length, 0);
+});

@@ -160,13 +160,14 @@ function differences(before, next, operation, reviewedVisitId) {
       if (row.estimateMinor != null) add('estimate', routeAction ?? 'added', row.number, row.day);
       continue;
     }
-    if (old.dayId !== row.dayId) add('visit', routeAction ?? 'moved', row.number, row.day);
-    else {
-      retained.set(row.visitId, row);
-      if (changed(old, row, visitFields)) {
-        add('visit', routeAction ?? 'edited', row.number, row.day);
-        if (routeAction) described.add(row.visitId);
-      }
+    const moved = old.dayId !== row.dayId;
+    if (moved) add('visit', routeAction ?? 'moved', row.number, row.day);
+    else retained.set(row.visitId, row);
+    // A reviewed route operation describes the whole change once. A planner
+    // save can both move a stop across days and edit visible fields.
+    if (!(moved && routeAction) && changed(old, row, visitFields)) {
+      add('visit', routeAction ?? 'edited', row.number, row.day);
+      if (routeAction) described.add(row.visitId);
     }
     privateEdit ||= privateChange(old, row, classifiedVisit);
     if (old.estimateMinor !== row.estimateMinor) add('estimate', routeAction ?? 'edited', row.number, row.day);
@@ -239,9 +240,10 @@ export function historyPage(scope, input) {
   check(before === null || validKey(before));
   const owner = scope.role === 'owner';
   const available = ['all', 'itinerary'];
-  for (const key of ['spending', 'reservations']) {
-    if (owner || scope.permissions[key] === true) available.push(key);
-  }
+  // Recheck the current spending grant on every page, including older
+  // events recorded before sharing balances required explicit approval.
+  if (owner || (scope.permissions.spending === true && scope.permissions.spendingVersion === 2)) available.push('spending');
+  if (owner || scope.permissions.reservations === true) available.push('reservations');
   if (owner) available.push('private');
   const entries = [];
   let found = before === null;

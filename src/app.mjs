@@ -87,7 +87,7 @@ function start(config) {
       reportError(() => t('Restore failed. Check the backup version and contents. An existing trip cannot be overwritten.'));
     }
   };
-  site.setup?.({ home });
+  site.setup?.({ home, isEditing });
   home(site.requestedTrip?.());
 }
 
@@ -172,8 +172,8 @@ async function home(requested) {
     // Keep a pasted destination through a reload while the authorized
     // library and private settings are still loading.
     site.setTrip?.(typeof requested === 'string' ? requested : null);
-    document.querySelector('h1').textContent = t('My trips');
   }
+  document.querySelector('h1').textContent = t('My trips');
   storageStatus(() => site.loading ?? '');
   try {
     const [trips] = await Promise.all([storage.listTrips(), site.loadPrivate?.()]);
@@ -226,6 +226,12 @@ async function openTrip(id, prepare = false) {
   }
 }
 
+function isEditing() {
+  return Boolean(document.querySelector('dialog[open], .owner-conflict, #draft-recovery, #group-poll:not([hidden])')
+    || workspace.querySelector('.sharing input[type=email]')?.value
+    || [...workspace.querySelectorAll('.leg input[type=url]')].some(input => input.value !== input.defaultValue));
+}
+
 function savedAfterNavigation(saved) {
   afterNavigation(() => {
     if (activeTrip?.tripId !== saved.tripId) {
@@ -236,10 +242,7 @@ function savedAfterNavigation(saved) {
     // A slow response can race a return to the same trip. Never replace
     // an active editor, draft recovery panel or focused workspace control.
     const choosingDay = document.activeElement.matches('select[name=day]');
-    if (document.querySelector('dialog[open], .owner-conflict, #group-poll:not([hidden])') || (!choosingDay && workspace.contains(document.activeElement))
-        || workspace.querySelector('.sharing input[type=email]')?.value
-        || [...workspace.querySelectorAll('.leg input[type=url]')].some(node => node.value !== node.defaultValue)
-        || byId('draft-recovery')) {
+    if (isEditing() || (!choosingDay && workspace.contains(document.activeElement))) {
       byId('newer-save').hidden = false;
       return;
     }

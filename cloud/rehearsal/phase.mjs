@@ -72,13 +72,18 @@ try {
     assert.equal(editor.trip.currency, undefined);
     assert.equal(editor.trip.reservations, undefined);
     const grant = await access.issueInvitation('owner', tripId, { recipientUid: 'editor', role: 'editor',
-      permissions: { spending: true, reservations: true } });
+      permissions: { spending: true, reservations: true, spendingVersion: 2 } });
     await access.redeemInvitation('editor', tripId, grant.code);
     editor = await request('editor');
   }
   assert.equal(editor.role, 'editor');
   assert.equal(owner.role, 'owner');
-  assert.deepEqual(editor.trip, owner.trip);
+  if (stage === 'rollback') {
+    // Applying the poll is an owner edit. The editor may see the added
+    // stop, but must never inherit permission to undo it.
+    assert.equal(owner.trip.undo, 'edit');
+    assert.deepEqual(editor.trip, { ...owner.trip, undo: null });
+  } else assert.deepEqual(editor.trip, owner.trip);
   await request('outsider', undefined, 403);
   await request('signed-out', undefined, 401);
   const files = (scope, input) => ({ action: 'extension', scope, input: { name: 'privateFiles', input } });
@@ -156,7 +161,7 @@ try {
     // The old build must recognize a lost acknowledgement from the newer one.
     const retry = await apply(state.payment);
     assert.equal(retry.replayed, true);
-    assert.deepEqual(retry.trip, owner.trip);
+    assert.deepEqual(retry.trip, editor.trip);
     await access.revoke('owner', tripId, 'editor');
     await request('editor', undefined, 403);
     await request('owner', { action: 'signOut', scope: owner.scope });

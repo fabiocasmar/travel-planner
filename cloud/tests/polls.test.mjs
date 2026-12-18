@@ -291,3 +291,40 @@ test('an owner close waits for an earlier shared vote through the same wrapped a
   assert.deepEqual(results.map(item => item.status), ['fulfilled', 'fulfilled']);
   assert.deepEqual(results[1].value.poll.counts, [0, 0, 1]);
 });
+
+test('downgrading an editor keeps one vote, invalidates the old scope and never grants legacy spending access', async () => {
+  const { tripId, trip, poll, invite } = await fixture();
+  const { poll: { id } } = await poll(opening(trip));
+  const { groupPoll } = await import('../polls.mjs');
+  const member = db.doc('tripAccess/' + tripId + '/members/writer');
+  const user = async () => {
+    const scope = await access.withTrip('writer', tripId, 'read', context =>
+      digest(['writer', tripId, context.membershipVersion]));
+    return input => groupPoll(access, { token: 'writer', tripId, scope }, input);
+  };
+  const read = { op: 'load' };
+  await invite('writer', 'editor');
+  const spending = { spending: true, reservations: false };
+  await member.update({ permissions: { ...spending, spendingVersion: 2 } });
+  const editor = await user();
+  assert.equal((await plans.load('writer', tripId)).trip.expenses.length, 1);
+  await editor({ op: 'vote', id, choice: 0, version: 0 });
+  await member.update({ role: 'viewer', permissions: spending });
+  await assert.rejects(editor(read), /denied/);
+  await assert.rejects(editor({ op: 'vote', id, choice: 1, version: 1 }), /denied/);
+  const viewer = await user();
+  const limited = await plans.load('writer', tripId);
+  assert.equal(limited.role, 'viewer');
+  assert.equal(limited.trip.expenses, undefined);
+  const visible = (await viewer(read)).poll;
+  assert.equal(visible.mine, 0);
+  assert.equal(visible.version, 1);
+  assert.deepEqual(visible.counts, [1, 0, 0]);
+  assert.doesNotMatch(JSON.stringify(visible), /writer|1254|Private/);
+  await assert.rejects(viewer({ op: 'close', id }), /denied/);
+  await viewer({ op: 'vote', id, choice: 1, version: 1 });
+  await member.update({ permissions: { spending: false, reservations: false } });
+  await assert.rejects(viewer(read), /denied/);
+  assert.equal((await (await user())(read)).poll.mine, 1);
+  assert.deepEqual((await poll({ op: 'close', id })).poll.counts, [0, 1, 0]);
+});

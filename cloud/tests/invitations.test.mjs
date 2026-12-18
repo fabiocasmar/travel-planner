@@ -148,7 +148,7 @@ test('a blocked membership shows the intended rights for explicit repair', async
   const { page, button, mount, reply, calls } = await fixture(t);
   await mount(owner);
   await button('Manage access').click();
-  const permissions = { spending: true, reservations: false };
+  const permissions = { spending: true, reservations: false, spendingVersion: 2 };
   const guest = { email, role: 'editor', status: 'active', permissions, version: 'blocked' };
   await reply([{ ...guest, blocked: true }]);
   const row = page.getByRole('article');
@@ -237,7 +237,7 @@ test('a duplicate invite keeps proposed rights for review in Change access witho
   assert.equal(await page.getByRole('combobox', { name: 'Permission', exact: true }).inputValue(), 'editor');
   await button('Save access').click();
   assert.deepEqual((await calls()).at(-1), ['invitations', { action: 'update', email, role: 'editor',
-    permissions: { spending: true, reservations: false }, expectedVersion: guest.version }]);
+    permissions: { spending: true, reservations: false, spendingVersion: 2 }, expectedVersion: guest.version }]);
 });
 
 test('switching languages keeps pending permissions and the open guest preview without translating user labels', async t => {
@@ -342,4 +342,23 @@ test('a read can be dismissed and losing access still removes a pending write', 
   await page.evaluate(() => window.dispose());
   await reply([{ email, role: 'viewer', status: 'pending' }]);
   assert.equal(await page.locator('main').innerHTML(), '');
+});
+
+test('an older spending grant starts unchecked and explains the expanded sharing choice to the owner', async t => {
+  const { page, button, mount, reply, calls } = await fixture(t);
+  await mount(owner);
+  await button('Manage access').click();
+  const member = { email, role: 'editor', status: 'active', version: 'old', reviewSpending: true,
+    permissions: { spending: false, reservations: true } };
+  await reply([member]);
+  await page.getByText(/Spending is hidden/).waitFor();
+  await button('Change access for ' + email).click();
+  const choice = page.getByLabel('Share spending');
+  assert.equal(await choice.isChecked(), false);
+  assert.equal(await page.getByLabel('Share reservations').isChecked(), true);
+  await choice.check();
+  await page.getByText(/previous payments, traveler labels, payers, splits, beneficiaries, reimbursements, balances and the forecast/).waitFor();
+  await button('Save access').click();
+  assert.deepEqual((await calls()).at(-1), ['invitations', { action: 'update', email, role: 'editor',
+    permissions: { spending: true, reservations: true, spendingVersion: 2 }, expectedVersion: 'old' }]);
 });

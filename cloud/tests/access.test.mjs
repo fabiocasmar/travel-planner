@@ -319,15 +319,16 @@ test('scenario identifiers on existing markers require spending while plain revi
   const guest = client('route');
   const grant = db.doc('tripAccess/' + tripId + '/members/route');
   for (const role of ['editor', 'viewer']) {
-    for (const patch of [{}, { permissions: { spending: false, reservations: true } }]) {
+    for (const patch of [{}, { permissions: { spending: false, reservations: true } },
+      { permissions: { spending: true, reservations: false } }]) {
       await grant.set({ role, ...patch });
       await assertFails(read(guest, path));
       await assertFails(read(guest, path + '/parts/core'));
       const shared = (await plans.load('route', tripId)).trip;
       assert.equal(shared.revision, trip.revision);
-      assert.doesNotMatch(JSON.stringify(shared), /scenario-private|edition-private|selectedScenario/);
+      assert.doesNotMatch(JSON.stringify(shared), /scenario-private|edition-private|selectedScenario|allocations|travelers|spending/);
     }
-    await grant.set({ role, permissions: { spending: true, reservations: false } });
+    await grant.set({ role, permissions: { spending: true, reservations: false, spendingVersion: 2 } });
     assert.deepEqual((await assertSucceeds(read(guest, path))).data(), marker);
     assert.deepEqual((await plans.load('route', tripId)).trip.selectedScenario, local.selectedScenario);
   }

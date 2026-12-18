@@ -55,7 +55,7 @@ async function fixture(t, { files = false, invitations, remoteMcp, local = museu
     if (uid !== 'host') {
       const role = uid === 'reader' ? 'viewer' : 'editor';
       const grant = await access.issueInvitation('host', tripId, { recipientUid: uid, role,
-        permissions: { spending: true, reservations: true } });
+        permissions: { spending: true, reservations: true, spendingVersion: 2 } });
       await access.redeemInvitation(uid, tripId, grant.code);
     }
   }
@@ -730,7 +730,7 @@ test('a passed departure or replacement membership invalidates a shared delay ca
   await access.revoke('host', tripId, 'partner');
   assert.equal((await post('partner', { action: 'apply', scope, input })).status, 403);
   const invite = await access.issueInvitation('host', tripId, { recipientUid: 'partner', role: 'editor',
-    permissions: { spending: true, reservations: true } });
+    permissions: { spending: true, reservations: true, spendingVersion: 2 } });
   await access.redeemInvitation('partner', tripId, invite.code);
   const renewed = await load();
   assert.equal((await post('partner', { action: 'apply', scope: renewed.scope, input })).status, 409);
@@ -928,16 +928,17 @@ test('language changes preserve private file selection, retention and a pending 
 test('an incomplete shared sign-out stays visible in both languages after a failed request', async t => {
   const { shared } = await import('../../src/i18n/shared.mjs');
   const { phone, trip } = await fixture(t);
-  const { page, tap } = await phone('partner');
+  const { page } = await phone('partner');
   let exits = 0;
   await page.route('**/shared/api', route => {
     if (route.request().postDataJSON().action !== 'signOut') return route.continue();
     exits++;
     return route.fulfill({ status: 503 });
   });
-  await tap('Sign out');
+  await page.getByRole('button', { name: 'Sign out', exact: true }).press('Enter');
   const warning = 'Sign-out incomplete. Sign out of the host and clear site data on this device.';
   await page.getByText(warning, { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'status');
   for (const language of ['es', 'en', 'es']) {
     await page.locator('#language').selectOption(language);
     assert.equal(await page.locator('#status').innerText(), language === 'es' ? shared[warning] : warning);
@@ -2157,7 +2158,7 @@ test('only the owner can record and reverse a settlement, even on replay or afte
   assert.deepEqual(newer.trip.spending, guest.trip.spending);
   assert.doesNotMatch(JSON.stringify(newer), /first-transfer|settlements|Private entry|refund/i);
   const preview = await access.withTrip('host', trip.tripId, 'owner',
-    scope => previewGuest(scope, 'editor', { spending: true, reservations: true }));
+    scope => previewGuest(scope, 'editor', { spending: true, reservations: true, spendingVersion: 2 }));
   assert.deepEqual(preview.trip, newer.trip);
   const undo = { key: 'reverse-one', base: baseOf(retry.trip), operation: {
     type: 'reverseSettlement', settlementId: settlement.settlementId,
@@ -2484,7 +2485,7 @@ test('rename controls match the editor projection for both stops on a hidden boo
   const { trip, phone } = await fixture(t, { local: renamePair() });
   const { tripId } = trip;
   const invitation = await access.issueInvitation('host', tripId, { recipientUid: 'partner', role: 'editor',
-    permissions: { spending: true, reservations: false } });
+    permissions: { spending: true, reservations: false, spendingVersion: 2 } });
   await access.redeemInvitation('partner', tripId, invitation.code);
   const { page, tap, fill } = await phone('partner');
   assert.equal(await page.getByRole('button', { name: /Rename (Museum|Gallery)/ }).count(), 0);
@@ -2799,7 +2800,7 @@ for (const departureOnly of [false, true]) {
     const { trip, post, phone } = await fixture(t, { local });
     const { tripId } = trip;
     const grant = await access.issueInvitation('host', tripId, { recipientUid: 'reader', role: 'editor',
-      permissions: { reservations: false, spending: true } });
+      permissions: { reservations: false, spending: true, spendingVersion: 2 } });
     await access.redeemInvitation('reader', tripId, grant.code);
     const scope = async uid => (await (await post(uid, { action: 'load' })).json()).scope;
     const limited = await scope('reader'), allowed = await scope('partner');
@@ -2828,7 +2829,7 @@ for (const departureOnly of [false, true]) {
     assert.equal(narrow.undo, null);
     assert.doesNotMatch(JSON.stringify(narrow), /reservation|providerReference|Not a shared reference/i);
     const preview = await access.withTrip('host', tripId, 'owner', context =>
-      previewGuest(context, 'editor', { reservations: false, spending: true }));
+      previewGuest(context, 'editor', { reservations: false, spending: true, spendingVersion: 2 }));
     assert.deepEqual(preview.trip, narrow);
     const { page } = await phone('reader');
     assert.equal(await page.getByRole('button', { name: 'Undo approved change' }).count(), 0);
@@ -4278,4 +4279,153 @@ test('a shared poll rechecks viewer scope, denies hidden selectors and never sen
   assert.equal((await viewer(input)).status, 403);
   assert.deepEqual((await (await owner({ op: 'close', id })).json()).poll.counts, [0, 0]);
   assert.equal((await editor(input)).status, 409);
+});
+
+for (const scenario of ['background rename', 'stale review', 'rejected write']) {
+  test('an expense preserves choices and requires fresh review after ' + scenario, async t => {
+    const local = updateTrip(museumWeekend(), { participants: ['Sky', 'River'] });
+    const { phone, trip } = await fixture(t, { local });
+    const { page, tap, fill } = await phone('partner');
+    const calls = [];
+    let interrupted = false;
+    await page.route('**/shared/api', route => {
+      const action = sharedAction(route.request());
+      calls.push(action);
+      if (!interrupted && ((scenario === 'stale review' && action === 'reviewExpense')
+          || (scenario === 'rejected write' && action === 'apply'))) {
+        interrupted = true;
+        return route.fulfill({ status: action === 'apply' ? 422 : 409 });
+      }
+      return route.continue();
+    });
+    await tap('Add expense for day 1');
+    const input = key => page.locator('#draft [name="' + key + '"]');
+    const [first, second] = trip.participants;
+    await fill('Description', 'Botanical garden');
+    await fill('Amount', '12.34');
+    await input('payerId').selectOption(second.id);
+    await input('split').selectOption('exact');
+    await input('exact-' + first.id).fill('4.34');
+    await input('exact-' + second.id).fill('8');
+    await input('benefits-' + first.id).check();
+    await input('reimburse').check();
+    if (scenario === 'background rename') {
+      await renameInBackground(trip, page);
+    } else {
+      await tap('Review expense');
+      if (scenario === 'rejected write') await tap('Save expense');
+    }
+    if (scenario === 'rejected write') {
+      await page.locator('#draft-error').waitFor({ timeout: 2500 });
+      assert.equal(await page.locator('#draft-error').innerText(), 'The change was rejected. Check your draft.');
+      assert.doesNotMatch(await page.locator('#draft').innerText(), /traveler link changed/);
+    } else {
+      await tap('Review latest travelers');
+      if (scenario === 'stale review') {
+        assert.ok(calls.lastIndexOf('load') > calls.indexOf('reviewExpense'));
+      }
+    }
+    assert.equal(await input('payerId').inputValue(), second.id);
+    assert.equal(await input('split').inputValue(), 'exact');
+    assert.equal(await input('exact-' + first.id).inputValue(), '4.34');
+    assert.equal(await input('exact-' + second.id).inputValue(), '8');
+    assert.equal(await input('benefits-' + first.id).isChecked(), true);
+    assert.equal(await input('reimburse').isChecked(), true);
+    assert.equal(await page.getByRole('button', { name: 'Save expense' }).count(), 0);
+    assert.equal((await plans.load('host', trip.tripId)).trip.expenses.length, trip.expenses.length);
+    await tap('Review expense');
+    await tap('Save expense');
+    await page.locator('#plan').getByText('Botanical garden', { exact: true }).waitFor();
+    const saved = (await plans.load('host', trip.tripId)).trip.expenses;
+    assert.equal(saved.length, trip.expenses.length + 1);
+    assert.equal(saved.at(-1).payerId, second.id);
+    assert.deepEqual(saved.at(-1).allocations.map(item => item.amountMinor), [434, 800]);
+  });
+}
+test('renaming a stop cannot drop an unpriced leg on a protected day', async t => {
+  const local = dinnerTrip();
+  for (const leg of local.routeData.legs) leg.estimateMinor = null;
+  const { trip, post } = await fixture(t, { local });
+  const grant = await access.issueInvitation('host', trip.tripId, { recipientUid: 'partner', role: 'editor' });
+  await access.redeemInvitation('partner', trip.tripId, grant.code);
+  const { scope } = await (await post('partner', { action: 'load' })).json();
+  const { visitId } = trip.days[0].visits.find(visit => visit.name === 'Lookout');
+  const input = { base: baseOf(trip), key: 'protected-rename',
+    operation: { type: 'edit', visitId, changes: { name: 'Overlook' } } };
+  const result = await post('partner', { action: 'apply', scope, input });
+  assert.equal(result.status, 422);
+  assert.deepEqual(await result.json(), { reason: 'protected' });
+  assert.deepEqual((await plans.load('host', trip.tripId)).trip, trip);
+});
+
+for (const finishHidden of [false, true]) {
+  test('a pending invitation keeps its status through an access check · hidden reply ' + finishHidden, async t => {
+    const entered = Promise.withResolvers(), released = Promise.withResolvers();
+    const { phone } = await fixture(t, {
+      async invitations({ input }) {
+        if (input.action === 'invite') {
+          entered.resolve();
+          await released.promise;
+        }
+        return { members: [] };
+      },
+    });
+    const { page, text, tap, fill } = await phone('host');
+    try {
+      await tap('Manage access');
+      const address = page.getByLabel('Google account email');
+      await fill('Google account email', ['friend','example.invalid'].join('@'));
+      await focused(address);
+      await visibility(page, true);
+      const status = page.locator('#status');
+      await focused(status);
+      await visibility(page, false);
+      await text('Confirmed');
+      await focused(address);
+      await tap('Invite');
+      await entered.promise;
+      const result = page.locator('#extensions .invitations [role=status]');
+      await focused(result);
+      await visibility(page, true);
+      await focused(status);
+      if (finishHidden) {
+        released.resolve();
+        await page.getByText(/Invitation saved/).waitFor({ state: 'attached' });
+      }
+      await visibility(page, false);
+      await text('Confirmed');
+      await focused(result);
+      released.resolve();
+      await page.getByText(/Invitation saved/).waitFor();
+      await focused(result);
+      await address.focus();
+      await visibility(page, true);
+      const language = page.locator('#language');
+      await language.focus();
+      await visibility(page, false);
+      await text('Confirmed');
+      await focused(language);
+    } finally { released.resolve(); }
+  });
+}
+
+
+test('canceling an approved schedule preview leaves both histories, revisions and guest undo unchanged', async t => {
+  const { trip, phone } = await fixture(t, { local: scheduleTrip() });
+  const { tripId } = trip;
+  const snapshot = async () => {
+    const history = user => plans.history(user, tripId, { topic: 'all', before: null });
+    const marker = await db.doc('tripAccess/' + tripId).get();
+    return { owner: await history('host'), guest: await history('partner'),
+      revision: (await plans.load('host', tripId)).trip.revision, undo: marker.get('guestUndoRevision') };
+  };
+  const before = await snapshot();
+  const { page, tap } = await phone('partner');
+  await tap('Edit schedule Lookout');
+  await page.getByLabel('Transport').selectOption('cycling');
+  await tap('Review schedule');
+  await page.getByLabel('I reviewed the scheduling warnings.').check();
+  await tap('Cancel draft');
+  await page.getByRole('button', { name: 'Edit schedule Lookout' }).waitFor();
+  assert.deepEqual(await snapshot(), before);
 });

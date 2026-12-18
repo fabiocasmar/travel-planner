@@ -283,6 +283,14 @@ export function createSyncClient({
     preview: proposal => auxiliary('preview', proposal),
     reviewSchedule: input => auxiliary('reviewSchedule', input),
     reviewExpense: input => auxiliary('reviewExpense', input),
+    refreshExpense() {
+      // A stale review has no write to replay. Stop the old watch and
+      // check this session before offering the current traveler choices.
+      if (lifetime.signal.aborted || hidden || state.refreshing || state.pending || !state.scope) return;
+      cancel();
+      update({ refreshing: true, showSavedDay: false, phase: 'loading' });
+      return synchronize();
+    },
     delay: (base, query) => auxiliary('delay', { base, query }),
     extension: (name, input) => auxiliary('extension', { name, input }),
     close: () => stop('closed'),

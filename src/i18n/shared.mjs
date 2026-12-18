@@ -104,6 +104,8 @@ export const shared = Object.fromEntries([
   ["Some earlier changes could not be read.","No se pudieron leer algunos cambios anteriores."],
   ["Choose at least one traveler to share the cost.","Elige al menos un viajero para repartir el gasto."],
   ["The shares must add up to the total paid.","La suma de las partes debe coincidir con el total pagado."],
+  ["Spending is hidden. Review the new details under Change access before sharing again.","Los gastos están ocultos. Revisa los nuevos detalles en Cambiar acceso antes de volver a compartirlos."],
+  ["Includes previous payments, traveler labels, payers, splits, beneficiaries, reimbursements, balances and the forecast.","Incluye pagos anteriores, nombres de viajeros, quién pagó, repartos, beneficiarios, reembolsos, saldos y la previsión."],
   ["Traveler {0}","Viajero {0}"],
   ["Traveler {0} · {1}","Viajero {0} · {1}"],
   ["Shared fund","Fondo común"],
