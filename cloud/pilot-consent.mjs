@@ -71,6 +71,14 @@ button { padding: 14px; border: 0; border-radius: 10px; background: #12594e; col
   font: inherit; font-weight: bold; cursor: pointer; width: 100%; }
 :focus-visible { outline: 3px solid #b85b2e; outline-offset: 3px; }`;
 
+// The planner language can differ from the browser sending this request.
+// Show the literal button names without passing any planner state to OAuth.
+function setupNames(spanish, html = false) {
+  const labels = { en: 'Assistant setup', es: 'Configurar asistente' };
+  const languages = spanish ? ['es', 'en'] : ['en', 'es'];
+  return languages.map(lang => html ? `<span lang="${lang}">${labels[lang]}</span>` : labels[lang]).join(' / ');
+}
+
 function page(res, data, guided, spanish) {
   // A Strict session cookie may be absent on the cross-site GET. Only the
   // same-origin form submission can use it and issue a code.
@@ -80,7 +88,7 @@ function page(res, data, guided, spanish) {
     return '<input type="hidden" name="' + name + '" value="' + value + '">';
   });
   const label = spanish ? 'Conectar Claude' : 'Connect Claude';
-  const setup = guided ? (spanish ? 'Configurar asistente' : 'Assistant setup')
+  const setup = guided ? setupNames(spanish, true)
     : (spanish ? 'Chat remoto' : 'Remote chat');
   const link = '<a href="/" target="_blank" rel="noopener noreferrer">'
     + (spanish ? 'Abre el planificador' : 'Open the planner') + '</a>';
@@ -99,7 +107,7 @@ function page(res, data, guided, spanish) {
 <title>${label} · Travel Planner</title><style>${style}</style></head>
 <body><main><strong>Travel Planner · ${spanish ? 'Piloto privado' : 'Private pilot'}</strong>
 <h1>${spanish ? '¿' : ''}${label}?</h1>
-<p>${link} ${spanish ? 'en este navegador. Abre el viaje que quieres compartir y elige' :
+<p>${link} ${spanish ? 'en este navegador. Inicia sesión y abre el viaje que quieres compartir. Elige' :
     'in this browser. Sign in and open the trip you want to share. Choose'} <strong>${setup}</strong>.
 ${spanish ? 'Concede el acceso y vuelve aquí.' : 'Grant access and return here.'}</p>
 <p>${access} ${spanish ? 'Solo tú puedes aprobar cambios en el planificador. Claude puede conservar los datos que reciba.'
@@ -197,8 +205,8 @@ export function createPilotConsent({ origin, db, session, authorization, exchang
       if (internal) return res.writeHead(status).end(JSON.stringify({ error: 'invalid_grant' }));
       res.setHeader('Content-Type', 'text/plain; charset=utf-8');
       if (guided && form && status === 403) return res.writeHead(status).end(spanish
-        ? 'Comprueba que hayas iniciado sesión. Abre el viaje que quieres compartir y elige Configurar asistente. Revisa el código de vinculación y vuelve a empezar desde Claude.'
-        : 'Check that you are signed in. Open the trip you want to share and choose Assistant setup. Check the pairing code and restart the connection from Claude.');
+        ? `Inicia sesión en el planificador. Abre el viaje que quieres compartir y elige ${setupNames(spanish)}. Revisa el código de vinculación y vuelve a empezar desde Claude.`
+        : `Sign in to the planner. Open the trip you want to share and choose ${setupNames(spanish)}. Check the pairing code and restart the connection from Claude.`);
       if (spanish) return res.writeHead(status).end(form && status === 403
         ? 'Inicia sesión y comprueba el acceso al viaje en el planificador. Vuelve a empezar desde Claude.'
         : 'No se pudo conectar Claude. Vuelve a empezar desde Claude.');

@@ -5,6 +5,7 @@ import { after, beforeEach, test } from 'node:test';
 import { deleteApp, initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { createPilotConsent } from '../pilot-consent.mjs';
+import { owner } from '../../src/i18n/owner.mjs';
 
 const projectId = process.env.GCLOUD_PROJECT;
 assert.equal(projectId, 'demo-planner-test');
@@ -204,6 +205,38 @@ test('guided assistant binds the private form to a planner pairing code without 
   assert.equal(received[0].pairing, 'A8EF002C');
   assert.ok(!JSON.stringify(result).includes('A8EF002C'));
 });
+
+for (const browser of ['en-US', 'es-CO']) for (const surface of ['form', 'denial']) {
+  test('guided pairing instructions identify both planner labels and require sign-in · ' + browser + ' · ' + surface, async () => {
+    const headers = { 'accept-language': browser };
+    const { send, consent } = fixture({ guided: true, session: async () => null });
+    const form = surface === 'form';
+    const result = form ? await send('/oauth/authorize?' + new URLSearchParams(params), null, headers)
+      : await consent({ pairing: '12AACDEF' }, headers);
+    assert.equal(result.status, form ? 200 : 403);
+    const text = result.body.replace(/<[^>]*>/g, '');
+    for (const label of ['Assistant setup', owner['Assistant setup']]) {
+      assert.ok(text.includes(label), 'The action must match either planner language');
+    }
+    assert.match(text, browser === 'es-CO' ? /Inicia sesión/ : /Sign in/);
+    assert.equal(result.headers['set-cookie'], undefined);
+    assert.equal(result.headers.location, undefined);
+    assert.doesNotMatch(result.body, /<script|12AACDEF|fictional|opaque-binding/i);
+    const policy = result.headers['content-security-policy'];
+    assert.match(policy, /default-src 'none'/);
+    assert.match(policy, /frame-ancestors 'none'/);
+    if (form) {
+      assert.ok(policy.includes("form-action 'self' " + callback + ";"));
+      const style = result.body.match(/<style>([^]*?)<\/style>/)[1];
+      assert.ok(policy.includes("style-src 'sha256-" + createHash('sha256').update(style).digest('base64') + "'"));
+      assert.match(result.body, /name="pairing" required/);
+    } else {
+      assert.equal(result.headers['referrer-policy'], 'no-referrer');
+      assert.doesNotMatch(result.body, /opaque|code_challenge/);
+    }
+    assert.equal((await records.get()).size, 0);
+  });
+}
 
 test('guided pairing denials explain how to check the intended trip without revealing which check failed', async () => {
   const pairing = '12AACDEF';
