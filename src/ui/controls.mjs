@@ -56,7 +56,11 @@ export function editor(title, submitLabel, fields, save, watch) {
   form.append(heading, grid, error, actions);
   dialog.append(form);
   const cancel = actions.querySelector('button[type=button]');
-  const draft = watch?.(form);
+  let retainDraft = false;
+  const draft = watch?.(form, retain => {
+    retainDraft = retain;
+    cancel.disabled = submit.disabled || retainDraft;
+  });
   dialog.oncancel = event => {
     if (cancel.disabled) event.preventDefault();
     else draft?.clear();
@@ -102,7 +106,8 @@ export function editor(title, submitLabel, fields, save, watch) {
         draft.settled();
         grid.inert = false;
       }
-      submit.disabled = cancel.disabled = false;
+      submit.disabled = false;
+      cancel.disabled = retainDraft;
     }
   };
   document.body.append(dialog);
