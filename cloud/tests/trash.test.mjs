@@ -259,7 +259,7 @@ test('one cold list repairs a legacy card and sweeps expired Trash after all Fir
   await db.doc('tripAccess/' + pilot.tripId).update({ summary: FieldValue.delete() });
   const legacy = await save(createTrip({ title: 'Summer', destinations: ['Harbor'] }));
   const registry = db.doc('tripAccess/' + legacy.tripId);
-  await registry.update({ 'summary.destinations': FieldValue.delete() });
+  await registry.update({ 'summary.destinations': FieldValue.delete(), 'summary.openTasks': FieldValue.delete() });
   await send(remove(await create('Expired')));
   advance(day);
   await send(remove(await create('Live')));
@@ -268,6 +268,7 @@ test('one cold list repairs a legacy card and sweeps expired Trash after all Fir
   assert.equal(list.trips.find(row => row.tripId === pilot.tripId).title, pilot.title);
   assert.deepEqual(list.trips.find(row => row.tripId === legacy.tripId).destinations, ['Harbor']);
   assert.deepEqual((await registry.get()).get('summary.destinations'), ['Harbor']);
+  assert.equal((await registry.get()).get('summary.openTasks'), 0);
   const remaining = await items.get();
   assert.deepEqual(remaining.docs.map(doc => doc.get('title')), ['Live']);
   const marker = db.doc('plannerManifests/' + uid);

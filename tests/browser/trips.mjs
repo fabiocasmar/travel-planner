@@ -707,3 +707,30 @@ test('a completed trip can be restored in a clean browser, updated and reused wi
   await visible('Pier');
   await fits();
 });
+
+test('the dashboard opens the first outstanding preparation task at phone width', async t => {
+  const { page, click, fill, visible, fits } = await open(t, 320);
+  await click('Create my trip');
+  await fill('Trip name', 'August getaway');
+  await fill('Start date', '2041-08-02');
+  await fill('End date', '2041-08-05');
+  await click('Create trip');
+  await page.getByText('Prepare for departure', { exact: true }).click();
+  await click('Add task');
+  await fill('Task', 'Pack luggage');
+  await fill('Days before departure', '1');
+  await fill('Deadline time zone', 'Europe/Paris');
+  await click('Save task');
+  await visible('Pack luggage');
+  await click('My trips');
+  await visible('1 open task');
+  await fits();
+  await click('1 open task · Prepare for departure 1');
+  await visible('Pack luggage');
+  assert.equal(await page.locator(':focus').innerText(), 'Edit task');
+  assert.match(await page.locator('li:has(:focus)').innerText(), /Pack luggage/);
+  await click('My trips');
+  await page.reload();
+  await visible('1 open task');
+  await fits();
+});

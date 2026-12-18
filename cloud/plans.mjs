@@ -1,5 +1,6 @@
 // This adapter runs behind the trusted application boundary. Never pass a
 // client-supplied role, transaction callback, snapshot replacement or clock.
+import { openTaskCount } from '../src/domain/checklist.mjs';
 import { invalidate } from './manifest.mjs';
 import { requireFields, validateId } from '../src/domain/validation.mjs';
 import { addExpense, addVisit, planningOf } from '../src/domain/trips.mjs';
@@ -39,7 +40,7 @@ export async function readSharedPlan({ tx, trip }) {
 export function tripSummary(value) {
   const { tripId, title, destinations, startDate, endDate, revision, days } = value;
   const { stage, timeWindow, archived } = planningOf(value);
-  return { tripId, title, destinations, startDate, endDate, revision, planning: { stage, timeWindow, archived },
+  return { tripId, title, destinations, startDate, endDate, revision, openTasks: openTaskCount(value), planning: { stage, timeWindow, archived },
     days: days.map(({ dayId, date, offset }) => ({ dayId, date, offset })) };
 }
 
