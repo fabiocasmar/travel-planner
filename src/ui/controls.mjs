@@ -105,7 +105,7 @@ function returnFocus(opener, section) {
   return (section && document.getElementById(section)) || document.querySelector('main h1');
 }
 
-export function editor(title, submitLabel, fields, save, watch, { returnTo, canSubmit } = {}) {
+export function editor(title, submitLabel, fields, save, watch, { returnTo, canSubmit, reportFieldError } = {}) {
   const opener = document.activeElement;
   const section = opener?.closest('#workspace .panel')?.getAttribute('aria-labelledby');
   const dialog = el('dialog');
@@ -190,8 +190,9 @@ export function editor(title, submitLabel, fields, save, watch, { returnTo, canS
       // A foreground conflict can close a nested confirmation and replace
       // this form with its review. Keep focus on that review.
       if (submit.hidden || !dialog.open) return;
-      error.textContent = feedback(cause.message) || t('Could not save. Please try again.');
       form.removeAttribute('aria-busy');
+      if (reportFieldError?.(cause)) return;
+      error.textContent = feedback(cause.message) || t('Could not save. Please try again.');
       error.hidden = false;
       error.focus({ preventScroll: true });
       error.scrollIntoView({ block: 'nearest' });

@@ -3,7 +3,7 @@ import { join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { privateCategories } from './privacy-rules.mjs';
-import { validateTemplate } from '../src/domain/template.mjs';
+import { parseTemplate } from '../src/domain/template.mjs';
 
 const modules = [
   'i18n/language.mjs', 'i18n/planner.mjs', 'i18n/domain.mjs',
@@ -61,10 +61,13 @@ const hostedModules = new Set([
   '../cloud/sync/activity.mjs', '../cloud/sync/polls.mjs', '../cloud/sync/invitations.mjs', '../cloud/sync/payments.mjs', '../cloud/sync/itinerary.mjs',
 ]);
 const assets = ['index.html', 'icon.svg', 'landscape.svg', 'styles.css'];
-const example = {
-  path: 'examples/new-york/template.json',
-  label: 'View New York example',
-};
+// The first entry remains the named, priced example. No directory scan:
+// every companion is explicitly allowed and pinned by the release audit.
+export const examplePaths = Object.freeze([
+  'examples/new-york/template.json',
+  'examples/harbor/template.json',
+  'examples/highlands/template.json',
+]);
 
 // Review new literals here and in the final bundle, before writing anything.
 function checkCore(text) {
@@ -132,17 +135,29 @@ export async function buildClient(directory, { withExample = false, hosted = fal
   });
   files.set('app.js', checkCore(result.outputFiles[0].text));
 
-  const included = withExample && existsSync(join(root, example.path));
+  const included = withExample && existsSync(join(root, examplePaths[0]));
   if (included) {
-    const data = validateTemplate(JSON.parse(read(example.path)));
-    const json = JSON.stringify(data);
-    if (privateCategories(json).length) throw new Error('Private data in example.');
+    const templates = [];
+    for (const path of examplePaths) {
+      if (!existsSync(join(root, path))) continue;
+      const text = read(path);
+      if (Buffer.byteLength(text) > 1024 * 1024 || privateCategories(text).length) {
+        throw new Error('Private data or oversized example.');
+      }
+      const data = parseTemplate(text);
+      if (data.schemaVersion !== (path === examplePaths[0] ? 1 : 3)) throw new Error('Unexpected example version.');
+      templates.push(data);
+    }
     // Classic scripts load from disk without a server or cross-origin fetch.
-    files.set('example.js', 'document.currentScript.template = ' + json + ';\n');
+    // JSON escapes can hide a private label in the input. Check the exact
+    // script after decoding every example and before changing the output.
+    const script = 'document.currentScript.templates = ' + JSON.stringify(templates) + ';\n';
+    if (privateCategories(script).length) throw new Error('Private data in a decoded example.');
+    files.set('example.js', script);
   }
   files.set('index.html', files.get('index.html')
     .replace('{{example}}', String(included))
-    .replace('{{exampleLabel}}', included ? example.label : ''));
+    .replace('{{exampleLabel}}', included ? 'View New York example' : ''));
 
   if (hosted) {
     files.set('index.html', files.get('index.html')

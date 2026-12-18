@@ -22,6 +22,7 @@ import { test } from 'node:test';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getFirestore, Transaction, DocumentReference } from 'firebase-admin/firestore';
 import { addVisit, addExpense, createTrip, updateTrip } from '../../src/domain/trips.mjs';
+import { setPlanning } from '../../src/domain/ideas.mjs';
 import { gallery, now as evening } from '../../tests/delay-fixture.mjs';
 import { forecastTarget, weatherStops } from '../../src/domain/weather.mjs';
 import { confirmVisit, editVisit, moveVisit } from '../../src/domain/visits.mjs';
@@ -8773,6 +8774,79 @@ for (const source of ['same day', 'UTC', 'named zone']) test('Spanish booking im
   assert.doesNotMatch(JSON.stringify([requests, loaded]), /private-fixture|Private file content|Private calendar label|BEGIN:VCALENDAR|PRODID|DESCRIPTION:Total|VTIMEZONE|TZOFFSET|RRULE/);
 });
 
+test('a hosted community template crosses owner sessions without copying grants or changing the source', async t => {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  assert.ok(!assets.has('example.js'));
+  const { client, ownerUid, guest, advance } = await setup(t, assets);
+  const owner = client(), second = client(), visitor = client();
+  await owner.login(ownerUid);
+  const base = createTrip({ title: 'Original plan', participants: ['Private traveler'], startDate: '2032-07-01', endDate: '2032-07-01', currency: 'EUR' });
+  const day = base.days[0].dayId;
+  const next = addVisit(base, day, { name: 'Point', note: 'Private note', city: 'Coast', estimateMinor: 7812 });
+  const draft = addExpense(next, day, { description: 'Private activity', amountMinor: 8400 });
+  const { trip } = await owner.json({ action: 'save', trip: draft, expectedRevision: null });
+  const { tripId } = trip;
+  await owner.json({ action: 'invitations', tripId, input: { action: 'invite', email: address(guest), role: 'viewer' } });
+  advance();
+  assert.equal((await visitor.login(guest)).status, 204);
+  assert.equal((await second.login(ownerUid)).status, 204);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const open = async (client, hash = '') => {
+    const page = await browser.newPage({ viewport: { width: 360, height: 740 } });
+    page.setDefaultTimeout(5000);
+    await routeSession(page, client);
+    await page.goto(origin + '/planner/' + hash);
+    return page;
+  };
+  const click = (page, name) => page.getByRole('button', { name, exact: true }).click();
+  const source = await open(owner, '#trip=' + tripId);
+  await click(source, 'Export template');
+  await source.getByLabel('Public title').fill('Island day');
+  await source.getByLabel('Public credit').fill('Coastal walkers');
+  await source.getByRole('checkbox', { name: /checked the title/ }).check();
+  const download = source.waitForEvent('download');
+  await click(source, 'Download template');
+  const buffer = readFileSync(await (await download).path());
+  assert.doesNotMatch(buffer.toString(), /Private|Original plan|7812|8400|grant|viewer|@|tripId/);
+  const target = await open(second);
+  await target.locator('#library').waitFor();
+  let saves = 0;
+  await target.route('**/planner/api', async route => {
+    const body = route.request().postDataJSON();
+    if (body.action === 'save') {
+      saves++;
+      assert.equal(body.expectedRevision, null);
+      assert.doesNotMatch(JSON.stringify(body), /Private|grant|Coastal walkers/);
+      const committed = await second.send('/planner/api', body);
+      await committed.text();
+      assert.equal(committed.status, 200);
+      return route.abort();
+    }
+    return route.fallback();
+  });
+  await target.locator('#template').setInputFiles({ name: 'local.json', mimeType: 'application/json', buffer });
+  await target.locator('#preview').getByText(/Coastal walkers/).waitFor();
+  assert.equal(saves, 0);
+  await click(target, 'Use this template');
+  await target.getByLabel('Start date').fill('2032-07-08');
+  await click(target, 'Create trip');
+  await target.getByRole('heading', { name: 'Island day', level: 1 }).waitFor();
+  assert.equal(saves, 1);
+  const copyId = new URL(target.url()).hash.slice('#trip='.length);
+  assert.notEqual(copyId, tripId);
+  const copy = (await owner.json({ action: 'load', tripId: copyId })).trip;
+  assert.notEqual(copy.days[0].visits[0].visitId, trip.days[0].visits[0].visitId);
+  assert.equal(copy.days[0].visits[0].note, '');
+  assert.deepEqual(copy.expenses, []);
+  const changed = updateTrip(copy, { title: 'Edited copy' });
+  await second.json({ action: 'save', trip: changed, expectedRevision: copy.revision });
+  assert.deepEqual((await owner.json({ action: 'load', tripId })).trip, trip);
+  assert.deepEqual((await visitor.json({ action: 'list' })).trips, [{ tripId, title: trip.title, role: 'viewer' }]);
+  assert.equal((await visitor.api({ action: 'select', tripId: copyId })).status, 403);
+  assert.equal((await visitor.api({ action: 'select', tripId })).status, 200);
+});
+
 test('an unreadable poll has a private, explicit owner replacement path on mobile', async t => {
   const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
   const { client, ownerUid, tripId, registry, guest, advance } = await setup(t, assets);
@@ -8825,6 +8899,403 @@ test('an unreadable poll has a private, explicit owner replacement path on mobil
   assert.ok(await error.isHidden());
   await guestPanel.getByRole('button', { name: 'Refresh poll' }).click();
   await guestPanel.getByRole('radio', { name: 'Beach' }).waitFor();
+});
+
+async function templatePilot(t, role, engine = chromium) {
+  const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+  const { client, ownerUid, guest, advance, tripId } = await setup(t, assets);
+  const owner = client(), visitor = client();
+  await owner.login(ownerUid);
+  const { trip: base } = await owner.json({ action: 'load', tripId });
+  const { trip, role: savedRole } = await owner.json({ action: 'save', expectedRevision: base.revision,
+    trip: addVisit(base, base.days[0].dayId, { name: 'Harbor', city: 'Coast', note: 'Private note' }) });
+  assert.equal(savedRole, 'owner');
+  await owner.json({ action: 'invitations', tripId, input: { action: 'invite', email: address(guest), role } });
+  advance();
+  assert.equal((await visitor.login(guest)).status, 204);
+  const browser = await engine.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 740 }, hasTouch: true, serviceWorkers: 'block' });
+  page.setDefaultTimeout(6000);
+  let session = owner;
+  const calls = [], downloads = [];
+  page.on('download', file => downloads.push(file.suggestedFilename()));
+  await routeSession(page, { send(...args) {
+    if (args[1]) calls.push(args[1]);
+    return session.send(...args);
+  } });
+  const access = { action: 'templateAccess', tripId, expectedRevision: trip.revision };
+  const button = name => page.getByRole('button', { name, exact: true });
+  const open = () => page.goto(origin + '/planner/#trip=' + tripId);
+  return { owner, visitor, trip, page, calls, access, downloads, button, open, switchAccount() { session = visitor; } };
+}
+
+for (const role of ['viewer', 'editor']) {
+  test('hosted template export is absent from the actual guest library and shared trip · ' + role, async t => {
+    const { visitor, trip, page, switchAccount, access } = await templatePilot(t, role);
+    switchAccount();
+    const exports = page.getByRole('button', { name: /Export template|Download template|Download places|Download backup/ });
+    await page.goto(origin + '/planner/');
+    const open = page.getByRole('button', { name: (role === 'viewer' ? 'View trip · ' : 'Open to edit · ') + trip.title });
+    await open.waitFor();
+    assert.equal(await exports.count(), 0);
+    await open.click();
+    await page.waitForURL(origin + '/shared/');
+    await page.getByRole('heading', { name: trip.title, level: 1 }).waitFor();
+    assert.equal(await exports.count(), 0);
+    assert.equal((await visitor.send('/planner/app.js')).status, 404);
+    assert.equal((await visitor.api({ action: 'load', tripId: trip.tripId })).status, 403);
+    assert.equal((await visitor.api(access)).status, 403);
+  });
+}
+
+test('hosted template export refuses to open from an owner tab now using a viewer session', async t => {
+  const { page, open, button, switchAccount, downloads } = await templatePilot(t, 'viewer', webkit);
+  await open();
+  await button('Export template').waitFor();
+  await page.locator('#language').selectOption('es');
+  await button('Exportar plantilla').waitFor();
+  switchAccount();
+  await button('Exportar plantilla').press('Enter');
+  await page.locator('dialog[open], [role=alert]:not([hidden])').first().waitFor();
+  assert.equal(await page.locator('dialog[open]').count(), 0);
+  await page.getByText(/Vuelve a abrir el viaje con la cuenta propietaria/).waitFor();
+  assert.deepEqual(downloads, []);
+});
+
+test('hosted template export rechecks the account after review and denies an editor before download', async t => {
+  const { page, open, button, switchAccount, downloads, calls, access } = await templatePilot(t, 'editor');
+  await open();
+  await button('Export template').click();
+  await page.getByLabel('Public title').fill('Reviewed route');
+  await page.getByRole('checkbox', { name: /checked the title/ }).check();
+  switchAccount();
+  await button('Download template').click();
+  await page.waitForFunction(() => !document.querySelector('dialog[open]') || document.querySelector('dialog[open] [role=alert]:not([hidden])'));
+  assert.deepEqual(downloads, []);
+  await page.getByRole('dialog').getByText(/Reopen the trip with the owner account/).waitFor();
+  assert.deepEqual(calls.filter(input => input.action === 'templateAccess'), [access, access]);
+  await button('Cancel').click();
+  assert.equal(await page.locator('dialog[open]').count(), 0);
+});
+
+test('hosted template export allows the protected pilot owner without sending reviewed text and rejects stale revisions', async t => {
+  const { owner, trip, page, open, button, calls, access } = await templatePilot(t, 'viewer');
+  await open();
+  await button('Export template').waitFor();
+  assert.equal(await button('Delete trip').count(), 0);
+  calls.length = 0;
+  await button('Export template').click();
+  await page.getByLabel('Public title').fill('Reviewed route');
+  await page.getByLabel('Public credit').fill('Coast walkers');
+  await page.getByRole('checkbox', { name: /checked the title/ }).check();
+  const download = page.waitForEvent('download');
+  await button('Download template').click();
+  const file = readFileSync(await (await download).path(), 'utf8');
+  assert.match(file, /Reviewed route/);
+  assert.doesNotMatch(file, /Private note/);
+  assert.deepEqual(calls.filter(input => input.action === 'templateAccess'), [access, access]);
+  assert.doesNotMatch(JSON.stringify(calls), /Reviewed route|Coast walkers|Private note|Harbor/);
+  assert.deepEqual(await owner.json(access), { tripId: trip.tripId, revision: trip.revision, allowed: true });
+  assert.deepEqual((await owner.json({ action: 'load', tripId: trip.tripId })).trip, trip);
+  assert.equal((await owner.api({ ...access, data: 'ignored' })).status, 422);
+  await owner.json({ action: 'save', trip: updateTrip(trip, { title: 'Revised trip' }), expectedRevision: trip.revision });
+  assert.equal((await owner.api(access)).status, 409);
+});
+
+test('hosted template export also protects a completed trip’s places after the reviewer changes accounts', async t => {
+  const { owner, trip, page, open, button, switchAccount, downloads } = await templatePilot(t, 'editor');
+  await owner.json({ action: 'save', trip: setPlanning(trip, { stage: 'Completed' }), expectedRevision: trip.revision });
+  await open();
+  await button('Trip summary').click();
+  await button('Download places').click();
+  await button('Save template').waitFor();
+  switchAccount();
+  await button('Save template').click();
+  await page.waitForFunction(() => document.querySelectorAll('dialog[open]').length < 2 || document.querySelector('dialog[open] [role=alert]:not([hidden])'));
+  assert.deepEqual(downloads, []);
+  await page.getByRole('dialog', { name: 'Review places' }).getByText(/Reopen the trip with the owner account/).waitFor();
+});
+
+test('hosted template export fails closed on a lost check and an expired owner session', async t => {
+  const { owner, open, button, page, downloads } = await templatePilot(t, 'viewer');
+  await open();
+  await button('Export template').waitFor();
+  let dropped = false;
+  await page.route('**/planner/api', route => {
+    if (dropped || route.request().postDataJSON().action !== 'templateAccess') return route.fallback();
+    dropped = true;
+    return route.abort();
+  });
+  await button('Export template').click();
+  await page.getByText(/Reopen the trip with the owner account/).waitFor();
+  assert.ok(dropped);
+  assert.equal(await page.locator('dialog[open]').count(), 0);
+  await button('Export template').click();
+  await page.getByRole('checkbox', { name: /checked the title/ }).check();
+  owner.expireCookie();
+  await button('Download template').click();
+  await page.getByRole('dialog').getByText(/Reopen the trip with the owner account/).waitFor();
+  assert.deepEqual(downloads, []);
+  await button('Cancel').click();
+  await button('Export template').click();
+  await page.getByText(/Reopen the trip with the owner account/).waitFor();
+  assert.equal(await page.locator('dialog[open]').count(), 0);
+});
+
+test('hosted template export follows a saved trip and its duplicate with WebKit touch and mouse', async t => {
+  const { trip, open, button, page, calls } = await templatePilot(t, 'editor', webkit);
+  await open();
+  await button('Edit trip').tap();
+  await page.getByLabel('Trip name', { exact: true }).fill('Updated day');
+  await button('Save changes').tap();
+  await page.getByRole('heading', { name: 'Updated day', level: 1 }).waitFor();
+  async function download(action) {
+    await button('Export template')[action]();
+    await page.getByRole('checkbox', { name: /checked the title/ }).check();
+    const event = page.waitForEvent('download');
+    await button('Download template')[action]();
+    const content = readFileSync(await (await event).path(), 'utf8');
+    assert.match(content, /Harbor/);
+    assert.doesNotMatch(content, /Private note|Updated day|Independent route/);
+  }
+  await download('tap');
+  await button('Duplicate trip').click();
+  await page.getByLabel('Copy name', { exact: true }).fill('Independent route');
+  await page.getByLabel('New start date').fill('2032-02-29');
+  await button('Create private copy').click();
+  await page.getByRole('heading', { name: 'Independent route', level: 1 }).waitFor();
+  const id = new URL(page.url()).hash.slice('#trip='.length);
+  assert.notEqual(id, trip.tripId);
+  await download('click');
+  const checks = calls.filter(input => input.action === 'templateAccess');
+  assert.deepEqual(checks.map(({ tripId, expectedRevision }) => [tripId, expectedRevision]),
+    [[trip.tripId, trip.revision + 1], [trip.tripId, trip.revision + 1], [id, 1], [id, 1]]);
+});
+
+async function holdTemplateCheck(page, owner) {
+  const received = page.waitForRequest(request => request.method() === 'POST' && request.postDataJSON()?.action === 'templateAccess');
+  const resume = Promise.withResolvers();
+  let checks = 0;
+  await page.route('**/planner/api', async route => {
+    const body = route.request().postDataJSON();
+    if (body.action !== 'templateAccess') return route.fallback();
+    checks++;
+    if (checks > 1) return route.fallback();
+    const response = await owner.api(body);
+    const payload = await response.text();
+    await resume.promise;
+    return route.fulfill({ status: response.status, contentType: 'application/json', body: payload });
+  });
+  return { received, resume: resume.resolve, checks: () => checks };
+}
+
+test('hosted template export ignores a delayed owner check after switching trips', async t => {
+  const { owner, open, page, button, downloads } = await templatePilot(t, 'viewer');
+  const other = createTrip({ title: 'New selection', relativeDays: 1 });
+  await owner.json({ action: 'save', trip: other, expectedRevision: null });
+  await open();
+  await button('Export template').waitFor();
+  const hold = await holdTemplateCheck(page, owner);
+  await button('Export template').click();
+  await hold.received;
+  await button('My trips').click();
+  await button(other.title).click();
+  await page.getByRole('heading', { name: other.title, level: 1 }).waitFor();
+  const reply = page.waitForResponse(response => response.request().method() === 'POST' && response.request().postDataJSON()?.action === 'templateAccess');
+  hold.resume();
+  await (await reply).finished();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await page.locator('dialog[open]').count(), 0);
+  assert.equal(await button('Export template').count(), 0);
+  assert.deepEqual(downloads, []);
+});
+
+test('hosted template export cancels if the selection loses approval during a delayed check', async t => {
+  const { owner, open, page, button, downloads } = await templatePilot(t, 'editor');
+  await open();
+  await button('Export template').click();
+  const approval = page.getByRole('checkbox', { name: /checked the title/ });
+  await approval.check();
+  const hold = await holdTemplateCheck(page, owner);
+  await button('Download template').click();
+  await hold.received;
+  // Normal interaction is locked. Also simulate an already queued input
+  // event that invalidates the review while the reply is pending.
+  const include = page.getByLabel('Include day 1 · Stop 1');
+  assert.ok(await include.evaluate(input => input.closest('.fields').inert));
+  await include.evaluate(input => {
+    input.checked = false;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  assert.equal(await approval.isChecked(), false);
+  hold.resume();
+  await page.waitForFunction(() => !document.querySelector('dialog[open]') || document.querySelector('dialog[open] [role=alert]:not([hidden])'));
+  assert.deepEqual(downloads, []);
+  await page.getByText('Review your selection again.').waitFor();
+  await include.check();
+  await approval.check();
+  const download = page.waitForEvent('download');
+  await button('Download template').click();
+  assert.equal((await download).suggestedFilename(), 'itinerary-template.json');
+});
+
+for (const [failure, language, message] of [
+  [413, 'en', 'This change is too large. Try a smaller trip or update.'],
+  [422, 'es', 'The planner could not accept this change. Check the details and try again.'],
+  ['dropped request', 'en', 'No response from the planner. Check your connection and reload before trying again.'],
+  ['lost acceptance', 'es', 'No response from the planner. Check your connection and reload before trying again.'],
+]) {
+  test('hosted template copy keeps the save error and retries one identity · ' + failure, async t => {
+    const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
+    const { client, ownerUid, tripId } = await setup(t, assets);
+    const owner = client();
+    await owner.login(ownerUid);
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 320, height: 740 }, serviceWorkers: 'block' });
+    page.setDefaultTimeout(6000);
+    const label = key => language === 'en' ? key : plannerMessages[key] ?? sharedMessages[key];
+    const button = key => page.getByRole('button', { name: label(key), exact: true });
+    const saves = [], reads = [], results = [];
+    await routeSession(page, { async send(path, input, ...args) {
+      const send = () => owner.send(path, input, ...args);
+      if (input?.action === 'save') {
+        saves.push(input);
+        if (saves.length === 1 && typeof failure === 'number') return new Response('Private error', { status: failure });
+        if (saves.length === 1 && failure === 'dropped request') throw new Error('Offline');
+        const response = await send();
+        results.push(response.status);
+        if (saves.length === 1 && failure === 'lost acceptance') {
+          await response.text();
+          throw new Error('Reply lost');
+        }
+        return response;
+      }
+      if (input?.action === 'load') {
+        reads.push(input.tripId);
+        if (reads.length === 1 && failure === 'lost acceptance') return new Response('', { status: 404 });
+      }
+      return send();
+    } });
+    await page.goto(origin + '/planner/');
+    await page.locator('#library').waitFor();
+    await page.locator('#language').selectOption(language);
+    const template = { schemaVersion: 3, kind: 'itinerary-template', title: 'Bay walk', attribution: 'Walking group',
+      days: [{ offset: 0, stops: [{ kind: 'visit', name: 'Cliffs', city: 'Coast' }] }] };
+    await page.locator('#template').setInputFiles({ name: 'walk.json', mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(template)) });
+    await button('Use this template').click();
+    const form = page.getByRole('dialog', { name: label('Copy itinerary') });
+    const date = form.getByLabel(label('Start date'));
+    await date.fill('2032-08-04');
+    await button('Create trip').click();
+    const alert = form.getByRole('alert');
+    await alert.waitFor();
+    assert.equal(await alert.innerText(), label(message));
+    assert.equal(await date.inputValue(), '2032-08-04');
+    assert.equal(saves.length, 1);
+    const id = saves[0].trip.tripId;
+    assert.notEqual(id, tripId);
+    assert.deepEqual(reads, typeof failure === 'number' ? [] : [id]);
+    assert.equal((await owner.json({ action: 'list' })).trips.length, failure === 'lost acceptance' ? 2 : 1);
+    await button('Create trip').click();
+    await page.getByRole('heading', { level: 1, name: template.title }).waitFor();
+    assert.equal(new URL(page.url()).hash, '#trip=' + id);
+    assert.deepEqual(saves.map(input => [input.trip.tripId, input.expectedRevision]), [[id, null], [id, null]]);
+    assert.deepEqual(results, failure === 'lost acceptance' ? [200, 409] : [200]);
+    assert.equal((await owner.json({ action: 'list' })).trips.length, 2);
+  });
+}
+
+async function pendingTemplateReview(t, { completed = false, engine = chromium, spanish = false, keyboard = false } = {}) {
+  const pilot = await templatePilot(t, 'editor', engine);
+  const { owner, open, button, page, trip } = pilot;
+  if (completed) {
+    await owner.json({ action: 'save', trip: setPlanning(trip, { stage: 'Completed' }), expectedRevision: trip.revision });
+  }
+  const label = key => spanish ? plannerMessages[key] : key;
+  await open();
+  await button('Export template').waitFor();
+  if (spanish) await page.locator('#language').selectOption('es');
+  if (completed) await button(label('Trip summary')).click();
+  const opener = button(label(completed ? 'Download places' : 'Export template'));
+  const review = page.getByRole('dialog', { name: label(completed ? 'Review places' : 'Export template') });
+  const hold = await holdTemplateCheck(page, owner);
+  if (keyboard) await opener.press('Enter');
+  else await opener.click();
+  await hold.received;
+  const element = await opener.elementHandle();
+  const release = async () => {
+    hold.resume();
+    await page.waitForFunction(control => !control.hasAttribute('aria-busy'), element);
+  };
+  return { ...pilot, opener, review, release, checks: hold.checks, label };
+}
+
+for (const completed of [false, true]) {
+  const action = completed ? 'Download places' : 'Export template';
+  test('hosted template export still opens after a background click · ' + action, async t => {
+    const { page, opener, review, release, checks, label } = await pendingTemplateReview(t,
+      { completed, engine: completed ? webkit : chromium, spanish: completed });
+    const background = page.locator(completed ? 'dialog[open] h2' : '#workspace > .summary');
+    await background.click();
+    assert.equal(await opener.evaluate(control => document.activeElement === control), false);
+    await release();
+    assert.equal(await review.count(), 1);
+    await review.getByRole('button', { name: label('Cancel'), exact: true }).click();
+    await page.waitForFunction(control => document.activeElement === control, await opener.elementHandle());
+    assert.equal(checks(), 1);
+  });
+
+  test('hosted template export reports a pause when keyboard focus moves · ' + action, async t => {
+    const { page, opener, review, release, checks, label, button } = await pendingTemplateReview(t,
+      { completed, keyboard: true, spanish: completed });
+    await page.keyboard.press('Shift+Tab');
+    const next = completed ? page.getByLabel(label('Private reflection')) : button('Download backup');
+    const focused = () => next.evaluate(control => control === document.activeElement);
+    assert.ok(await focused());
+    await release();
+    assert.equal(await review.count(), 0);
+    assert.ok(await focused());
+    const status = page.getByRole('status').filter({ hasText: completed ? /Revisión en pausa/ : /Review paused/ });
+    assert.equal(await status.count(), 1);
+    assert.ok(await status.isVisible());
+    assert.ok((await status.innerText()).includes(label(action)));
+    assert.equal(await opener.getAttribute('aria-describedby'), await status.getAttribute('id'));
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Enter');
+    await review.waitFor();
+    assert.equal(checks(), 2);
+  });
+}
+
+test('hosted template export never covers a different editor or reuses a paused authorization', async t => {
+  const { page, opener, review, release, button, switchAccount, downloads } = await pendingTemplateReview(t);
+  await button('Edit trip').click();
+  const editor = page.getByRole('dialog', { name: 'Edit trip' });
+  await editor.waitFor();
+  await release();
+  assert.equal(await review.count(), 0);
+  assert.ok(await editor.evaluate(node => node.contains(document.activeElement)));
+  await editor.getByRole('button', { name: 'Cancel' }).click();
+  await page.getByRole('status').filter({ hasText: /Review paused/ }).waitFor();
+  switchAccount();
+  await opener.press('Enter');
+  await page.getByText(/Reopen the trip with the owner account/).waitFor();
+  assert.equal(await page.getByText(/Review paused/).count(), 0);
+  assert.equal(await review.count(), 0);
+  assert.deepEqual(downloads, []);
+});
+
+test('hosted template export remembers an intervening editor after it closes', async t => {
+  const { page, review, release, button } = await pendingTemplateReview(t);
+  await button('Edit trip').click();
+  await page.getByRole('dialog', { name: 'Edit trip' }).getByRole('button', { name: 'Cancel' }).click();
+  await page.locator('#workspace > .summary').click();
+  await release();
+  assert.equal(await review.count(), 0);
+  await page.getByRole('status').filter({ hasText: /Review paused/ }).waitFor();
 });
 
 for (const [operation, loss] of [['approve', 'denied'], ['revokeAssistant', 'missing'], ['grant', 'expired']]) {

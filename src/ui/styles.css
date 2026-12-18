@@ -217,7 +217,7 @@ dialog.shortlist { width: min(92%, 920px); }
   width: 7px; height: 7px; border: solid currentColor; border-width: 0 1.5px 1.5px 0;
   transform: rotate(45deg); pointer-events: none;
 }
-#trip-count {
+#trip-count, .template-review-status:empty {
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
 }
 #no-matches { text-align: center; padding-block: 40px; }
@@ -557,3 +557,7 @@ dialog.geo-map {
   body > * { display: none !important; }
   body::before { content: attr(data-print-hint); display: block; padding: 20mm; }
 }
+
+.template-summary { padding: 16px; border-radius: 12px; background: #eef3ed; overflow-wrap: anywhere; }
+.template-summary h3 { margin-top: 0; }
+.template-summary p:last-child { margin-bottom: 0; }

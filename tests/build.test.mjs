@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, existsSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildClient } from '../scripts/build.mjs';
 import { sample, workspace } from './client-fixture.mjs';
@@ -101,4 +101,42 @@ test('the offline bundle contains no weather provider, forecast controls or conn
   const plain = snapshot(dist);
   assert.doesNotMatch(plain['index.html'], /connect-src|open-meteo/);
   assert.doesNotMatch(plain['app.js'], /open-meteo|Review forecast request/i);
+});
+
+test('the optional package includes only explicitly listed companion templates and blocks private or ambiguous data', async t => {
+  const { root, putExample, dist } = workspace(t);
+  putExample(sample);
+  const extra = {
+    schemaVersion: 3, kind: 'itinerary-template', title: 'Harbor loop', attribution: 'Fictional studio',
+    days: [{ offset: 0, stops: [{ kind: 'visit', name: 'Water garden', city: 'Bay' }] }],
+  };
+  const companion = join(root, 'examples/harbor/template.json');
+  for (const folder of ['harbor', 'unlisted']) mkdirSync(join(root, 'examples', folder));
+  writeFileSync(companion, JSON.stringify(extra));
+  writeFileSync(join(root, 'examples/unlisted/template.json'), JSON.stringify({ ...extra, title: 'Excluded itinerary' }));
+  await buildClient(root);
+  const plain = snapshot(dist);
+  assert.doesNotMatch(JSON.stringify(plain), /Fictional studio|Water garden|Excluded itinerary/);
+  await buildClient(root, { withExample: true });
+  assert.match(snapshot(dist)['example.js'], /Fictional studio/);
+  assert.doesNotMatch(snapshot(dist)['example.js'], /Excluded itinerary/);
+  writeFileSync(companion, JSON.stringify(extra).replace('"name":', '"name":"Hidden","name":'));
+  await assert.rejects(buildClient(root, { withExample: true }));
+  writeFileSync(companion, JSON.stringify({ ...extra, private: 'hidden' }));
+  await assert.rejects(buildClient(root, { withExample: true }));
+  await buildClient(root);
+  assert.deepEqual(snapshot(dist), plain);
+});
+
+test('escaped private labels in a listed example are rejected before replacing the existing build', async t => {
+  const { root, example, dist, putExample } = workspace(t);
+  putExample(sample);
+  await buildClient(root, { withExample: true });
+  const before = snapshot(dist);
+  const label = ['Record locator', 'DEMO'].join(': ');
+  const escaped = JSON.stringify({ ...sample, title: label }).replace('Record', '\\u0052ecord');
+  assert.equal(JSON.parse(escaped).title, label);
+  writeFileSync(example, escaped);
+  await assert.rejects(buildClient(root, { withExample: true }), /Private data/);
+  assert.deepEqual(snapshot(dist), before);
 });

@@ -302,10 +302,14 @@ async function save(next, index = 0, selected = {}, reuseExisting = false) {
   try {
     trip = await storage.saveTrip(next, next.revision || null);
   } catch (error) {
-    if (reuseExisting && next.revision === 0) {
+    // A copy can commit before its reply arrives. An unchanged retry may
+    // then conflict with that same ID. Definite rejections need no read.
+    const status = error?.status;
+    if (reuseExisting && next.revision === 0 &&
+        (site.mode === 'local' || status === 0 || status === 408 || status === 409 || status >= 500)) {
       let saved;
       try { saved = await storage.loadTrip(next.tripId); }
-      catch (cause) { error = cause; }
+      catch { /* A missing copy can return 403. Preserve the save error. */ }
       if (saved) {
         site.drafts?.committed(saved.tripId);
         if (current === navigation) {
@@ -452,12 +456,20 @@ function offerDraft(trip) {
   site.drafts?.offer({ trip, save, display, preferences, currentDay, storageStatus });
 }
 
+let latestPreview = 0;
 async function preview(load) {
+  const current = ++latestPreview, view = navigation;
+  const active = () => current === latestPreview && view === navigation && !library.hidden;
   reportError('');
   try {
-    showPreview(await load(), save);
+    const template = await load();
+    // A fast file read can finish before the return to My trips settles.
+    // Wait for that navigation, then discard any superseded selection.
+    if (arriving) await new Promise(resolve => afterNavigation(resolve));
+    if (active()) showPreview(template, save);
   } catch {
-    reportError(() => t('Could not open this template. Choose a priced example or a saved places template.'));
+    if (arriving) await new Promise(resolve => afterNavigation(resolve));
+    if (active()) reportError(() => t('Could not open this template. Check the format, file size and public labels.'));
   }
 }
 

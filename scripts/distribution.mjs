@@ -3,7 +3,7 @@ import { auditRepository } from './audit-git.mjs';
 import { version as esbuild } from 'esbuild';
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { buildClient } from './build.mjs';
+import { buildClient, examplePaths } from './build.mjs';
 import { privateCategories } from './privacy-rules.mjs';
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -118,6 +118,20 @@ function sourceRevision(root) {
   return { revision, verifyInput };
 }
 
+export function reviewedExamples(root, read = name => regular(join(root, name))) {
+  const reviewed = new Map([
+    ['examples/new-york/template.json', 'fc342dd1c20244e00d968e72df3fd42f843aeaf338a6838d2dde2a5197073780'],
+    ['examples/harbor/template.json', '53bf1e0c52015bddeaeb5da07a34413552febdbaed5e1d0a397907513e222f22'],
+    ['examples/highlands/template.json', '9006aff577abe65b73b44ec863267b93ba80c509074042074bdc2e00109295bf'],
+  ]);
+  check(examplePaths.length === reviewed.size && new Set(examplePaths).size === reviewed.size);
+  return examplePaths.map(path => {
+    const sha256 = digest(read(path));
+    check(sha256 === reviewed.get(path));
+    return { path, sha256 };
+  });
+}
+
 export async function auditDistribution(root, withExample, expectedRevision) {
   const { revision, verifyInput } = sourceRevision(root);
   // A clean status alone misses ignored replacements for files no longer
@@ -132,12 +146,12 @@ export async function auditDistribution(root, withExample, expectedRevision) {
   check(node === read('.nvmrc').toString().trim());
   const lock = JSON.parse(read('package-lock.json'));
   check(esbuild === lock.packages['node_modules/esbuild'].version);
-  const exampleSha256 = withExample ? digest(read('examples/new-york/template.json')) : null;
-  if (withExample) check(exampleSha256 === 'fc342dd1c20244e00d968e72df3fd42f843aeaf338a6838d2dde2a5197073780');
+  const examples = withExample ? reviewedExamples(root, read) : [];
+  const exampleSha256 = examples[0]?.sha256 ?? null;
   const report = inventory(root, read);
   check(read('docs/dependencies.md').equals(Buffer.from(report)));
   const result = await inspectDistribution(root, join(root, 'dist'), withExample, verifyInput);
   check(sourceRevision(root).revision === revision);
-  return { ...result, inventorySha256: digest(report), revision, node, esbuild, exampleSha256,
+  return { ...result, inventorySha256: digest(report), revision, node, esbuild, exampleSha256, examples,
     scope: 'Standalone client only', publicationApproved: false };
 }

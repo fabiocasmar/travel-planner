@@ -1,3 +1,4 @@
+import { exportTemplateButton } from './copy-template.mjs';
 import { calendarDate, feedback, t, watchValues } from '../i18n/language.mjs';
 import { delayButton } from './delay.mjs';
 import { alternativesButton } from './alternatives.mjs';
@@ -267,13 +268,17 @@ export function showTrip(container, trip, index, { home, save, duplicate, remove
     copyAction(container, trip, duplicate),
     printButton(trip, day), calendarButton(trip),
     button(t('Download backup'), () => download('backup'), 'quiet'));
+  const verifyTemplate = site.mode === 'local' ? () => true : storage.templateAccess?.(trip);
+  if (verifyTemplate && trip.days.some(day => day.visits.length)) {
+    actions.append(...exportTemplateButton(trip, verifyTemplate));
+  }
   if (storage.canDelete?.(trip.tripId) !== false) {
     actions.append(button(t('Delete trip'), () => editor(t('Delete trip?'), t('Confirm deletion'), [
       el('p', site.deletion, 'wide'),
       el('p', site.journalDeletion, 'wide'),
     ], remove), 'quiet danger'));
   }
-  if (trip.planning?.stage === 'Completed') actions.prepend(summaryButton(trip, next => save(next, index), wishlist));
+  if (trip.planning?.stage === 'Completed') actions.prepend(summaryButton(trip, next => save(next, index), wishlist, verifyTemplate));
   const planning = el('div', null, 'actions tools');
   planning.append(shortlistButton(trip, preferences), scenariosButton(trip, openTrip),
     alternativesButton(trip, { storage, preferences, openTrip, reportCopy }), briefButton(trip, preferences, review, storage));

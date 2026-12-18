@@ -199,23 +199,28 @@ test('source binding ignores unrelated files and ambient compiler or package set
   assert.deepEqual(await auditDistribution(cwd, false), baseline);
 });
 
-test('the optional source digest cannot replace source tracking', async t => {
+test('catalog inputs must be tracked even when each digest matches the approved example', async t => {
   const { cwd, git, put } = await stagedPackage(t);
-  const name = 'examples/new-york/template.json';
-  if (!existsSync(join(root, name))) {
+  const paths = ['new-york', 'harbor', 'highlands'].map(name => 'examples/' + name + '/template.json');
+  if (!existsSync(join(root, paths[0]))) {
     await assert.rejects(auditDistribution(cwd, true));
     return;
   }
-  mkdirSync(dirname(join(cwd, name)), { recursive: true });
-  copyFileSync(join(root, name), join(cwd, name));
+  for (const path of paths) {
+    mkdirSync(dirname(join(cwd, path)), { recursive: true });
+    copyFileSync(join(root, path), join(cwd, path));
+  }
   put('.gitignore', 'dist/\nexamples/\n');
-  git('commit', '-qam', 'Keep the optional example outside the revision');
+  git('commit', '-qam', 'Keep local examples outside the source revision');
   await buildClient(cwd, { withExample: true });
-  await assert.rejects(auditDistribution(cwd, true));
-  git('add', '-f', name);
-  git('commit', '-qm', 'Include the reviewed example source');
+  for (const path of paths) {
+    await assert.rejects(auditDistribution(cwd, true));
+    git('add', '-f', path);
+    git('commit', '-qm', 'Include a reviewed example in the source revision');
+  }
   const report = await auditDistribution(cwd, true);
-  assert.equal(report.exampleSha256, sha(readFileSync(join(cwd, name))));
+  assert.equal(report.exampleSha256, sha(readFileSync(join(cwd, paths[0]))));
+  assert.deepEqual(report.examples, paths.map(path => ({ path, sha256: sha(readFileSync(join(cwd, path))) })));
   assert.equal(report.revision, git('rev-parse', 'HEAD'));
 });
 
