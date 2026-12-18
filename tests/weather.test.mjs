@@ -152,6 +152,33 @@ function forecastPayload(epoch = Date.parse('2040-08-10T01:00Z') / 1000) {
     hourly: { time: [epoch], apparent_temperature: [8], wind_speed_10m: [35], precipitation_probability: [70] } };
 }
 
+test('forecast advice uses only saved choices and keeps the sample and private settings separate', async () => {
+  const { forecastEntry, forecastTarget } = await import('../src/domain/weather.mjs');
+  const stop = forecastStop();
+  const payload = forecastPayload();
+  payload.hourly.wind_speed_10m = [5];
+  payload.hourly.precipitation_probability = [10];
+  const sample = forecastEntry(payload, forecastTarget(stop, now), now);
+  const saved = { ...reading, period: 'evening', checkedAt: now - 12 * 3600000, feelsLike: 33,
+    packed: ['Warm layer', 'Rain shell'], accessible: true, breaks: true, children: true };
+  const prefs = { restWindows: 'Private lunch', familySuggestions: true };
+  const before = structuredClone({ sample, saved, prefs });
+  const report = weatherReport(stop, sample, prefs, now, saved);
+  assert.equal(report.fresh, true);
+  assert.deepEqual(report.wear, ['Warm layer']);
+  assert.deepEqual(report.consider, ['Warm coat']);
+  assert.match(report.pace, /slower/);
+  assert.deepEqual(report.reminders, ['Check step-free access and seating at each break.']);
+  const opted = { ...saved, usePreferences: true, accessible: false, breaks: false };
+  const withContext = weatherReport(stop, sample, prefs, now, opted);
+  assert.match(withContext.pace, /slower/);
+  assert.deepEqual(withContext.reminders, ['Bring a spare layer for children.', 'Rest · Private lunch']);
+  assert.deepEqual(weatherReport(stop, sample, prefs, now, { ...opted, children: false }).reminders, ['Rest · Private lunch']);
+  assert.deepEqual(weatherReport(stop, sample, prefs, now).reminders, []);
+  assert.equal(weatherReport(stop, sample, prefs, Date.parse('2040-08-10T03:00Z'), opted).fresh, false);
+  assert.deepEqual({ sample, saved, prefs }, before);
+});
+
 test('opt-in forecast uses one rounded stop and one UTC hour in the active date range', async () => {
   const { forecastTarget } = await import('../src/domain/weather.mjs');
   const target = forecastTarget(forecastStop(), providerClock);
