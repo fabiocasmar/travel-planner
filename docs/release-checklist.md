@@ -112,9 +112,11 @@ Prepare this history independently. The verifier never fetches objects.
 
 The `gates` object needs all ten fields below. Strings and property names
 are case-sensitive. IDs for PRs, CI runs and evidence comments are unique
-positive integers. Use the IDs from this repository. For issue 150, follow
-its linked pull request, checks and evidence comment. Never copy the test
-fixtures into a release record.
+positive integers. Use the IDs from this repository. The 38 roadmap issues
+were opened before the delivery PRs. PR numbers must be greater than 150
+to exclude earlier work and the issue numbers themselves. For issue 150,
+follow its linked pull request, checks and evidence comment. Never copy
+the test fixtures into a release record.
 
 | Field | Required evidence |
 | --- | --- |
@@ -124,7 +126,7 @@ fixtures into a release record.
 | `endToEnd` | Suite result plus `workflow`, `edges` and `recovery` each set to `passed`. |
 | `regression` | `verify`, `mobile` and `cloud` suite results using exactly `npm run verify`, `npm run test:mobile` and `npm run test:cloud` respectively. |
 | `review` | `model` is `Claude Opus 5.5`, `result` is `clean`, `findings` is zero and both `revision` and `tree` match the reviewed source. Repeat after changes. |
-| `pullRequest` | `number`, linked `issue`, `head` and `approved` matching the reviewed revision, `merged` matching the merge commit, `mergeTree` matching the approved tree, `state` set to `merged`, CI `run` and `checks`. The checks object has `planner`, `mobile` and `firestore`, each `success`. |
+| `pullRequest` | `number` greater than 150, linked `issue`, `head` and `approved` matching the reviewed revision, `merged` matching the merge commit, `mergeTree` matching the approved tree, `state` set to `merged`, CI `run` and `checks`. The checks object has `planner`, `mobile` and `firestore`, each `success`. |
 | `deployment` | `environment` is `private`, `result` is `ready`, `revision` is the merge commit and `tree` is its reviewed tree. `artifact` and `serving` are independently confirmed matching SHA-256 digests of the private build. `rollback` is an earlier compatible commit. |
 | `live` | `workflow` and `regression` are `passed`. `revision` and `serving` match deployment. R38 alone also requires `owner`, `guest`, `offline` and `rollback`, each `passed`. |
 | `closure` | The matching `issue`, `state` set to `completed`, verified evidence `comment`, `sanitized` set to true, and zero `findings` and `openGates`. |

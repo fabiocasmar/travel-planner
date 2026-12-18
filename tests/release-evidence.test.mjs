@@ -10,6 +10,8 @@ import { decision, fixture, hash, manifest, sha, synthetic } from './release-fix
 test('the release checklist keeps the issue locator independent of private repository accounts', () => {
   const checklist = readFileSync(new URL('../docs/release-checklist.md', import.meta.url), 'utf8');
   assert.ok(/issue 150/i.test(checklist));
+  assert.ok(/PR numbers must be greater than 150/i.test(checklist));
+  assert.ok(checklist.split('\n').some(line => line.startsWith('| `pullRequest`') && line.includes('greater than 150')));
   assert.equal(/github\.com[/:][^/\s]+\/[^/\s]+\/(?:issues|pull)\//i.test(checklist), false);
 });
 
@@ -19,6 +21,12 @@ test('a synthetic complete private record requires all predecessors and the exac
   assert.equal(result.predecessors, 37);
   assert.equal(result.publicationApproved, false);
   assert.deepEqual(checked, fixture().records.map(record => record.id));
+});
+
+test('the first number after the roadmap issue range is accepted as a PR', () => {
+  const data = fixture();
+  data.records[0].gates.pullRequest.number = 151;
+  assert.equal(verifyEvidence(data, manifest, decision, () => true).predecessors, 37);
 });
 
 test('each predecessor, the final issue and each of the ten gates are mandatory', () => {
@@ -38,6 +46,8 @@ test('each predecessor, the final issue and each of the ten gates are mandatory'
 for (const [name, mutate] of [
   ['duplicate issue', data => { data.records[12] = data.records[11]; }],
   ['swapped issue', (_, record) => { record.issue++; }],
+  ['last roadmap issue used as a PR', (_, record, gates) => { gates.pullRequest.number = 150; }],
+  ['earlier unrelated PR', (_, record, gates) => { gates.pullRequest.number = 112; }],
   ['reused pull request', (data, _, gates) => { gates.pullRequest.number = data.records[0].gates.pullRequest.number; }],
   ['reused merge', (data, record, gates) => {
     const merge = data.records[0].merge;
