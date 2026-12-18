@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright-core';
 import { buildClient } from '../../scripts/build.mjs';
 import * as distribution from '../../scripts/distribution.mjs';
+import { planner } from '../../src/i18n/planner.mjs';
 import { parseTemplate } from '../../src/domain/template.mjs';
 import { workspace } from '../client-fixture.mjs';
 
@@ -33,6 +34,14 @@ test('the optional catalog includes independently pinned fictional templates onl
     assert.equal(await preview.locator('li').count(), item.days.flatMap(day => day.stops).length);
     assert.ok(await preview.evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth));
   }
+  await page.locator('#language').selectOption('es', { force: true });
+  const translated = preview.getByRole('combobox', { name: planner['Fictional templates'], exact: true });
+  assert.equal(await translated.count(), 1);
+  assert.equal(await translated.inputValue(), '2');
+  await translated.selectOption('1');
+  await preview.getByRole('heading', { name: choices[0].title }).waitFor();
+  await translated.selectOption('2');
+  await page.locator('#language').selectOption('en', { force: true });
   await click('Use this template');
   await page.getByLabel('Start date').fill('2036-02-28');
   await click('Create trip');

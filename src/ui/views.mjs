@@ -178,7 +178,10 @@ export function showPreview(content, save) {
   const examples = Array.isArray(content) ? content : [content];
   const chooser = examples.length > 1 && select(t('Fictional templates'), 'exampleChoice',
     examples.map(({ title }, i) => [i, title]), 0);
-  if (chooser) chooser.onchange = event => render(examples[Number(event.target.value)]);
+  if (chooser) {
+    bindText(chooser, () => t('Fictional templates'));
+    chooser.onchange = event => render(examples[Number(event.target.value)]);
+  }
   function render(template) {
     const { title, currency, days, attribution, schemaVersion } = template;
     byId('title').textContent = title;

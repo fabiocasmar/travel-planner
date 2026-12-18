@@ -32,17 +32,34 @@ export function copyTemplate(input, { startDate, title, destination, participant
 
 // Build an allowlist from the schedule, never a clone of a trip or backup.
 // Flag recognizable private labels as blanks so they can be replaced locally.
-function reviewer(trip) {
+function reviewer(trip, preclear) {
   const words = value => value.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
   const labels = new Set([
-    trip.title, trip.planning?.notes, trip.wrapUp?.reflection,
     ...trip.participants.map(person => person.name),
     ...(trip.reservations ?? []).map(item => item.providerReference),
-    ...trip.days.flatMap(day => day.visits.map(item => item.note)),
   ].filter(Boolean).map(words).filter(Boolean));
+  const exact = new Set();
+  // A title can be an automatically assigned city. Short notes such as
+  // “lunch” should not suppress a longer place name. These are hints for
+  // the editable draft. Names and references stay blocked after review.
+  if (preclear) {
+    const visits = trip.days.flatMap(day => day.visits);
+    const title = words(trip.title);
+    if (![...trip.destinations, ...visits.map(visit => visit.city)].some(place => words(place) === title)) {
+      labels.add(title);
+    }
+    for (const note of [trip.planning?.notes, trip.wrapUp?.reflection, ...visits.map(visit => visit.note)]) {
+      if (!note) continue;
+      const phrase = words(note);
+      if (phrase.includes(' ')) labels.add(phrase);
+      else if (phrase) exact.add(phrase);
+    }
+  }
   const lengths = new Set([...labels].map(text => text.split(' ').length));
   function sensitive(text) {
-    const tokens = words(text).split(' ');
+    const key = words(text);
+    if (exact.has(key)) return true;
+    const tokens = key.split(' ');
     for (const length of lengths) {
       for (let i = 0; i <= tokens.length - length; i++) {
         const phrase = tokens.slice(i, i + length).join(' ');
@@ -60,8 +77,8 @@ function reviewer(trip) {
   };
 }
 
-export function templateDraft(trip) {
-  const check = reviewer(trip);
+export function templateDraft(trip, { preclear = true } = {}) {
+  const check = reviewer(trip, preclear);
   const safe = (text, length, optional) => {
     try { return check(text, length, optional); }
     catch { return ''; }
@@ -80,8 +97,8 @@ export function templateDraft(trip) {
   return { days, redacted };
 }
 
-export function communityTemplate(trip, { title, attribution, days }) {
-  const check = reviewer(trip);
+export function communityTemplate(trip, { title, attribution, days }, { reviewed = false } = {}) {
+  const check = reviewer(trip, !reviewed);
   const draft = templateDraft(trip);
   if (days.length !== draft.days.length) throw new TypeError('Invalid itinerary template.');
   return validateTemplate({

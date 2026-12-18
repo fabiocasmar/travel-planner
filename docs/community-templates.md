@@ -92,8 +92,13 @@ Repeated place names are allowed. Each occurrence becomes a separate stop.
 
 The parser screens all versions for obvious contact details, booking
 references, links, dates, control characters and some address patterns.
-Export also screens the supplied trip's traveler names, references and
-private text. Screening supplements the owner's explicit review.
+Export also screens traveler names and booking references. A private
+title or note matching a public label can clear that draft label initially.
+A title matching an existing city or destination and a short note embedded
+in a longer name can remain visible for review. Owners can re-enter
+ordinary place names and confirm the reviewed text. Known traveler
+names, provider references and unsafe contact patterns remain blocked.
+Screening supplements the owner's explicit review.
 
 ## Compatibility and optional examples
 
