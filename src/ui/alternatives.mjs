@@ -97,8 +97,11 @@ function compareTable(report, selected, preferences, choose, remove) {
   for (const key of selected) {
     line(key === 'pace' ? t('Preferred pace') : t(preferenceLabels[key]), row => {
       if (row.ref.scenarioId) return key === 'pace' ? row.pace : t('Not specified for a scenario');
-      try { return preferences.getTrip(row.ref.tripId)?.[key]; }
-      catch { return t('Preferences unavailable'); }
+      try {
+        // These fields are free text, even when they match a translated label.
+        const text = preferences.getTrip(row.ref.tripId)?.[key];
+        return typeof text === 'string' && text.trim() ? text : t('Unknown');
+      } catch { return t('Preferences unavailable'); }
     });
   }
   line(t('Trade-offs'), row => [
@@ -151,6 +154,7 @@ function openComparison(trip, { storage, preferences, openTrip, reportCopy }) {
     if (!row || !option.value || choices.length >= maxPlans || choices.some(item => same(item, row))) return;
     choices.push(row);
     draw();
+    if (add.disabled) details.querySelector('[role=region]').focus();
   });
   function options() {
     option.replaceChildren();
@@ -162,10 +166,14 @@ function openComparison(trip, { storage, preferences, openTrip, reportCopy }) {
       if (!choices.some(item => same(item, row))) option.add(new Option(label + (repeated ? ' · ' + (i + 1) : ''), String(i)));
     }
     add.disabled = option.disabled = !option.length || choices.length >= maxPlans;
-    if (available.length && !option.length) option.add(new Option(t('All available plans added'), ''));
+    // Only a successful read supplies plans. Keep the pending or failed
+    // read's feedback when a preference or currency changes in the meantime.
+    if (available.length) {
+      if (!option.length) option.add(new Option(t('All available plans added'), ''));
+      message.textContent = t('{0} of {1} plans selected', choices.length, maxPlans);
+    }
   }
   function draw() {
-    clear();
     options();
     const prior = currency.value;
     const values = new Set(choices.map(row => row.currency).filter(Boolean));
@@ -180,7 +188,6 @@ function openComparison(trip, { storage, preferences, openTrip, reportCopy }) {
     if (report.missingRates) notes.append(el('p', t('A dated exchange rate is missing. Prices stay in their original currencies.')));
     if (choices.some(row => row.missing)) notes.append(el('p',
       t('Missing prices, a blank plan or an unknown currency prevent a complete comparison. Known amounts are subtotals.')));
-    message.textContent = t('{0} of {1} plans selected', choices.length, maxPlans);
     details.replaceChildren();
     if (choices.length) details.append(compareTable(report, selected, preferences, choose, i => {
       choices.splice(i, 1);
@@ -210,9 +217,12 @@ function openComparison(trip, { storage, preferences, openTrip, reportCopy }) {
       const { trip: current, list } = await loadAlternative(storage, id, revisions.get(id));
       if (ticket !== request || !dialog.open) return;
       available.push(...planChoices(current, list));
-      if (initial) choices.push(available[0]);
+      // Loading another source changes only the picker. Replacing the
+      // existing table would discard focus on a plan under review.
+      if (!initial) return options();
+      choices.push(available[0]);
       draw();
-      if (initial) source.disabled = settings.disabled = false;
+      source.disabled = settings.disabled = false;
     } catch (error) {
       if (ticket !== request || !dialog.open) return;
       message.textContent = '';
@@ -237,6 +247,7 @@ function openComparison(trip, { storage, preferences, openTrip, reportCopy }) {
     const submit = el('button', t('Create private trip'));
     submit.type = 'submit';
     const back = button(t('Back to comparison'), () => {
+      clear();
       confirmation.hidden = true;
       comparison.hidden = false;
       if (available.length) draw();
@@ -256,7 +267,7 @@ function openComparison(trip, { storage, preferences, openTrip, reportCopy }) {
       clear();
       if (!title || hasContactDetails(title) || hasBookingReference(title)) {
         name.lastChild.focus();
-        return fail(t('Remove contact or booking details from the copy name.'));
+        return fail(!title ? t('Please complete this field.') : t('Remove contact or booking details from the copy name.'));
       }
       markPending(id, true);
       dialog.setAttribute('closedby', 'none');

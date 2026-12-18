@@ -195,3 +195,31 @@ test('a blank or padded city imports consistently with its preview and destinati
     assert.equal(raw.days[0].stops[0].city, '  Port  ');
   }
 });
+
+test('joiners and discretionary hyphens survive both public place exports without hiding private details', async () => {
+  const { placeTemplate } = await import('../src/domain/wrap-up.mjs');
+  const expected = [
+    { name: "Kids' café 👨‍👩‍👧", city: 'کتاب\u200cفروشی', kind: 'visit' },
+    { name: 'کتاب\u200cفروشی مرکزی', city: 'North\u00adport', kind: 'visit' },
+  ];
+  let trip = createTrip({ title: 'Weekend', participants: ['Traveler One'], relativeDays: 1 });
+  for (const { name, city } of expected) trip = addVisit(trip, trip.days[0].dayId, { name, city });
+  assert.deepEqual(templates.templateDraft(trip).days[0].stops, expected);
+  const reviewed = templates.communityTemplate(trip,
+    { title: 'Family walks', attribution: 'Walking club', days: [expected] }, { reviewed: true });
+  for (const source of [placeTemplate(trip), reviewed]) {
+    const parsed = await read(source);
+    assert.deepEqual(parsed.days[0].stops, expected);
+    const copy = templates.copyTemplate(parsed, { startDate });
+    assert.deepEqual(copy.days[0].visits.map(({ name, city }) => [name, city]), expected.map(s => [s.name, s.city]));
+  }
+  for (const title of ['\u200c', '\u200d', '\u00ad', 'Name\u202eHidden', 'Name\u200bHidden',
+    'book\u200ding: ABC123', 'pass\u200cword=secret', 'h\u00adttps://example', 'examp\u200cle.invalid']) {
+    await assert.rejects(read({ ...community, title }), TypeError);
+  }
+  for (const name of ['Trav\u200deler One', 'Trave\u00adler One', 'Travel\u200cer One']) {
+    const changed = structuredClone(trip);
+    changed.days[0].visits[0].name = name;
+    assert.throws(() => placeTemplate(changed));
+  }
+});

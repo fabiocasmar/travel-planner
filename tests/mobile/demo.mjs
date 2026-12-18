@@ -60,20 +60,58 @@ for (const engine of [chromium, webkit]) {
   });
 }
 
-async function doubleTap(page, target, fraction) {
+async function doubleTap(page, target, fraction, horizontal = 0.5, next = target) {
   await target.tap({ trial: true });
   const bounds = await target.boundingBox();
-  const x = Math.round(bounds.x + bounds.width / 2);
+  const x = Math.round(bounds.x + bounds.width * horizontal);
   const y = Math.round(bounds.y + bounds.height * fraction);
   // Tap the same screen position twice. A locator retry would wait until
   // the next action is ready and turn a double-tap into two separate choices.
   await page.touchscreen.tap(x, y);
-  const fresh = await target.boundingBox();
+  const fresh = await next.boundingBox();
   assert.ok(x >= fresh.x && x <= fresh.x + fresh.width && y >= fresh.y && y <= fresh.y + fresh.height);
   await page.touchscreen.tap(x, y);
 }
 
 for (const engine of [chromium, webkit]) {
+  for (const [id, horizontal] of [['amount', 0.25], ['payer', 0.75]]) for (const label of [false, true]) {
+    test('a repeat tap on Mark as visited cannot activate the new ' + id + (label ? ' label' : ' picker')
+      + ' · ' + engine.name(), async t => {
+      const { open } = await demoFile(t, engine, 320);
+      const page = await open(true);
+      await tap(page, 'Move to day 2');
+      const guide = page.locator('#guide button');
+      const picker = page.locator('#' + id);
+      // At this width the label and the select each cover part of the old button.
+      const next = label ? page.locator('#guide label').filter({ has: picker }) : picker;
+      await page.evaluate(() => {
+        window.pickerFocus = [];
+        document.addEventListener('focusin', event => {
+          if (event.target.matches('#guide select')) window.pickerFocus.push(event.target.id);
+        });
+      });
+      await doubleTap(page, guide, label ? 0.24 : 0.76, horizontal, next);
+      assert.deepEqual(await page.evaluate(() => ({
+        focus: document.activeElement.id, pickerFocus: window.pickerFocus,
+        open: CSS.supports('selector(:open)') && Boolean(document.querySelector('#guide select:open')),
+        amount: document.querySelector('#amount').value,
+        payer: document.querySelector('#payer').value,
+      })), { focus: 'step-title', pickerFocus: [], open: false, amount: '3001', payer: '1' });
+      if (label) {
+        // Keyboard navigation must work during the pointer guard.
+        assert.equal(await guide.getAttribute('aria-disabled'), 'true');
+        await page.keyboard.press('Tab');
+        assert.equal(await page.evaluate(() => document.activeElement.id), 'amount');
+      } else {
+        await page.locator('#guide button:not([aria-disabled])').waitFor();
+        await picker.tap();
+        assert.equal(await page.evaluate(() => document.activeElement.id), id);
+      }
+      assert.equal(await page.locator('.visited').count(), 1);
+      assert.equal(await page.locator('#expenses li').count(), 1);
+    });
+  }
+
   test('a double-tap at the same point takes only one step, changes trips once and resets once · ' + engine.name(), async t => {
     const { open } = await demoFile(t, engine, 320);
     const page = await open(true);
