@@ -491,6 +491,8 @@ export const domain = Object.fromEntries([
   ["Enter a valid web address.", "Introduce una dirección web válida."],
   ["Print itinerary", "Imprimir itinerario"],
   ["Selections changed. Review this preview before printing.", "Cambió la selección. Revisa la vista previa antes de imprimir."],
+  ["Printing is unavailable until trip access is confirmed.", "No se puede imprimir hasta confirmar el acceso al viaje."],
+  ["The selected itinerary changed. Review it before printing.", "El itinerario seleccionado cambió. Revísalo antes de imprimir."],
   ["Print preview", "Vista previa de impresión"],
   ["Print or save PDF", "Imprimir o guardar PDF"],
   ["Close preview", "Cerrar vista previa"],

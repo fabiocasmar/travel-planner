@@ -1,15 +1,16 @@
 import { calendarDate, decimalInput, decimalText, feedback, money, t, watchValues } from './i18n/language.mjs';
-import { printButton } from './ui/print.mjs';
+import { createSharedPrinter } from './ui/print.mjs';
 import { baseOf, createSyncClient } from './client.mjs';
 
 const byId = name => document.getElementById(name);
 const panel = byId('draft');
 const refreshValues = watchValues(panel);
 const signOut = byId('sign-out');
+const sharedPrinter = createSharedPrinter();
 let state, draft, client;
 
 export function refreshLanguage() {
-  if (!state) return;
+  if (!state) return sharedPrinter();
   if (draft?.type === 'expense' && !draft.invalidSeparator && /^\d+[.,]\d*$/.test(draft.amount)) {
     draft.amount = decimalText(draft.amount.replace(',', '.'));
   }
@@ -605,6 +606,7 @@ function render() {
 }
 
 function renderPage() {
+  const print = sharedPrinter(state);
   const { phase, trip, role, change } = state;
   const status = byId('status'), summary = byId('summary'), plan = byId('plan');
   const labels = { refreshFailed: state.pending
@@ -643,7 +645,7 @@ function renderPage() {
     summary.append(el('small', person ? t('Your traveler · ') + t('Traveler ') + person.number
       + (person.name ? ' · ' + person.name : '') : t('Your traveler is unresolved.')));
   }
-  if (phase === 'confirmed' && !state.refreshing && !trip.offlineDay) summary.append(printButton(trip));
+  if (print) summary.append(print);
   const scenario = trip.selectedScenario;
   if (scenario) summary.append(el('small', t('Scenario ') + scenario.scenarioId + ' · ' + scenario.revisionId));
   const editable = role !== 'viewer' && !state.pending && !draft;

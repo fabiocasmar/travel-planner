@@ -549,6 +549,8 @@ test('opt in to one day, restart without a network, replay one completion and cl
     return page;
   };
   let page = await reopen();
+  assert.equal(await page.locator('body').getAttribute('data-print-hint'),
+    'Printing is unavailable until trip access is confirmed.');
   await visibility(page, true);
   await visibility(page, false);
   await page.getByText(/Saved day · Revision 1.*min ago/).waitFor();
@@ -2209,4 +2211,131 @@ test('shared print preview follows current permissions and closes during revocat
   await dialog.waitFor({ state: 'detached' });
   await closed;
   assert.doesNotMatch(await page.locator('body').innerText(), /Private|Print itinerary|8\.95/);
+});
+
+test('shared print survives a tab return, unrelated edits and cancellation without exposing a stale preview', async t => {
+  const base = museumWeekend();
+  const local = addExpense(base, base.days[0].dayId, { description: 'Hidden purchase', amountMinor: 950 });
+  const { phone, trip } = await fixture(t, { local });
+  const { page, tap, text } = await phone('partner');
+  await tap('Print itinerary');
+  await page.getByLabel('Payments in trip currency').check();
+  const dialog = page.getByRole('dialog', { name: 'Print preview' });
+  await dialog.getByLabel('Trip title').check();
+  await dialog.getByLabel('Addresses and time zones').check();
+  await page.evaluate(() => {
+    const open = window.open;
+    window.open = (...args) => {
+      const child = open(...args);
+      child.print = () => {};
+      return child;
+    };
+  });
+  const [child] = await Promise.all([page.waitForEvent('popup'), tap('Print or save PDF')]);
+  const held = Promise.withResolvers();
+  await page.route('**/shared/api', async route => {
+    if (sharedAction(route.request()) === 'load') await held.promise;
+    await route.continue();
+  });
+  await visibility(page, true);
+  const read = page.waitForRequest(request => sharedAction(request) === 'load');
+  await visibility(page, false);
+  await read;
+  assert.equal(await dialog.count(), 0);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Museum weekend|Lookout/);
+  held.resolve();
+  await text('Confirmed');
+  assert.ok(!child.isClosed());
+  assert.ok(await dialog.getByLabel('Trip title').isChecked());
+  assert.ok(await dialog.getByLabel('Addresses and time zones').isChecked());
+  const { trip: latest } = await plans.apply('host', trip.tripId, {
+    key: 'second-day', base: baseOf(trip),
+    operation: { type: 'add', dayId: trip.days[1].dayId, visit: { name: 'Outside selection' } },
+  });
+  await text('Revision 2');
+  assert.ok(!child.isClosed());
+  assert.doesNotMatch(await child.locator('body').innerText(), /Outside selection/);
+  assert.ok(await dialog.getByLabel('Trip title').isChecked());
+  const closed = child.waitForEvent('close');
+  await visibility(page, true);
+  await child.evaluate(() => { setTimeout(() => dispatchEvent(new Event('afterprint'))); });
+  await closed;
+  await visibility(page, false);
+  await text('Confirmed');
+  assert.ok(await dialog.getByLabel('Trip title').isChecked());
+  assert.deepEqual(await dialog.locator('.print-days input').evaluateAll(rows => rows.map(r => r.checked)), [true, false]);
+  await plans.apply('host', trip.tripId, {
+    key: 'rename-printed', base: baseOf(latest),
+    operation: { type: 'edit', visitId: trip.days[0].visits[0].visitId, changes: { name: 'Updated lookout' } },
+  });
+  await text('Revision 3');
+  assert.ok(await dialog.getByLabel('Trip title').isChecked());
+  assert.ok(await dialog.getByLabel('Payments in trip currency').isChecked());
+  assert.match(await dialog.locator('.itinerary-paper').innerText(), /Updated lookout/);
+  assert.match(await dialog.getByRole('alert').innerText(), /Review/);
+});
+
+test('direct shared printing explains unavailable access in both languages without revealing trip data', async t => {
+  const { phone } = await fixture(t);
+  const { page, tap } = await phone('partner');
+  const hint = () => page.locator('body').getAttribute('data-print-hint');
+  assert.match(await hint(), /Use Print itinerary/);
+  await visibility(page, true);
+  assert.match(await hint(), /unavailable/);
+  await page.locator('#language').selectOption('es');
+  const unavailable = 'Printing is unavailable until trip access is confirmed.';
+  assert.ok(shared[unavailable]);
+  assert.equal(await hint(), shared[unavailable]);
+  await page.emulateMedia({ media: 'print' });
+  const rendered = await page.evaluate(() => getComputedStyle(document.body, '::before').content);
+  assert.ok(rendered.includes(shared[unavailable]));
+  assert.doesNotMatch(await page.locator('body').innerText(), /Lookout|Museum weekend/);
+  await page.emulateMedia({ media: 'screen' });
+  await visibility(page, false);
+  await page.getByRole('button', { name: shared['Print itinerary'] }).waitFor();
+  await tap(shared['Sign out']);
+  await page.getByText(shared['Signed out'], { exact: true }).waitFor();
+  assert.equal(await hint(), shared[unavailable]);
+});
+
+for (const change of ['role', 'permissions']) {
+  test('shared print retires after a change to ' + change + ' within the same scope', async t => {
+    const { phone, post } = await fixture(t, { local: dinnerTrip() });
+    const { page, tap, text } = await phone('partner');
+    await tap('Print itinerary');
+    await page.getByLabel('Reservation status and times').check();
+    await visibility(page, true);
+    const body = await (await post('partner', { action: 'load' })).json();
+    if (change === 'role') body.role = 'viewer';
+    else delete body.trip.reservations;
+    await page.route('**/shared/api', route => sharedAction(route.request()) === 'load'
+      ? route.fulfill({ json: body }) : route.continue());
+    await visibility(page, false);
+    await text('Confirmed');
+    assert.equal(await page.getByRole('dialog').count(), 0);
+    await tap('Print itinerary');
+    if (change === 'role') assert.ok(!await page.getByLabel('Reservation status and times').isChecked());
+    else assert.equal(await page.getByLabel('Reservation status and times').count(), 0);
+  });
+}
+
+test('shared print hint uses the stored language during initial saved-day verification', async t => {
+  const { phone } = await fixture(t);
+  const { page, tap } = await phone('partner');
+  await page.getByText('Offline access', { exact: true }).click();
+  await tap('Save day offline');
+  await page.getByText(/Saved day · Revision 1/).waitFor();
+  await page.locator('#language').selectOption('es');
+  const held = Promise.withResolvers();
+  await page.route('**/shared/api', async route => {
+    if (sharedAction(route.request()) === 'load') await held.promise;
+    await route.continue();
+  });
+  const read = page.waitForRequest(request => sharedAction(request) === 'load');
+  await page.reload({ waitUntil: 'commit' });
+  await read;
+  const hint = await page.locator('body').getAttribute('data-print-hint');
+  held.resolve();
+  await page.getByRole('button', { name: shared['Print itinerary'] }).waitFor();
+  assert.equal(hint, shared['Printing is unavailable until trip access is confirmed.']);
 });

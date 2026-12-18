@@ -179,6 +179,8 @@ installLanguage(shared, () => {
   refreshNotice();
   refreshLanguage();
 });
+// Apply the stored language to direct-print guidance before any access read.
+refreshLanguage();
 const offline = await createOfflineDay({ t, locale, calendarDate, bindText });
 if (offline.planner) {
   let owner = false, signOut;
