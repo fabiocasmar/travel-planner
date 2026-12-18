@@ -694,3 +694,40 @@ test('a rejected queued write cannot restore an old chat approval after reconnec
   await first.getByRole('button', { name: 'Remote chat', exact: true }).waitFor();
   assert.equal(await first.getByRole('button', { name: 'Approve chat proposal' }).count(), 0);
 });
+
+test('chat consent binds the preview, heading and grant to the same client across languages', async t => {
+  const { shared } = await import('../../src/i18n/shared.mjs');
+  const { first, tap, tripId } = await mobilePair(t);
+  const menu = first.locator('#language');
+  await tap('Remote chat');
+  const clients = first.getByLabel('Chat client');
+  await clients.selectOption('tablet');
+  await tap('Preview chat access');
+  const preview = first.locator('#extensions pre');
+  await preview.waitFor();
+  assert.ok(await clients.isDisabled());
+  await tap('Cancel');
+  assert.ok(await clients.isEnabled());
+  await clients.selectOption('phone');
+  await first.getByLabel('Allow proposals').waitFor();
+  await clients.selectOption('tablet');
+  await tap('Preview chat access');
+  const context = await preview.innerText();
+  // A form restore can change the selected option without a change event.
+  await clients.evaluate(node => { node.value = 'phone'; });
+  await menu.selectOption('es');
+  assert.equal(await preview.innerText(), context);
+  await first.getByText(shared['Outgoing context for '] + 'tablet', { exact: true }).waitFor();
+  assert.equal(await first.getByText(shared['Outgoing context for '] + 'phone', { exact: true }).count(), 0);
+  const selected = first.getByLabel(shared['Chat client']);
+  assert.equal(await selected.inputValue(), 'tablet');
+  assert.ok(await selected.isDisabled());
+  await selected.evaluate(node => { node.value = 'phone'; });
+  await tap(shared['Grant chat access']);
+  await first.getByRole('button', { name: shared['Revoke chat access'] }).waitFor();
+  await server.authorization({ token: 'guest', tripId, clientId: 'tablet' });
+  await assert.rejects(server.authorization({ token: 'guest', tripId, clientId: 'phone' }));
+  const active = first.getByLabel(shared['Chat client']);
+  assert.equal(await active.inputValue(), 'tablet');
+  assert.ok(await active.isEnabled());
+});
