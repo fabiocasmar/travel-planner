@@ -1,6 +1,6 @@
 import { knownMode } from './route-data.mjs';
 import { normalizeMode } from './transport.mjs';
-import { dayClockZone, directionsForStop as directions, pacedLeg, todayPlan as plan } from './today-plan.mjs';
+import { dayClockZone, directionsForStop as directions, followsProgress, pacedLeg, todayPlan as plan } from './today-plan.mjs';
 
 export { calendarClock, localClock, pacedLeg } from './today-plan.mjs';
 
@@ -17,6 +17,10 @@ export function approach(trip, day, index, { includeBuffer = true } = {}) {
   const timing = !visit.timeZone && zone ? { zone } : {};
   const fromId = day.visits[index - 1]?.visitId ?? null;
   if (fromId === null && !origin) return timing;
+  // Save future legs so an offline reader can advance, but never project
+  // an estimate from an origin or completed stop already left behind.
+  const future = fromId !== null && !trip.visitFacts?.some(fact => fact.visitId === fromId);
+  if (!future && !followsProgress(day, index, trip.visitFacts)) return timing;
   const mode = normalizeMode(visit.mode);
   const matches = trip.routeData?.legs.filter(row => row.dayId === day.dayId && row.fromId === fromId
     && row.toId === visit.visitId && (!mode || row.mode === mode));

@@ -82,6 +82,18 @@ function section(heading, action) {
 // Keep the lock on the source across day changes and trips opened meanwhile.
 const pendingCopies = new Set();
 
+// A new load of the same revision must join its in-flight visit. Once
+// settled, keep a failure only through redraws of that loaded trip.
+const pendingVisits = new Map();
+const visitStates = new WeakMap();
+function visitState(trip) {
+  const pending = pendingVisits.get(trip.tripId);
+  const state = pending?.revision === trip.revision ? pending
+    : visitStates.get(trip) ?? { revision: trip.revision };
+  visitStates.set(trip, state);
+  return state;
+}
+
 function copyAction(container, trip, duplicate) {
   const id = trip.tripId;
   const action = button(t('Duplicate trip'), () => {
@@ -247,9 +259,17 @@ export function showTrip(container, trip, index, { home, save, duplicate, remove
     settings.append(el('small', t('Backups preserve reservation status and payments. Provider confirmation codes stay ') + site.privateLocation + '.'));
   }
   container.replaceChildren(toolbar, el('p', summary.filter(Boolean).join('  ·  '), 'summary'));
+  const completion = visitState(trip);
   container.append(todayCard(trip, {
+    completion,
     weather: (plan, now) => todayWeather(trip, plan, now),
-    complete: ({ stop, clock }) => save(confirmVisit(trip, stop.visitId, { actualDate: clock.date }), index),
+    complete({ stop, clock }) {
+      const next = confirmVisit(trip, stop.visitId, { actualDate: clock.date });
+      pendingVisits.set(trip.tripId, completion);
+      return save(next, () => Number(container.querySelector('select[name=day]')?.value ?? index)).finally(() => {
+        if (pendingVisits.get(trip.tripId) === completion) pendingVisits.delete(trip.tripId);
+      });
+    },
     completionFailure(error) {
       // Never resubmit an obsolete revision or the same rejected payload.
       // Reopen from storage first so a second tap uses the latest stop.
