@@ -1,5 +1,5 @@
 import { syncRequest } from './client.mjs';
-import { daysKey, deviceDays, lifetime, reconcileDays } from './offline.mjs';
+import { daysKey, deviceDays, lifetime, reconcileDays, removalControl } from './offline.mjs';
 import { shared } from './i18n/shared.mjs';
 import { calendarDate, installLanguage, locale, t } from './i18n/language.mjs';
 
@@ -26,13 +26,13 @@ function button(text, action) {
 function read() {
   try { return store?.read(); } catch { return null; }
 }
-function forget(reason) {
+function forget(reason, alreadyRemoved = false) {
   active = null;
   dates.clear();
   status = reason;
   let removed = false;
   try {
-    store?.clear();
+    if (!alreadyRemoved) store?.clear();
     removed = Boolean(store && !store.read());
   } catch { /* Keep any inaccessible data out of the page. */ }
   if (!removed) status = 'Clear this browser’s site data to finish removal.';
@@ -102,6 +102,8 @@ function render() {
   message.textContent = t(status);
   if (document.hidden) return;
   const saved = active && read();
+  const removeCopy = () => removalControl(saved, store, (tag, key) => element(tag, t(key)),
+    () => forget('Saved days removed', true), render);
   const exit = button(t('Sign out'), signOut);
   if (saved && active === saved.selection && !foreign(saved)
       && ['different', 'elsewhere', 'permissions'].includes(saved.paused) && saved.paused !== offlinePause) {
@@ -111,7 +113,7 @@ function render() {
     }
     const signIn = element('a', t('Reopen the planner'));
     signIn.href = hosted ? '/' : '/shared/';
-    reader.append(signIn, button(t('Remove saved days'), () => forget('Saved days removed')), exit);
+    reader.append(signIn, removeCopy(), exit);
     return;
   }
   if (!saved || active !== saved.selection || foreign(saved)) {
@@ -141,7 +143,7 @@ function render() {
     sync.disabled = syncing;
     reader.append(sync);
   }
-  const remove = button(t('Remove saved days'), () => forget('Saved days removed'));
+  const remove = removeCopy();
   const actions = element('div');
   actions.className = 'line';
   actions.append(remove, exit);

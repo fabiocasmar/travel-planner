@@ -130,8 +130,21 @@ function batch(snapshot, key, entries) {
 
 export function deviceDays(storage, clock = Date.now) {
   const write = value => storage.setItem(daysKey, JSON.stringify(value));
+  // A second pair of timestamps leaves the serialized request and retry
+  // key untouched. Never mark a different selection as recently observed.
+  const checkKey = daysKey + ':clock';
+  let observed;
+  function lastTime(savedAt) {
+    const stamp = JSON.parse(storage.getItem(checkKey) ?? 'null');
+    return Math.max(savedAt, stamp?.[0] === savedAt && counter(stamp[1]) ? stamp[1] : savedAt,
+      observed?.[0] === savedAt ? observed[1] : savedAt);
+  }
   function clear() {
-    try { storage.removeItem(daysKey); }
+    observed = undefined;
+    try {
+      storage.removeItem(daysKey);
+      storage.removeItem(checkKey);
+    }
     finally { dropReader(); }
   }
   let expiry;
@@ -143,19 +156,27 @@ export function deviceDays(storage, clock = Date.now) {
     try {
       const data = JSON.parse(raw);
       const { selection, savedAt, sealed, conflict } = data;
-      const elapsed = clock() - savedAt;
+      const now = clock();
+      const elapsed = now - savedAt;
+      const last = lastTime(savedAt);
       if (counter(savedAt) && elapsed >= dayMs) {
         expiry = !data.pending ? 'expired' : sealed ? 'expired-sealed' : 'expired-pending';
       }
       // Allow small clock corrections without moving the original expiry.
-      if (counter(savedAt) && elapsed < -300000) expiry = 'clock';
-      check(id(selection) && counter(savedAt) && elapsed >= -300000 && elapsed < dayMs);
+      if (counter(savedAt) && last - now > 300000) expiry = 'clock';
+      check(id(selection) && counter(savedAt) && last - now <= 300000 && elapsed < dayMs);
       const snapshot = selected(data.snapshot, data.snapshot.trip.days.map(day => day.dayId));
       const pending = data.pending ? batch(snapshot, data.pending.key, data.pending.operation.completions) : null;
       check(typeof sealed === 'boolean' && typeof conflict === 'boolean' && (pending || (!sealed && !conflict)));
       const value = { selection, savedAt, snapshot, pending, sealed, conflict };
       if (['signin', 'different', 'elsewhere', 'permissions'].includes(data.paused)) value.paused = data.paused;
       check(JSON.stringify(value) === raw);
+      if (now > last) {
+        observed = [savedAt, now];
+        // A quota error must not discard a pending visit. Keep the
+        // observation in this reader and try to persist on a later read.
+        try { storage.setItem(checkKey, JSON.stringify(observed)); } catch { /* Memory only. */ }
+      }
       return value;
     } catch {
       clear();
@@ -352,6 +373,45 @@ function dropReader() {
 }
 
 export function forgetDeviceDays() {
-  try { localStorage.removeItem(daysKey); } catch { /* Sign-out still needs to reach the host. */ }
+  try { localStorage.removeItem(daysKey); localStorage.removeItem(daysKey + ':clock'); } catch { /* Sign-out still needs to reach the host. */ }
   dropReader();
+}
+
+// A confirmation covers the exact selection and queue shown. An edit in
+// another tab while the prompt is open requires a fresh decision.
+export function removalControl(saved, store, label, done, refresh) {
+  const box = document.createElement('span');
+  const button = key => {
+    const control = label('button', key);
+    control.type = 'button';
+    return control;
+  };
+  const remove = button('Remove saved days');
+  const erase = async control => {
+    control.disabled = true;
+    try {
+      const apply = () => store.replace(saved, null);
+      const removed = navigator.locks ? await navigator.locks.request(daysKey, apply) : apply();
+      if (removed) return done();
+    } catch { /* Show the latest state if removal could not be verified. */ }
+    refresh();
+  };
+  remove.onclick = () => {
+    if (!saved.pending) return erase(remove);
+    const confirm = button('Confirm removal');
+    const cancel = button('Cancel');
+    confirm.onclick = () => {
+      cancel.disabled = true;
+      void erase(confirm);
+    };
+    cancel.onclick = () => {
+      box.replaceChildren(remove);
+      remove.focus();
+    };
+    box.replaceChildren(label('span', 'Removing this copy discards unsent visits. A sent request may already be saved.'),
+      cancel, confirm);
+    confirm.focus();
+  };
+  box.append(remove);
+  return box;
 }

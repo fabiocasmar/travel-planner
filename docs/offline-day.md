@@ -37,8 +37,13 @@ Clearing site data also removes any unsent changes.
    **Sync now**. The reader retries with the same key and visits, even
    after a reload. Check the live trip before recording an uncertain
    visit again. If sign-in expires, use the original account to sync.
-   The sign-in page shows no trip details. The personal device reader
-   can still show the chosen days within the original 24 hours.
+   When online, the server redirects an expired session to sign-in,
+   including a direct link to the saved reader. Sign in again to open it.
+   The sign-in page shows no trip details. While disconnected, the cached
+   reader can still show the chosen days within their original lifetime.
+   A reachable server and an unavailable Google sign-in still require
+   authentication. The local queue stays on the device until expiry,
+   removal, sign-out or a confirmed loss of access.
    When a different trip is active,
    choose **Open saved days** and **Return to saved trip**. A verified
    account change, role loss or replaced invitation clears the old
@@ -62,8 +67,9 @@ Clearing site data also removes any unsent changes.
    never committed, choose **Check latest trip** and explicitly confirm
    the matching stops on the new revision.
    **Discard queued visits** and **Confirm discard** keep the saved
-   days when they are still available. **Remove saved days** discards
-   the entire local copy.
+   days when they are still available. **Remove saved days** removes
+   the entire local copy. If a queue exists, choose **Confirm removal**
+   or **Cancel**. A changed queue requires a new decision.
    A request that already reached the server may still have committed.
    If a retry confirms the visits after the dates changed, the message
    reports both confirmation and removal of the outdated local copy.
@@ -95,10 +101,16 @@ option can then be used again. A device with a closed browser can
 retain stored bytes beyond expiry. Remove the copy or clear site data
 before lending the device to someone else.
 
-Keep automatic time settings enabled. The reader tolerates a clock
-correction up to five minutes before the save time. A larger reversal can
-defeat the deadline, so the reader removes the copy, including unsent
-visits, and warns that transmitted visits may already be on the trip.
+Keep automatic time settings enabled. The reader and sign-in page
+compare device time against the save time and the latest observed time.
+The device keeps just these two timestamps alongside the copy. A reversal
+of more than five minutes from a recorded observation removes the copy
+and unsent visits. Transmitted visits might already be on the trip.
+The 24-hour deadline relies on device time. A change while the browser
+is closed cannot be detected unless the new time precedes a recorded
+observation. A full store can limit recent observations to the current
+reader. This local check cannot defend against someone who controls
+the device clock or edits its storage.
 
 ## Earlier self-hosted one-day option
 
