@@ -50,6 +50,7 @@ test('compare saved plans offline in Spanish on a 320 px WebKit screen', async t
   assert.match(await prices.innerText(), /Tarifa de transporte/);
   assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth));
   const scroll = dialog.getByRole('region', { name: planner['Plan details'] });
+  assert.ok(await scroll.evaluate(node => node === document.activeElement));
   assert.ok(await scroll.evaluate(node => node.scrollWidth > node.clientWidth));
   await scroll.evaluate(node => { node.scrollLeft = node.scrollWidth; });
   await tap(planner['Start from {0}'].replace('{0}', 'Café'));
