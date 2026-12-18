@@ -241,6 +241,11 @@ function currentRain(trip, day, query) {
     expiresAt: source === 'online' ? expiresAt : entry.checkedAt + 21600000 };
 }
 
+function disruptionBase(trip) {
+  return { tripId: trip.tripId, revision: trip.revision, version: trip.currentVersionId,
+    route: trip.routeRevision, facts: trip.factsRevision };
+}
+
 function disruptedContext(trip, dayId, query) {
   const { reason, visitId, replacementId, baseTime, delayMinutes = 0, now } = query;
   validateTrip(trip);
@@ -282,8 +287,7 @@ function disruptedContext(trip, dayId, query) {
   check(!replacementId || (targeted && replacement && !replacement.fixed && !activeReservation(trip, replacementId)),
     'Choose an available activity from Pending.');
   const weather = currentRain(trip, day, query);
-  const proof = canonical({ tripId: trip.tripId, revision: trip.revision ?? null, version: trip.currentVersionId,
-    facts: trip.factsRevision, dayId, reason, baseTime, delayMinutes, startTime, weather,
+  const proof = canonical({ ...disruptionBase(trip), dayId, reason, baseTime, delayMinutes, startTime, weather,
     target: targeted ? visitId : null, replacement: replacementId || null });
   return { trip, day, active, flexible, protectedStops, targeted, zone, startTime, departure, replacement, proof, weather };
 }
@@ -362,6 +366,11 @@ export function compareDisruption(trip, dayId, query) {
 export function disruptionSnapshot(trip, op, context, now) {
   validateDisruptionOperation(op);
   check(context?.query && typeof context.proof === 'string', stalePlan);
+  // A new owner revision can change a stop's label without advancing
+  // its route version. Reject the old plan before interpreting its weather.
+  let reviewed;
+  try { reviewed = JSON.parse(context.proof); } catch { throw new TypeError(stalePlan); }
+  check(Object.entries(disruptionBase(trip)).every(([key, value]) => reviewed?.[key] === value), stalePlan);
   const report = disruptionChoices(trip, op.dayId, { ...context.query, now });
   check(report.proof === context.proof, stalePlan);
   const match = report.choices.find(item => canonical(item.operation) === canonical(op));

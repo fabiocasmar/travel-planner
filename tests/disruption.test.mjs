@@ -4,7 +4,8 @@ import { compareDelay, compareDisruption } from '../src/domain/delay.mjs';
 import { approveProposal, makeProposal, previewProposal, undoProposal } from '../src/domain/proposals.mjs';
 import { configureRoute, dayRules, routeClock } from '../src/domain/routes.mjs';
 import { addExpense, addVisit, createTrip, toBackup } from '../src/domain/trips.mjs';
-import { confirmVisit, pendingVisits, postponeVisit, upcomingVisits } from '../src/domain/visits.mjs';
+import { confirmVisit, editVisit, pendingVisits, postponeVisit, upcomingVisits } from '../src/domain/visits.mjs';
+import { replacementForDay, searchRecovery } from '../src/domain/recovery.mjs';
 import { weatherStops } from '../src/domain/weather.mjs';
 import { clock, gallery, now } from './delay-fixture.mjs';
 import { dayInZone, zones } from './disruption-zones.mjs';
@@ -142,6 +143,96 @@ test('stale, mismatched, forgotten and superseded weather never authorizes the p
     preview, options(report, query)), /changed/);
   const observed = compareDisruption(trip, dayId, { ...query, observed: true, weather: undefined });
   assert.equal(observed.weather.source, 'observed');
+});
+
+test('a newer trip takes precedence over old weather details when approving a rain plan', async () => {
+  const { trip, query, dayId, book } = rainCase();
+  const report = compareDisruption(trip, dayId, query);
+  const access = options(report, query);
+  const preview = await previewProposal(trip, action(trip, report.options[0]), access);
+  await assert.rejects(approveProposal(editVisit(trip, book, { name: 'New name' }), preview, access), /Trip changed/);
+  for (const field of ['city', 'name']) {
+    // Owner saves can advance the revision without creating a route version.
+    const updated = structuredClone(trip);
+    updated.days[0].visits.find(item => item.visitId === book)[field] = 'New label';
+    updated.revision++;
+    await assert.rejects(approveProposal(updated, preview, access), /This replan changed. Compare the day again/);
+  }
+  await assert.rejects(approveProposal(trip, preview, { ...access, disruption: { query, proof: 'invalid' } }), /replan changed/);
+});
+
+function workshopCase(mode) {
+  const fixture = gallery();
+  const { dayId, book } = fixture;
+  let trip = addVisit(fixture.trip, dayId, { name: 'Workshop', durationMinutes: 10, timeZone: 'UTC', mode, estimateMinor: 500 });
+  const id = trip.days[0].visits.at(-1).visitId;
+  trip = configureRoute(postponeVisit(trip, id), { stops: [{ visitId: id, alwaysOpen: true }] });
+  const query = { ...clock, delayMinutes: 10, reason: 'cancel', visitId: book, replacementId: id };
+  return { ...fixture, trip, query, id };
+}
+
+test('a verified replacement can bridge a missing direct transfer without weakening ordinary recovery', async () => {
+  const { trip, query, id, dayId, done, lookout, book, dinner, leg } = workshopCase('walking');
+  const candidate = configureRoute(trip, { legs: [leg(null, dinner, null), leg(lookout, dinner, null),
+    leg(lookout, id, 5), leg(id, dinner, 5)] });
+  const skipped = postponeVisit(candidate, book);
+  const ordinary = searchRecovery(skipped, id, { now, preference: 'walking', dayId });
+  assert.equal(ordinary.verified.length, 0);
+  assert.equal(ordinary.unresolved, true);
+  const report = compareDisruption(candidate, dayId, query);
+  assert.equal(report.options.length, 1);
+  const [option] = report.options;
+  assert.equal(option.replacement.visitId, id);
+  assert.equal(option.route.status, 'verified');
+  assert.deepEqual(option.route.order, [lookout, id, dinner]);
+  assert.deepEqual(report.replacementBlockers, []);
+  const access = options(report, query);
+  const preview = await previewProposal(candidate, action(candidate, option), access);
+  const approved = await approveProposal(candidate, preview, access);
+  assert.deepEqual(approved.days[0].visits.map(item => item.visitId), [done, lookout, id, dinner]);
+  assert.deepEqual(pendingVisits(approved).map(item => item.visitId), [book]);
+  assert.deepEqual(approved.reservations, trip.reservations);
+  assert.deepEqual(approved.visitFacts, trip.visitFacts);
+  assert.deepEqual(undoProposal(approved, { canEdit: true }).days, candidate.days);
+});
+
+test('a missing direct transfer never excuses a constraint on the replacement route', () => {
+  const { trip, query, id, dayId, lookout, dinner, leg } = workshopCase('walking');
+  const candidate = configureRoute(trip, { legs: [leg(null, dinner, null), leg(lookout, dinner, null),
+    leg(lookout, id, 5), leg(id, dinner, 5)] });
+  for (const [patch, issue] of [
+    [{ days: [{ dayId, walkingLimit: 24 }] }, 'Daily walking limit exceeded.'],
+    [{ legs: [leg(lookout, id, null)] }, 'Enter the travel mode and minutes to Workshop.'],
+    [{ stops: [{ visitId: id, alwaysOpen: false, opens: '08:00', closes: '11:00' }] }, 'Workshop closes too early.'],
+    [{ days: [{ dayId, accessible: true }], stops: [{ visitId: id, accessible: false }] }, 'Workshop is inaccessible.'],
+    [{ stops: [{ visitId: id, breakMinutes: 90 }] }, 'Late for Dinner'],
+    [{ days: [{ dayId, returnTo: 'Station', returnMode: 'walking', returnBy: '20:20' }],
+      legs: [leg(dinner, null, 15)] }, 'Late return'],
+  ]) {
+    const constrained = configureRoute(candidate, patch);
+    const report = compareDisruption(constrained, dayId, query);
+    assert.equal(report.options.length, 0, issue);
+    assert.ok(report.replacementBlockers.some(message => message.includes(issue)), issue);
+    const failed = replacementForDay(postponeVisit(constrained, query.visitId), dayId, id, now);
+    const middle = failed.rejected.find(slot => slot.order[1] === id);
+    assert.ok(!middle.missing.includes('Enter the travel mode and minutes to Dinner.'));
+  }
+});
+
+test('a disruption ranks a replacement by walking while ordinary recovery still ranks by travel first', () => {
+  const { trip, query, id, dayId, lookout, book, dinner, leg } = workshopCase('transit');
+  const candidate = configureRoute(trip, { legs: [
+    { ...leg(null, id, 10), mode: 'transit', walkingMinutes: 10 }, leg(id, lookout, 15),
+    { ...leg(lookout, id, 12), mode: 'transit', walkingMinutes: 0 }, leg(id, dinner, 20),
+  ] });
+  const skipped = postponeVisit(candidate, book);
+  const ordinary = searchRecovery(skipped, id, { now, preference: 'walking' });
+  assert.deepEqual(ordinary.verified.map(item => [item.extraTravelMinutes, item.extraWalkingMinutes]), [[10, 10], [12, 0]]);
+  assert.equal(replacementForDay(skipped, dayId, id, now).index, 1);
+  const [option] = compareDisruption(candidate, dayId, query).options;
+  assert.deepEqual(option.route.order, [lookout, id, dinner]);
+  assert.equal(option.route.walkingMinutes, 35);
+  assert.equal(option.route.travelMinutes, 47);
 });
 
 test('a cancellation can use an explicitly selected verified pending replacement without touching other days', async () => {

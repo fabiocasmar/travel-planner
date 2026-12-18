@@ -6799,6 +6799,39 @@ for (const [engine, language] of [[chromium, 'en'], [webkit, 'es']]) {
   });
 }
 
+for (const field of ['name', 'city']) test('disrupted day reports a newer owner revision before rechecking the old rain stop · ' + field, async t => {
+  const { page, tap, compare, dialog, review, initial, saveElsewhere, book, urls, load, errors } = await rainPlanner(t);
+  await tap('Add weather');
+  for (const [name, value] of [['age', '0'], ['temperature', '12'], ['wind', '20'], ['rain', '80']]) {
+    await page.locator('dialog input[name=' + name + ']').fill(value);
+  }
+  await tap('Save weather');
+  await page.getByText('Fresh manual entry', { exact: true }).waitFor();
+  await compare();
+  await dialog.getByText(/Manual weather · 80%/).waitFor();
+  await tap('Review option 1');
+  await review.waitFor();
+  const changed = structuredClone(initial);
+  changed.days[0].visits.find(item => item.visitId === book)[field] = 'Changed label';
+  const latest = await saveElsewhere(changed);
+  assert.equal(latest.revision, initial.revision + 1);
+  assert.equal(latest.currentVersionId, initial.currentVersionId);
+  await tap('Approve changes');
+  const warning = review.getByRole('alert').filter({ hasText: /\S/ });
+  await warning.waitFor();
+  assert.equal(await warning.innerText(), 'This replan changed. Compare the day again.');
+  assert.deepEqual(await load(), latest);
+  await tap('Decline');
+  await tap('Compare options');
+  if (field === 'name') {
+    await dialog.getByText(/The route changed/).waitFor();
+    await tap('Compare options');
+  }
+  await dialog.getByText(/Manual weather · 80%/).waitFor();
+  assert.equal(urls.length, 0);
+  assert.deepEqual(errors, []);
+});
+
 test('disrupted day can compare again after a payment before review and another payment before approval', async t => {
   const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });
   const { client, ownerUid } = await setup(t, assets);

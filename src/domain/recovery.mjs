@@ -1,9 +1,10 @@
 import { localClock } from './today.mjs';
 export { localClock };
 import { canonical } from './validation.mjs';
+import { activeReservation } from './reserved-stops.mjs';
 import { compareForecast } from './forecast.mjs';
 import { mergeData } from './route-data.mjs';
-import { dayRules, previewInsertion, routeStatuses, stopRules, tripLegs } from './routes.mjs';
+import { dayRules, previewInsertion, routeStatuses, stopRules, tripLegs, validateRoute } from './routes.mjs';
 import { validateTrip } from './trips.mjs';
 import { pendingVisits, upcomingVisits } from './visits.mjs';
 
@@ -182,9 +183,36 @@ export function recoverySnapshot(trip, candidate, { now, confirmAdjustment = fal
 // unadjusted slot on the selected day. No change to a second day or
 // shortening of an existing visit is implied by this choice.
 export function replacementForDay(trip, dayId, visitId, now) {
-  const result = searchRecovery(trip, visitId, { now, preference: 'walking', dayId });
-  const slot = result.verified.find(item => item.dayId === dayId);
-  if (!slot) return { rejected: result.rejected };
-  const pending = trip.pendingVisits.find(visit => visit.visitId === visitId);
-  return { trip: proposed(trip, pending, slot), index: slot.index };
+  validateTrip(trip);
+  const draft = structuredClone(trip);
+  const day = draft.days.find(item => item.dayId === dayId);
+  const pending = pendingVisits(draft).find(item => item.visitId === visitId);
+  if (!pending) throw new TypeError('Choose one pending visit from this trip.');
+  if (!day || !Number.isFinite(now) || !Number.isFinite(new Date(now).getTime())) throw new TypeError('Choose a dated day.');
+  if (pending.fixed || activeReservation(draft, visitId)) {
+    return { rejected: [{ blockers: ['Change this fixed commitment manually before rescheduling.'], missing: [] }] };
+  }
+  pending.time = '';
+  const stops = upcomingVisits(draft, day).map(stop => stop.visitId);
+  const slots = [], rejected = [];
+  // The skipped draft may need a direct transfer that no inserted route
+  // uses. Check the actual order at each gap, including the return leg.
+  for (const gap of gaps(draft, pending, now, dayId)) {
+    const order = [...stops];
+    order.splice(gap.index, 0, visitId);
+    const route = validateRoute(draft, day, { order, now: gap.now });
+    if (route.status !== routeStatuses.verified) rejected.push(route);
+    else slots.push({ ...route, dayId, index: gap.index, nextId: gap.next?.visitId, now: gap.now });
+  }
+  // Compare absolute totals since the skipped draft may have no known
+  // walking time. Ordinary recovery still ranks by extra travel first.
+  slots.sort((a, b) => a.walkingMinutes - b.walkingMinutes || a.travelMinutes - b.travelMinutes || a.index - b.index);
+  for (const slot of slots) {
+    const next = proposed(draft, pending, slot);
+    // Saving the calculated wall time can reveal a repeated local time.
+    const route = validateRoute(next, day, { now: slot.now });
+    if (route.status === routeStatuses.verified) return { trip: next, index: slot.index };
+    rejected.push(route);
+  }
+  return { rejected };
 }
