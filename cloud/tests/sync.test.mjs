@@ -39,7 +39,7 @@ function dinnerTrip() {
   return dinner;
 }
 
-async function fixture(t, { files = false, local = museumWeekend() } = {}) {
+async function fixture(t, { files = false, invitations, remoteMcp, local = museumWeekend() } = {}) {
   const { trip } = await plans.migrate('host', local);
   const { tripId } = trip;
   const sessions = new Map();
@@ -59,7 +59,8 @@ async function fixture(t, { files = false, local = museumWeekend() } = {}) {
   const handler = createSyncHandler({
     access, origin, session: request => sessions.get(who(request)),
     signOut: request => sessions.delete(who(request)),
-    extensions: { privateFiles: createPrivateFileHandler({ enabled: files, access }), active: ({ tripId }) => ({ tripId }) },
+    extensions: { invitations, remoteMcp, privateFiles: createPrivateFileHandler({ enabled: files, access }),
+      active: ({ tripId }) => ({ tripId }) },
   });
   server.on('request', handler);
   let browser;
@@ -86,7 +87,11 @@ async function fixture(t, { files = false, local = museumWeekend() } = {}) {
     await page.getByRole('heading', { name: trip.title }).waitFor();
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     const tap = name => page.getByRole('button', { name, exact: true }).tap();
-    const text = name => page.getByText(name, { exact: true }).first().waitFor();
+    // A lost notification is recovered by the 15-second authorization
+    // heartbeat. Only cross-session revision waits need a full heartbeat.
+    const text = name => page.getByText(name, { exact: true }).first().waitFor(
+      /^Revision \d+$/.test(name) ? { timeout: 20000 } : {},
+    );
     const fill = (name, value) => page.getByLabel(name, { exact: true }).fill(value);
     const proposal = makeProposal(trip, [{
       type: 'moveVisit', visitId: trip.days[0].visits[0].visitId, dayId: trip.days[1].dayId,
@@ -531,6 +536,9 @@ test('opt in to one day, restart without a network, replay one completion and cl
     return page;
   };
   let page = await reopen();
+  await visibility(page, true);
+  await visibility(page, false);
+  await page.getByText(/Saved day · Revision 1.*min ago/).waitFor();
   assert.equal(await page.getByRole('heading', { name: /Day 2/ }).count(), 0);
   assert.equal(await page.getByRole('button', { name: 'My private files' }).count(), 0);
   assert.equal(await page.getByRole('button', { name: 'Add expense for day 1' }).count(), 0);
@@ -775,4 +783,660 @@ test('two shared delay reviews reject stale choices, commit once, reload and und
   assert.deepEqual(restored.routeData, trip.routeData);
   assert.deepEqual(restored.visitFacts, trip.visitFacts);
   assert.deepEqual(restored.expenses.map(e => e.amountMinor), [1200]);
+});
+
+// Playwright emulates a focused tab even when a second page is brought to
+// the front. Drive only the visibility event. Fetch, storage, the shared
+// handler, membership checks and Firestore transactions are real.
+const visibility = (page, hidden) => page.evaluate(value => {
+  Object.defineProperty(document, 'hidden', { configurable: true, value });
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: value ? 'hidden' : 'visible' });
+  document.dispatchEvent(new Event('visibilitychange'));
+}, hidden);
+
+const sharedAction = request => request.url().endsWith('/shared/api') && request.postDataJSON().action;
+
+test('hidden tabs cancel live waits and restore a conflicting draft only after one fresh load', async t => {
+  const { trip, phone } = await fixture(t);
+  const { page, tap, fill, text } = await phone('partner');
+  await tap('Rename Lookout');
+  await fill('Activity name', 'My draft');
+  const calls = [];
+  page.on('request', request => calls.push(sharedAction(request)));
+  const cancelled = page.waitForEvent('requestfailed', request => sharedAction(request) === 'watch');
+  await visibility(page, true);
+  await cancelled;
+  await plans.apply('host', trip.tripId, {
+    key: 'rename', base: baseOf(trip),
+    operation: { type: 'edit', visitId: trip.days[0].visits[0].visitId, changes: { name: 'South lookout' } },
+  });
+  assert.deepEqual(calls, []);
+
+  const release = Promise.withResolvers();
+  await page.route('**/shared/api', async route => {
+    if (sharedAction(route.request()) === 'load') await release.promise;
+    await route.continue();
+  });
+  const reading = page.waitForRequest(request => sharedAction(request) === 'load');
+  await visibility(page, false);
+  await visibility(page, false);
+  await reading;
+  assert.equal(await page.locator('#plan, #summary, #draft').getByRole('button').count(), 0);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Museum weekend|Lookout|Confirmed/);
+  assert.deepEqual(calls, ['load']);
+  const listening = page.waitForRequest(request => sharedAction(request) === 'watch');
+  release.resolve();
+  const watch = await listening;
+  assert.deepEqual(watch.postDataJSON().input, { revision: 2, role: 'editor' });
+  await text('South lookout');
+  await text('Conflict · draft not saved');
+  assert.equal(await page.getByLabel('Activity name').inputValue(), 'My draft');
+  assert.ok(await page.getByRole('button', { name: 'Save activity' }).isDisabled());
+  assert.deepEqual(calls, ['load', 'watch']);
+  await tap('Compare with latest');
+  await tap('Save activity');
+  await text('Revision 3');
+  assert.equal((await plans.load('host', trip.tripId)).trip.days[0].visits[0].name, 'My draft');
+});
+
+for (const reason of ['expired session', 'revoked membership', 'changed membership']) {
+  test(reason + ' while hidden clears an offline completion before any replay', async t => {
+    const { phone, sessions, trip } = await fixture(t);
+    const { page, tap, text, context } = await phone('partner');
+    await page.getByText('Offline access', { exact: true }).click();
+    await tap('Save day offline');
+    await page.getByText(/Saved day · Revision 1/).waitFor();
+    await context.setOffline(true);
+    await text('Offline · last confirmed plan');
+    await tap('Complete Lookout');
+    await tap('Confirm visit');
+    await text('Pending · waiting for confirmation');
+    const calls = [];
+    page.on('request', request => calls.push(sharedAction(request)));
+    await visibility(page, true);
+    if (reason === 'expired session') sessions.delete('partner');
+    else if (reason === 'changed membership') {
+      const next = await access.issueInvitation('host', trip.tripId, { recipientUid: 'partner', role: 'viewer' });
+      const role = await access.redeemInvitation('partner', trip.tripId, next.code);
+      assert.equal(role, 'viewer');
+    } else await access.revoke('host', trip.tripId, 'partner');
+    await context.setOffline(false);
+    await page.waitForFunction(() => navigator.onLine);
+    assert.deepEqual(calls, []);
+    await visibility(page, false);
+    await text('Access ended');
+    await visibility(page, true);
+    await visibility(page, false);
+    assert.deepEqual(calls, ['load']);
+    assert.equal(await page.evaluate(() => localStorage.length), 0);
+    assert.doesNotMatch(await page.locator('body').innerText(), /Museum weekend|Lookout/);
+    assert.equal((await plans.load('host', trip.tripId)).trip.visitFacts?.length ?? 0, 0);
+  });
+}
+
+test('a read-only resume rejects the queued visit visibly and updates the saved day', async t => {
+  const { phone, trip } = await fixture(t, { files: true });
+  const { page, tap, text, context } = await phone('partner');
+  await page.getByText('Offline access', { exact: true }).click();
+  await tap('Save day offline');
+  await page.getByText(/Saved day · Revision 1/).waitFor();
+  await context.setOffline(true);
+  await text('Offline · last confirmed plan');
+  await tap('Complete Lookout');
+  await tap('Confirm visit');
+  await text('Pending · waiting for confirmation');
+  await visibility(page, true);
+
+  // A membership write normally changes the scope. Inject the narrower
+  // same-scope viewer response and hold its watch until page teardown.
+  const calls = [];
+  await page.route('**/shared/api', async route => {
+    const action = sharedAction(route.request());
+    calls.push(action);
+    if (action === 'watch') return;
+    if (action !== 'load') return route.continue();
+    const response = await route.fetch();
+    return route.fulfill({ response, json: { ...await response.json(), role: 'viewer' } });
+  });
+  await context.setOffline(false);
+  await page.waitForFunction(() => navigator.onLine);
+  await visibility(page, false);
+  await text('viewer');
+  const status = await page.locator('#status').innerText();
+  assert.match(status, /change rejected/i);
+  assert.match(status, /not retried/i);
+  assert.doesNotMatch(status, /confirmed/i);
+  assert.equal(await page.getByRole('button', { name: 'My private files' }).count(), 1);
+  await page.getByText('Offline access', { exact: true }).click();
+  assert.equal(await page.getByRole('button', { name: 'Save day offline' }).count(), 1);
+  assert.deepEqual(calls, ['load', 'watch']);
+  assert.equal(await page.getByRole('button', { name: 'Complete Lookout' }).count(), 0);
+  const saved = await page.evaluate(async () => {
+    const { offlineStore } = await import('./offline.mjs');
+    const day = offlineStore(localStorage).read();
+    return [day.snapshot.role, day.pending === null];
+  });
+  assert.deepEqual(saved, ['viewer', true]);
+  assert.equal((await plans.load('host', trip.tripId)).trip.visitFacts?.length ?? 0, 0);
+});
+
+test('Retry can replace a stalled resume and a lost payment reply while online events do neither', async t => {
+  const { phone, trip } = await fixture(t);
+  const { page, tap, text, fill } = await phone('host');
+  await visibility(page, true);
+  let reads = 0;
+  const payments = [], committed = Promise.withResolvers();
+  await page.route('**/shared/api', async route => {
+    const action = sharedAction(route.request());
+    // Hold the first read, then the first committed payment response.
+    if (action === 'load' && ++reads === 1) return;
+    if (action === 'apply') {
+      payments.push(route.request().postDataJSON().input);
+      if (payments.length === 1) {
+        committed.resolve((await route.fetch()).status());
+        return;
+      }
+    }
+    await route.continue();
+  });
+  const online = () => page.evaluate(() => window.dispatchEvent(new Event('online')));
+  const reading = page.waitForRequest(request => sharedAction(request) === 'load');
+  await visibility(page, false);
+  await reading;
+  await online();
+  assert.equal(await page.getByRole('button', { name: 'Retry' }).count(), 1);
+  await tap('Retry');
+  await text('Confirmed');
+  assert.equal(reads, 2);
+  await tap('Add expense for day 1');
+  await fill('Description', 'Tickets');
+  await fill('Amount', '4.25');
+  await tap('Save expense');
+  assert.equal(await committed.promise, 200);
+  await online();
+  await text('Pending · waiting for confirmation');
+  await tap('Retry');
+  await text('Confirmed');
+  await text('Revision 2');
+  assert.deepEqual(payments, [payments[0], payments[0]]);
+  const { trip: saved } = await plans.load('host', trip.tripId);
+  assert.deepEqual(saved.expenses.map(item => item.amountMinor), [425]);
+});
+
+test('a rejected resume check offers manual recovery without claiming connectivity loss', async t => {
+  const { phone } = await fixture(t);
+  const { page, tap, text } = await phone('host');
+  await visibility(page, true);
+  let checks = 0;
+  await page.route('**/shared/api', async route => {
+    if (sharedAction(route.request()) === 'load' && ++checks === 1) {
+      return route.fulfill({ status: 422, json: {} });
+    }
+    return route.continue();
+  });
+  await visibility(page, false);
+  await text('Access check failed · select Retry');
+  assert.equal(await page.getByText('Lookout', { exact: true }).count(), 0);
+  await tap('Retry');
+  await text('Confirmed');
+  await text('Lookout');
+  assert.equal(checks, 2);
+});
+
+for (const full of [false, true]) test('an offline return queues one completion behind a scoped load with '
+  + (full ? 'full storage' : 'available storage'), async t => {
+  const { phone, trip } = await fixture(t, { files: true });
+  const { page, context, tap, text } = await phone('partner');
+  await page.getByText('Offline access', { exact: true }).click();
+  await tap('Save day offline');
+  await page.getByText(/Saved day · Revision 1/).waitFor();
+  await context.setOffline(true);
+  await text('Offline · last confirmed plan');
+  const calls = [];
+  page.on('request', request => { if (sharedAction(request)) calls.push(sharedAction(request)); });
+  await visibility(page, true);
+  await visibility(page, false);
+  await text('Offline · waiting to check access');
+  assert.ok(await page.getByText('Lookout', { exact: true }).isVisible());
+  assert.ok(await page.getByText(/Saved day · Revision 1/).isVisible());
+  assert.equal(await page.getByRole('heading', { name: /Day 2/ }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: /Rename|expense|private files/i }).count(), 0);
+  if (full) await page.clock.install();
+  if (full) await page.evaluate(() => {
+    Storage.prototype.setItem = () => { throw new DOMException('Full', 'QuotaExceededError'); };
+  });
+  await tap('Complete Lookout');
+  await tap('Confirm visit');
+  await text('Pending · waiting for confirmation');
+  assert.equal(await page.getByRole('button', { name: 'Complete Gallery' }).count(), 0);
+  if (full) await page.getByText(/Offline storage unavailable/).waitFor();
+  await visibility(page, true);
+  await visibility(page, false);
+  if (full) await page.clock.fastForward(16000);
+  assert.ok(await page.getByText('Gallery', { exact: true }).isVisible());
+  assert.deepEqual(calls, []);
+  const watch = page.waitForRequest(request => sharedAction(request) === 'watch');
+  await context.setOffline(false);
+  await watch;
+  await text('Confirmed');
+  await text('Revision 2');
+  assert.deepEqual(calls, ['load', 'apply', 'watch']);
+  assert.equal((await plans.load('host', trip.tripId)).trip.visitFacts.length, 1);
+});
+
+test('an offline return never exposes an unsaved trip or its open draft', async t => {
+  const { phone } = await fixture(t);
+  const { page, context, tap, text, fill } = await phone('partner');
+  await tap('Rename Lookout');
+  await fill('Activity name', 'Local draft');
+  await visibility(page, true);
+  await context.setOffline(true);
+  await visibility(page, false);
+  await text('Offline · waiting to check access');
+  assert.doesNotMatch(await page.locator('body').innerText(), /Lookout|Museum weekend|Gallery/);
+  assert.equal(await page.getByLabel('Activity name').count(), 0);
+  await context.setOffline(false);
+  await text('Confirmed');
+  assert.equal(await page.getByLabel('Activity name').inputValue(), 'Local draft');
+});
+
+test('an unreachable resume uses a valid saved day and masks unrelated draft data until reconnection', async t => {
+  const { phone } = await fixture(t);
+  const { page, tap, text, fill } = await phone('partner');
+  await page.getByText('Offline access', { exact: true }).click();
+  await tap('Save day offline');
+  await page.getByText(/Saved day · Revision 1/).waitFor();
+  await tap('Add activity for day 2');
+  await fill('Activity name', 'Other day draft');
+  await visibility(page, true);
+  let reachable = false;
+  await page.route('**/shared/api', route => reachable ? route.continue() : route.abort());
+  await visibility(page, false);
+  await text('Offline · waiting to check access');
+  assert.ok(await page.getByText('Gallery', { exact: true }).isVisible());
+  assert.equal(await page.getByLabel('Activity name').count(), 0);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Day 2/);
+  assert.ok(await page.getByText(/unsaved draft is waiting for reconnection/).isVisible());
+  assert.ok(await page.getByRole('button', { name: 'Discard hidden draft' }).isVisible());
+  assert.equal(await page.getByRole('button', { name: 'Complete Gallery' }).count(), 0);
+  reachable = true;
+  await text('Confirmed');
+  assert.equal(await page.getByLabel('Activity name').inputValue(), 'Other day draft');
+  await visibility(page, true);
+  reachable = false;
+  await visibility(page, false);
+  await text('Offline · waiting to check access');
+  await tap('Discard hidden draft');
+  await tap('Complete Gallery');
+  assert.ok(await page.getByRole('button', { name: 'Confirm visit' }).isVisible());
+  assert.doesNotMatch(await page.locator('body').innerText(), /Other day draft|Day 2/);
+});
+
+test('owner invitation, file and chat inputs survive reauthorization and disappear after session denial', async t => {
+  const { phone, sessions } = await fixture(t, {
+    files: true, invitations: () => ({ members: [] }),
+    remoteMcp: ({ input }) => input.action === 'clients' ? { clients: ['test'] } : { enabled: false },
+  });
+  const { page, tap, text, fill } = await phone('host');
+  const address = ['traveler', 'example.invalid'].join('@');
+  await tap('Manage access');
+  await fill('Google account email', address);
+  await page.getByLabel('Permission').selectOption('editor');
+  await tap('My private files');
+  await page.getByLabel('Private attachment').setInputFiles({
+    name: 'test.txt', mimeType: 'text/plain', buffer: Buffer.from('Synthetic'),
+  });
+  await tap('Remote chat');
+  await page.getByLabel('Calendar dates').check();
+  await visibility(page, true);
+  assert.ok(await page.getByLabel('Google account email').isHidden());
+  assert.ok(await page.getByLabel('Private attachment').isHidden());
+  await visibility(page, false);
+  await text('Confirmed');
+  assert.ok(await page.getByLabel('Google account email').isVisible());
+  assert.equal(await page.getByLabel('Google account email').inputValue(), address);
+  assert.equal(await page.getByLabel('Permission').inputValue(), 'editor');
+  assert.equal(await page.getByLabel('Private attachment').evaluate(input => input.files[0].name), 'test.txt');
+  assert.ok(await page.getByLabel('Calendar dates').isChecked());
+  await visibility(page, true);
+  sessions.delete('host');
+  await visibility(page, false);
+  await text('Access ended');
+  assert.equal(await page.locator('#extensions input').count(), 0);
+});
+
+test('a changed role and missing features remove suspended owner panels', async t => {
+  const { phone } = await fixture(t, { files: true, invitations: () => ({ members: [] }) });
+  const { page, tap, text, fill } = await phone('host');
+  await tap('Manage access');
+  await fill('Google account email', ['traveler', 'example.invalid'].join('@'));
+  await tap('My private files');
+  await page.getByLabel('Private attachment').waitFor();
+  await visibility(page, true);
+  // Model the alternate role reply without rotating the fixture scope.
+  await page.route('**/shared/api', async route => {
+    if (sharedAction(route.request()) !== 'load') return;
+    const response = await route.fetch();
+    return route.fulfill({ response, json: { ...await response.json(), role: 'editor', features: [] } });
+  });
+  await visibility(page, false);
+  await text('editor');
+  assert.equal(await page.locator('#extensions input, #extensions button').count(), 0);
+});
+
+test('a saved-day draft never crosses into a different saved day after a tab switch', async t => {
+  const { phone } = await fixture(t);
+  const { page, context, tap, text } = await phone('partner');
+  await page.getByText('Offline access', { exact: true }).click();
+  await tap('Save day offline');
+  await page.getByText(/Saved day · Revision 1/).waitFor();
+  await context.setOffline(true);
+  await text('Offline · last confirmed plan');
+  await visibility(page, true);
+  await visibility(page, false);
+  await tap('Complete Lookout');
+  await visibility(page, true);
+  await page.evaluate(async () => {
+    const { offlineStore } = await import('./offline.mjs');
+    const store = offlineStore(localStorage);
+    const { snapshot } = store.read();
+    const next = { dayId: 'other', offset: 1, date: '2038-04-02', visits: [] };
+    snapshot.trip.days = [next];
+    store.save(snapshot, next.dayId);
+  });
+  await visibility(page, false);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Lookout/);
+  assert.equal(await page.getByRole('button', { name: 'Confirm visit' }).count(), 0);
+});
+
+for (const cause of ['remove', 'expire']) test('an online session survives saved day loss after a tab switch · ' + cause, async t => {
+  const { phone } = await fixture(t);
+  const { page, context, tap, text, fill } = await phone('partner');
+  await page.getByText('Offline access', { exact: true }).click();
+  await tap('Save day offline');
+  await page.getByText(/Saved day · Revision 1/).waitFor();
+  await context.setOffline(true);
+  await visibility(page, true);
+  await visibility(page, false);
+  await text('Offline · waiting to check access');
+  if (cause === 'remove') await tap('Remove offline copy');
+  else await page.evaluate(() => {
+    const key = 'travel-planner:single-day:v1';
+    const value = JSON.parse(localStorage.getItem(key));
+    value.savedAt -= 86400000;
+    localStorage.setItem(key, JSON.stringify(value));
+  });
+  await page.getByText('Gallery', { exact: true }).waitFor({ state: 'hidden', timeout: 19500 });
+  assert.ok(await page.getByRole('button', { name: 'Retry' }).isVisible());
+  const calls = [];
+  page.on('request', req => { if (sharedAction(req)) calls.push(sharedAction(req)); });
+  const watch = page.waitForRequest(req => sharedAction(req) === 'watch');
+  await context.setOffline(false);
+  await watch;
+  await text('Confirmed');
+  assert.deepEqual(calls, ['load', 'watch']);
+  await text('Gallery');
+});
+
+test('a blank completion date on an offline return cannot queue an invalid change', async t => {
+  const { phone } = await fixture(t);
+  const { page, context, tap, text, fill } = await phone('partner');
+  await page.getByText('Offline access', { exact: true }).click();
+  await tap('Save day offline');
+  await page.getByText(/Saved day · Revision 1/).waitFor();
+  await context.setOffline(true);
+  await visibility(page, true);
+  await visibility(page, false);
+  await text('Offline · waiting to check access');
+  await tap('Complete Lookout');
+  const date = await page.getByLabel('Actual date').inputValue();
+  await fill('Actual date', '');
+  await tap('Confirm visit');
+  assert.ok(await page.getByText('Choose a valid completion date.').isVisible());
+  await fill('Actual date', date);
+  await tap('Confirm visit');
+  await text('Pending · waiting for confirmation');
+  await context.setOffline(false);
+  await text('Revision 2');
+});
+
+for (const throttled of [true, false]) test('discarding a queued offline completion keeps owner tools and private draft inputs on reauthorization · ' + (throttled ? 'after throttling' : 'on resume'), async t => {
+  const { phone, trip } = await fixture(t, {
+    files: true, invitations: () => ({ members: [] }),
+    remoteMcp: ({ input }) => input.action === 'clients' ? { clients: ['test'] } : { enabled: false },
+  });
+  const { page, context, tap, fill, text } = await phone('host');
+  const address = ['waiting', 'example.invalid'].join('@');
+  await tap('Manage access');
+  await fill('Google account email', address);
+  await page.getByText('Offline access', { exact: true }).click();
+  await tap('Save day offline');
+  await page.getByText(/Saved day · Revision 1/).waitFor();
+  await context.setOffline(true);
+  await visibility(page, true);
+  await visibility(page, false);
+  await tap('Complete Lookout');
+  await tap('Confirm visit');
+  await text('Pending · waiting for confirmation');
+  if (throttled) {
+    let attempts = 0;
+    await page.route('**/shared/api', route => {
+      if (sharedAction(route.request()) !== 'apply') return route.continue();
+      attempts++;
+      return route.fulfill({ status: 429, headers: { 'Retry-After': '2' } });
+    });
+    const rateLimit = page.waitForResponse(res => res.status() === 429);
+    await context.setOffline(false);
+    await rateLimit;
+    await tap('Remove offline copy');
+    await text('Confirmed');
+    assert.equal(attempts, 1);
+  } else {
+    await tap('Remove offline copy');
+    await context.setOffline(false);
+    await text('Confirmed');
+  }
+  assert.equal(await page.getByRole('button', { name: 'Confirm visit' }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'My private files' }).count(), 1);
+  assert.equal(await page.getByRole('button', { name: 'Remote chat' }).count(), 1);
+  assert.equal(await page.getByLabel('Google account email').inputValue(), address);
+  assert.equal((await plans.load('host', trip.tripId)).trip.visitFacts?.length ?? 0, 0);
+});
+
+for (const status of [409, 422]) test('owner tools survive a resumed write receiving ' + status, async t => {
+  const { phone, trip } = await fixture(t, {
+    files: true, invitations: () => ({ members: [] }),
+    remoteMcp: ({ input }) => input.action === 'clients' ? { clients: ['test'] } : { enabled: false },
+  });
+  const { page, tap, fill, context, text } = await phone('host');
+  const address = ['writer', 'example.invalid'].join('@');
+  await tap('Manage access');
+  await fill('Google account email', address);
+  await page.getByLabel('Permission').selectOption('editor');
+  await tap('My private files');
+  await page.getByLabel('Private attachment').setInputFiles({
+    name: 'map.txt', mimeType: 'text/plain', buffer: Buffer.from('Synthetic'),
+  });
+  await tap('Remote chat');
+  await page.getByLabel('Calendar dates').check();
+  await context.setOffline(true);
+  await text('Offline · last confirmed plan');
+  await tap('Rename Lookout');
+  await fill('Activity name', 'Waiting');
+  await tap('Save activity');
+  await text('Pending · waiting for confirmation');
+  await visibility(page, true);
+  if (status === 409) {
+    await plans.apply('host', trip.tripId, { key: 'competing-rename', base: baseOf(trip),
+      operation: { type: 'edit', visitId: trip.days[0].visits[0].visitId, changes: { name: 'Revised' } } });
+  } else {
+    await page.route('**/shared/api', route => sharedAction(route.request()) === 'apply'
+      ? route.fulfill({ status, body: '{}' }) : route.continue());
+  }
+  const watch = page.waitForRequest(request => sharedAction(request) === 'watch');
+  await context.setOffline(false);
+  await page.waitForFunction(() => navigator.onLine);
+  await visibility(page, false);
+  await watch;
+  assert.equal(await page.getByLabel('Google account email').count(), 1);
+  assert.equal(await page.getByLabel('Google account email').inputValue(), address);
+  assert.equal(await page.getByLabel('Permission').inputValue(), 'editor');
+  assert.equal(await page.getByLabel('Private attachment').evaluate(input => input.files[0].name), 'map.txt');
+  if (status === 422) assert.ok(await page.getByLabel('Calendar dates').isChecked());
+  assert.equal(await page.getByLabel('Activity name').inputValue(), 'Waiting');
+});
+
+test('removing a saved day in another tab preserves an online draft while sign-out closes it', async t => {
+  const { phone } = await fixture(t);
+  const { page, context, tap } = await phone('partner');
+  await page.getByText('Offline access', { exact: true }).click();
+  await tap('Save day offline');
+  await page.getByText(/Saved day · Revision 1/).waitFor();
+  const sibling = await context.newPage();
+  sibling.setDefaultTimeout(6000);
+  await sibling.goto(page.url(), { waitUntil: 'domcontentloaded' });
+  await sibling.getByRole('button', { name: 'Rename Lookout' }).click();
+  const field = sibling.getByLabel('Activity name', { exact: true });
+  await field.fill('Hidden cove');
+  await sibling.getByRole('button', { name: 'Remove offline copy' }).waitFor();
+  await tap('Remove offline copy');
+  await sibling.getByRole('button', { name: 'Remove offline copy' }).waitFor({ state: 'hidden' });
+  assert.equal(await sibling.getByText('Closed', { exact: true }).count(), 0);
+  assert.equal(await field.inputValue(), 'Hidden cove');
+  await tap('Sign out');
+  await sibling.getByText('Closed', { exact: true }).waitFor();
+  assert.equal(await field.count(), 0);
+});
+
+test('a missed Firestore notification still reports the latest revision at watch renewal', async t => {
+  const { trip, post } = await fixture(t);
+  const { scope, role } = await (await post('partner', { action: 'load' })).json();
+  const listening = Promise.withResolvers();
+  const ref = db.doc('trips/' + trip.tripId);
+  let subscribed = 0;
+  // Hold both listener callbacks, as if the stream stopped delivering.
+  t.mock.method(Object.getPrototypeOf(ref), 'onSnapshot', () => {
+    if (++subscribed === 2) listening.resolve();
+    return () => {};
+  });
+  const wait = () => post('partner', { action: 'watch', scope, input: { revision: trip.revision, role } });
+  const pending = wait();
+  await listening.promise;
+  await plans.apply('host', trip.tripId, {
+    key: 'during-watch', base: baseOf(trip),
+    operation: { type: 'complete', visitId: trip.days[0].visits[0].visitId, actualDate: trip.startDate },
+  });
+  assert.deepEqual(await (await pending).json(), { changed: true });
+  // An already-stale client has no reason to open another listener.
+  assert.deepEqual(await (await wait()).json(), { changed: true });
+  assert.equal(subscribed, 2);
+});
+
+test('a delayed replay of our own committed rename never presents a false conflict', async t => {
+  const { phone, trip } = await fixture(t);
+  const { page, tap, fill, text } = await phone('partner');
+  const committed = Promise.withResolvers(), replay = Promise.withResolvers();
+  const release = Promise.withResolvers(), attempts = [];
+  await page.route('**/shared/api', async route => {
+    if (sharedAction(route.request()) === 'apply') {
+      attempts.push(route.request().postDataJSON().input);
+      if (attempts.length === 1) {
+        committed.resolve((await route.fetch()).status());
+        return;
+      }
+      replay.resolve();
+      await release.promise;
+    }
+    await route.continue();
+  });
+  await tap('Rename Lookout');
+  await fill('Activity name', 'Late ferry');
+  await tap('Save activity');
+  assert.equal(await committed.promise, 200);
+  await visibility(page, true);
+  await visibility(page, false);
+  await replay.promise;
+  try {
+    await text('Revision 2');
+    await text('Pending · waiting for confirmation');
+    assert.doesNotMatch(await page.locator('#draft').innerText(), /shared plan changed|compare with latest/i);
+    assert.equal(await page.getByLabel('Activity name').inputValue(), 'Late ferry');
+    assert.deepEqual(attempts, [attempts[0], attempts[0]]);
+  } finally { release.resolve(); }
+  await text('Confirmed');
+  await text('Late ferry');
+  assert.equal((await plans.load('host', trip.tripId)).trip.revision, 2);
+});
+
+for (const reason of ['day', 'revision', 'pending']) {
+  test('a sibling tab replaces an offline projection and immediately hides the outdated ' + reason, async t => {
+    const { phone } = await fixture(t);
+    const { page, context, tap, text } = await phone('partner');
+    await page.getByText('Offline access', { exact: true }).click();
+    await tap('Save day offline');
+    await page.getByText(/Saved day · Revision 1/).waitFor();
+    const sibling = await context.newPage();
+    sibling.setDefaultTimeout(6000);
+    await sibling.goto(page.url(), { waitUntil: 'domcontentloaded' });
+    await sibling.getByText('Confirmed', { exact: true }).waitFor();
+    await page.evaluate(() => window.dispatchEvent(new Event('offline')));
+    await visibility(page, true);
+    await visibility(page, false);
+    await text('Offline · waiting to check access');
+    await text('Lookout');
+    await page.evaluate(() => {
+      window.changed = new Promise(resolve => addEventListener('storage', () => resolve(true), { once: true }));
+    });
+    if (reason === 'day') {
+      await sibling.getByText('Offline access', { exact: true }).click();
+      await sibling.getByLabel('Day to keep offline').selectOption({ index: 1 });
+      await sibling.getByRole('button', { name: 'Save day offline' }).click();
+    } else if (reason === 'revision') {
+      await sibling.getByRole('button', { name: 'Rename Lookout' }).click();
+      await sibling.getByLabel('Activity name').fill('Other stop');
+      await sibling.getByRole('button', { name: 'Save activity' }).click();
+    } else {
+      await sibling.evaluate(() => window.dispatchEvent(new Event('offline')));
+      await sibling.getByRole('button', { name: 'Complete Lookout' }).click();
+      await sibling.getByRole('button', { name: 'Confirm visit' }).click();
+    }
+    await page.waitForFunction(() => window.changed, undefined, { timeout: 4000 });
+    assert.equal(await page.getByText('Lookout', { exact: true }).count(), 0);
+    assert.equal(await page.getByRole('button', { name: 'Complete Lookout' }).count(), 0);
+    assert.ok(await page.getByRole('button', { name: 'Retry' }).isVisible());
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await text('Confirmed');
+    await text(reason === 'revision' ? 'Other stop' : 'Lookout');
+  });
+}
+
+test('a full browser after an offline restart keeps the unpersisted completion through an age check', async t => {
+  const { phone, origin, trip } = await fixture(t);
+  const first = await phone('partner');
+  await first.page.getByText('Offline access', { exact: true }).click();
+  await first.tap('Save day offline');
+  await first.page.getByText(/Saved day · Revision 1/).waitFor();
+  await first.context.setOffline(true);
+  await first.page.close();
+  const page = await first.context.newPage();
+  page.setDefaultTimeout(6500);
+  await page.clock.install();
+  await page.goto(origin + '/shared/');
+  const tap = name => page.getByRole('button', { name, exact: true }).tap();
+  await page.getByText(/Saved day · Revision 1/).waitFor();
+  await page.evaluate(() => {
+    Storage.prototype.setItem = () => { throw new DOMException('Full', 'QuotaExceededError'); };
+  });
+  await tap('Complete Lookout');
+  await tap('Confirm visit');
+  await page.getByText('Pending · waiting for confirmation').waitFor();
+  await visibility(page, true);
+  await visibility(page, false);
+  await page.clock.fastForward(16000);
+  assert.equal(await page.getByText('Pending · waiting for confirmation').count(), 1);
+  assert.equal(await page.getByText('Lookout', { exact: true }).count(), 1);
+  await first.context.setOffline(false);
+  await page.clock.fastForward(32000);
+  await page.getByText('Revision 2', { exact: true }).waitFor();
+  assert.equal((await plans.load('host', trip.tripId)).trip.visitFacts.length, 1);
 });

@@ -343,7 +343,8 @@ async function renameFromSecondPhone({ second, first }, before, after) {
   await tap('Rename ' + before);
   await second.getByLabel('Activity name').fill(after);
   await tap('Save activity');
-  await first.locator('#plan').getByText(after, { exact: true }).waitFor();
+  // Include one authorization heartbeat if the rename hint is missed.
+  await first.locator('#plan').getByText(after, { exact: true }).waitFor({ timeout: 20000 });
 }
 
 test('a shared edit discards an open chat review and requires a new grant and proposal', async t => {
@@ -642,4 +643,34 @@ test('missed-visit recovery reuses the planner candidate check across hosts', as
   const { pendingId, impactDigest } = await native('review');
   await native('approve', { pendingId, impactDigest, key: 'accepted' });
   assert.deepEqual((await plans.load('owner', tripId)).trip.pendingVisits, []);
+});
+
+test('a rejected queued write cannot restore an old chat approval after reconnecting', async t => {
+  const phones = await mobilePair(t);
+  const { first, tap } = phones;
+  await tap('Remote chat');
+  await reviewFromPhone(phones);
+  let firstAttempt = true;
+  await first.route('**/shared/api', route => {
+    if (route.request().postDataJSON().action !== 'apply') return route.continue();
+    if (firstAttempt) {
+      firstAttempt = false;
+      return;
+    }
+    return route.fulfill({ status: 422 });
+  });
+  await tap('Rename Harbor');
+  await first.getByLabel('Activity name').fill('Late sail');
+  const applying = first.waitForRequest(req => req.url().endsWith('/shared/api') && req.postDataJSON().action === 'apply');
+  await tap('Save activity');
+  await applying;
+  await first.getByText(/Pending · waiting/).waitFor();
+  await first.context().setOffline(true);
+  await first.waitForFunction(() => !navigator.onLine);
+  const rejected = first.waitForResponse(res => res.status() === 422);
+  await first.context().setOffline(false);
+  await rejected;
+  await first.getByText('Confirmed', { exact: true }).waitFor();
+  await first.getByRole('button', { name: 'Remote chat', exact: true }).waitFor();
+  assert.equal(await first.getByRole('button', { name: 'Approve chat proposal' }).count(), 0);
 });

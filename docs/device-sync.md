@@ -37,6 +37,42 @@ Even another approved move has a different undo target.
 Sign out to end the session and clear the view. Loss of access also
 clears the page.
 
+### Switch tabs or lock your screen
+
+When the browser marks the shared page hidden, the page cancels its live
+wait and pauses automatic retries. Returning to a visible tab checks the
+current session and membership before showing the full trip or sending a
+pending edit. The page keeps the open itinerary draft in memory during
+this check. An intervening change may require comparison with the latest
+plan. Owner tools stay hidden until access is verified. A successful
+check preserves invitation fields and a selected private file when the
+same role and features remain available. Chat also checks the trip revision.
+
+If the page is offline on return, only an unexpired
+[day saved on this device](offline-day.md) can appear. Editors can
+queue one visit completion on that day. An open draft from the full
+trip keeps its editing slot. Reconnect to resume it or choose **Discard
+hidden draft** to free the slot for a completion. The contents of that
+draft and the rest of the trip stay hidden until access is verified.
+
+If the server rejects a refresh, the page shows **Access check failed**.
+The trip stays hidden and any queued change remains unconfirmed. Choose
+**Retry** to request another check before editing or replaying a change.
+The check respects any existing retry deadline. An expired session or a
+revoked membership clears the view and the optional saved day. Closing the
+tab still discards in-memory changes.
+
+The hosted server binds each session to the membership version. A role
+change replaces that version. An old read or watch receives a denial
+even if the same person still has view access through a new invitation.
+The tab shows **Access ended** and clears its copy. Sign in again for
+the new permissions. An interrupted edit never crosses this boundary.
+
+For adapters that support a view-only downgrade within the same scope,
+a pending edit shows **Change rejected**. The page removes the edit from the queue and
+updates the saved day to view-only. Offline controls and permitted private files remain available. Check the latest plan to see whether
+an earlier attempt reached the server.
+
 ### Reopen a move after the plan changes
 
 Choose **Recompute proposal** in the draft, or reopen the file with
@@ -65,6 +101,8 @@ Retries start at one second and double up to 30 seconds. A longer
 extends that wait up to five minutes. The client checks the deadline in
 intervals of at most 30 seconds. Disconnecting pauses retries. Coming back
 online or selecting **Retry** resumes them without shortening the wait.
+Choose **Retry** to restart a stalled access check or pending write.
+Automatic reconnect events leave an active request alone.
 Signing out, closing the page or receiving HTTP 401 or 403 ends this
 client session. Validation errors and revision conflicts require review.
 The client never automatically resubmits a rejected edit.
@@ -133,9 +171,14 @@ const shared = createSyncHandler({ origin, access, session, signOut });
   payments, pending names and visit dates without personal profiles, private
   notes, provider references or undo snapshots.
 - Firestore listeners on the marker and membership document wake one waiting
-  request per page. A 15-second timeout renews the session check. The listener
-  sends only a change hint. A new authorized read returns the actual plan.
-  Disconnecting cancels listeners and retries use bounded backoff.
+  request per page. A 15-second timeout renews the session check. Both
+  authorization checks compare the revision already read from the marker,
+  so a missed notification still yields a change hint at renewal. A new
+  authorized read returns the actual plan.
+  Disconnecting or hiding the page cancels the wait. A visible page resumes
+  with one scoped read before any replay and a single listener. A pending
+  request keeps its original key and base revision. Only its own response
+  can confirm it.
 
 ## Optional hooks
 
