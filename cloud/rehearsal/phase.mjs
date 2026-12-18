@@ -1,6 +1,7 @@
 // Each phase runs in a fresh Node process, from the selected release root.
 // Synthetic fixtures cross restarts through private pipes and the emulator.
 import { rehearseOwner } from './owner.mjs';
+import { watchRuntime } from './runtime.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
@@ -15,7 +16,8 @@ assert.equal(projectId, 'demo-planner-test');
 assert.match(process.env.FIRESTORE_EMULATOR_HOST, /^127\.0\.0\.1:\d+$/);
 const stage = process.argv[2];
 assert.ok(['seed', 'upgrade', 'interrupt', 'restore', 'rollback'].includes(stage));
-const state = JSON.parse(readFileSync(0, 'utf8'));
+const { state, manifest } = JSON.parse(readFileSync(0, 'utf8'));
+const finish = watchRuntime(process.cwd(), manifest);
 const local = path => pathToFileURL(join(process.cwd(), path));
 const { getFirestore } = createRequire(local('cloud/package.json'))('firebase-admin/firestore');
 const { initializeApp, deleteApp } = createRequire(local('cloud/package.json'))('firebase-admin/app');
@@ -174,7 +176,7 @@ try {
     await request('owner', { action: 'signOut', scope: owner.scope });
     await request('owner', undefined, 401);
   }
-  process.stdout.write(JSON.stringify(state));
+  process.stdout.write(JSON.stringify({ state, loaded: finish() }));
 } finally {
   server.closeAllConnections();
   server.close();

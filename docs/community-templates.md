@@ -22,6 +22,18 @@ never grants anyone access to the source.
 5. Share only the reviewed JSON with the intended recipients yourself.
    The planner does not publish it or send it to a community service.
 
+The signed-in planner verifies ownership and the saved trip revision
+before opening a review and again before downloading. This also applies
+to **Download places** on a completed trip. Each check sends the trip ID
+and revision to the private planner. The reviewed labels, credit and file
+stay in the browser. If the connection fails, try again. If the account
+or itinerary changed, reopen the latest trip as its owner and review it
+again. The standalone planner still works without a connection.
+
+Viewers and editors open a separate shared view without these export
+actions. Someone who can read the itinerary can still copy visible text.
+Sign out and close private tabs before handing over a shared device.
+
 Keep addresses, contacts, aliases tied to real accounts, references,
 sensitive destinations and other identifying details out of public text.
 Automated screening can miss personal details and can mistake a public

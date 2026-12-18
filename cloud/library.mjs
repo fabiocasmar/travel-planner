@@ -281,22 +281,30 @@ export function createLibrary({ db, access, ownerUid, pilotTripId, now = Date.no
       case 'history':
         requireFields(input, ['action', 'tripId', 'input']);
         return owner(input.tripId, scope => historyPage(scope, input.input));
+      case 'templateAccess':
+        requireFields(input, ['action', 'tripId', 'expectedRevision']);
+        // Membership and the marker are read in the same transaction. The
+        // browser keeps all public labels and review choices on the device.
+        return owner(input.tripId, scope => {
+          sameRevision(scope.tripRevision, input.expectedRevision);
+          return { allowed: true, tripId: scope.trip.id, revision: scope.tripRevision };
+        });
       case 'load':
         requireFields(input, ['action', 'tripId']);
-        return owner(input.tripId, async scope => ({ trip: (await readSharedPlan(scope)).value }));
+        return owner(input.tripId, async scope => ({ role: scope.role, trip: (await readSharedPlan(scope)).value }));
       case 'duplicate':
         requireFields(input, ['action', 'tripId', 'expectedRevision', 'options']);
         return existing(async scope => {
           const { value } = await readSharedPlan(scope);
           sameRevision(value.revision, input.expectedRevision, 'COPY_STALE');
           const copy = await duplicateTrip(value, input.options);
-          return { trip: await insertTrip(scope, copy, { requireUnused: true }) };
+          return { role: scope.role, trip: await insertTrip(scope, copy, { requireUnused: true }) };
         });
       case 'save': {
         requireFields(input, ['action', 'trip', 'expectedRevision']);
         const { trip, expectedRevision } = input;
         if (expectedRevision === null) {
-          return owner(pilotTripId, async scope => ({ trip: await insertTrip(scope, trip) }));
+          return owner(pilotTripId, async scope => ({ role: scope.role, trip: await insertTrip(scope, trip) }));
         }
         const next = structuredClone(checkTrip(trip));
         sameRevision(next.revision, expectedRevision);
@@ -307,7 +315,7 @@ export function createLibrary({ db, access, ownerUid, pilotTripId, now = Date.no
           next.revision = expectedRevision + 1;
           const clearedLinks = await clearChangedLinks(scope, current.value.participants, next.participants);
           writeSharedPlan({ ...scope, clearedLinks }, next, current, 'planner');
-          return { trip: next };
+          return { role: scope.role, trip: next };
         });
         return submitRevision(access, next.tripId, expectedRevision, submit);
       }

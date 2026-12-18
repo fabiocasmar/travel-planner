@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
+import { sha256 } from './runtime.mjs';
 
 // Compare the actual package directories, including nested dependencies.
 // npm's hidden lock can survive a manual edit or a partially copied install.
@@ -37,32 +38,28 @@ function checkPackages(cloud) {
   if (missing.size) throw new Error();
 }
 
-// These entry points are exercised by both the restore and rollback phases.
-// A change to the harness, tests, browser bundle or documentation proves
-// nothing about which server or backup implementation was exercised.
-export const runtimeModules = Object.freeze([
-  'cloud/access.mjs', 'cloud/library.mjs', 'cloud/plans.mjs', 'cloud/private-host.mjs', 'cloud/records.mjs',
-  'src/domain/ledger.mjs', 'src/domain/trips.mjs', 'src/domain/validation.mjs',
-]);
-
-const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
-
+// Git status can omit changes to files marked assume-unchanged. Inspect the
+// actual source bytes on both sides, including the test driver and rules.
 function runtimeFiles(directory, git) {
-  const blobs = new Map(git('ls-tree', 'HEAD', '--', ...runtimeModules).split('\n').map(line => {
-    const [header, name] = line.split('\t');
-    return [name, header.split(' ')[2]];
-  }));
+  const entries = git('ls-tree', '-rz', 'HEAD', '--', 'cloud', 'src', 'scripts').split('\0').filter(Boolean);
   const algorithm = git('rev-parse', '--show-object-format');
   const hashes = {};
-  for (const name of runtimeModules) {
+  for (const entry of entries) {
+    const tab = entry.indexOf('\t');
+    const header = entry.slice(0, tab);
+    const name = entry.slice(tab + 1);
+    const config = ['cloud/firestore.rules', 'cloud/package.json', 'cloud/package-lock.json'].includes(name);
+    if (!config && !name.endsWith('.mjs')) continue;
     const path = join(directory, name);
-    if (!blobs.has(name) || !lstatSync(path).isFile() || realpathSync(path) !== path) throw new Error();
+    if (!lstatSync(path).isFile() || realpathSync(path) !== path) throw new Error();
     const bytes = readFileSync(path);
-    // Compare the bytes that Node will load even if git status skipped a file.
     const blob = createHash(algorithm).update('blob ' + bytes.length + '\0').update(bytes).digest('hex');
-    if (blob !== blobs.get(name)) throw new Error();
+    if (blob !== header.split(' ')[2]) throw new Error();
+    if (config || /^cloud\/(?:tests\/|rehearsal\/|test\.mjs$)/.test(name)) continue;
+    if (!/^(?:cloud|src|scripts)\/[a-zA-Z0-9_./-]+\.mjs$/.test(name)) throw new Error();
     hashes[name] = sha256(bytes);
   }
+  if (!hashes['cloud/private-host.mjs']) throw new Error();
   return hashes;
 }
 
@@ -97,17 +94,17 @@ export function rehearsal(root, args) {
   }
   const previous = realpathSync(args[1]);
   const candidate = realpathSync(root);
-  const { revision: before, tree: beforeTree, files: oldFiles } = version(previous);
-  const { revision: after, tree: afterTree, files: newFiles } = version(candidate);
+  const { revision: before, tree: beforeTree, files: beforeFiles } = version(previous);
+  const { revision: after, tree: afterTree, files: afterFiles } = version(candidate);
   if (before === after) throw new Error('The two checkouts must use different commits.');
   if (beforeTree === afterTree) throw new Error('The two checkouts must use different trees.');
   const rules = dir => readFileSync(join(dir, 'cloud/firestore.rules'));
   if (!rules(previous).equals(rules(candidate))) {
     throw new Error('Rehearse changed Firestore rules separately before testing application rollback.');
   }
-  const changedModules = runtimeModules.filter(name => oldFiles[name] !== newFiles[name]);
-  if (!changedModules.length) throw new Error('Exercise different runtime modules in the two checkouts.');
-  const beforeRuntime = sha256(JSON.stringify(oldFiles));
-  const afterRuntime = sha256(JSON.stringify(newFiles));
-  return { previous, before, after, beforeTree, afterTree, beforeRuntime, afterRuntime, changedModules };
+  const candidates = new Set([...Object.keys(beforeFiles), ...Object.keys(afterFiles)]);
+  if (![...candidates].some(name => beforeFiles[name] !== afterFiles[name])) {
+    throw new Error('Exercise different runtime modules in the two checkouts.');
+  }
+  return { previous, before, after, beforeTree, afterTree, beforeFiles, afterFiles };
 }

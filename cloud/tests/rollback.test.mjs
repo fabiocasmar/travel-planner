@@ -5,7 +5,9 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { rehearsal, runtimeModules } from '../rehearsal/checkouts.mjs';
+import { rehearsal } from '../rehearsal/checkouts.mjs';
+import { runtimeEvidence, watchRuntime } from '../rehearsal/runtime.mjs';
+import { pathToFileURL } from 'node:url';
 import { rehearseOwner } from '../rehearsal/owner.mjs';
 import { createTrip, toBackup } from '../../src/domain/trips.mjs';
 
@@ -28,9 +30,16 @@ function checkout(t, tag) {
   writeFileSync(join(root, 'cloud/node_modules/.package-lock.json'), JSON.stringify({ packages }));
   writeFileSync(join(root, '.gitignore'), 'node_modules/\n');
   mkdirSync(join(root, 'src/domain'), { recursive: true });
-  for (const path of runtimeModules) {
-    writeFileSync(join(root, path), 'throw new Error("Do not execute preflight fixtures");');
+  for (const path of ['cloud/access.mjs', 'cloud/library.mjs', 'cloud/plans.mjs', 'cloud/records.mjs',
+    'src/domain/ledger.mjs', 'src/domain/trips.mjs', 'src/domain/validation.mjs']) {
+    writeFileSync(join(root, path), 'export const release = 1;');
   }
+  writeFileSync(join(root, 'cloud/private-host.mjs'), "export * from './itineraries.mjs';");
+  writeFileSync(join(root, 'cloud/itineraries.mjs'), "export * from '../src/domain/reservations.mjs';");
+  mkdirSync(join(root, 'scripts'), { recursive: true });
+  writeFileSync(join(root, 'src/domain/reservations.mjs'), "export * from '../../scripts/mcp-tools.mjs';");
+  writeFileSync(join(root, 'scripts/mcp-tools.mjs'), 'export const release = 1;');
+  writeFileSync(join(root, 'cloud/unused.mjs'), 'export const unused = true;');
   const commit = rules => {
     writeFileSync(join(root, 'cloud/firestore.rules'), rules);
     git('add', '.');
@@ -52,7 +61,9 @@ test('rollback requires clean, distinct server checkouts under the same rules', 
   writeFileSync(join(next.root, 'cloud/private-host.mjs'), 'export const release = 2;');
   next.revision = next.commit('initial');
   const select = previous => rehearsal(next.root, ['--rollback', previous]);
-  const { beforeRuntime, afterRuntime, changedModules, ...labels } = select(first.root);
+  const { beforeFiles, afterFiles, ...labels } = select(first.root);
+  const host = ['cloud/private-host.mjs'];
+  const { beforeRuntime, afterRuntime, changedModules } = runtimeEvidence(beforeFiles, afterFiles, host, host);
   assert.match(beforeRuntime, /^[a-f0-9]{64}$/);
   assert.match(afterRuntime, /^[a-f0-9]{64}$/);
   assert.notEqual(beforeRuntime, afterRuntime);
@@ -111,7 +122,7 @@ test('documentation, tests, rehearsal tools and browser files cannot stand in fo
   writeFileSync(join(next.root, 'README.md'), 'New instructions');
   next.commit('initial');
   assert.throws(run, /different runtime/);
-  for (const path of ['cloud/tests', 'cloud/rehearsal', 'src/ui', 'scripts']) {
+  for (const path of ['cloud/tests', 'cloud/rehearsal']) {
     mkdirSync(join(next.root, path), { recursive: true });
     writeFileSync(join(next.root, path, 'fixture.mjs'), 'export const version = 2;');
   }
@@ -119,10 +130,79 @@ test('documentation, tests, rehearsal tools and browser files cannot stand in fo
   next.commit('initial');
   assert.throws(run, /different runtime/);
 
+  writeFileSync(join(next.root, 'scripts/fixture.mjs'), 'export const tool = true;');
+  mkdirSync(join(next.root, 'src/ui'), { recursive: true });
+  writeFileSync(join(next.root, 'src/ui/view.mjs'), 'export const browser = true;');
+  next.commit('initial');
+  const { beforeFiles, afterFiles } = run();
+  const host = ['cloud/private-host.mjs'];
+  assert.throws(() => runtimeEvidence(beforeFiles, afterFiles, host, host), /different runtime/);
+
   // A skipped working file may differ from its committed blob despite a clean git status.
   next.git('update-index', '--assume-unchanged', 'cloud/private-host.mjs');
   writeFileSync(join(next.root, 'cloud/private-host.mjs'), 'export const release = 2;');
   assert.throws(run, /clean checkout/);
+});
+
+for (const path of ['cloud/itineraries.mjs', 'src/domain/reservations.mjs', 'scripts/mcp-tools.mjs']) {
+  test('a change only in the imported ' + path + ' counts in both the preflight and the loaded graph', async t => {
+    const old = checkout(t, 'old'), next = checkout(t, 'next');
+    writeFileSync(join(next.root, path), 'export const release = 2;');
+    next.commit('initial');
+    const { beforeFiles, afterFiles } = rehearsal(next.root, ['--rollback', old.root]);
+    async function observe(root, files, expected) {
+      const finish = watchRuntime(root, files);
+      let loaded;
+      try {
+        const host = await import(pathToFileURL(join(root, 'cloud/private-host.mjs')));
+        assert.equal(host.release, expected);
+      } finally {
+        loaded = finish();
+      }
+      assert.ok(loaded.includes(path));
+      assert.ok(!loaded.includes('cloud/unused.mjs'));
+      return loaded;
+    }
+    const before = await observe(old.root, beforeFiles, 1);
+    const after = await observe(next.root, afterFiles, 2);
+    const proof = runtimeEvidence(beforeFiles, afterFiles, before, after);
+    assert.deepEqual(proof.changedModules, [path]);
+    assert.notEqual(proof.beforeRuntime, proof.afterRuntime);
+  });
+
+  test('a change hidden from git status in ' + path + ' fails before any phase can run', t => {
+    const old = checkout(t, 'old'), next = checkout(t, 'next');
+    writeFileSync(join(next.root, 'cloud/private-host.mjs'), 'export const release = 2;');
+    next.commit('initial');
+    old.git('update-index', '--assume-unchanged', path);
+    writeFileSync(join(old.root, path), 'throw new Error("Executed hidden module");');
+    assert.equal(old.git('status', '--porcelain'), '');
+    assert.throws(() => rehearsal(next.root, ['--rollback', old.root]), /clean checkout/);
+  });
+}
+
+test('a module changed after verification is blocked before its body executes', async t => {
+  const old = checkout(t, 'old'), next = checkout(t, 'next');
+  writeFileSync(join(next.root, 'cloud/private-host.mjs'), 'export const release = 2;');
+  next.commit('initial');
+  const { beforeFiles } = rehearsal(next.root, ['--rollback', old.root]);
+  const finish = watchRuntime(old.root, beforeFiles);
+  try {
+    writeFileSync(join(old.root, 'src/domain/reservations.mjs'), 'throw new Error("Executed hidden module");');
+    await assert.rejects(import(pathToFileURL(join(old.root, 'cloud/private-host.mjs'))), /Unverified runtime/);
+  } finally {
+    finish();
+  }
+});
+
+test('unused changes and asymmetric loading cannot establish distinct runtime evidence', async t => {
+  const old = checkout(t, 'old'), next = checkout(t, 'next');
+  writeFileSync(join(next.root, 'cloud/private-host.mjs'), 'export const release = 2;');
+  next.commit('initial');
+  const { beforeFiles, afterFiles } = rehearsal(next.root, ['--rollback', old.root]);
+  const common = ['cloud/itineraries.mjs'];
+  assert.throws(() => runtimeEvidence(beforeFiles, afterFiles, common, [...common, 'cloud/unused.mjs']), /different runtime/);
+  assert.throws(() => runtimeEvidence(beforeFiles, afterFiles, common, ['cloud/unknown.mjs']), /Unverified runtime/);
 });
 
 function archiveFixture() {
