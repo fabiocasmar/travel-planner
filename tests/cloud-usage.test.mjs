@@ -116,3 +116,18 @@ test('clearing the session detaches old work even while a fresh request runs', (
   current({ received: 9 });
   assert.equal(usage.snapshot().pending, 0);
 });
+
+test('deferring sign-in after a passive 401 clears cached owner data and counts only one failed read', async t => {
+  const { privateValues, pageSession } = await import('../src/storage/cloud-cache.mjs');
+  privateValues.set('trip', 'Private value');
+  const before = pageSession();
+  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response('Private failure', { status: 401 }));
+  await assert.rejects(request({ action: 'load', tripId: 'visit' }, { deferSignIn: true }),
+    error => error.status === 401 && !error.message.includes('Private'));
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.deepEqual(JSON.parse(fetch.mock.calls[0].arguments[1].body), { action: 'load', tripId: 'visit' });
+  assert.equal(privateValues.size, 0);
+  assert.equal(pageSession(), before + 1);
+  const { requests, failures, pending } = plannerUsage.snapshot();
+  assert.deepEqual({ requests, failures, pending }, { requests: 1, failures: 1, pending: 0 });
+});
