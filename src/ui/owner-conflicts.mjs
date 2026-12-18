@@ -224,6 +224,16 @@ function offerSignIn(subject, section) {
 
 function checkFailed(subject, message, { offline = false, expired = false, passive = false } = {}) {
   if (!subject && offline && passive) return notice(message, false);
+  if (offline && passive && subject?.reviewed != null) {
+    // A connection failure says nothing about the revision under review.
+    // Preserve the choices and still recheck the revision before reapply.
+    if (!subject.section.querySelector('[role=status]')) {
+      const status = el('p', message);
+      status.role = 'status';
+      subject.section.append(status);
+    }
+    return;
+  }
   if (!offline) restrictView(subject);
   const section = render(subject, message);
   if (subject) {
@@ -252,7 +262,10 @@ function checkFailed(subject, message, { offline = false, expired = false, passi
 }
 
 function review(subject, trip) {
-  if (subject.reviewed === trip.revision) return;
+  if (subject.reviewed === trip.revision) {
+    subject.section.querySelector('[role=status]')?.remove();
+    return;
+  }
   subject.reviewed = trip.revision;
   const draft = subject.read();
   const target = locateDraft(draft, trip);
@@ -345,7 +358,9 @@ async function check({ reload, discard, revision, plan, selected, consent, denie
 function foreground() {
   // Focus and visibility can arrive together. Reuse the check for this
   // editor and never supersede an explicit resolution or confirmation.
-  if (document.visibilityState !== 'visible' || activeRead === sequence) return;
+  // Only an explicit retry may replace a restricted copy. Returning to
+  // this tab must preserve its selection while the owner copies edits.
+  if (restricted || document.visibilityState !== 'visible' || activeRead === sequence) return;
   const dateReview = editor?.form?.hasAttribute('aria-busy')
     ? document.querySelector('dialog[open][data-date-review]') : null;
   if (!dateReview && editor?.form?.querySelector('button[type=submit]').disabled) return;
