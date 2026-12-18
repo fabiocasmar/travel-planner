@@ -1296,9 +1296,14 @@ test('a changed role and missing features remove suspended owner panels', async 
   await fill('Google account email', ['traveler', 'example.invalid'].join('@'));
   await tap('My private files');
   await page.getByLabel('Private attachment').waitFor();
+  await tap('Group poll');
+  await tap('New poll');
+  await fill('Option 1', 'Owner draft');
+  const draft = await page.locator('#group-poll').elementHandle();
   await visibility(page, true);
   // Model the alternate role reply without rotating the fixture scope.
   await page.route('**/shared/api', async route => {
+    if (sharedAction(route.request()) === 'poll') return route.fallback();
     if (sharedAction(route.request()) !== 'load') return;
     const response = await route.fetch();
     return route.fulfill({ response, json: { ...await response.json(), role: 'editor', features: [] } });
@@ -1306,7 +1311,15 @@ test('a changed role and missing features remove suspended owner panels', async 
   await visibility(page, false);
   await text('editor');
   await page.getByRole('button', { name: 'Change history' }).waitFor();
-  assert.equal(await page.locator('#extensions input, #extensions button').count(), 0);
+  // The fresh editor can still read a poll. No owner controls, fields or
+  // previous draft may survive in the shared extension area.
+  await page.getByRole('button', { name: 'Group poll', exact: true }).waitFor();
+  assert.equal(await draft.evaluate(node => node.isConnected), false);
+  assert.deepEqual(await page.locator('#extensions input, #extensions button').allTextContents(), ['Group poll', 'Refresh poll']);
+  await tap('Group poll');
+  await text('No group poll yet.');
+  assert.equal(await page.locator('#extensions input').count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'New poll' }).count(), 0);
 });
 
 test('a saved-day draft never crosses into a different saved day after a tab switch', async t => {
@@ -4919,4 +4932,177 @@ test('a shared owner can open another poll after applying before the trip watch 
   assert.deepEqual(sent.map(input => input.expectedRevision), [trip.revision + 1]);
   await panel.getByRole('radio', { name: 'Forest' }).waitFor();
   await text('Revision ' + (trip.revision + 1));
+});
+
+async function pollSession(post, user) {
+  const { scope } = await (await post(user, { action: 'load' })).json();
+  return async input => {
+    const result = await post(user, { action: 'poll', scope, input });
+    assert.equal(result.status, 200);
+    return (await result.json()).poll;
+  };
+}
+
+const openActivity = (trip, previous = null) => ({
+  op: 'open', previous, key: crypto.randomUUID(), expectedRevision: trip.revision, kind: 'activity',
+  labels: ['Bay', 'Garden'], confirmed: true,
+});
+
+for (const replaced of [false, true]) test('shared poll retries an unknown opening after a watched edit · replaced ' + replaced, async t => {
+  const { trip, phone, post } = await fixture(t);
+  const owner = await pollSession(post, 'host'), voter = await pollSession(post, 'partner');
+  const { page, tap, text, fill } = await phone('host');
+  const opens = [];
+  await page.route('**/shared/api', async route => {
+    const body = route.request().postDataJSON();
+    if (body.action !== 'poll' || body.input.op !== 'open') return route.fallback();
+    opens.push(body.input);
+    if (opens.length > 1) return route.fallback();
+    const result = await post('host', body);
+    assert.equal(result.status, 200);
+    return route.abort();
+  });
+  await tap('Group poll');
+  await tap('New poll');
+  await fill('Option 1', 'Dunes');
+  await fill('Option 2', 'Lake');
+  await page.getByRole('checkbox', { name: /choices are safe/ }).check();
+  await tap('Open poll');
+  const panel = page.locator('#group-poll');
+  await panel.getByText(/No confirmation/).waitFor();
+  const { id } = await owner({ op: 'load' });
+  await voter({ op: 'vote', id, choice: 1, version: 0 });
+  if (replaced) {
+    await owner({ op: 'close', id });
+    await owner(openActivity(trip, id));
+  }
+  await plans.apply('partner', trip.tripId, { key: 'revision', base: baseOf(trip),
+    operation: { type: 'add', dayId: trip.days[0].dayId, visit: { name: 'Square' } } });
+  await text('Revision ' + (trip.revision + 1));
+  await tap('Open poll');
+  await panel.locator('[role=alert]:visible, input[type=radio]').first().waitFor();
+  assert.deepEqual(opens, [opens[0], opens[0]]);
+  const current = await owner({ op: 'load' });
+  if (replaced) {
+    await tap('Open poll');
+    await panel.getByText(/Another poll has replaced/).waitFor();
+    assert.notEqual(current.id, id);
+    assert.deepEqual(current.labels, ['Bay', 'Garden']);
+    assert.equal(await panel.getByLabel('Option 2').inputValue(), 'Lake');
+    assert.equal(opens.length, 2);
+  } else {
+    assert.equal(current.id, id);
+    assert.deepEqual(current.counts, [0, 1]);
+    await panel.getByText('Leading · Lake').waitFor();
+    assert.equal(await panel.getByRole('alert').count(), 0);
+  }
+});
+
+for (const pause of ['hidden', 'offline']) test('shared poll keeps a draft behind the access check after ' + pause, async t => {
+  const { phone } = await fixture(t);
+  const { page, context, tap, fill } = await phone('host');
+  await tap('Group poll');
+  await tap('New poll');
+  const panel = page.locator('#group-poll');
+  await panel.getByRole('combobox', { name: 'Poll topic' }).selectOption('activity');
+  await fill('Option 1', 'Falls');
+  await fill('Option 2', 'Beach');
+  await panel.getByRole('checkbox').check();
+  const field = await panel.getByLabel('Option 2').elementHandle();
+  await field.focus();
+  if (pause === 'hidden') await visibility(page, true);
+  else await context.setOffline(true);
+  await panel.waitFor({ state: 'hidden' });
+  assert.doesNotMatch(await page.locator('body').innerText(), /Poll topic|Open poll/);
+  assert.doesNotMatch(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage])), /Falls|Beach/);
+  const release = Promise.withResolvers();
+  t.after(() => release.resolve());
+  await page.route('**/shared/api', async route => {
+    if (sharedAction(route.request()) === 'load') await release.promise;
+    return route.fallback();
+  });
+  const checking = page.waitForRequest(request => sharedAction(request) === 'load');
+  if (pause === 'hidden') await visibility(page, false);
+  else await context.setOffline(false);
+  await checking;
+  assert.equal(await panel.isVisible(), false);
+  release.resolve();
+  await page.getByRole('button', { name: 'Group poll', exact: true }).waitFor();
+  assert.ok(await panel.isVisible());
+  assert.equal(await panel.getByRole('combobox', { name: 'Poll topic' }).inputValue(), 'activity');
+  assert.equal(await panel.getByLabel('Option 1').inputValue(), 'Falls');
+  assert.equal(await panel.getByLabel('Option 2').inputValue(), 'Beach');
+  assert.ok(await panel.getByRole('checkbox').isChecked());
+  assert.ok(await field.evaluate(node => document.activeElement === node));
+  await tap('Open poll');
+  await panel.getByText('Poll opened.').waitFor();
+});
+
+test('shared poll keeps the reviewed revision across a tab switch and refuses stale application', async t => {
+  const { trip, phone, post } = await fixture(t);
+  const owner = await pollSession(post, 'host');
+  const { id } = await owner(openActivity(trip));
+  await owner({ op: 'vote', id, choice: 1, version: 0 });
+  await owner({ op: 'close', id });
+  const { page, tap, text } = await phone('host');
+  await tap('Group poll');
+  await tap('Review outcome');
+  const apply = page.getByRole('button', { name: 'Apply to trip' });
+  await apply.waitFor();
+  await visibility(page, true);
+  assert.equal(await apply.isVisible(), false);
+  await plans.apply('partner', trip.tripId, { key: 'revision', base: baseOf(trip),
+    operation: { type: 'add', dayId: trip.days[0].dayId, visit: { name: 'Park' } } });
+  await visibility(page, false);
+  await text('Revision ' + (trip.revision + 1));
+  assert.ok(await apply.isVisible());
+  await apply.press('Enter');
+  await page.locator('#group-poll [role=alert]').waitFor();
+  assert.equal((await owner({ op: 'load' })).status, 'closed');
+  const latest = (await plans.load('host', trip.tripId)).trip;
+  assert.equal(latest.revision, trip.revision + 1);
+  assert.ok(!latest.days[0].visits.some(visit => visit.name === 'Garden'));
+});
+
+test('shared poll restores one in-flight vote after a hidden interval and destroys the panel on revocation', async t => {
+  const { trip, phone, post } = await fixture(t);
+  const owner = await pollSession(post, 'host');
+  await owner(openActivity(trip));
+  const { page, tap, text } = await phone('reader');
+  const committed = Promise.withResolvers(), release = Promise.withResolvers();
+  t.after(() => release.resolve());
+  let votes = 0;
+  await page.route('**/shared/api', async route => {
+    const body = route.request().postDataJSON();
+    if (body.action !== 'poll' || body.input.op !== 'vote') return route.fallback();
+    votes++;
+    const response = await post('reader', body);
+    assert.equal(response.status, 200);
+    committed.resolve();
+    await release.promise;
+    return route.fulfill({ json: await response.json() });
+  });
+  await tap('Group poll');
+  const panel = page.locator('#group-poll');
+  await panel.getByRole('radio', { name: 'Garden' }).check();
+  await tap('Save vote');
+  await committed.promise;
+  await visibility(page, true);
+  const result = page.waitForResponse(r => sharedAction(r.request()) === 'poll');
+  release.resolve();
+  await (await result).finished();
+  assert.equal(await panel.isVisible(), false);
+  await visibility(page, false);
+  await text('Confirmed');
+  assert.ok(await panel.isVisible());
+  await panel.getByText('Vote saved.').waitFor();
+  await panel.getByText('Your vote · Garden').waitFor();
+  assert.equal(votes, 1);
+  assert.deepEqual((await owner({ op: 'load' })).counts, [0, 1]);
+  await visibility(page, true);
+  await access.revoke('host', trip.tripId, 'reader');
+  await visibility(page, false);
+  await text('Access ended');
+  assert.equal(await panel.count(), 0);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Garden|Vote saved/);
 });
