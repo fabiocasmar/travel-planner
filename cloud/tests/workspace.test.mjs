@@ -1400,6 +1400,9 @@ test('owner previews and changes the open guest view, including a same-role down
   const privateValues = /Private notebook|Personal visit|Sensitive code|\b9101\b|91[.,]01|2032-02-01/;
   assert.doesNotMatch(await preview.innerText(), privateValues);
   assert.doesNotMatch(await preview.innerText(), /Ferry ticket|11:30/);
+  await panel.getByText(/Editors see which days allow schedule changes/).waitFor();
+  assert.equal(await preview.getByRole('button', { name: 'Move Park' }).count(), 0);
+  await preview.getByText('Schedule changes are unavailable on this day.').waitFor();
   await check('Share reservations').check();
   assert.equal(await preview.count(), 0);
   await button('Preview guest view').click();
