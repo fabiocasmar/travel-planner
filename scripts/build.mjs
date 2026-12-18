@@ -7,13 +7,14 @@ import { validateTemplate } from '../src/domain/template.mjs';
 
 const modules = [
   'i18n/language.mjs', 'i18n/planner.mjs', 'i18n/domain.mjs',
-  'app.mjs', 'integrations/browser-uuid.mjs', 'domain/validation.mjs', 'domain/template.mjs', 'domain/library.mjs', 'ui/views.mjs',
+  'app.mjs', 'integrations/browser-uuid.mjs', 'domain/validation.mjs', 'domain/money.mjs', 'domain/template.mjs', 'domain/library.mjs', 'ui/views.mjs',
   'storage/trips.mjs', 'integrations/templates.mjs', 'domain/trips.mjs',
   'domain/visits.mjs', 'ui/visits.mjs',
   'domain/calendar.mjs', 'ui/calendar.mjs',
   'domain/weather.mjs', 'ui/weather.mjs', 'storage/weather.mjs',
   'domain/copy-template.mjs', 'ui/copy-template.mjs',
-  'domain/route-data.mjs', 'domain/routes.mjs', 'ui/routes.mjs',
+  'domain/geography.mjs', 'domain/land.mjs', 'ui/map-canvas.mjs', 'ui/geographic-map.mjs',
+  'domain/route-data.mjs', 'domain/routes.mjs', 'ui/routes.mjs', 'domain/today.mjs', 'domain/today-plan.mjs', 'ui/today.mjs',
   'domain/recovery.mjs', 'ui/recovery.mjs',
   'domain/proposals.mjs',
   'domain/quotes.mjs', 'ui/quotes.mjs',
@@ -48,10 +49,11 @@ const hostedAliases = new Map([
   ['storage/wishlist.mjs', 'storage/cloud-wishlist.mjs'],
 ]);
 const hostedModules = new Set([
-  'i18n/shared.mjs', 'i18n/owner.mjs', 'ui/draft-fields.mjs',
+  'ui/street-map.mjs', 'i18n/shared.mjs', 'i18n/owner.mjs', 'ui/draft-fields.mjs',
   'storage/cloud-drafts.mjs', 'ui/drafts.mjs', 'ui/owner-conflicts.mjs', 'domain/owner-conflicts.mjs',
-  'storage/cloud-usage.mjs', 'ui/cloud-usage.mjs', 'ui/cloud-trash.mjs', 'ui/hosted-weather.mjs', 'storage/cloud-cache.mjs',
-  ...hostedAliases.values(), 'storage/cloud.mjs', 'storage/cloud-private.mjs', '../cloud/sync/invitations.mjs',
+  'storage/cloud-usage.mjs', 'ui/cloud-usage.mjs', 'ui/cloud-trash.mjs', 'ui/itineraries.mjs', 'ui/hosted-weather.mjs', 'storage/cloud-cache.mjs',
+  ...hostedAliases.values(), 'storage/cloud.mjs', 'storage/cloud-private.mjs',
+  '../cloud/sync/activity.mjs', '../cloud/sync/invitations.mjs', '../cloud/sync/payments.mjs', '../cloud/sync/itinerary.mjs',
 ]);
 const assets = ['index.html', 'icon.svg', 'landscape.svg', 'styles.css'];
 const example = {
@@ -94,9 +96,14 @@ export async function buildClient(directory, { withExample = false, hosted = fal
       name: 'client-inputs',
       setup(builder) {
         if (hosted) builder.onResolve({ filter: /\.mjs$/ }, ({ importer, path, resolveDir }) => {
+          // The shared endpoint serves this allowlisted module at /shared/transport.mjs.
+          if (importer === join(root, 'cloud/sync/itinerary.mjs') && path === './transport.mjs') {
+            return { path: join(src, 'domain/transport.mjs') };
+          }
           // The invitation module also runs under the shared host, which
           // mounts the same language module at /shared/i18n/language.mjs.
-          if (importer === join(root, 'cloud/sync/invitations.mjs') && path === './i18n/language.mjs') {
+          if (path === './i18n/language.mjs' &&
+              ['invitations', 'payments', 'activity', 'itinerary'].some(name => importer === join(root, 'cloud/sync/' + name + '.mjs'))) {
             return { path: join(src, 'i18n/language.mjs') };
           }
           if (!importer || (!relative(src, importer).split(sep).join('/').startsWith('ui/') && importer !== join(src, 'app.mjs'))) return;
@@ -128,7 +135,7 @@ export async function buildClient(directory, { withExample = false, hosted = fal
   if (hosted) {
     files.set('index.html', files.get('index.html')
       .replace('data-storage="local"', 'data-storage="cloud"')
-      .replace("default-src 'none';", "default-src 'none'; connect-src 'self' https://api.open-meteo.com/v1/forecast;")
+      .replace("default-src 'none';", "default-src 'none'; manifest-src 'self'; worker-src 'self'; connect-src 'self' https://tile.openstreetmap.org https://api.open-meteo.com/v1/forecast;")
       .replace('Local mode', 'Cloud'));
     files.set('styles.css', files.get('styles.css') + '\n' + checkCore(read(root, 'src/ui/hosted.css')));
     return files;

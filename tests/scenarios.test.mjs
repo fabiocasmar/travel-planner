@@ -1,7 +1,8 @@
+import { planner } from '../src/i18n/planner.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  archiveScenario, compareScenarios, duplicateScenario, emptyScenarios, scenarioTrip, upsertScenario, validateScenarios,
+  archiveScenario, categoryLabels, compareScenarios, duplicateScenario, emptyScenarios, scenarioTrip, upsertScenario, validateScenarios,
 } from '../src/domain/scenarios.mjs';
 import { forecast } from '../src/domain/forecast.mjs';
 import { tripLegs } from '../src/domain/routes.mjs';
@@ -122,4 +123,32 @@ test('promotion retains pace and travel time without inventing missing costs', (
   assert.equal(trip.days[0].visits[0].estimateMinor, null);
   assert.equal(tripLegs(trip)[0].estimateMinor, null);
   assert.equal(forecast(trip, { legs: tripLegs(trip) }).projectedRemainingMinor, null);
+});
+
+test('scenario promotion and duplication only translate generated names, never the source data', () => {
+  const list = upsertScenario(emptyScenarios(idea.tripId), { ...input,
+    name: 'Meals', destination: 'Flights', pace: 'Accommodation', window: 'Activities', travelMinutes: 0,
+    stops: [{ day: 1, name: 'Complete package', mode: '' }],
+  });
+  const before = structuredClone(list);
+  const source = list.scenarios[0];
+  const translate = label => planner[label] ?? label;
+  const trip = scenarioTrip(source, translate);
+  assert.equal(trip.title, 'Meals');
+  assert.deepEqual(trip.destinations, ['Flights']);
+  assert.equal(trip.days[0].visits[0].name, 'Complete package');
+  assert.equal(trip.planning.timeWindow, 'Activities');
+  const guidance = 'Group estimates start on day one. Reduce the group estimate before pricing a covered stop or transfer separately.';
+  assert.equal(trip.planning.notes, [
+    planner['Planned pace · '] + 'Accommodation', planner['Estimated travel time · '] + '0 min', planner[guidance],
+  ].join('\n'));
+  assert.deepEqual(trip.forecastSettings.items.map(item => item.label),
+    Object.values(categoryLabels).map(label => planner[label]));
+  assert.deepEqual(trip.forecastSettings.items.map(item => item.estimateMinor), Object.values(costs));
+  assert.deepEqual(trip.participants.map(person => person.name), [1, 2].map(n => planner['Traveler '] + n));
+  assert.equal(duplicateScenario(list, source.scenarioId, translate).scenarios[1].name, 'Meals' + planner[' (copy)']);
+  assert.deepEqual(list, before);
+  const manual = structuredClone(trip);
+  manual.forecastSettings.items[0].label = 'Flights';
+  assert.deepEqual(fromBackup(toBackup(manual)), manual);
 });

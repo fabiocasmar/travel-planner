@@ -20,6 +20,25 @@ the address yourself. The guest opens the shared day view. The owner can
 also choose **Open shared view** for live collaboration, then **My trips** to
 return to the library. Reopen a trip in the full planner to see fresh edits.
 
+### Install the private planner
+
+Open **Install Travel Planner** on the sign-in page or in **My trips**.
+On iPhone, use Safari’s Share menu, choose **Add to Home Screen** and
+turn on **Open as Web App** if shown. When Chrome offers installation,
+**Install app** appears above the guide. You can also check the browser
+menu. When offline launch is unavailable, you can keep using the planner
+online. The browser keeps the guide visible. An installed app hides the
+guide and explains that it needs a connection.
+
+Launch Travel Planner from the new icon and sign in when prompted.
+The icon opens the planner home page. Keep individual invitation links
+separately. If the app starts offline, it tries again when the browser
+reports a connection. You can also tap **Try again** to reopen the same
+link. The offline screen uses your saved language choice or the browser
+language if no choice is available. To take selected days with you, open
+the shared trip while connected and choose **Keep days on this device**.
+Installation alone saves no trips.
+
 ### Recover a deleted cloud trip
 
 Choose **Delete trip → Confirm deletion** to move a personal trip into your
@@ -130,9 +149,18 @@ On a day with upcoming visits, choose **Map** between **My trips** and
 **Edit trip** to jump to its numbered route. Each directions link shows
 its start and end points in the list below the map.
 
+Under **Route & meals**, save coordinates in **Stop details** and open
+**Geographic map**. Select a day or **All days**, drag to pan and use **+** or
+**−** to zoom. Choose a numbered marker or group and select a stop to jump
+to the itinerary. **All stops** includes visits without coordinates.
+The local land outlines and the original numbered schematic work offline.
+Owners using the hosted planner can also [opt in to street detail](docs/validation/r23.md)
+for the open map. This shares the viewed areas, IP address and planner site
+with OpenStreetMap.
+
 **Route & meals** uses the current itinerary. Save the day's start, stop opening
-hours, accessibility constraints and directed travel times. The numbered map is
-schematic. Suggestions compare saved estimates, including breaks and entry buffers.
+hours, accessibility constraints and directed travel times. Suggestions compare
+saved estimates, including breaks and entry buffers.
 The search checks every permutation of up to six flexible visits and a bounded set
 of swaps on longer routes. Review missing inputs and confirm any proposed reorder.
 
@@ -234,7 +262,8 @@ The local server uses a different browser storage origin. Live model conversatio
 and remote phone access remain unverified.
 
 Check hours, availability, routes, prices and conditions with the relevant
-providers. The map is schematic. Travel times and offline weather use manual inputs.
+providers. Map lines indicate visit order. Travel times and offline weather
+use manual inputs.
 The planner records reservations and spending. It cannot book, cancel or pay.
 
 ## Support
@@ -281,9 +310,10 @@ The host can separately enable [private files](docs/private-files.md). Only
 the uploader with current access can read a saved file. Expired files cannot
 be downloaded. Purge them to remove their stored bytes.
 
-On a personal device, [save one shared day offline](docs/offline-day.md).
-The saved copy shows its age and revision, expires after 24 hours and excludes
-documents and expenses. Sign out to remove it.
+On a personal device, [save selected days offline](docs/offline-day.md).
+The copy expires after 24 hours and excludes documents, notes and expenses.
+Revocation cannot reach a disconnected device. Reconnect to verify queued
+visits before you sign out or remove the copy.
 
 The optional [remote MCP adapter](docs/remote-mcp.md) needs a trusted HTTPS
 host, a separate OAuth issuer and explicit per-trip permission. Browser and

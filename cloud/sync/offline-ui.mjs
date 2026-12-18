@@ -1,7 +1,7 @@
 import { rejected, retryDelay, syncRequest } from './client.mjs';
-import { offlineStore } from './offline.mjs';
+import { daysKey, offlineStore } from './offline.mjs';
+import { dayControls } from './device-days.mjs';
 
-const shell = /^travel-planner-shared-shell-[a-f0-9]{64}$/;
 const dayMs = 86400000;
 const element = (tag, text) => {
   const node = document.createElement(tag);
@@ -9,24 +9,59 @@ const element = (tag, text) => {
   return node;
 };
 
-async function install() {
-  const registration = await navigator.serviceWorker.register('./offline-worker.mjs', { scope: './' });
-  const worker = registration.installing ?? registration.waiting ?? registration.active;
-  if (!worker) throw new Error('Offline support unavailable.');
-  await new Promise((resolve, reject) => {
+// Ask the active controller about its own release. Other workers may
+// still be installing, or old caches may survive interrupted cleanup.
+function shellVersion(worker) {
+  return new Promise(resolve => {
+    const { port1, port2 } = new MessageChannel();
+    const timer = setTimeout(() => finish(), 4000);
+    function finish(version) {
+      clearTimeout(timer);
+      port1.close();
+      resolve(version);
+    }
+    port1.onmessage = event => finish(event.data);
+    port1.onmessageerror = () => finish();
+    try { worker.postMessage('shared-shell-version', [port2]); }
+    catch { finish(); }
+  });
+}
+
+function waitForActivation(worker) {
+  return new Promise(resolve => {
+    const timer = setTimeout(() => finish(false), 30000);
+    function finish(settled) {
+      clearTimeout(timer);
+      worker.removeEventListener('statechange', check);
+      resolve(settled);
+    }
     function check() {
-      if (worker.state === 'activated') resolve();
-      if (worker.state === 'redundant') reject(new Error('Offline support unavailable.'));
+      if (worker.state === 'activated' || worker.state === 'redundant') finish(true);
     }
     worker.addEventListener('statechange', check);
     check();
   });
-  // An activated worker retains just its release. Never create a missing
-  // cache here or mistake a separate reader cache for the shared shell.
-  const names = (await caches.keys()).filter(name => shell.test(name));
-  if (names.length !== 1 || !await caches.match(new URL('./', location.href), { cacheName: names[0] })) {
-    throw new Error('Offline support unavailable.');
+}
+
+async function install() {
+  const registration = await navigator.serviceWorker.register('./offline-worker.mjs', { scope: './' });
+  // A release may activate while the response is in flight. Check the
+  // replacement once and keep the prior saved day if readiness is unknown.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    // A v1 worker cannot answer version requests. Give a pending
+    // replacement time to activate, even on the first save after upgrade.
+    const worker = registration.installing ?? registration.waiting ?? registration.active;
+    if (!worker || !await waitForActivation(worker)) break;
+    if (worker !== registration.active) continue;
+    const version = await shellVersion(worker);
+    const ready = typeof version === 'string' && /^[a-f0-9]{64}$/.test(version)
+      && await caches.match(registration.scope, { cacheName: 'travel-planner-shared-shell-' + version });
+    if (worker !== registration.active) continue;
+    if (worker.state === 'activated' && ready) return;
+    // The update may have started while the old worker was unresponsive.
+    if (!registration.installing && !registration.waiting) break;
   }
+  throw new Error('Offline support unavailable.');
 }
 
 const localTrip = trip => ({ ...trip, expenses: [], offlineDay: true });
@@ -87,6 +122,7 @@ export async function createOfflineDay({ t, locale, calendarDate, bindText }) {
     return {};
   }
   let state, client, timer, age, saving = false, closed = false;
+  const multiple = dayControls({ t, locale, calendarDate, bindText }, false, () => safely(render));
   let savedRequest = resume.pending?.key;
   let live = false;
   const panel = element('div', '');
@@ -152,7 +188,8 @@ export async function createOfflineDay({ t, locale, calendarDate, bindText }) {
       panel.append(age, remove);
       followAge();
     }
-    if (!navigator.serviceWorker || state.phase !== 'confirmed') return;
+    multiple.refresh();
+    if (!navigator.serviceWorker || state.phase !== 'confirmed' || localStorage.getItem(daysKey)) return;
     const days = state.trip.days.filter(d => d.date);
     if (!days.length) return;
     const details = element('details', '');
@@ -174,6 +211,7 @@ export async function createOfflineDay({ t, locale, calendarDate, bindText }) {
       try {
         await install();
         if (closed || state !== snapshot) return;
+        if (localStorage.getItem(daysKey)) return render();
         store.save(snapshot, selected);
         render();
       } catch {
@@ -244,10 +282,12 @@ export async function createOfflineDay({ t, locale, calendarDate, bindText }) {
       client = context.client;
       state = context.state;
       if (state.trip && !state.trip.offlineDay && !state.refreshing) live = true;
+      multiple.mountOffline(container, context);
       if (!panel.isConnected) container.append(panel);
       safely(render);
     },
     onConfirmed: snapshot => safely(() => {
+      multiple.onConfirmed(snapshot);
       store.refresh(snapshot);
       render();
     }),
@@ -257,6 +297,9 @@ export async function createOfflineDay({ t, locale, calendarDate, bindText }) {
       store.queue(value, scope, key);
       if (value && state?.trip?.offlineDay && store.read()?.pending?.key === value.key) savedRequest = value.key;
     }),
-    onExit: forgetOnExit,
+    onExit(reason) {
+      multiple.onExit(reason);
+      forgetOnExit(reason);
+    },
   };
 }

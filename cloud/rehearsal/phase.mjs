@@ -72,7 +72,7 @@ try {
     assert.equal(editor.trip.currency, undefined);
     assert.equal(editor.trip.reservations, undefined);
     const grant = await access.issueInvitation('owner', tripId, { recipientUid: 'editor', role: 'editor',
-      permissions: { spending: true, reservations: true } });
+      permissions: { spending: true, reservations: true, spendingVersion: 2 } });
     await access.redeemInvitation('editor', tripId, grant.code);
     editor = await request('editor');
   }
@@ -86,15 +86,36 @@ try {
 
   if (stage === 'upgrade') {
     assert.deepEqual(baseOf(editor.trip), state.baseline);
-    const visit = await apply({ key: 'visit', base: state.baseline,
-      operation: { type: 'complete', visitId, actualDate: date } });
-    state.payment = { key: 'lunch', base: baseOf(visit.trip), operation: {
-      type: 'expense', dayId, expense: { expenseId: randomUUID(), description: 'Lunch', amountMinor: 1200 },
-    } };
+    const completion = { key: 'visit', base: state.baseline,
+      operation: { type: 'completeOffline', completions: [{ visitId, actualDate: date }] } };
+    const visit = await apply(completion);
+    assert.equal(visit.replayed, false);
+    assert.equal((await apply(completion)).replayed, true);
+    const base = baseOf(visit.trip);
+    const { operation } = await request('editor', { action: 'reviewExpense', scope: editor.scope,
+      input: { base, dayId, travelerVersion: null, expense: {
+        expenseId: randomUUID(), description: 'Lunch', amount: '12.00', payerId: visit.trip.travelers[0].id,
+        split: 'payer', shares: [], beneficiaryIds: [], reimburse: false,
+      } } });
+    state.payment = { key: 'lunch', base, operation };
     const paid = await apply(state.payment);
     assert.equal(paid.replayed, false);
-    state.active = baseOf(paid.trip);
-    assert.equal(state.active.revision, state.baseline.revision + 2);
+    assert.equal(paid.trip.revision, state.baseline.revision + 2);
+
+    // Restore a prior schedule in the newer release. On rollback the old
+    // server must still read both the pending addition and the payment.
+    const added = await apply({ key: 'add', base: baseOf(paid.trip),
+      operation: { type: 'add', dayId, visit: { name: 'Museum' } } });
+    const { createLibrary } = await import(local('cloud/library.mjs'));
+    const { getFirestore } = createRequire(local('cloud/package.json'))('firebase-admin/firestore');
+    const library = createLibrary({ db: getFirestore(app), access, ownerUid: 'owner', pilotTripId: tripId });
+    const call = input => library({ uid: 'owner', token: 'owner' }, { ...input, tripId });
+    const { versions: [{ id }] } = await call({ action: 'itineraries' });
+    const target = { id, expectedRevision: added.trip.revision };
+    const { review } = await call({ ...target, action: 'previewItinerary' });
+    await call({ ...target, action: 'restoreItinerary', review, key: 'restore' });
+    state.active = baseOf((await request('owner')).trip);
+    assert.equal(state.active.revision, state.baseline.revision + 4);
     const backup = await request('owner', files(owner.scope, { op: 'saveRecovery', ttlMs: 86400000 }));
     state.fileId = backup.fileId;
     state.checksum = backup.sha256;
@@ -110,6 +131,7 @@ try {
     };
     const saved = await request('owner');
     verify(saved.trip);
+    assert.deepEqual(saved.trip.pendingVisits, ['Museum']);
     assert.deepEqual(baseOf(saved.trip), state.active);
     const file = await request('owner', files(owner.scope, { op: 'download', fileId: state.fileId }));
     assert.equal(file.sha256, state.checksum);

@@ -284,6 +284,10 @@ button.trip-link {
   #page-heading .primary button { font-size: 0.875rem; }
 }
 
+.settlements { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 8px; overflow-wrap: anywhere; }
+.settlements h3 { margin: 12px 0 6px; }
+.settlements .row { margin: 8px 0; }
+
 header .wrap { min-height: 80px; height: auto; gap: 8px; flex-wrap: wrap; padding-block: 10px; }
 header .mode { margin-left: auto; flex-wrap: wrap; }
 #language {
@@ -398,3 +402,83 @@ select:not(#language, #trip-controls select) {
 }
 label .full-value { order: 1; color: #48675f; font-size: .9375rem; font-weight: 400; }
 .full-value::after { content: attr(data-value); }
+
+/* The map uses CSS pixels for both the rendered route and its touch targets. */
+dialog.geo-map {
+  width: min(960px, 96vw);
+  max-width: none;
+  max-height: 94dvh;
+  padding: clamp(12px, 3vw, 26px);
+  background: #fffefa;
+}
+.geo-map [hidden] { display: none; }
+.map-header, .map-tools, .map-links, .map-background, .map-directory > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.map-header h2 { font-size: clamp(1.55rem, 4vw, 2rem); }
+.geo-map button { padding: 8px 12px; min-height: 44px; }
+.map-tools { margin-top: 12px; justify-content: start; align-items: end; }
+.map-tools label { flex: 1; min-width: 168px; }
+.map-tools button { padding: 6px 10px; }
+.map-tools button:nth-of-type(-n+2) { font-size: 1.25rem; }
+.map-status { min-height: 22px; margin-block: 10px 6px; font-size: .875rem; }
+.map-frame {
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+  height: clamp(245px, 44dvh, 420px);
+  border-radius: 16px;
+  background: #cde4eb;
+}
+.map-frame canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+.map-frame canvas:active { cursor: grabbing; }
+.map-frame canvas:focus-visible { outline: 4px solid #a34314; outline-offset: -5px; }
+.geo-map .map-marker {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  color: white;
+  border-radius: 50%;
+  border: 3px solid white;
+  box-shadow: 0 2px 6px #12312542;
+  background: #135b4f;
+  font-variant-numeric: tabular-nums;
+}
+.geo-map .map-marker.cluster { background: #2c4967; font-size: .875rem; }
+.geo-map .map-marker:hover, .geo-map .map-marker[aria-pressed=true] { background: #a34314; }
+.map-background small, .map-credit, .map-links small, .street-option p { font-size: .875rem; color: #425f59; }
+.map-credit { display: inline-flex; align-items: center; min-height: 44px; }
+.map-picked { padding: 12px; margin-top: 8px; border-radius: 12px; background: #ebf3ec; }
+.map-picked button, .map-directory button { text-align: left; }
+.map-directory { margin-block: 12px; border-block: 1px solid var(--line); }
+.map-directory summary { padding-block: 12px; font-weight: 600; cursor: pointer; }
+.map-links { justify-content: start; }
+.map-links small { flex: 1 1 240px; }
+.street-option { padding-top: 14px; margin-top: 14px; border-top: 1px solid var(--line); }
+.street-option p { margin-top: 6px; }
+.street-option label { margin-block: 6px; }
+.street-option label span { flex: 1; }
+.street-option button:disabled { opacity: .6; cursor: default; }
+#section-plan [id^=activity-]:focus { outline: 3px solid #a34314; outline-offset: 4px; }
+@media (max-width: 480px) {
+  .map-tools label { flex-basis: 100%; }
+  .map-tools button:last-child { flex: 1; }
+}
+
+.today-card { padding: 14px 18px; margin-block: 14px; color: #173b36; background: #e7efe9; border-radius: 18px; overflow-wrap: anywhere; }
+.today-card.today-active { border-left: 5px solid #136452; background: #edf4ee; }
+.today-card .today-time { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: 12px; }
+.today-card h2 { font: 700 1rem/1.4 system-ui, sans-serif; margin: 0; }
+.today-card h3 { margin: 2px 0; font: 600 clamp(1.4rem, 4vw, 1.8rem)/1.25 Georgia, serif; }
+.today-card p, .today-card .today-time span { margin: 5px 0; font-size: 1rem; }
+.today-card .today-leave { font-weight: 650; }
+.today-card .today-actions:not([hidden]) { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.today-card .today-actions button { max-width: 100%; min-height: 44px; margin: 0; font-size: 1rem; }
+.today-card [hidden] { display: none; }
+.today-card h2:focus-visible { outline: 3px solid #995117; outline-offset: 3px; }
