@@ -7,6 +7,7 @@ import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { createEmulatorAccess } from '../access.mjs';
 import { createCloudTrips, baseOf, previewGuest } from '../plans.mjs';
+import { createLibrary } from '../library.mjs';
 import { createPrivateFileHandler } from '../files.mjs';
 import { createSyncHandler } from '../sync-handler.mjs';
 import { addVisit, createTrip, endDateFor, updateTrip } from '../../src/domain/trips.mjs';
@@ -1298,3 +1299,59 @@ test('another day’s booking permits a scoped delay preview and approval withou
   assert.deepEqual(owner.reservations, trip.reservations);
   assert.deepEqual(owner.days.slice(1), trip.days.slice(1));
 });
+
+for (const action of ['compare', 'approve', 'replay']) {
+  test('a later protected booking preserves delay ' + action + ' semantics and current membership checks', async t => {
+    const local = dinnerTrip();
+    const [record] = local.reservations;
+    local.days[0].visits.find(visit => visit.visitId === record.visitId).fixed = true;
+    delete local.reservations;
+    const { post, trip } = await fixture(t, { local });
+    const { tripId } = trip;
+    const grant = await access.issueInvitation('host', tripId, { recipientUid: 'partner', role: 'editor' });
+    await access.redeemInvitation('partner', tripId, grant.code);
+    const { scope } = await (await post('partner', { action: 'load' })).json();
+    const base = baseOf(trip);
+    const query = { dayId: record.dayId, baseTime: '17:20', delayMinutes: 50 };
+    const compare = base => post('partner', { action: 'delay', scope, input: { base, query } });
+    const report = await (await compare(base)).json();
+    const operation = { type: 'approveDelay', candidateId: report.options[0].candidateId, query };
+    const request = { base, operation, key: 'delay-choice' };
+    const apply = input => post('partner', { action: 'apply', scope, input });
+    if (action === 'replay') {
+      const saved = await apply(request);
+      assert.equal(saved.status, 200);
+      await saved.body.cancel();
+    }
+    const library = createLibrary({ db, access, ownerUid: 'host', pilotTripId: tripId });
+    const current = (await plans.load('host', tripId)).trip;
+    const { trip: updated } = await library({ uid: 'host', token: 'host' }, {
+      action: 'save', expectedRevision: current.revision, trip: { ...current, reservations: [record] },
+    });
+    if (action === 'replay') {
+      const retry = await apply(request);
+      assert.equal(retry.status, 200);
+      const response = await retry.json();
+      assert.equal(response.replayed, true);
+      assert.equal(response.trip.revision, updated.revision);
+      assert.equal(response.trip.days[0].delay, null);
+      assert.doesNotMatch(JSON.stringify(response), /reservation|Not a shared reference|amountMinor/i);
+      assert.equal((await apply({ ...request, base: baseOf(updated) })).status, 409);
+    } else {
+      const stale = action === 'compare' ? await compare(base) : await apply(request);
+      assert.equal(stale.status, 409);
+      assert.doesNotMatch(await stale.text(), /reservation|Not a shared reference/i);
+    }
+    assert.equal((await compare(baseOf(updated))).status, 403);
+    assert.equal((await apply({ ...request, key: 'fresh', base: baseOf(updated) })).status, 403);
+    assert.deepEqual((await plans.load('host', tripId)).trip, updated);
+    const receipts = await db.collection('trips').doc(tripId).collection('requests').get();
+    assert.equal(receipts.size, action === 'replay' ? 1 : 0);
+    await access.revoke('host', tripId, 'partner');
+    assert.equal((await compare(base)).status, 403);
+    assert.equal((await apply(request)).status, 403);
+    const replacement = await access.issueInvitation('host', tripId, { recipientUid: 'partner', role: 'editor' });
+    await access.redeemInvitation('partner', tripId, replacement.code);
+    assert.equal((await apply(request)).status, 403);
+  });
+}

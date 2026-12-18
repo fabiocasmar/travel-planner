@@ -354,8 +354,8 @@ export function createCloudTrips(access) {
         check(scope.role !== 'viewer' && expectedScope === digest([scope.uid, id, scope.membershipVersion]),
           'Trip access denied.');
         const { value } = await readSharedPlan(scope);
-        checkDelayAccess(value, scope.permissions, input.query);
         check(digest(input.base) === digest(baseOf(value)), 'Shared trip changed. Review the latest plan.');
+        checkDelayAccess(value, scope.permissions, input.query);
         return delayReport(value, input.query, scope);
       });
     },
@@ -393,7 +393,6 @@ export async function applySharedRequest(scope, input) {
   const receipt = trip.collection('requests').doc(digest([uid, request.key]));
   const previous = await tx.get(receipt);
   const current = await readSharedPlan(scope);
-  if (type === 'approveDelay') checkDelayAccess(current.value, scope.permissions, request.operation.query);
   const undoable = await canUndo(scope, current.value);
   const visible = undoable ? current.value : hideUndo(current.value);
   if (previous.exists) {
@@ -401,6 +400,9 @@ export async function applySharedRequest(scope, input) {
     return { trip: visible, role, replayed: true };
   }
   check(digest(request.base) === digest(baseOf(current.value)), 'Shared trip changed. Review the latest plan.');
+  // Timing depends on the current day. A later booking cannot invalidate
+  // a matching receipt or turn a revision conflict into a lost session.
+  if (type === 'approveDelay') checkDelayAccess(current.value, scope.permissions, request.operation.query);
   check(undoable || request.operation?.type !== 'undo', 'Undo is unavailable.');
   const next = await applyOperation(current.value, request.operation, scope);
   if (next === current.value) {
