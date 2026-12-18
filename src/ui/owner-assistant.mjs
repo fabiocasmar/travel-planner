@@ -8,6 +8,8 @@ import { button, el } from './controls.mjs';
 
 const unavailable = 'Assistant setup is unavailable. Continue planning manually or check your connection.';
 
+const validGrant = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+
 export function assistantButton(tripId, readTrip, openTrip) {
   const name = () => t('Assistant setup');
   const opener = bindText(button(name(), start, 'quiet'), name, name);
@@ -75,7 +77,7 @@ export function assistantButton(tripId, readTrip, openTrip) {
       try {
         // The server compares this reference inside the delete transaction.
         // Fetching a replacement here could revoke a different grant.
-        if (!/^[a-f0-9]{64}$/.test(grant)) throw new Error();
+        if (!validGrant(grant)) throw new Error();
         const result = await request({ action: 'revokeAssistant', tripId, grant }, { deferSignIn: true });
         if (result.revoked !== true) throw new Error();
         if (current()) accessNotice('Chat access revoked.');
@@ -96,7 +98,7 @@ export function assistantButton(tripId, readTrip, openTrip) {
           if (onDemand) accessNotice('No active chat access for this trip.');
           return;
         }
-        if (!/^[a-f0-9]{64}$/.test(grant)) throw new Error();
+        if (!validGrant(grant)) throw new Error();
         const revoke = button(t('Revoke chat access'), () => revokeAccess(grant));
         if (onDemand) accessNotice('Chat access is active for this trip.');
         management.append(revoke);
@@ -112,6 +114,16 @@ export function assistantButton(tripId, readTrip, openTrip) {
       if (current()) problem('The selected trip changed. Reload before sharing.', true);
     }
 
+    function recoverAccess(error) {
+      if (!current()) return;
+      // The grant may have committed even if its reply never arrived.
+      // Read the pinned trip without replaying the grant or changing tabs.
+      status.before(management);
+      problem(error.protectedDetails
+        ? 'These choices affect protected details. Review the available chat permissions.' : unavailable, true);
+      void checkAccess(true);
+    }
+
     async function useTrip(capabilities) {
       if (!current() || busy) return;
       checkVersion++;
@@ -119,6 +131,7 @@ export function assistantButton(tripId, readTrip, openTrip) {
       lock(true);
       content.replaceChildren();
       status.textContent = t('Checking assistant support…');
+      let failure;
       try {
         // The OAuth handoff always uses the session's selected shared trip.
         // A second tab may change it, so verify the trip and pin the scope.
@@ -154,9 +167,10 @@ export function assistantButton(tripId, readTrip, openTrip) {
           return revokeAccess(displayedGrant);
         }
         mountRemoteChat(content, {
-          state, client, ownerSetup: { capabilities, lock, revoke },
+          state, client,
+          ownerSetup: { capabilities, lock, revoke, recoverAccess, canRevoke: () => validGrant(displayedGrant) },
           onStatus(result) {
-            if (Object.hasOwn(result, 'grant')) displayedGrant = result.grant;
+            displayedGrant = result.enabled === true ? result.grant : null;
           },
           beginApproval() {
             return outcome => {
@@ -168,8 +182,9 @@ export function assistantButton(tripId, readTrip, openTrip) {
             };
           },
         });
-      } catch { if (current()) problem(unavailable, true); }
+      } catch (error) { failure = error; }
       finally { lock(false); }
+      if (failure) recoverAccess(failure);
     }
 
     function offerSetup(capabilities) {

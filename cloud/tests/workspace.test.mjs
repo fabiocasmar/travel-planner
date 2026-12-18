@@ -6425,6 +6425,131 @@ test('guided assistant direct revoke rechecks a lost reply in Spanish while disc
   } finally { release.resolve(); }
 });
 
+for (const failure of ['load', 'clients', 'malformed clients', 'malformed status']) {
+  test('guided assistant recovers direct access after failed setup · ' + failure, async t => {
+    const spanish = failure === 'malformed clients';
+    const { page, tap, owner, trip, preview, assistant, load } = await guidedPhone(t, spanish ? webkit : chromium);
+    const command = await guidedSession(owner, trip.tripId);
+    const { clientId } = preview;
+    const { consentId } = await (await command(preview)).json();
+    assert.equal((await command({ action: 'grant', clientId, consentId })).status, 200);
+    const { pairing } = await (await command({ action: 'status', clientId })).json();
+    const token = await assistant.connect(owner, pairing);
+    const label = key => spanish ? ownerMessages[key] ?? sharedMessages[key] : key;
+    if (spanish) await page.locator('#language').selectOption('es');
+    await tap(label('Assistant setup'));
+    const dialog = page.getByRole('dialog', { name: label('Assistant setup') });
+    const revoke = dialog.getByRole('button', { name: label('Revoke chat access') });
+    await revoke.waitFor();
+    const actions = watchGrantActions(page);
+    await page.route(origin + '/shared/api', route => {
+      const data = route.request().postDataJSON();
+      const action = data.input?.input?.action ?? data.action;
+      if (action !== failure.replace('malformed ', '')) return route.fallback();
+      if (failure === 'malformed clients') return route.fulfill({ json: { guided: true, clients: 'claude-pilot' } });
+      if (failure === 'malformed status') return route.fulfill({ json: { enabled: true, expires: 900000, serverTime: 0 } });
+      return failure === 'load' ? route.abort('timedout') : route.fulfill({ status: 503, json: {} });
+    });
+    await tap(label('Use this trip'));
+    if (failure === 'malformed status') {
+      await dialog.getByRole('combobox', { name: label('Assistant provider') }).selectOption(clientId);
+    }
+    const notice = label('Assistant setup is unavailable. Continue planning manually or check your connection.');
+    await dialog.getByText(notice, { exact: true }).waitFor({ timeout: 2500 });
+    await dialog.getByText(label('Chat access is active for this trip.'), { exact: true }).waitFor({ timeout: 2500 });
+    assert.equal(await dialog.getByRole('combobox').count(), 0);
+    assert.equal(await revoke.count(), 1);
+    assert.ok(await revoke.evaluate(button => button === document.activeElement));
+    assert.ok((await assistant.call(token)).days);
+    await revoke.tap();
+    await dialog.getByText(label('Chat access revoked.'), { exact: true }).waitFor();
+    assert.deepEqual(actions.slice(-2), [['assistantStatus', trip.tripId], ['revokeAssistant', trip.tripId]]);
+    assert.equal(await assistant.call(token), 401);
+    if (!spanish) await dialog.getByRole('button', { name: 'Reload trip' }).waitFor();
+    assert.deepEqual(await load(), trip);
+  });
+}
+
+test('guided assistant recovers direct access when a committed grant reply is lost', async t => {
+  const drop = (data, reply) => data?.input?.input?.action === 'grant' && reply.ok;
+  const { page, start, consentPreview, tap, dialog, owner, trip, tripId, load } = await guidedPhone(t, chromium, { drop });
+  await start();
+  await consentPreview(false);
+  const actions = watchGrantActions(page);
+  await tap('Grant chat access');
+  const revoke = dialog.getByRole('button', { name: 'Revoke chat access' });
+  await revoke.waitFor();
+  const status = { action: 'assistantStatus', tripId: trip.tripId };
+  const { grant } = await owner.json(status);
+  assert.match(grant, /^[a-f0-9]{64}$/);
+  await guidedSession(owner, tripId);
+  await revoke.tap();
+  await dialog.getByText(/Chat access revoked|Revocation unconfirmed/).first().waitFor();
+  assert.equal((await owner.json(status)).grant, null, 'One tap must revoke the confirmed grant');
+  assert.match(await dialog.innerText(), /Chat access revoked/);
+  assert.doesNotMatch(await dialog.innerText(), /Pairing code|Grant chat access|Revocation unconfirmed/);
+  assert.deepEqual(actions, [['grant', 'shared'], ['assistantStatus', trip.tripId], ['revokeAssistant', trip.tripId]]);
+  assert.equal((await (await owner.send('/shared/api', { action: 'load' })).json()).trip.tripId, tripId);
+  assert.deepEqual(await load(), trip);
+});
+
+test('guided assistant recovers direct access without revoking a replacement seen only in another tab', async t => {
+  const drop = (data, reply) => data?.input?.input?.action === 'grant' && reply.ok;
+  const { page, start, consentPreview, tap, dialog, owner, trip, preview } = await guidedPhone(t, chromium, { drop });
+  await start();
+  await consentPreview(false);
+  await tap('Grant chat access');
+  await dialog.getByText('Chat access is active for this trip.').waitFor();
+  const command = await guidedSession(owner, trip.tripId);
+  const { consentId } = await (await command(preview)).json();
+  assert.equal((await command({ action: 'grant', clientId: preview.clientId, consentId })).status, 200);
+  const status = { action: 'assistantStatus', tripId: trip.tripId };
+  const replacement = await owner.json(status);
+  assert.ok(replacement.grant);
+  const actions = watchGrantActions(page);
+  await tap('Revoke chat access');
+  await dialog.getByText('Revocation unconfirmed. Check access to this trip again.').waitFor();
+  assert.deepEqual(actions, [['revokeAssistant', trip.tripId]]);
+  assert.deepEqual(await owner.json(status), replacement);
+  await tap('Check access');
+  await dialog.getByText('Chat access is active for this trip.').waitFor();
+  assert.deepEqual(await owner.json(status), replacement);
+  await tap('Revoke chat access');
+  await dialog.getByText('Chat access revoked.').waitFor();
+  assert.equal((await owner.json(status)).grant, null);
+});
+
+for (const failure of ['protected preview', 'changed selection']) {
+  test('guided assistant recovers direct access without inventing a grant · ' + failure, async t => {
+    const { page, start, tap, dialog, owner, tripId, trip, load } = await guidedPhone(t, chromium);
+    await start();
+    await dialog.getByLabel('I will use my own Claude account').check();
+    await dialog.getByLabel(/My client supports remote MCP/).check();
+    await dialog.getByLabel('Share anonymous itinerary order and fixed status').check();
+    const actions = watchGrantActions(page);
+    if (failure === 'protected preview') {
+      await page.route(origin + '/shared/api', route => route.fulfill({ status: 422, json: { reason: 'protected' } }), { times: 1 });
+    } else {
+      await guidedSession(owner, tripId);
+      await page.route(origin + '/planner/api', route => route.abort(), { times: 1 });
+    }
+    await tap('Preview chat access');
+    await dialog.getByText(/protected details|Chat unavailable|Assistant setup is unavailable/).first().waitFor();
+    assert.equal(await dialog.getByRole('button', { name: 'Revoke chat access' }).count(), 0);
+    if (failure === 'protected preview') assert.match(await dialog.innerText(), /protected details/);
+    else {
+      await dialog.getByText('Could not verify chat access for this trip. Check access again.').waitFor();
+      await tap('Check access');
+    }
+    await dialog.getByText('No active chat access for this trip.').waitFor();
+    assert.doesNotMatch(await dialog.innerText(), /Pairing code|Revocation unconfirmed|Chat access revoked/);
+    assert.equal(actions.filter(([action, id]) => action === 'assistantStatus' && id === trip.tripId).length,
+      failure === 'protected preview' ? 1 : 2);
+    assert.ok(!actions.some(([action]) => ['grant', 'revokeAssistant', 'revoke'].includes(action)));
+    assert.deepEqual(await load(), trip);
+  });
+}
+
 test('guided assistant direct revoke binds the grant to the authenticated owner and exact trip', async t => {
   const { owner, trip, tripId, preview, assistant, advance, guest, client } = await guidedTrip(t);
   const { clientId } = preview;
