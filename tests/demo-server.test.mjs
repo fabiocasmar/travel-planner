@@ -60,7 +60,7 @@ test('the private demo serves only verified static files on its own loopback ori
 function demoCommands(t) {
   const { root } = workspace(t);
   const output = join(root, 'dist-demo');
-  for (const file of ['build.mjs', 'privacy-rules.mjs', 'serve-demo.mjs', 'distribution.mjs']) {
+  for (const file of ['build.mjs', 'privacy-rules.mjs', 'serve-demo.mjs', 'distribution.mjs', 'audit-git.mjs']) {
     cpSync(new URL('../scripts/' + file, import.meta.url), join(root, 'scripts', file));
   }
   mkdirSync(join(root, 'node_modules'));
