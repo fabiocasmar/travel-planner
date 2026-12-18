@@ -45,6 +45,35 @@ for (const language of ['en', 'es']) {
     assert.deepEqual(saved.expenses.map(({ amountMinor, description }) => [amountMinor, description]), [[1000, 'Taxi']]);
   });
 
+  test('task constraints expose the precise validation message without changing the field name · ' + language, async t => {
+    const { page, url, button, field, click, writes } = await setup(t);
+    await page.goto(url);
+    await button('Edit trip').waitFor();
+    await page.locator('#language').selectOption(language);
+    await page.getByText(text('Prepare for departure'), { exact: true }).click();
+    await click(text('Add task'));
+    await field(text('Task')).fill('Packing');
+    const name = text('Days before departure');
+    const days = field(name);
+    await days.fill('1.5');
+    const native = await days.evaluate(input => input.validationMessage);
+    assert.ok(native);
+    await keyboardTarget(page, button(text('Save task')));
+    await page.keyboard.press('Enter');
+    await focused(days);
+    const expected = language === 'es' ? text('Enter a whole number.') : native;
+    assert.equal(await days.evaluate(input => input.validationMessage), expected);
+    const node = await treeNode(page, 'spinbutton', name);
+    assert.equal(node.properties.invalid, 'true');
+    assert.equal(node.description, expected);
+    await days.fill('2');
+    assert.equal(await days.getAttribute('aria-invalid'), null);
+    assert.ok(!(await treeNode(page, 'spinbutton', name)).description);
+    await page.keyboard.press('Escape');
+    await focused(button(text('Add task')));
+    assert.equal(writes().length, 0);
+  });
+
   test('owner can invite, cancel removal, confirm and retry with keyboard focus · ' + language, async t => {
     const { page, url, button } = await setup(t);
     const email = ['invited', 'example.invalid'].join('@');
@@ -70,9 +99,11 @@ for (const language of ['en', 'es']) {
     const emailField = page.getByLabel(text('Google account email'), { exact: true });
     await focused(emailField);
     await page.keyboard.type('missing');
+    const native = await emailField.evaluate(input => input.validationMessage);
+    assert.ok(native);
     await enter(text('Invite'));
     const node = await treeNode(page, 'textbox', text('Google account email'));
-    assert.equal(node.description, text('Enter a valid email address.'));
+    assert.equal(node.description, language === 'es' ? text('Enter a valid email address.') : native);
     await emailField.fill(email);
     await page.keyboard.press('Tab');
     await visibleFocus(page.getByRole('combobox', { name: text('Permission'), exact: true }));

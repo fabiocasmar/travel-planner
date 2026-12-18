@@ -261,3 +261,23 @@ test('one hosted dialog keeps an insert identity while a later dialog can create
     await assert.rejects(plans.duplicateTrip(source, { ...options, attemptId }), TypeError);
   }
 });
+
+test('ISO date ranges and scheduled times are retained, while a phone next to a date remains private', async () => {
+  const source = original();
+  const title = 'Outing 2032-03-01 - 2032-03-08';
+  source.destinations = [title];
+  const first = source.days[0].visits[0];
+  first.name = 'Ferry 2032-03-01 09:00';
+  first.location = 'Pier 2032-03-01 08:30';
+  source.checklist[1].title = 'Call ahead 2032-03-01 08:15';
+  for (const copy of [plans.previewDuplicate(source, { ...options, title, tasks: true, locations: true }),
+    await plans.duplicateTrip(source, { ...options, title, tasks: true, locations: true })]) {
+    assert.equal(copy.title, title);
+    assert.deepEqual(copy.destinations, [title]);
+    assert.equal(copy.days[0].visits[0].name, first.name);
+    assert.equal(copy.days[0].visits[0].location, first.location);
+    assert.equal(copy.checklist[0].title, source.checklist[1].title);
+  }
+  const phone = ['+1', '202', '555', '0124'].join(' ');
+  assert.throws(() => plans.previewDuplicate(source, { ...options, title: title + ' ' + phone }), /contact/);
+});
