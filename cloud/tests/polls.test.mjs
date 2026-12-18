@@ -367,3 +367,20 @@ test('only a confirmed owner can replace an unreadable poll without overwriting 
     assert.deepEqual(await load(), trip);
   }
 });
+
+test('an accommodation vote retains a public hotel prefix through review and replay', async () => {
+  const { poll, trip, load, invite } = await fixture();
+  const labels = ['Hotel: Marina', 'Hostel: Garden'];
+  const { poll: { id } } = await poll({ ...opening(trip, 'accommodation'), labels });
+  const guest = await invite('writer', 'editor');
+  assert.deepEqual((await guest({ op: 'load' })).poll.labels, labels);
+  await guest({ op: 'vote', id, choice: 1, version: 0 });
+  await poll({ op: 'close', id });
+  const target = { id, dayId: trip.days[1].dayId, expectedRevision: trip.revision };
+  const review = await poll({ op: 'preview', ...target });
+  assert.equal(review.label, labels[1]);
+  const input = { op: 'apply', ...target, review: review.review, key: crypto.randomUUID(), confirmed: true };
+  await poll(input);
+  await poll(input);
+  assert.deepEqual((await load()).days[1].visits.map(stop => stop.name), [labels[1]]);
+});
