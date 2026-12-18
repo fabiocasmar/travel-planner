@@ -41,7 +41,8 @@ function project({ scope, role, trip }, dayId) {
     check(date(actualDate));
     return { visitId, actualDate };
   });
-  return { scope, role, trip: { tripId, title, ...version(trip), days: [day], visitFacts } };
+  return { scope, role, trip: { tripId, title, ...version(trip), days: [day], visitFacts,
+    ...(trip.completed === true && { completed: true }) } };
 }
 
 function allowed(pending, { trip, role }) {
@@ -73,7 +74,7 @@ export function offlineStore(storage, clock = Date.now) {
       const snapshot = project(saved.snapshot, dayId);
       const pending = allowed(saved.pending, snapshot);
       const value = { savedAt, dayId, snapshot, pending };
-      check(JSON.stringify(value) === raw);
+      check(!snapshot.trip.completed && JSON.stringify(value) === raw);
       addTiming(storage, value, storageKey);
       return { ...value, ageMinutes: Math.floor(age / 60000) };
     } catch {
@@ -143,8 +144,8 @@ function batch(snapshot, key, entries) {
   return { key, base: version(trip), operation: { type: 'completeOffline', completions } };
 }
 
-// Older cached readers reject extra day and stop fields in the v2 queue.
-// Keep durations and inferred clocks in separate storage. A missing,
+// Older readers reject extra fields in either visit queue. Keep trip
+// completion, durations and inferred clocks in separate storage. A missing,
 // mismatched or full cache cannot invalidate a visit.
 // A previous cached reader may have removed the original record without
 // knowing about timing entries. Clean both formats on the next launch.
@@ -168,6 +169,7 @@ function advisoryZone(value) {
 
 function canonical(value, estimates) {
   return JSON.stringify(value, (key, data) => {
+    if (key === 'completed') return undefined;
     if (key === 'days') return data.map(({ timeZone, ...day }) => day);
     if (key !== 'visits') return data;
     // An explicit stop timeZone belongs to the original queue.
@@ -185,11 +187,12 @@ function writeSelection(storage, value, slot = daysKey, previous) {
   if (record !== previous) storage.setItem(slot, record);
   const zones = value.snapshot.trip.days.map(day => day.visits.length ? null : advisoryZone(day.timeZone));
   const hasZones = zones.some(Boolean);
-  if (!hasZones && !estimates.some(([lead, inferred]) => lead !== null || inferred)) return dropTiming(storage, slot);
+  const completed = value.snapshot.trip.completed === true;
+  if (!completed && !hasZones && !estimates.some(([lead, inferred]) => lead !== null || inferred)) return dropTiming(storage, slot);
   try {
     storage.setItem(slot + ':approach', JSON.stringify({
       selection: value.selection ?? value.savedAt, revision: value.snapshot.trip.revision, estimates,
-      ...(hasZones && { zones }),
+      ...(hasZones && { zones }), ...(completed && { completed }),
     }));
   } catch { dropTiming(storage, slot); }
 }
@@ -205,6 +208,7 @@ function addTiming(storage, value, slot = daysKey) {
     if (!Array.isArray(estimates) || estimates.length !== visits.length || !estimates.every(row =>
       Array.isArray(row) && row.length === 2 && (row[1] === null || typeof row[1] === 'string')
       && (row[0] === null || (counter(row[0]) && row[0] <= 1440)))) return;
+    if (saved.completed === true) value.snapshot.trip.completed = true;
     if (Array.isArray(zones) && zones.length === days.length) {
       days.forEach((day, i) => {
         const zone = !day.visits.length && advisoryZone(zones[i]);
@@ -266,7 +270,7 @@ export function deviceDays(storage, clock = Date.now) {
       check(typeof sealed === 'boolean' && typeof conflict === 'boolean' && (pending || (!sealed && !conflict)));
       const value = { selection, savedAt, snapshot, pending, sealed, conflict };
       if (['signin', 'different', 'elsewhere', 'permissions'].includes(data.paused)) value.paused = data.paused;
-      check(JSON.stringify(value) === raw);
+      check(!snapshot.trip.completed && JSON.stringify(value) === raw);
       addTiming(storage, value);
       if (now > last) {
         observed = [savedAt, now];
