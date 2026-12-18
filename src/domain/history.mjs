@@ -1,3 +1,4 @@
+import { domain } from '../i18n/domain.mjs';
 import { offlineBrief } from './brief.mjs';
 import { publicLabel } from './copy-template.mjs';
 import { netExpenses } from './reserved-stops.mjs';
@@ -22,6 +23,13 @@ const themes = [
   ['food', /\b(food|market|cooking)\b/i],
   ['nature', /\b(nature|park|garden|gardens)\b/i],
 ];
+
+// Approved brief suggestions are stored in the language used at creation.
+// Recognize those exact titles without rewriting a visit or its display name.
+const localizedOutings = new Map([
+  'Visit an art gallery', 'Explore a historic district', 'Browse a local food market', 'Explore a botanical garden',
+  'Visit a local history museum', 'Explore a public garden', 'Browse a craft market', 'Lunch at a food market',
+].map(title => [domain[title], title]));
 
 function walkBand(trips) {
   const walks = [];
@@ -84,7 +92,8 @@ function summarize(trips, fields) {
     for (const stop of [...trip.days.flatMap(day => day.visits), ...(trip.pendingVisits ?? [])]) {
       if (completed.has(stop.visitId)) {
         if (!fields.includes('activities')) continue;
-        const theme = themes.find(([, pattern]) => pattern.test(stop.name))?.[0];
+        const name = localizedOutings.get(stop.name) ?? stop.name;
+        const theme = themes.find(([, pattern]) => pattern.test(name))?.[0];
         if (theme) categories.set(theme, (categories.get(theme) ?? 0) + 1);
       } else if (fields.includes('skipped')) {
         try {

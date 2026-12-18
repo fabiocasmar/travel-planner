@@ -72,7 +72,7 @@ try {
     assert.equal(editor.trip.currency, undefined);
     assert.equal(editor.trip.reservations, undefined);
     const grant = await access.issueInvitation('owner', tripId, { recipientUid: 'editor', role: 'editor',
-      permissions: { spending: true, reservations: true } });
+      permissions: { spending: true, reservations: true, spendingVersion: 2 } });
     await access.redeemInvitation('editor', tripId, grant.code);
     editor = await request('editor');
   }

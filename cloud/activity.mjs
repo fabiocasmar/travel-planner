@@ -238,9 +238,10 @@ export function historyPage(scope, input) {
   check(before === null || validKey(before));
   const owner = scope.role === 'owner';
   const available = ['all', 'itinerary'];
-  for (const key of ['spending', 'reservations']) {
-    if (owner || scope.permissions[key] === true) available.push(key);
-  }
+  // Recheck the current spending grant on every page, including older
+  // events recorded before sharing balances required explicit approval.
+  if (owner || (scope.permissions.spending === true && scope.permissions.spendingVersion === 2)) available.push('spending');
+  if (owner || scope.permissions.reservations === true) available.push('reservations');
   if (owner) available.push('private');
   const entries = [];
   let found = before === null;

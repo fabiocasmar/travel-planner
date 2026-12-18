@@ -26,7 +26,7 @@ async function signOut(event) {
   }
 }
 
-function setup({ home }) {
+function setup({ home, isEditing }) {
   document.querySelector('#library .tools').append(trashButton(request, home));
   usePrivateWeather({ readPrivate, savePrivate });
   // Keep the pending sign-out tied to the original disabled control.
@@ -41,9 +41,7 @@ function setup({ home }) {
     const workspace = document.getElementById('workspace');
     const current = workspace.dataset.active;
     if (requested && requested === current) return;
-    const editing = document.querySelector('dialog[open]') || workspace.querySelector('.sharing input[type=email]')?.value
-      || [...workspace.querySelectorAll('.leg input[type=url]')].some(input => input.value !== input.defaultValue);
-    if (editing) {
+    if (isEditing()) {
       site.setTrip(current);
       reportError(() => t('Finish or cancel your edits before opening a different trip link.'));
       return;

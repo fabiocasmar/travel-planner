@@ -112,6 +112,7 @@ export function spendingSummary(trip, { owner = false, trigger } = {}) {
 export function expenseDraft({ trip, traveler: link, travelerVersion }, dayId, number) {
   const verified = travelerVersion && link && trip.travelers.some(person => person.id === link.id);
   return { type: 'expense', title: () => t('Add expense for day ') + number, dayId, expenseId: crypto.randomUUID(),
+    currency: trip.currency, roster: trip.travelers.map(({ id, name }) => ({ id, name })),
     description: '', amount: '', payerId: verified ? link.id : '', travelerVersion: travelerVersion ?? null,
     split: 'payer', invalidShares: new Set(), equal: new Set(), exact: new Map(), benefits: new Set(), reimburse: false };
 }
@@ -210,8 +211,15 @@ export function renderExpense(panel, { state, draft, client, input, stale, waiti
   const { trip } = state;
   const offline = state.phase === 'offline';
   const controls = el('div', null, 'line');
-  const changed = stale || draft.travelerVersion !== (state.travelerVersion ?? null);
-  if (changed && !waiting) {
+  const changed = stale || draft.base.revision !== trip.revision || draft.travelerVersion !== (state.travelerVersion ?? null);
+  if (changed) {
+    // A refreshed roster can reuse IDs while a review or receipt is in
+    // flight. Do not display the old assignments under the new labels.
+    if (waiting) {
+      panel.append(el('p', t('Waiting for confirmation…')));
+      return;
+    }
+    if (draft.error && draft.rejected) showDraftError();
     panel.append(el('p', t('The trip or traveler link changed. Check the payer and split again.'), 'notice'));
     if (!offline && trip.days.some(day => day.dayId === draft.dayId && day.date)) {
       controls.append(button('Review latest travelers', restart, true));
@@ -237,6 +245,7 @@ export function renderExpense(panel, { state, draft, client, input, stale, waiti
       }
       draft.invalidField = '';
       draft.splitError = false;
+      draft.rejected = false;
       let total;
       if (!draft.description.trim()) return reject('description', 'Please complete this field.');
       try {
@@ -279,7 +288,10 @@ export function renderExpense(panel, { state, draft, client, input, stale, waiti
             assignment, offlineInput: input };
         } else draft.review = (await client.reviewExpense(input)).operation;
       } catch (error) {
-        if (error.status === 409) draft.conflict = true;
+        if (error.status === 409) {
+          draft.conflict = true;
+          await client.refreshExpense();
+        }
         else {
           draft.splitError = offline || error.status === 422;
           draft.error = draft.splitError ? 'Check the amount, shares, beneficiaries and payment details.'

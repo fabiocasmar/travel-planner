@@ -418,7 +418,7 @@ test('activity history keeps a simultaneous title and transfer fare edit visible
   const trip = await save(plan);
   const { tripId } = trip;
   const { code } = await access.issueInvitation(ownerUid, tripId, { recipientUid: 'reader', role: 'viewer',
-    permissions: { spending: true, reservations: true } });
+    permissions: { spending: true, reservations: true, spendingVersion: 2 } });
   await access.redeemInvitation('reader', tripId, code);
   trip.title = 'New outing';
   trip.routeData.legs[0].estimateMinor = 1731;
@@ -711,4 +711,28 @@ test('a restore collision permits only a fresh owner read of an exact committed 
   assert.equal((await load(trip.tripId)).revision, trip.revision + 1);
   await db.collection('tripAccess').doc(trip.tripId).collection('members').doc(ownerUid).delete();
   await assert.rejects(submit(request), /access denied/);
+});
+
+test('activity history withholds older payments from a legacy membership until explicitly approved again', async () => {
+  const { save, ownerUid } = await fixture();
+  const trip = await save(createTrip({ title: 'Day visit', startDate: '2035-02-01', endDate: '2035-02-01', currency: 'EUR' }));
+  const { tripId } = trip;
+  const permissions = { spending: true, reservations: false };
+  const approve = async () => {
+    const { code } = await access.issueInvitation(ownerUid, tripId, { recipientUid: 'reader', role: 'viewer',
+      permissions: { ...permissions, spendingVersion: 2 } });
+    await access.redeemInvitation('reader', tripId, code);
+  };
+  const page = topic => shared.history('reader', tripId, { topic, before: null });
+  await approve();
+  await save(addExpense(trip, trip.days[0].dayId, { description: 'Admission', amountMinor: 725 }));
+  const reviewed = await page('spending');
+  assert.deepEqual(reviewed.entries.map(row => row.revision), [2]);
+  const member = db.doc('tripAccess/' + tripId + '/members/reader');
+  await member.update({ permissions });
+  assert.deepEqual((await page('all')).topics, ['all', 'itinerary']);
+  assert.deepEqual((await page('spending')).entries, []);
+  assert.doesNotMatch(JSON.stringify(await page('all')), /payment|access|private|Admission|amountMinor/);
+  await approve();
+  assert.deepEqual(await page('spending'), reviewed);
 });
