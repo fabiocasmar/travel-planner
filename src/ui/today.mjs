@@ -1,0 +1,128 @@
+import { calendarDate, money, t } from '../i18n/language.mjs';
+import { directionsForStop, todayPlan } from '../domain/today.mjs';
+
+// One document owns one active Today card. Timers must never retain the
+// previous trip after a switch, expiration or removal of an offline copy.
+let timer;
+const owners = new WeakMap();
+function refresh() {
+  document.getElementById('mobile-today')?.dispatchEvent(new Event('minute'));
+}
+window.addEventListener('online', refresh);
+window.addEventListener('offline', refresh);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+
+function node(tag, text, name) {
+  const element = document.createElement(tag);
+  if (name) element.className = name;
+  if (text) element.textContent = text;
+  return element;
+}
+
+function guidance(plan) {
+  if (plan.problem === 'clock') return t('Check the schedule. This local time is missing or repeated.');
+  if (plan.problem === 'zone') return t('Set a time zone to check the departure.');
+  if (plan.problem === 'time') return t('No start time set. Check the schedule before leaving.');
+  if (plan.minutesUntil < 0) return t('{0} min late. Check the next available time.', -plan.minutesUntil);
+  const leave = plan.departure;
+  if (!leave) return t('{0} min until start. Check travel time before leaving.', plan.minutesUntil);
+  const time = leave.date === plan.clock.date ? leave.time : calendarDate(leave.date) + ' · ' + leave.time;
+  return leave.remaining <= 0 ? t('Leave now · planned departure {0}', time)
+    : t('Leave by {0} · in {1} min', time, leave.remaining);
+}
+
+export function todayCard(trip, { complete, weather, offline = false, queued = false } = {}) {
+  const panel = node('section', '', 'today-card');
+  panel.id = 'mobile-today';
+  panel.setAttribute('aria-label', t('Today'));
+  owners.set(panel, trip.tripId);
+  const heading = node('h2', t('Today'));
+  heading.tabIndex = -1;
+  const clock = node('span');
+  const header = node('div', null, 'today-time');
+  header.append(heading, clock);
+  const status = node('p');
+  status.role = 'status';
+  const stop = node('h3');
+  const place = node('p');
+  const leave = node('p', null, 'today-leave');
+  const conditions = node('p');
+  const paid = node('p');
+  const actions = node('div', null, 'today-actions');
+  const done = node('button', t('Mark visited'), 'primary');
+  const directions = node('button', t('Directions in Google Maps'), 'secondary');
+  const notice = node('p');
+  const error = node('p', null, 'error');
+  error.role = 'alert';
+  error.hidden = true;
+  done.type = directions.type = 'button';
+  stop.id = 'today-stop';
+  done.setAttribute('aria-describedby', stop.id);
+  directions.setAttribute('aria-describedby', stop.id);
+  actions.append(done, directions);
+  panel.append(header, status, stop, place, leave, conditions, paid, actions, notice, error);
+  let shown;
+  function update() {
+    clearTimeout(timer);
+    const now = Date.now();
+    const plan = todayPlan(trip, now);
+    shown = plan.stop?.visitId;
+    const active = Boolean(plan.stop);
+    const message = {
+      undated: 'Add dates to see today’s route.', outside: 'No stops scheduled for today.',
+      completed: 'This trip is complete.', open: 'No stops planned for today.',
+      finished: queued ? 'Visits queued. Reconnect to confirm.' : 'Today’s visits complete', next: 'Next stop',
+    }[plan.state];
+    if (status.textContent !== t(message)) status.textContent = t(message);
+    panel.classList.toggle('today-active', active);
+    clock.textContent = plan.clock ? plan.clock.time + ' · ' + (plan.zone || t('Device time')) : '';
+    paid.hidden = plan.paidMinor == null;
+    paid.textContent = paid.hidden ? '' : t('Day payments · {0}', money(plan.paidMinor, plan.currency));
+    for (const part of [stop, place, leave, conditions, actions]) part.hidden = !active;
+    done.hidden = !active || !complete;
+    directions.hidden = !active || !plan.stop.location?.trim() || offline || !navigator.onLine;
+    notice.hidden = !active || !directions.hidden;
+    if (active) {
+      stop.textContent = plan.stop.name;
+      place.textContent = [plan.time, plan.stop.location].filter(Boolean).join(' · ');
+      leave.textContent = guidance(plan);
+      conditions.textContent = weather?.(plan, now) || t('Weather unavailable in this view.');
+      notice.textContent = !plan.stop.location?.trim() ? t('Location missing. Directions unavailable.')
+        : t('Reconnect for directions.');
+    }
+    timer = setTimeout(refresh, 60000 - now % 60000 + 10);
+  }
+  function current() {
+    if (!panel.isConnected || document.hidden) return;
+    const plan = todayPlan(trip);
+    if (plan.stop && plan.stop.visitId === shown) return plan;
+    update();
+  }
+  directions.onclick = event => {
+    if (!event.isTrusted || offline || !navigator.onLine) return;
+    const plan = current();
+    const url = plan && directionsForStop(plan.stop);
+    if (url) window.open(url, '_blank', 'noopener,noreferrer');
+  };
+  done.onclick = async () => {
+    if (done.disabled || !complete) return;
+    const plan = current();
+    if (!plan) return;
+    done.disabled = true;
+    error.hidden = true;
+    try {
+      await complete(plan);
+      const next = document.getElementById('mobile-today');
+      if (next && owners.get(next) === trip.tripId && document.activeElement === document.body) {
+        next.querySelector('h2').focus();
+      }
+    } catch {
+      // An interrupted save can already have committed. Require a reload.
+      error.textContent = t('Visit not confirmed. Reopen the trip to check before trying again.');
+      error.hidden = false;
+    }
+  };
+  panel.addEventListener('minute', update);
+  update();
+  return panel;
+}

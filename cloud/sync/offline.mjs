@@ -23,9 +23,9 @@ function project({ scope, role, trip }, dayId) {
   check(['owner', 'editor', 'viewer'].includes(role));
   const selected = trip.days.find(day => day.dayId === dayId);
   check(id(dayId) && selected && date(selected.date) && counter(selected.offset));
-  const visits = selected.visits.map(({ visitId, name, location = '', time = '', timeZone: zone = '', fixed = false }) => {
-    check(id(visitId) && [name, location, time, zone].every(text) && typeof fixed === 'boolean');
-    return { visitId, name, location, time, timeZone: zone, fixed };
+  const visits = selected.visits.map(({ visitId, name, location = '', time = '', timeZone = '', zone = '', fixed = false }) => {
+    check(id(visitId) && [name, location, time, timeZone, zone].every(text) && typeof fixed === 'boolean');
+    return { visitId, name, location, time, timeZone: timeZone || zone, fixed };
   });
   const day = { dayId, offset: selected.offset, date: selected.date, visits };
   const ids = new Set(visits.map(v => v.visitId));

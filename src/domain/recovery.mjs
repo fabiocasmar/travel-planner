@@ -1,3 +1,5 @@
+import { localClock } from './today.mjs';
+export { localClock };
 import { canonical } from './validation.mjs';
 import { compareForecast } from './forecast.mjs';
 import { mergeData } from './route-data.mjs';
@@ -6,15 +8,6 @@ import { validateTrip } from './trips.mjs';
 import { pendingVisits, upcomingVisits } from './visits.mjs';
 
 const preferences = ['earliest', 'walking', 'slack'];
-
-export function localClock(now, zone) {
-  const format = new Intl.DateTimeFormat('en', {
-    timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-  });
-  const parts = Object.fromEntries(format.formatToParts(now).map(part => [part.type, part.value]));
-  return { date: [parts.year, parts.month, parts.day].join('-'), time: parts.hour + ':' + parts.minute };
-}
 
 function proximity(trip, pending, neighbor) {
   if (!neighbor) return Infinity;

@@ -1,4 +1,5 @@
 import { calendarDate, decimalInput, decimalText, feedback, money, t, watchValues } from './i18n/language.mjs';
+import { todayCard } from './ui/today.mjs';
 import { baseOf, createSyncClient } from './client.mjs';
 
 const byId = name => document.getElementById(name);
@@ -645,6 +646,12 @@ function renderPage() {
   const scenario = trip.selectedScenario;
   if (scenario) summary.append(el('small', t('Scenario ') + scenario.scenarioId + ' · ' + scenario.revisionId));
   const editable = role !== 'viewer' && !state.pending && !draft;
+  summary.append(todayCard(trip, {
+    offline: Boolean(trip.offlineDay || phase === 'offline'),
+    complete: editable && (phase === 'confirmed' || trip.offlineDay)
+      ? ({ stop, clock }) => client.apply({ type: 'complete', visitId: stop.visitId, actualDate: clock.date })
+      : undefined,
+  }));
   if (editable && !trip.offlineDay) {
     summary.append(reviewFile());
     if (trip.undo) {

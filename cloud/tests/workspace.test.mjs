@@ -16,6 +16,7 @@ import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getFirestore, Transaction, DocumentReference } from 'firebase-admin/firestore';
 import { addVisit, addExpense, createTrip, updateTrip } from '../../src/domain/trips.mjs';
 import { makeProposal } from '../../src/domain/proposals.mjs';
+import { configureRoute } from '../../src/domain/routes.mjs';
 import { saveReservation } from '../../src/domain/reservations.mjs';
 import { baseOf } from '../plans.mjs';
 import { createEmulatorAccess } from '../access.mjs';
@@ -2447,7 +2448,7 @@ async function keepTwo(page, proxy) {
   const keys = await page.evaluate(async () => (await (await caches.open('travel-planner-reader-v2')).keys())
     .map(request => new URL(request.url).pathname));
   assert.ok(keys.includes('/shared/saved.html'));
-  assert.ok(keys.every(path => /^\/shared\/(?:saved[.]html|style[.]css|(?:client|offline|saved|i18n\/(?:language|shared|domain))[.]mjs)$/.test(path)));
+  assert.ok(keys.every(path => /^\/shared\/(?:saved[.]html|style[.]css|(?:client|offline|saved|(?:ui|domain)\/today|i18n\/(?:language|shared|domain))[.]mjs)$/.test(path)));
 }
 
 for (const engine of [chromium, webkit]) test(engine.name() + ' device days reopen offline, queue a visit and recover a lost commit once', async t => {
@@ -2614,4 +2615,114 @@ test('reader logout closes the other shared tab even if disconnected without a b
   assert.equal(await reader.evaluate(key => localStorage.getItem(key), daysKey), null);
   await live.getByText('Closed', { exact: true }).waitFor();
   assert.doesNotMatch(await live.locator('body').innerText(), /Coast|Seaside|Pier|Third day secret/);
+});
+
+async function todayCase(t, proxy) {
+  const root = fileURLToPath(new URL('../../', import.meta.url));
+  const { client, ownerUid, guest, outsider, advance } = await setup(t, await buildClient(root, { hosted: true }), proxy);
+  const owner = client(), editor = client(), viewer = client();
+  await owner.login(ownerUid);
+  let trip = createTrip({ title: 'Town break', startDate: '2030-03-01', endDate: '2030-03-02', currency: 'EUR' });
+  const { dayId, date } = trip.days[0];
+  for (const [index, name] of ['Plaza', 'Quay', 'Tower'].entries()) {
+    trip = addVisit(trip, dayId, { name, location: index === 2 ? '' : 'Road ' + index, timeZone: 'Europe/Paris',
+      time: '0' + (7 + index) + ':00', durationMinutes: 10, mode: 'walking', note: 'Owner note' });
+  }
+  const [first, next] = trip.days[0].visits;
+  trip = configureRoute(trip, { days: [{ dayId, origin: 'Private origin' }],
+    stops: [{ visitId: next.visitId, bufferMinutes: 5 }],
+    legs: [{ dayId, fromId: first.visitId, toId: next.visitId, mode: 'walking', minutes: 20, estimateMinor: 8462 }] });
+  trip = saveReservation(trip, { visitId: first.visitId, dayId, date, time: '07:15', timeZone: 'Europe/Paris',
+    attendeeIds: [trip.participants[0].id], status: 'confirmed', deadline: '2030-02-01T11:30',
+    amountMinor: 3900, depositMinor: 0, penaltyMinor: 0, feeMinor: 0, providerReference: 'Private code', paymentIds: [] });
+  trip = addExpense(trip, dayId, { description: 'Breakfast', amountMinor: 715 });
+  trip = addExpense(trip, trip.days[1].dayId, { description: 'Other day', amountMinor: 909 });
+  trip = (await owner.json({ action: 'save', trip, expectedRevision: null })).trip;
+  const { tripId } = trip;
+  const grant = (uid, role, spending) => owner.json({ action: 'invitations', tripId,
+    input: { action: 'invite', role, email: address(uid), permissions: { spending, reservations: false } } });
+  await grant(guest, 'editor', false);
+  await grant(outsider, 'viewer', true);
+  advance();
+  for (const [session, uid] of [[editor, guest], [viewer, outsider]]) {
+    await session.login(uid);
+    await session.json({ action: 'select', tripId });
+  }
+  if (proxy) proxy.identity = editor;
+  return { owner, editor, viewer, tripId, load: async () => (await owner.json({ action: 'load', tripId })).trip };
+}
+
+test('Today respects booking and spending grants while the owner, viewer and editor follow three stops', async t => {
+  const { owner, editor, viewer, tripId, load } = await todayCase(t);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const errors = [];
+  const open = async (session, path = '/shared/') => {
+    const page = await browser.newPage({ viewport: { width: 320, height: 720 }, hasTouch: true, timezoneId: 'Pacific/Honolulu' });
+    page.setDefaultTimeout(7000);
+    page.on('pageerror', error => errors.push(error.name));
+    await page.clock.setFixedTime(new Date('2030-03-01T06:40Z'));
+    await routeSession(page, session);
+    await page.goto(origin + path);
+    const card = page.getByRole('region', { name: 'Today', exact: true });
+    await card.getByRole('heading', { name: 'Plaza' }).waitFor();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    return { page, card };
+  };
+  const full = await open(owner, '/planner/#trip=' + tripId);
+  const guest = await open(editor), readOnly = await open(viewer);
+  const limited = await (await editor.send('/shared/api', { action: 'load' })).text();
+  assert.doesNotMatch(limited, /Private origin|Owner note|Private code|07:15|:8462\b|Breakfast|amountMinor/);
+  assert.match(await full.card.innerText(), /07:15/);
+  assert.match(await full.card.innerText(), /7\.15/);
+  assert.doesNotMatch(await full.card.innerText(), /9\.09|Private code|Private origin/);
+  assert.match(await readOnly.card.innerText(), /7\.15/);
+  assert.doesNotMatch(await guest.card.innerText(), /EUR|Day payments|07:15/);
+  assert.match(await guest.card.innerText(), /40 min late/);
+  assert.equal(await readOnly.card.getByRole('button', { name: 'Mark visited' }).count(), 0);
+  for (const next of ['Quay', 'Tower']) {
+    await guest.card.getByRole('button', { name: 'Mark visited' }).tap();
+    for (const panel of [guest.card, readOnly.card]) await panel.getByRole('heading', { name: next }).waitFor();
+    if (next === 'Quay') assert.match(await guest.card.innerText(), /07:35/);
+    else assert.equal(await guest.card.getByRole('button', { name: /Maps/ }).count(), 0);
+  }
+  await guest.page.locator('#language').selectOption('es');
+  const spanish = guest.page.getByRole('region', { name: 'Hoy', exact: true });
+  await spanish.getByRole('button', { name: 'Marcar como visitada' }).tap();
+  await spanish.getByText('Visitas de hoy completadas', { exact: true }).waitFor();
+  await readOnly.card.getByText('Today’s visits complete', { exact: true }).waitFor();
+  assert.equal((await load()).visitFacts.length, 3);
+  assert.equal((await load()).expenses.length, 2);
+  assert.deepEqual(errors, []);
+});
+
+test('Today advances an opted-in offline copy and reconnects once without exposing private summaries', async t => {
+  const proxy = {};
+  const { load } = await todayCase(t, proxy);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 720 }, hasTouch: true });
+  page.setDefaultTimeout(7000);
+  await page.clock.setFixedTime(new Date('2030-03-01T06:40Z'));
+  await page.goto(proxy.origin + '/shared/');
+  await page.getByText('Keep days on this device', { exact: true }).tap();
+  await page.getByRole('checkbox', { name: /^Day 1 ·/ }).check();
+  await page.getByRole('button', { name: 'Save selected days' }).tap();
+  await page.getByRole('link', { name: 'Open saved days' }).waitFor();
+  proxy.disconnected = true;
+  await page.goto(proxy.origin + '/');
+  const card = page.getByRole('region', { name: 'Today', exact: true });
+  await card.getByRole('heading', { name: 'Plaza' }).waitFor();
+  assert.doesNotMatch(await card.innerText(), /EUR|Google Maps|Day payments|Private origin|07:15/);
+  await card.getByRole('button', { name: 'Mark visited' }).tap();
+  await card.getByRole('heading', { name: 'Quay' }).waitFor();
+  assert.equal((await load()).revision, 1);
+  proxy.disconnected = false;
+  await page.getByRole('button', { name: 'Sync now' }).tap();
+  await page.getByText('Visits confirmed', { exact: true }).waitFor();
+  assert.equal((await load()).revision, 2);
+  await card.getByRole('heading', { name: 'Quay' }).waitFor();
+  assert.equal((await load()).visitFacts.length, 1);
+  const saved = await page.evaluate(key => localStorage.getItem(key), daysKey);
+  assert.doesNotMatch(saved, /Private origin|Owner note|Private code|07:15|:8462\b|Breakfast|amountMinor|Other day/);
 });

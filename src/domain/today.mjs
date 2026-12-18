@@ -1,0 +1,128 @@
+// Shared by the planner, guest projection and saved reader. Keep this module
+// independent of storage and private route configuration.
+const mins = clock => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3));
+const pad = n => String(n).padStart(2, '0');
+
+// Preparation and cancellation deadlines can fall outside the trip dates.
+export function calendarClock(date, zone) {
+  const formatter = new Intl.DateTimeFormat('en-CA', {
+    timeZone: zone || 'UTC', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  });
+  const base = Date.parse(date + 'T00:00:00Z') || 0;
+  const cache = new Map();
+  function local(minute) {
+    if (!cache.has(minute)) {
+      const p = Object.fromEntries(formatter.formatToParts(base + minute * 60000).map(i => [i.type, i.value]));
+      const day = Date.parse([p.year.padStart(4, '0'), p.month, p.day].join('-') + 'T00:00:00Z');
+      cache.set(minute, (day - base) / 60000 + Number(p.hour) * 60 + Number(p.minute));
+    }
+    return cache.get(minute);
+  }
+  const offsets = new Set([-1440, 0, 1440, 2880].map(m => local(m) - m));
+  const clock = {
+    at(value) {
+      const n = mins(value);
+      const choices = [...offsets].map(offset => n - offset).filter(time => local(time) === n);
+      return choices.length === 1 ? choices[0] : null;
+    },
+    display(minute) {
+      const n = (local(minute) % 1440 + 1440) % 1440;
+      return pad(Math.floor(n / 60)) + ':' + pad(n % 60);
+    },
+    outside(minute) { return local(minute) < 0 || local(minute) >= 1440; },
+  };
+  return clock;
+}
+
+export function localClock(now, zone) {
+  const format = new Intl.DateTimeFormat('en', {
+    timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  });
+  const parts = Object.fromEntries(format.formatToParts(now).map(part => [part.type, part.value]));
+  return { date: [parts.year, parts.month, parts.day].join('-'), time: parts.hour + ':' + parts.minute };
+}
+
+// Share only the clock zone and duration of the approach. Never expose
+// a private origin, coordinates or a price from the route matrix.
+export function approach(trip, day, index) {
+  const visit = day.visits[index];
+  const { timeZone } = trip.routeData?.days.find(row => row.dayId === day.dayId) ?? {};
+  const fromId = day.visits[index - 1]?.visitId ?? null;
+  const leg = trip.routeData?.legs.find(row => row.dayId === day.dayId && row.fromId === fromId
+    && row.toId === visit.visitId && row.mode === visit.mode);
+  const buffer = trip.routeData?.stops.find(row => row.visitId === visit.visitId)?.bufferMinutes ?? 0;
+  return {
+    ...(!visit.timeZone && timeZone && { zone: timeZone }),
+    ...(Number.isInteger(leg?.minutes) && { lead: leg.minutes + buffer }),
+  };
+}
+
+function spending(trip, day) {
+  if (trip.offlineDay || !trip.currency || !Array.isArray(trip.expenses)) return {};
+  const paidMinor = trip.expenses.reduce((sum, e) => sum + (e.dayId === day.dayId ? e.amountMinor : 0), 0);
+  return Number.isSafeInteger(paidMinor) ? { paidMinor, currency: trip.currency } : {};
+}
+
+// Take the first unfinished stop in itinerary order, even if already late.
+// Whether a date is today depends on the stop's own local calendar.
+export function todayPlan(trip, now = Date.now()) {
+  const done = new Set(trip.visitFacts?.map(f => f.visitId));
+  const calendar = new Map();
+  const nowHere = zone => {
+    if (!calendar.has(zone)) calendar.set(zone, localClock(now, zone || undefined));
+    return calendar.get(zone);
+  };
+  let inactive;
+  if (trip.planning?.stage === 'Completed') return { state: 'completed' };
+  for (const day of trip.days) {
+    if (!day.date) continue;
+    const fallback = trip.routeData?.days.find(rule => rule.dayId === day.dayId)?.timeZone || day.timeZone;
+    if (!day.visits.length && day.date === nowHere(fallback).date) {
+      inactive ??= { state: 'open', clock: nowHere(fallback), zone: fallback, ...spending(trip, day) };
+    }
+    for (const [index, visit] of day.visits.entries()) {
+      const appointment = visit.appointment ?? trip.reservations?.find(row =>
+        row.status === 'confirmed' && row.visitId === visit.visitId);
+      const date = appointment?.date || day.date;
+      const time = appointment?.time || visit.time;
+      const zone = appointment?.timeZone || visit.timeZone || visit.zone || fallback;
+      const clock = nowHere(zone);
+      if (date !== clock.date) continue;
+      const scheduled = day.date === date ? day : trip.days.find(d => d.date === date);
+      const common = { clock, zone, ...(scheduled && spending(trip, scheduled)) };
+      if (done.has(visit.visitId)) {
+        inactive ??= { ...common, state: 'finished' };
+        continue;
+      }
+      const { visitId, name, location, mode } = visit;
+      const stop = { visitId, name, location, mode };
+      const active = { ...common, state: 'next', stop, dayId: day.dayId, offset: day.offset, time, departure: null };
+      if (!zone) return { ...active, problem: 'zone' };
+      if (!time) return { ...active, problem: 'time' };
+      const start = calendarClock(date, zone).at(time);
+      if (start === null) return { ...active, problem: 'clock' };
+      const instant = Date.parse(date + 'T00:00:00Z') + start * 60000;
+      active.minutesUntil = Math.floor(instant / 60000) - Math.floor(now / 60000);
+      const lead = visit.lead ?? approach(trip, day, index).lead;
+      if (Number.isSafeInteger(lead) && lead >= 0 && date === day.date) {
+        active.departure = { ...localClock(instant - lead * 60000, zone), remaining: active.minutesUntil - lead };
+      }
+      return active;
+    }
+  }
+  return inactive ?? { state: trip.days.some(day => day.date) ? 'outside' : 'undated' };
+}
+
+// Construct the destination URL only on the traveler's explicit command.
+// A starting address and private trip context are never sent.
+export function directionsForStop(stop) {
+  const destination = stop.location?.trim();
+  if (!destination) return null;
+  const params = new URLSearchParams({ api: '1', destination });
+  const mode = { walking: 'walking', cycling: 'bicycling', vehicle: 'driving',
+    bus: 'transit', subway: 'transit', transit: 'transit' };
+  if (Object.hasOwn(mode, stop.mode)) params.set('travelmode', mode[stop.mode]);
+  return 'https://www.google.com/maps/dir/?' + params;
+}

@@ -9,7 +9,8 @@ import { checklist } from './checklist.mjs';
 import { renderReservations } from './reservations.mjs';
 import { briefButton } from './brief.mjs';
 import { createReview } from './proposals.mjs';
-import { renderWeather } from './weather.mjs';
+import { renderWeather, todayWeather } from './weather.mjs';
+import { todayCard } from './today.mjs';
 import { renderRoute } from './routes.mjs';
 import { tripOverview } from '../domain/overview.mjs';
 import { renderOverview } from './overview.mjs';
@@ -19,7 +20,7 @@ import { copyName, inspectDuplicate } from '../domain/ideas.mjs';
 import { preparation } from '../domain/checklist.mjs';
 import { expenseForm, renderLedger } from './ledger.mjs';
 import { visitForm, renderPending, renderVisitTools } from './visits.mjs';
-import { editVisit, upcomingVisits } from '../domain/visits.mjs';
+import { confirmVisit, editVisit, upcomingVisits } from '../domain/visits.mjs';
 import { renderDirections } from './transport.mjs';
 import { parseAmount } from '../domain/trips.mjs';
 import { button, decimal, editor, el, field, money, select } from './controls.mjs';
@@ -206,6 +207,10 @@ export function showTrip(container, trip, index, { home, save, duplicate, remove
     settings.append(el('small', t('Backups preserve reservation status and payments. Provider confirmation codes stay ') + site.privateLocation + '.'));
   }
   container.replaceChildren(toolbar, el('p', summary.filter(Boolean).join('  ·  '), 'summary'));
+  container.append(todayCard(trip, {
+    weather: (plan, now) => todayWeather(trip, plan, now),
+    complete: ({ stop, clock, offset }) => save(confirmVisit(trip, stop.visitId, { actualDate: clock.date }), offset),
+  }));
   const overview = tripOverview(trip);
   container.append(renderOverview(trip, overview, {
     index, save, editBudget: () => tripForm(trip, false, next => save(next, index)).elements.budget.focus(),

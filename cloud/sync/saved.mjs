@@ -1,5 +1,6 @@
 import { syncRequest } from './client.mjs';
 import { daysCache, daysKey, deviceDays, lifetime, reconcileDays } from './offline.mjs';
+import { todayCard } from './ui/today.mjs';
 import { shared } from './i18n/shared.mjs';
 import { calendarDate, installLanguage, locale, t } from './i18n/language.mjs';
 
@@ -90,6 +91,16 @@ function render() {
   reader.append(element('h2', trip.title), age,
     element('p', t('This copy can stay visible until it expires or reconnects, even if access changes.')));
   updateAge(saved);
+  const queuedVisits = pending?.operation.completions ?? [];
+  reader.append(todayCard({ ...trip, offlineDay: true, visitFacts: [...trip.visitFacts, ...queuedVisits] }, {
+    offline: true,
+    queued: Boolean(queuedVisits.length),
+    complete: role !== 'viewer' && !sealed && !conflict && !syncing ? async ({ stop, clock }) => {
+      await navigator.locks.request(daysKey, () => store.confirm(stop.visitId, clock.date, saved.selection));
+      status = 'Visit queued on this device';
+      render();
+    } : undefined,
+  }));
   if (!conflict) {
     const sync = button(t('Sync now'), () => check(true));
     sync.disabled = syncing;

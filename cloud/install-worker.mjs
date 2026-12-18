@@ -59,7 +59,7 @@ function offline() {
 }
 
 const reader = '/shared/saved.html';
-const modules = new Set(['saved', 'offline', 'client', 'i18n/language', 'i18n/shared', 'i18n/domain']
+const modules = new Set(['saved', 'offline', 'client', 'domain/today', 'ui/today', 'i18n/language', 'i18n/shared', 'i18n/domain']
   .map(name => '/shared/' + name + '.mjs'));
 
 self.addEventListener('fetch', event => {

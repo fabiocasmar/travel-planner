@@ -13,7 +13,7 @@ const modules = [
   'domain/calendar.mjs', 'ui/calendar.mjs',
   'domain/weather.mjs', 'ui/weather.mjs', 'storage/weather.mjs',
   'domain/copy-template.mjs', 'ui/copy-template.mjs',
-  'domain/route-data.mjs', 'domain/routes.mjs', 'ui/routes.mjs',
+  'domain/route-data.mjs', 'domain/routes.mjs', 'ui/routes.mjs', 'domain/today.mjs', 'ui/today.mjs',
   'domain/recovery.mjs', 'ui/recovery.mjs',
   'domain/proposals.mjs',
   'domain/quotes.mjs', 'ui/quotes.mjs',

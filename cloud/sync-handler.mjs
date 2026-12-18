@@ -6,6 +6,8 @@ import { sharedView, createCloudTrips, travelerVersion } from './plans.mjs';
 import { digest } from './records.mjs';
 
 const assets = new Map([
+  ['/shared/domain/today.mjs', ['../../src/domain/today.mjs', 'text/javascript']],
+  ['/shared/ui/today.mjs', ['../../src/ui/today.mjs', 'text/javascript']],
   ['/shared/i18n/language.mjs', ['../../src/i18n/language.mjs', 'text/javascript']],
   ['/shared/i18n/shared.mjs', ['../../src/i18n/shared.mjs', 'text/javascript']],
   ['/shared/i18n/domain.mjs', ['../../src/i18n/domain.mjs', 'text/javascript']],

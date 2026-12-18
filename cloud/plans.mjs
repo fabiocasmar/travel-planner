@@ -4,6 +4,7 @@ import { openTaskCount } from '../src/domain/checklist.mjs';
 import { invalidate } from './manifest.mjs';
 import { requireFields, validateId } from '../src/domain/validation.mjs';
 import { addExpense, addVisit, planningOf } from '../src/domain/trips.mjs';
+import { approach } from '../src/domain/today.mjs';
 import { legKey } from '../src/domain/route-data.mjs';
 import { confirmVisit, editVisit, moveVisit, undoRoute, visitWarnings } from '../src/domain/visits.mjs';
 import { approveProposal, previewProposal, undoProposal } from '../src/domain/proposals.mjs';
@@ -181,8 +182,8 @@ export function sharedView(trip, role, permissions) {
     days: days.map(day => ({
       dayId: day.dayId, offset: day.offset, date: day.date,
       delay: role !== 'viewer' && canUseReservationTiming(trip, bookings, day) ? delaySettings(trip, day) : null,
-      visits: day.visits.map(({ visitId, name, location, city, timeZone, time, durationMinutes, mode, fixed }) =>
-        ({ visitId, name, location, city, timeZone, time, durationMinutes, mode,
+      visits: day.visits.map(({ visitId, name, location, city, timeZone, time, durationMinutes, mode, fixed }, index) =>
+        ({ visitId, name, location, city, timeZone, time, durationMinutes, mode, ...approach(trip, day, index),
           fixed: Boolean(fixed || (bookings && activeReservation(trip, visitId))) })),
     })),
     visitFacts: visitFacts.map(({ visitId, actualDate }) => ({ visitId, actualDate })),

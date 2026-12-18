@@ -1,3 +1,5 @@
+import { calendarClock } from './today.mjs';
+export { calendarClock };
 import { activeReservation } from './reserved-stops.mjs';
 import { dayDefaults, knownMode, legDefaults, legKey, mergeData, stopDefaults } from './route-data.mjs';
 import { normalizeMode } from './transport.mjs';
@@ -86,45 +88,12 @@ export function tripLegs(trip) {
 }
 
 const mins = clock => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3));
-const pad = n => String(n).padStart(2, '0');
 
 // Resolve a calendar clock against the visit's IANA zone, independent of the
 // host clock. Missing and repeated daylight-saving times require review.
 function calendar(ctx, zone) {
   if (!ctx.clocks.has(zone)) ctx.clocks.set(zone, calendarClock(ctx.day.date, zone));
   return ctx.clocks.get(zone);
-}
-
-// Preparation and cancellation deadlines can fall outside the trip dates.
-export function calendarClock(date, zone) {
-  const formatter = new Intl.DateTimeFormat('en-CA', {
-    timeZone: zone || 'UTC', year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-  });
-  const base = Date.parse(date + 'T00:00:00Z') || 0;
-  const cache = new Map();
-  function local(minute) {
-    if (!cache.has(minute)) {
-      const p = Object.fromEntries(formatter.formatToParts(base + minute * 60000).map(i => [i.type, i.value]));
-      const day = Date.parse([p.year.padStart(4, '0'), p.month, p.day].join('-') + 'T00:00:00Z');
-      cache.set(minute, (day - base) / 60000 + Number(p.hour) * 60 + Number(p.minute));
-    }
-    return cache.get(minute);
-  }
-  const offsets = new Set([-1440, 0, 1440, 2880].map(m => local(m) - m));
-  const clock = {
-    at(value) {
-      const n = mins(value);
-      const choices = [...offsets].map(offset => n - offset).filter(time => local(time) === n);
-      return choices.length === 1 ? choices[0] : null;
-    },
-    display(minute) {
-      const n = (local(minute) % 1440 + 1440) % 1440;
-      return pad(Math.floor(n / 60)) + ':' + pad(n % 60);
-    },
-    outside(minute) { return local(minute) < 0 || local(minute) >= 1440; },
-  };
-  return clock;
 }
 
 // Compare explicit departures and deadlines in elapsed minutes using the same

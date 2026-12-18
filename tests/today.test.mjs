@@ -1,0 +1,94 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { todayPlan, directionsForStop } from '../src/domain/today.mjs';
+
+function tour(date = '2030-03-01') {
+  const stops = ['Market', 'Garden', 'Ferry'].map((name, i) => ({
+    visitId: 'v' + i, name, time: '0' + (i + 7) + ':00', timeZone: 'Europe/Paris',
+    location: i === 2 ? '' : 'Place ' + i, mode: 'walking',
+  }));
+  return { days: [{ dayId: 'd', date, offset: 0, visits: stops }], visitFacts: [],
+    routeData: { days: [{ dayId: 'd', timeZone: 'Europe/Paris', origin: 'Secret hotel' }],
+      stops: [{ visitId: 'v1', bufferMinutes: 5 }], legs: [
+        { dayId: 'd', fromId: null, toId: 'v0', mode: 'walking', minutes: 10 },
+        { dayId: 'd', fromId: 'v0', toId: 'v1', mode: 'walking', minutes: 20 },
+      ] },
+    currency: 'EUR', expenses: [{ dayId: 'd', amountMinor: 215 }, { dayId: 'other', amountMinor: 700 }] };
+}
+
+test('today follows the local calendar, retains a late stop and advances only on completion', () => {
+  const trip = tour();
+  assert.equal(todayPlan(trip, Date.parse('2030-02-28T22:59Z')).state, 'outside');
+  const first = todayPlan(trip, Date.parse('2030-02-28T23:00Z'));
+  assert.equal(first.stop.visitId, 'v0');
+  assert.equal(first.clock.time, '00:00');
+  assert.equal(first.departure.time, '06:50');
+  assert.equal(first.paidMinor, 215);
+  const late = todayPlan(trip, Date.parse('2030-03-01T06:40Z'));
+  assert.equal(late.stop.visitId, 'v0');
+  assert.equal(late.minutesUntil, -40);
+  trip.visitFacts.push({ visitId: 'v0' });
+  const second = todayPlan(trip, Date.parse('2030-03-01T06:40Z'));
+  assert.equal(second.stop.name, 'Garden');
+  assert.equal(second.departure.time, '07:35');
+  assert.equal(second.departure.remaining, -5);
+  trip.visitFacts.push({ visitId: 'v1' }, { visitId: 'v2' });
+  assert.equal(todayPlan(trip, Date.parse('2030-03-01T22:59Z')).state, 'finished');
+  assert.equal(todayPlan(trip, Date.parse('2030-03-01T23:00Z')).state, 'outside');
+});
+
+test('today resolves real elapsed minutes across daylight saving and refuses missing or repeated clocks', () => {
+  const spring = tour('2026-03-29');
+  const stop = spring.days[0].visits[0];
+  stop.time = '03:05';
+  const now = Date.parse('2026-03-29T00:50Z');
+  assert.equal(todayPlan(spring, now).minutesUntil, 15);
+  assert.equal(todayPlan(spring, now).departure.time, '01:55');
+  stop.time = '02:30';
+  assert.equal(todayPlan(spring, now).problem, 'clock');
+  const fall = tour('2026-10-25');
+  fall.days[0].visits[0].time = '02:15';
+  assert.equal(todayPlan(fall, Date.parse('2026-10-25T01:55Z')).problem, 'clock');
+  stop.time = '00:05';
+  assert.equal(todayPlan(spring, now).departure.date, '2026-03-28');
+});
+
+test('today uses only permitted spending, explicit locations and directed transfer data', () => {
+  const now = Date.parse('2030-03-01T05:30Z');
+  const trip = tour();
+  delete trip.expenses;
+  assert.equal(todayPlan(trip, now).paidMinor, undefined);
+  const first = trip.days[0].visits[0];
+  first.location = 'Plaza & Pier #2';
+  const target = new URL(directionsForStop(first));
+  assert.equal(target.origin, 'https://www.google.com');
+  assert.equal(target.searchParams.get('destination'), first.location);
+  assert.equal(target.searchParams.get('travelmode'), 'walking');
+  assert.deepEqual([...target.searchParams.keys()].sort(), ['api', 'destination', 'travelmode']);
+  assert.equal(directionsForStop(trip.days[0].visits[2]), null);
+  first.mode = 'ferry';
+  assert.equal(todayPlan(trip, now).departure, null);
+  assert.equal(new URL(directionsForStop(first)).searchParams.has('travelmode'), false);
+  first.time = '';
+  assert.equal(todayPlan(trip, now).problem, 'time');
+  first.timeZone = '';
+  delete trip.routeData;
+  assert.equal(todayPlan(trip, Date.parse('2030-03-01T12:00Z')).problem, 'zone');
+  trip.days[0].date = '';
+  assert.equal(todayPlan(trip, now).state, 'undated');
+  assert.equal(todayPlan({ days: [] }, now).state, 'undated');
+});
+
+test('today honors visible appointment time and does not infer hidden expenses from the offline projection', () => {
+  const trip = tour();
+  trip.reservations = [{ visitId: 'v0', status: 'confirmed', date: '2030-03-01', time: '09:15',
+    timeZone: 'Europe/Paris', providerReference: 'Not for display' }];
+  const now = Date.parse('2030-03-01T06:40Z');
+  const state = todayPlan(trip, now);
+  assert.equal(state.time, '09:15');
+  assert.equal(state.minutesUntil, 95);
+  assert.doesNotMatch(JSON.stringify(state), /Not for display|Secret hotel/);
+  assert.equal(todayPlan({ ...trip, offlineDay: true, expenses: [] }, now).paidMinor, undefined);
+  trip.days[0].visits = [];
+  assert.equal(todayPlan(trip, now).state, 'open');
+});
