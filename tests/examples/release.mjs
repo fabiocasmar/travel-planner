@@ -147,7 +147,13 @@ test('release evidence must point to local commit objects with the reviewed tree
 test('the local CLI binds a synthetic evidence digest to both packages and rejects altered or extra data', async t => {
   // Run in a disposable Git repo. Resolve only the installed, locked tools
   // from the parent checkout, never the parent's refs or evidence.
-  const { root, git, before } = checkout(t, process.cwd());
+  const parentStatus = () => execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], { encoding: 'utf8' });
+  const initialStatus = parentStatus();
+  const parent = mkdtempSync(join(tmpdir(), 'planner-release-tools-'));
+  t.after(() => rmSync(parent, { recursive: true, force: true }));
+  symlinkSync(join(process.cwd(), 'node_modules'), join(parent, 'node_modules'), 'junction');
+  const { root, git, before } = checkout(t, parent);
+  assert.equal(parentStatus(), initialStatus);
   for (const script of ['audit-git', 'build', 'distribution', 'privacy', 'privacy-rules',
     'release', 'release-evidence', 'release-packages']) {
     const name = 'scripts/' + script + '.mjs';
@@ -189,4 +195,5 @@ test('the local CLI binds a synthetic evidence digest to both packages and rejec
   assert.equal(command('check', digest(bytes)).status, 1);
   assert.equal(git('tag'), '');
   assert.equal(git('status', '--porcelain'), '');
+  assert.equal(parentStatus(), initialStatus);
 });
