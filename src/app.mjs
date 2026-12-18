@@ -325,9 +325,13 @@ async function downloadTrip(id, kind) {
 }
 
 function display(trip, index = 0, redraw = false) {
+  // An inline save can finish while the assistant is open. Its actions
+  // and pending replies still belong to the opener on this trip.
+  const keepSharing = activeTrip?.tripId === trip.tripId
+    && (redraw || document.querySelector('dialog.owner-assistant[open]'));
   activeTrip = trip;
   showTrip(workspace, trip, index, {
-    sharing: redraw && workspace.querySelector('.trip-sharing'),
+    sharing: keepSharing && workspace.querySelector('.trip-sharing'),
     readTrip: () => activeTrip,
     home: () => home(), save, preferences, wishlist, storage, openTrip,
     duplicate: async (options, isOpen) => {
