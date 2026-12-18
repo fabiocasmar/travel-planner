@@ -3079,6 +3079,12 @@ for (const engine of [chromium, webkit]) {
     await page.goto(proxy.origin + '/planner/');
     await page.getByRole('heading', { level: 1, name: 'My trips' }).waitFor();
     await page.getByRole('button', { name: 'Original trip' }).waitFor();
+    if (engine === chromium) {
+      const devtools = await page.context().newCDPSession(page);
+      const manifest = await devtools.send('Page.getAppManifest');
+      assert.deepEqual(manifest.errors, []);
+      assert.equal(JSON.parse(manifest.data).start_url, '/');
+    }
     await guide();
     assert.deepEqual(errors, []);
     assert.deepEqual(await page.evaluate(() => caches.keys()), []);
