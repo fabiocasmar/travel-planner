@@ -1,3 +1,4 @@
+import { exportTemplateButton } from './copy-template.mjs';
 import { calendarDate, feedback, t, watchValues } from '../i18n/language.mjs';
 import { delayButton } from './delay.mjs';
 import { scenariosButton } from './scenarios.mjs';
@@ -232,6 +233,7 @@ export function showTrip(container, trip, index, { home, save, duplicate, remove
     copyAction(container, trip, duplicate),
     calendarButton(trip),
     button(t('Download backup'), () => download('backup'), 'quiet'));
+  if (trip.days.some(day => day.visits.length)) actions.append(exportTemplateButton(trip));
   if (storage.canDelete?.(trip.tripId) !== false) {
     actions.append(button(t('Delete trip'), () => editor(t('Delete trip?'), t('Confirm deletion'), [
       el('p', site.deletion, 'wide'),

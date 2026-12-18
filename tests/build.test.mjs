@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, existsSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildClient } from '../scripts/build.mjs';
 import { sample, workspace } from './client-fixture.mjs';
@@ -93,4 +93,29 @@ test('the optional city name is visible before opening the sample and absent fro
   assert.doesNotMatch(labeled['app.js'], /new[- ]york/i);
   await buildClient(root);
   assert.doesNotMatch(Object.values(snapshot(dist)).join(''), /new[- ]york/i);
+});
+
+test('the optional package includes only explicitly listed companion templates and blocks private or ambiguous data', async t => {
+  const { root, putExample, dist } = workspace(t);
+  putExample(sample);
+  const extra = {
+    schemaVersion: 3, kind: 'itinerary-template', title: 'Harbor loop', attribution: 'Fictional studio',
+    days: [{ offset: 0, stops: [{ kind: 'visit', name: 'Water garden', city: 'Bay' }] }],
+  };
+  const companion = join(root, 'examples/harbor/template.json');
+  for (const folder of ['harbor', 'unlisted']) mkdirSync(join(root, 'examples', folder));
+  writeFileSync(companion, JSON.stringify(extra));
+  writeFileSync(join(root, 'examples/unlisted/template.json'), JSON.stringify({ ...extra, title: 'Excluded itinerary' }));
+  await buildClient(root);
+  const plain = snapshot(dist);
+  assert.doesNotMatch(JSON.stringify(plain), /Fictional studio|Water garden|Excluded itinerary/);
+  await buildClient(root, { withExample: true });
+  assert.match(snapshot(dist)['example.js'], /Fictional studio/);
+  assert.doesNotMatch(snapshot(dist)['example.js'], /Excluded itinerary/);
+  writeFileSync(companion, JSON.stringify(extra).replace('"name":', '"name":"Hidden","name":'));
+  await assert.rejects(buildClient(root, { withExample: true }));
+  writeFileSync(companion, JSON.stringify({ ...extra, private: 'hidden' }));
+  await assert.rejects(buildClient(root, { withExample: true }));
+  await buildClient(root);
+  assert.deepEqual(snapshot(dist), plain);
 });

@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { version as esbuild } from 'esbuild';
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { buildClient } from './build.mjs';
+import { buildClient, examplePaths } from './build.mjs';
 import { privateCategories } from './privacy-rules.mjs';
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -92,18 +92,32 @@ function sourceRevision(root) {
   return revision;
 }
 
+export function reviewedExamples(root) {
+  const reviewed = new Map([
+    ['examples/new-york/template.json', 'fc342dd1c20244e00d968e72df3fd42f843aeaf338a6838d2dde2a5197073780'],
+    ['examples/harbor/template.json', '53bf1e0c52015bddeaeb5da07a34413552febdbaed5e1d0a397907513e222f22'],
+    ['examples/highlands/template.json', '9006aff577abe65b73b44ec863267b93ba80c509074042074bdc2e00109295bf'],
+  ]);
+  check(examplePaths.length === reviewed.size && new Set(examplePaths).size === reviewed.size);
+  return examplePaths.map(path => {
+    const sha256 = digest(regular(join(root, path)));
+    check(sha256 === reviewed.get(path));
+    return { path, sha256 };
+  });
+}
+
 export async function auditDistribution(root, withExample) {
   const revision = sourceRevision(root);
   const node = process.versions.node;
   check(node === regular(join(root, '.nvmrc')).toString().trim());
   const lock = JSON.parse(regular(join(root, 'package-lock.json')));
   check(esbuild === lock.packages['node_modules/esbuild'].version);
-  const exampleSha256 = withExample ? digest(regular(join(root, 'examples/new-york/template.json'))) : null;
-  if (withExample) check(exampleSha256 === 'fc342dd1c20244e00d968e72df3fd42f843aeaf338a6838d2dde2a5197073780');
+  const examples = withExample ? reviewedExamples(root) : [];
+  const exampleSha256 = examples[0]?.sha256 ?? null;
   const report = inventory(root);
   check(regular(join(root, 'docs/dependencies.md')).equals(Buffer.from(report)));
   const result = await inspectDistribution(root, join(root, 'dist'), withExample);
   check(sourceRevision(root) === revision);
-  return { ...result, inventorySha256: digest(report), revision, node, esbuild, exampleSha256,
+  return { ...result, inventorySha256: digest(report), revision, node, esbuild, exampleSha256, examples,
     scope: 'Standalone client only', publicationApproved: false };
 }

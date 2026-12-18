@@ -1,4 +1,6 @@
 export const domain = Object.fromEntries([
+  ["Remove personal names or private text before exporting.", "Quita los nombres personales o el texto privado antes de exportar."],
+  ["Remove private details or use Export template to review each place.", "Quita los datos privados o usa Exportar plantilla para revisar cada lugar."],
   [" (copy)", " (copia)"],
   [" Fixed stops include ", " Las paradas fijas incluyen "],
   [" Keep these days or move the affected items first.", " Conserva estos días o mueve primero los elementos afectados."],

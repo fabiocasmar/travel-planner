@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 3,
+  "kind": "itinerary-template",
+  "title": "A day in Lantern Harbor",
+  "attribution": "Travel Planner · Fictional walks",
+  "days": [
+    {
+      "offset": 0,
+      "stops": [
+        { "kind": "visit", "name": "Tide clock gallery", "city": "Lantern Harbor" },
+        { "kind": "meal", "name": "Floating market lunch", "city": "Lantern Harbor" },
+        { "kind": "visit", "name": "Lantern makers’ arcade", "city": "Lantern Harbor" }
+      ]
+    }
+  ]
+}

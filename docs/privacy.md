@@ -100,9 +100,11 @@ At handoff rerun only the matching audit command in each checkout. Compare
 each distribution digest and file list with that variant's original report.
 
 The report includes the exact source commit, Node and esbuild versions and,
-for the optional variant, the reviewed example source digest. The audit rejects
-a different Node or esbuild version, a changed example and a dirty checkout.
-The example digest must be reviewed again when the fictional template changes.
+for the optional variant, all three reviewed example paths and SHA-256
+digests in `examples`. The original New York digest also remains in
+`exampleSha256`. The audit rejects a different Node or esbuild version,
+a missing or changed example input and a dirty checkout. Review source
+changes and the relevant digest together before updating a pin.
 Every tracked file is compared directly with its Git object, including
 entries with index flags that can hide edits from the usual status check.
 The audit reads the staged client directory without replacing any files. It compares every byte to an independent

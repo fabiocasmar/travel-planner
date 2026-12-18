@@ -237,16 +237,23 @@ for ordinary bugs and suggestions if you have repository access. Share only
 fictional examples. Follow [SECURITY.md](SECURITY.md) for a private report and
 [CONTRIBUTING.md](CONTRIBUTING.md) for local development.
 
-## Examples
+## Community templates and examples
 
-**Open template** previews a local itinerary JSON file up to 1 MiB. For the
-optional [New York itinerary](examples/new-york/README.md), run
-`npm run build -- --with-example` and choose **View New York example**. All
-[estimates](examples/new-york/template.json) are fictional. The browser loads the
-sample only on request. Choose **Use this template** to create an independent trip
-with your dates and travelers. The copy starts with no payments or completed visits.
-Rebuild without the flag to remove the example. A missing sample also builds the
-empty client.
+Choose **Export template** on a trip with scheduled activities. Enter a
+public title and credit, review each place and city, and remove anything
+private before downloading. The JSON leaves out dates, private notes,
+prices, payments, bookings, pending stops, travelers and access rights.
+
+Use **My trips → Open template** to preview a local JSON file up to 1 MiB.
+Check its credit and contents. Choose **Use this template**, supply a start
+date and select **Create trip** for an independent private copy. See the
+[format, privacy guidance and sample files](docs/community-templates.md).
+
+For the optional [New York itinerary](examples/new-york/README.md), run
+`npm run build -- --with-example` and choose **View New York example**.
+Its estimates are fictional. In the preview, choose **Fictional templates**
+for two more routes. Examples load only on request. Rebuild without the
+flag to remove them. With no examples directory, the client still builds.
 
 ## Optional cloud adapter
 
@@ -314,7 +321,7 @@ See the [privacy review](docs/privacy.md) and [client contracts](docs/architectu
 
 Run `npm run test:without-examples` to repeat the product tests and builds in a
 temporary copy without destination data. Stage new test files first. With the
-optional sample installed, `npm run test:example` checks that specific itinerary
+optional sample installed, `npm run test:example` checks the reviewed itineraries
 separately. See [product test cases and failure classifications](docs/product-tests.md).
 
 ## Try the prototype

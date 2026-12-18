@@ -1,0 +1,145 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { addExpense, addVisit, createTrip, toBackup } from '../src/domain/trips.mjs';
+import { mergeData } from '../src/domain/route-data.mjs';
+import * as templates from '../src/domain/copy-template.mjs';
+import { validateTemplate } from '../src/domain/template.mjs';
+import { readTemplate } from '../src/integrations/templates.mjs';
+import { sample } from './client-fixture.mjs';
+
+const credit = 'Walking group';
+const community = {
+  schemaVersion: 3, kind: 'itinerary-template', title: 'Coast walks', attribution: credit,
+  days: [
+    { offset: 0, stops: [{ kind: 'meal', name: 'Café', city: 'Port' }] },
+    { offset: 1, stops: [{ kind: 'visit', name: 'West hill', city: '' }] },
+  ],
+};
+const file = input => new Blob([typeof input === 'string' ? input : JSON.stringify(input)]);
+const read = input => readTemplate(file(input));
+const startDate = '2032-02-28';
+
+test('version 3 imports only scheduled public fields and starts fresh on every copy', async () => {
+  const source = await read(community);
+  assert.deepEqual(validateTemplate(source), community);
+  const a = templates.copyTemplate(source, { startDate, participants: ['One'], destination: 'Village' });
+  const b = templates.copyTemplate(source, { startDate });
+  const ids = trip => [trip.tripId, trip.currentVersionId, ...trip.participants.map(person => person.id),
+    ...trip.days.flatMap(day => [day.dayId, ...day.visits.flatMap(visit => [visit.visitId, visit.placeId])])];
+  const both = [...ids(a), ...ids(b)];
+  assert.equal(new Set(both).size, both.length);
+  assert.deepEqual(a.days.map(day => day.date), [startDate, '2032-02-29']);
+  assert.deepEqual(a.days.flatMap(day => day.visits.map(stop => [stop.name, stop.city, stop.location, stop.note, stop.estimateMinor])),
+    [['Café', 'Port', '', '', null], ['West hill', 'Village', '', '', null]]);
+  assert.equal(a.title, community.title);
+  assert.deepEqual(a.expenses, []);
+  assert.deepEqual(a.participants.map(item => item.name), ['One']);
+  assert.equal(a.routeData.stops[0].meal, true);
+  assert.ok(!JSON.stringify(toBackup(a)).includes(credit));
+  assert.deepEqual(source, community);
+  for (const bad of ['', '2031-02-29', '2032-04-31', '2032-10-4', '9999-12-31']) {
+    assert.throws(() => templates.copyTemplate(source, { startDate: bad }));
+  }
+});
+
+test('unknown versions, private fields, hidden records and duplicate identities never reach preview', async () => {
+  for (const edit of [
+    value => { value.schemaVersion = 4; }, value => { delete value.attribution; }, value => { value.attribution = ''; },
+    value => { value.attribution = 'x'.repeat(101); }, value => { value.title = 'x'.repeat(151); },
+    value => { value.days[0].stops[0].city = 'x'.repeat(151); },
+    value => { value.days[0].stops[0].name = 'x'.repeat(201); },
+    value => { value.days[0].stops[0].kind = 'booking'; },
+    value => { value.days[1].offset = 0; }, value => { value.days = []; },
+    value => { for (const day of value.days) day.stops = []; },
+    value => { for (const day of value.days) day.stops[0].visitId = 'reused'; },
+    value => { for (const day of value.days) day.dayId = 'reused'; },
+    value => { value.days[0].date = '2033-02-29'; },
+    value => { value.days[0].stops[0].estimateMinor = 2; },
+  ]) {
+    const bad = structuredClone(community);
+    edit(bad);
+    await assert.rejects(read(bad), TypeError);
+  }
+  for (const key of ['id', 'tripId', 'grants', 'access', 'travelers', 'reservations', 'notes', 'actuals', 'permissions', 'payments', 'private']) {
+    for (const target of [input => input, input => input.days[0], input => input.days[0].stops[0]]) {
+      const bad = structuredClone(community);
+      target(bad)[key] = 'Hidden';
+      await assert.rejects(read(bad), TypeError);
+    }
+  }
+  const duplicate = JSON.stringify(sample).replace('"title":', '"ti\\u0074le":"Hidden","title":');
+  await assert.rejects(read(duplicate), TypeError);
+  await assert.rejects(read(' '.repeat(1024 * 1024 + 1)), RangeError);
+});
+
+test('all versions screen public labels before display, including credit, topic, area, city and meal names', async () => {
+  const legacy = { schemaVersion: 2, kind: community.kind, title: 'Saved itinerary', days: community.days };
+  const cases = [
+    [sample, v => v], [sample, v => v.days[0], 'area'], [sample, v => v.days[0].stops[0], 'name'],
+    [legacy, v => v.days[0].stops[0], 'city'], [community, v => v, 'attribution'],
+    [community, v => v], [community, v => v.days[0].stops[0], 'name'], [community, v => v.days[0].stops[0], 'city'],
+  ];
+  for (const text of [
+    ['owner', 'example.invalid'].join('@'), 'person＠example.invalid', 'Name\u202eHidden', 'Name\u200bHidden',
+    'https://example.invalid', 'mailto:visitor', 'Tel: 555 0101', '123 456 7890', '２０３５-０２-２８',
+    ['Booking code', 'TEST999'].join(': '), ['Reservation ref', 'TEST1234'].join(' '), 'Line\nTwo',
+    'javascript:alert(1)', 'example.invalid/path',
+  ]) {
+    for (const [fixture, target, field = 'title'] of cases) {
+      const bad = structuredClone(fixture);
+      target(bad)[field] = text;
+      await assert.rejects(read(bad), TypeError);
+    }
+  }
+  const literal = '<i>Community stop</i>';
+  assert.equal((await read({ ...sample, title: literal })).title, literal);
+});
+
+test('export omits identity, prices, dates, precise places and private fields, and flags unsafe labels for review', () => {
+  let trip = createTrip({ title: 'Private title', participants: ['Traveler One'], currency: 'EUR',
+    startDate, endDate: '2032-02-29', destinations: ['Private address'] });
+  const { dayId } = trip.days[0];
+  trip = addVisit(trip, dayId, { name: 'Café', location: 'Private location', city: 'Port', note: 'Private note',
+    estimateMinor: 9198, time: '12:30', timeZone: 'UTC' });
+  trip = addVisit(trip, dayId, { name: 'Meet Traveler One', city: 'Public town' });
+  trip = addVisit(trip, dayId, { name: 'Walk', city: ['owner', 'example.invalid'].join('@') });
+  trip = addExpense(trip, dayId, { description: 'Private charge', amountMinor: 1808 });
+  trip.routeData = mergeData(undefined, { stops: [{ visitId: trip.days[0].visits[0].visitId, meal: true }] });
+  const original = structuredClone(trip);
+  const draft = templates.templateDraft(trip);
+  assert.equal(draft.days[0].stops[1].name, '');
+  assert.equal(draft.days[0].stops[2].city, '');
+  assert.doesNotMatch(JSON.stringify(draft), /Private|Traveler One|@|9198|1808|2032-|UTC|12:30|visitId|tripId/);
+  const rows = draft.days[0].stops;
+  const input = { title: 'Walks', attribution: credit, days: [[rows[0], null, { ...rows[2], name: 'Dunes' }], []] };
+  const exported = templates.communityTemplate(trip, input);
+  assert.deepEqual(exported, { schemaVersion: 3, kind: community.kind, title: 'Walks', attribution: credit,
+    days: [{ offset: 0, stops: [{ kind: 'meal', name: 'Café', city: 'Port' }, { kind: 'visit', name: 'Dunes', city: '' }] },
+      { offset: 1, stops: [] }] });
+  assert.throws(() => templates.communityTemplate(trip, { ...input, attribution: 'Traveler One' }), TypeError);
+  assert.throws(() => templates.communityTemplate(trip, { ...input, title: 'Private title' }), TypeError);
+  assert.throws(() => templates.communityTemplate(trip, { ...input, days: [[null, null, null], []] }), TypeError);
+  assert.deepEqual(trip, original);
+});
+
+test('known booking and note text are cleared even inside a label, while a short traveler name cannot hide an unrelated word', () => {
+  let trip = createTrip({ title: 'Group', participants: ['Al'], relativeDays: 1 });
+  const day = trip.days[0].dayId;
+  trip = addVisit(trip, day, { name: 'Palace', note: 'Secret meeting' });
+  trip = addVisit(trip, day, { name: 'Hotel entry ABCDEF' });
+  trip = addVisit(trip, day, { name: 'Private walk · Secret meeting' });
+  trip = addVisit(trip, day, { name: 'Meet Al' });
+  const data = templates.templateDraft({ ...trip, reservations: [{ providerReference: 'ABCDEF' }] });
+  assert.deepEqual(data.days[0].stops.map(row => row.name), ['Palace', '', '', '']);
+  assert.ok(data.redacted);
+});
+
+test('a template cannot conceal dates, street addresses, private paths or contact fragments as public text', async () => {
+  for (const text of ['42 Example Street', '200 East Gate Rd', 'Calle Mayor 8', '01/02/34',
+    ['user', 'laptop'].join('@'), ['file', ':///notes'].join(''), 'Room #431', 'PNR ABCDEF', 'Address: hidden']) {
+    await assert.rejects(read({ ...community, title: text }), TypeError);
+  }
+  const malformed = Buffer.from(JSON.stringify(community));
+  malformed[malformed.indexOf('Coast walks')] = 0xff;
+  await assert.rejects(readTemplate(new Blob([malformed])), TypeError);
+});

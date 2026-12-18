@@ -1,26 +1,95 @@
-import { requiredText, requireFields } from './validation.mjs';
+import { requireFields } from './validation.mjs';
 
 function check(condition) {
   if (!condition) throw new TypeError('Invalid itinerary template.');
 }
 
-// Both the package builder and the local preview accept the same JSON shape.
+export function hasContactDetails(value) {
+  if (/\S+@\S+|(?:https?:\/\/|www\.)/i.test(value)) return true;
+  // Don't join digits across complete calendar dates. Keep the delimiters
+  // so a neighboring phone number is still tested in its entirety.
+  const text = value.replace(/(?<![\d+-])\b\d{4}-\d{2}-\d{2}\b(?!-\d)/g, date => {
+    const instant = new Date(date + 'T00:00:00Z');
+    return Number.isFinite(instant.getTime()) && instant.toISOString().startsWith(date) ? 'date' : date;
+  });
+  return /(?:\d[\s().+-]*){9,}/.test(text);
+}
+
+// Local files bypass the build's privacy check. Reject obvious contact or
+// reservation details even when they appear inside an allowed label.
+export function publicLabel(value) {
+  if (hasContactDetails(value)
+      || /\b(?:booking|reservation|confirmation|pnr)\s+(?=[a-z\d-]*\d)[a-z\d-]{5,}\b/i.test(value)
+      || /\b(?:booking|reservation|confirmation|pnr)\s*(?:code|ref(?:erence)?|id|number)?\s*[:#=-]\s*[\w-]{4,}/i.test(value)) {
+    throw new TypeError('Remove contact, link or booking details from the template before copying.');
+  }
+  return value.trim();
+}
+
+// All public labels are text, including credit. No link, markup or file
+// contents are interpreted. Screen the normalized form without rewriting it.
+export function templateLabel(value, limit, optional = false) {
+  check(typeof value === 'string' && value.length <= limit && (optional || value.trim()));
+  const plain = value.normalize('NFKC');
+  if (/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(plain)
+      || /@|[a-z]+:\/\/|\b(?:mailto|javascript|tel|data|file|https?):|\b[\w-]+[.][a-z]{2,}\b/i.test(plain)
+      || /\b(?:booking|reservation|confirmation|pnr|record locator|reserva|confirmación|passport|pasaporte)\b[ #:=_-]+.*\d/iu.test(plain)
+      || /\b(?:api[ _-]?key|password|access[ _-]?token|secret|contraseña)\s*[:=]/iu.test(plain)
+      || /\b(?:PNR|record locator|booking code|confirmation code)\s+[a-z0-9-]{4,}\b/i.test(plain)
+      || /\b(?:address|dirección|room|habitación)\s*[:#]/iu.test(plain)
+      || /\b\d{1,6}\s+[\p{L} .'-]{1,80}\b(?:street|road|avenue|boulevard|lane|drive|court|st|rd|ave|blvd|ln|ct)\b/iu.test(plain)
+      || /\b(?:calle|avenida|paseo|carrera)\s+[\p{L} .'-]{1,80}\d/iu.test(plain)
+      || /\b\d{1,4}[./-]\d{1,2}[./-]\d{1,4}\b/u.test(plain)
+      || /(?:^|\s)(?:[a-z]:[\\/]|\/(?:users|home|private|var|tmp)\/)/iu.test(plain)
+      || plain.replace(/\P{Nd}/gu, '').length >= 7) {
+    throw new TypeError('Remove contact, link or booking details from the template before copying.');
+  }
+  publicLabel(plain);
+  return value.trim();
+}
+
 export function validateTemplate(value) {
-  requireFields(value, ['schemaVersion', 'kind', 'title', 'currency', 'exampleOnly', 'days']);
-  check(value.kind === 'itinerary-template' && value.schemaVersion === 1 && value.exampleOnly === true);
-  requiredText(value.title, 150);
-  check(Intl.supportedValuesOf('currency').includes(value.currency));
-  check(Array.isArray(value.days) && value.days.length > 0);
+  const version = value?.schemaVersion;
+  check(value?.kind === 'itinerary-template' && [1, 2, 3].includes(version));
+  const priced = version === 1;
+  requireFields(value, ['schemaVersion', 'kind', 'title', 'days',
+    ...(priced ? ['currency', 'exampleOnly'] : version === 3 ? ['attribution'] : [])]);
+  templateLabel(value.title, 150);
+  if (priced) check(value.exampleOnly === true && Intl.supportedValuesOf('currency').includes(value.currency));
+  if (version === 2) check(value.title === 'Saved itinerary');
+  if (version === 3) templateLabel(value.attribution, 100);
+  check(Array.isArray(value.days) && value.days.length > 0 && value.days.length <= 36600);
+  let count = 0;
   for (const [offset, day] of value.days.entries()) {
-    requireFields(day, ['offset', 'area', 'stops']);
+    requireFields(day, priced ? ['offset', 'area', 'stops'] : ['offset', 'stops']);
     check(day.offset === offset && Array.isArray(day.stops));
-    requiredText(day.area, 150);
+    if (priced) templateLabel(day.area, 150);
     for (const stop of day.stops) {
-      requireFields(stop, ['kind', 'name', 'estimateMinor']);
+      requireFields(stop, ['kind', 'name', priced ? 'estimateMinor' : 'city']);
       check(['visit', 'meal'].includes(stop.kind));
-      requiredText(stop.name, 200);
-      check(Number.isSafeInteger(stop.estimateMinor) && stop.estimateMinor >= 0);
+      templateLabel(stop.name, 200);
+      if (priced) check(Number.isSafeInteger(stop.estimateMinor) && stop.estimateMinor >= 0);
+      else templateLabel(stop.city, 150, true);
+      count++;
     }
   }
+  check(version !== 3 || count > 0);
   return value;
+}
+
+// JSON.parse keeps only the final occurrence of a key. Reject repeated
+// fields, including escaped spellings, before accepting any file as public.
+export function parseTemplate(text) {
+  const data = JSON.parse(text);
+  const objects = [];
+  for (const [token] of text.matchAll(/"(?:[^"\\]|\\.)*"\s*:?|[{}]/g)) {
+    if (token === '{') objects.push(new Set());
+    else if (token === '}') objects.pop();
+    else if (token.endsWith(':')) {
+      const name = JSON.parse(token.slice(0, -1));
+      check(!objects.at(-1).has(name));
+      objects.at(-1).add(name);
+    }
+  }
+  return validateTemplate(data);
 }

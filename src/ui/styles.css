@@ -398,3 +398,7 @@ select:not(#language, #trip-controls select) {
 }
 label .full-value { order: 1; color: #48675f; font-size: .9375rem; font-weight: 400; }
 .full-value::after { content: attr(data-value); }
+
+.template-summary { padding: 16px; border-radius: 12px; background: #eef3ed; overflow-wrap: anywhere; }
+.template-summary h3 { margin-top: 0; }
+.template-summary p:last-child { margin-bottom: 0; }

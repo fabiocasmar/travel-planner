@@ -3,7 +3,7 @@ import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { privateCategories } from './privacy-rules.mjs';
-import { validateTemplate } from '../src/domain/template.mjs';
+import { parseTemplate } from '../src/domain/template.mjs';
 
 const modules = [
   'i18n/language.mjs', 'i18n/planner.mjs', 'i18n/domain.mjs',
@@ -54,10 +54,13 @@ const hostedModules = new Set([
   ...hostedAliases.values(), 'storage/cloud.mjs', 'storage/cloud-private.mjs', '../cloud/sync/invitations.mjs',
 ]);
 const assets = ['index.html', 'icon.svg', 'landscape.svg', 'styles.css'];
-const example = {
-  path: 'examples/new-york/template.json',
-  label: 'View New York example',
-};
+// The first entry remains the named, priced example. No directory scan:
+// every companion is explicitly allowed and pinned by the release audit.
+export const examplePaths = Object.freeze([
+  'examples/new-york/template.json',
+  'examples/harbor/template.json',
+  'examples/highlands/template.json',
+]);
 
 function read(root, name) {
   const path = join(root, name);
@@ -113,17 +116,25 @@ export async function buildClient(directory, { withExample = false, hosted = fal
   });
   files.set('app.js', checkCore(result.outputFiles[0].text));
 
-  const included = withExample && existsSync(join(root, example.path));
+  const included = withExample && existsSync(join(root, examplePaths[0]));
   if (included) {
-    const data = validateTemplate(JSON.parse(read(root, example.path)));
-    const json = JSON.stringify(data);
-    if (privateCategories(json).length) throw new Error('Private data in example.');
+    const templates = [];
+    for (const path of examplePaths) {
+      if (!existsSync(join(root, path))) continue;
+      const text = read(root, path);
+      if (Buffer.byteLength(text) > 1024 * 1024 || privateCategories(text).length) {
+        throw new Error('Private data or oversized example.');
+      }
+      const data = parseTemplate(text);
+      if (data.schemaVersion !== (path === examplePaths[0] ? 1 : 3)) throw new Error('Unexpected example version.');
+      templates.push(data);
+    }
     // Classic scripts load from disk without a server or cross-origin fetch.
-    files.set('example.js', 'document.currentScript.template = ' + json + ';\n');
+    files.set('example.js', 'document.currentScript.templates = ' + JSON.stringify(templates) + ';\n');
   }
   files.set('index.html', files.get('index.html')
     .replace('{{example}}', String(included))
-    .replace('{{exampleLabel}}', included ? example.label : ''));
+    .replace('{{exampleLabel}}', included ? 'View New York example' : ''));
 
   if (hosted) {
     files.set('index.html', files.get('index.html')
