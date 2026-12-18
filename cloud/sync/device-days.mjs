@@ -2,6 +2,7 @@ import { syncRequest } from './client.mjs';
 import { confirmSavedSignOut, daysCache, daysKey, deviceDays, lifetime, reconcileDays, removalControl, sameGrant } from './offline.mjs';
 
 const files = ['saved.html', 'saved.mjs', 'offline.mjs', 'client.mjs', 'style.css',
+  'domain/today.mjs', 'ui/today.mjs',
   'i18n/language.mjs', 'i18n/shared.mjs', 'i18n/domain.mjs'];
 
 // Cache only fixed, non-personal reader resources after explicit opt-in.

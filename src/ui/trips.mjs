@@ -9,7 +9,8 @@ import { checklist } from './checklist.mjs';
 import { renderReservations } from './reservations.mjs';
 import { briefButton } from './brief.mjs';
 import { createReview } from './proposals.mjs';
-import { renderWeather } from './weather.mjs';
+import { renderWeather, todayWeather } from './weather.mjs';
+import { todayCard } from './today.mjs';
 import { renderRoute } from './routes.mjs';
 import { tripOverview } from '../domain/overview.mjs';
 import { renderOverview } from './overview.mjs';
@@ -19,7 +20,7 @@ import { copyName, inspectDuplicate } from '../domain/ideas.mjs';
 import { preparation } from '../domain/checklist.mjs';
 import { expenseForm, renderLedger } from './ledger.mjs';
 import { visitForm, renderPending, renderVisitTools } from './visits.mjs';
-import { editVisit, upcomingVisits } from '../domain/visits.mjs';
+import { confirmVisit, editVisit, upcomingVisits } from '../domain/visits.mjs';
 import { renderDirections } from './transport.mjs';
 import { parseAmount } from '../domain/trips.mjs';
 import { button, decimal, editor, el, field, money, select } from './controls.mjs';
@@ -80,6 +81,18 @@ function section(heading, action) {
 // A system back gesture can dismiss the dialog before the write returns.
 // Keep the lock on the source across day changes and trips opened meanwhile.
 const pendingCopies = new Set();
+
+// A new load of the same revision must join its in-flight visit. Once
+// settled, keep a failure only through redraws of that loaded trip.
+const pendingVisits = new Map();
+const visitStates = new WeakMap();
+function visitState(trip) {
+  const pending = pendingVisits.get(trip.tripId);
+  const state = pending?.revision === trip.revision ? pending
+    : visitStates.get(trip) ?? { revision: trip.revision };
+  visitStates.set(trip, state);
+  return state;
+}
 
 function copyAction(container, trip, duplicate) {
   const id = trip.tripId;
@@ -246,6 +259,33 @@ export function showTrip(container, trip, index, { home, save, duplicate, remove
     settings.append(el('small', t('Backups preserve reservation status and payments. Provider confirmation codes stay ') + site.privateLocation + '.'));
   }
   container.replaceChildren(toolbar, el('p', summary.filter(Boolean).join('  ·  '), 'summary'));
+  const completion = visitState(trip);
+  container.append(todayCard(trip, {
+    completion,
+    weather: (plan, now) => todayWeather(trip, plan, now),
+    complete({ stop, clock }) {
+      const next = confirmVisit(trip, stop.visitId, { actualDate: clock.date });
+      pendingVisits.set(trip.tripId, completion);
+      return save(next, () => Number(container.querySelector('select[name=day]')?.value ?? index)).finally(() => {
+        if (pendingVisits.get(trip.tripId) === completion) pendingVisits.delete(trip.tripId);
+      });
+    },
+    completionFailure(error) {
+      // Never resubmit an obsolete revision or the same rejected payload.
+      // Reopen from storage first so a second tap uses the latest stop.
+      const reopen = () => button(t('Reload trip'), () => openTrip(trip.tripId));
+      if (error?.code === 'TRIP_CHANGED' || error?.status === 409) {
+        return { reopen: reopen(), message: t('This trip changed elsewhere. Reopen the trip and try again.') };
+      }
+      if (site.mode === 'local' && error?.code === 'TRIP_STORAGE_ABORT') {
+        return { retry: true, message: t('Visit not saved. Check your device storage and try again.') };
+      }
+      if ((site.mode === 'local' || [403, 413, 422].includes(error?.status)) && error?.message?.trim()) {
+        return { reopen: reopen(), message: feedback(error.message) };
+      }
+      return { reopen: reopen() };
+    },
+  }));
   const overview = tripOverview(trip);
   container.append(renderOverview(trip, overview, {
     index, save, editBudget: () => tripForm(trip, false, next => save(next, index)).elements.budget.focus(),

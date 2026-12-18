@@ -3,6 +3,18 @@
   const main = document.querySelector('main');
   const standalone = matchMedia('(display-mode: standalone)');
   if (!main) return;
+  // Older cached readers remove the selection without knowing about the
+  // optional timing entry. A current login or planner page can retire it.
+  function forgetOrphans() {
+    for (const key of ['travel-planner:single-day:v1', 'travel-planner:selected-days:v2']) {
+      try {
+        if (localStorage.getItem(key + ':approach') !== null && localStorage.getItem(key) === null) {
+          localStorage.removeItem(key + ':approach');
+        }
+      } catch { /* The planner remains usable when device storage is blocked. */ }
+    }
+  }
+  forgetOrphans();
   // The host returns the root sign-in page only without a live session.
   // Reopening the installed icon online goes to the planner, which must
   // reconcile even when the traveler does not reopen the shared page.
@@ -58,6 +70,7 @@
           const backwards = previous - now > 300000;
           if (revoked || backwards || !Number.isSafeInteger(record.savedAt) || now - record.savedAt >= 86400000) {
             localStorage.removeItem(key);
+            try { localStorage.removeItem(key + ':approach'); } catch { /* Optional display estimates. */ }
             localStorage.removeItem(key + ':clock');
             if (window.caches) void caches.delete('travel-planner-reader-v2').catch(() => {});
             if (revoked) return report(record.sealed ? 'denied-sealed' : 'denied', false);
@@ -97,6 +110,9 @@
   }
   window.addEventListener('online', resumeSavedDays);
   window.addEventListener('storage', event => {
+    if (event.newValue === null && ['travel-planner:single-day:v1', 'travel-planner:selected-days:v2'].includes(event.key)) {
+      forgetOrphans();
+    }
     if (!event.key || event.key === 'travel-planner:selected-days:v2') days.remove();
   });
   let invitation, installed = false;

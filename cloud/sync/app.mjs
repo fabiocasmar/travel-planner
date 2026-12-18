@@ -1,4 +1,5 @@
 import { calendarDate, decimalInput, decimalText, feedback, money, t, watchValues } from './i18n/language.mjs';
+import { todayCard } from './ui/today.mjs';
 import { baseOf, createSyncClient } from './client.mjs';
 import { parseAmount, sharedPayment } from './money.mjs';
 import { renderSchedule, scheduleDraft, travelDetails } from './itinerary.mjs';
@@ -859,6 +860,21 @@ function renderPage() {
   const scenario = trip.selectedScenario;
   if (scenario) summary.append(el('small', t('Scenario ') + scenario.scenarioId + ' · ' + scenario.revisionId));
   const editable = role !== 'viewer' && !state.pending && !draft;
+  // The same caveat applies to every stop without reservation access.
+  // Never identify which stop might have a private booking.
+  const pending = state.pending?.operation;
+  const queued = pending?.type === 'complete' && !['conflict', 'rejected'].includes(phase)
+    ? [{ visitId: pending.visitId, actualDate: pending.actualDate }] : [];
+  // Only Today can advance a saved stop optimistically. Keep the trip,
+  // full itinerary and confirmed facts unchanged until the host replies.
+  const facts = trip.offlineDay ? [...trip.visitFacts, ...queued] : trip.visitFacts;
+  summary.append(todayCard({ ...trip, visitFacts: facts, itineraryOnly: !Array.isArray(trip.reservations) }, {
+    offline: Boolean(trip.offlineDay || phase === 'offline'), queued,
+    queueState: 'automatic',
+    complete: editable && (phase === 'confirmed' || trip.offlineDay)
+      ? ({ stop, clock }) => client.apply({ type: 'complete', visitId: stop.visitId, actualDate: clock.date })
+      : undefined,
+  }));
   if (editable && !trip.offlineDay) {
     summary.append(reviewFile());
     if (trip.undo) {

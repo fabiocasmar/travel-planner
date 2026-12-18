@@ -23,17 +23,26 @@ function project({ scope, role, trip }, dayId) {
   check(['owner', 'editor', 'viewer'].includes(role));
   const selected = trip.days.find(day => day.dayId === dayId);
   check(id(dayId) && selected && date(selected.date) && counter(selected.offset));
-  const visits = selected.visits.map(({ visitId, name, location = '', time = '', timeZone: zone = '', fixed = false }) => {
-    check(id(visitId) && [name, location, time, zone].every(text) && typeof fixed === 'boolean');
-    return { visitId, name, location, time, timeZone: zone, fixed };
+  const visits = selected.visits.map(({ visitId, name, location = '', time = '', timeZone: visitZone = '', zone: inferred, fixed = false, lead }) => {
+    check(id(visitId) && [name, location, time, visitZone].every(text) && typeof fixed === 'boolean');
+    // Compare inferred clocks in the same form the timing cache restores.
+    // The explicit stop clock is part of the original queued visit.
+    const zone = !visitZone && advisoryZone(inferred);
+    // Keep only the bounded duration of the approach. A saved day has
+    // no current booking status, private origin, fare or transfer matrix.
+    return { visitId, name, location, time, timeZone: visitZone, fixed, ...(zone && { zone }),
+      ...(counter(lead) && lead <= 1440 && { lead }) };
   });
   const day = { dayId, offset: selected.offset, date: selected.date, visits };
+  const zone = !visits.length && advisoryZone(selected.timeZone);
+  if (zone) day.timeZone = zone;
   const ids = new Set(visits.map(v => v.visitId));
   const visitFacts = trip.visitFacts.filter(f => ids.has(f.visitId)).map(({ visitId, actualDate }) => {
     check(date(actualDate));
     return { visitId, actualDate };
   });
-  return { scope, role, trip: { tripId, title, ...version(trip), days: [day], visitFacts } };
+  return { scope, role, trip: { tripId, title, ...version(trip), days: [day], visitFacts,
+    ...(trip.completed === true && { completed: true }) } };
 }
 
 function allowed(pending, { trip, role }) {
@@ -46,21 +55,28 @@ function allowed(pending, { trip, role }) {
 }
 
 export function offlineStore(storage, clock = Date.now) {
+  dropOrphanTiming(storage);
   function clear() {
     storage.removeItem(storageKey);
+    dropTiming(storage, storageKey);
   }
   function read() {
     try {
       const raw = storage.getItem(storageKey);
-      if (!raw) return null;
+      if (!raw) {
+        dropTiming(storage, storageKey);
+        return null;
+      }
       const saved = JSON.parse(raw);
       const { savedAt, dayId } = saved;
       const age = clock() - savedAt;
       check(counter(savedAt) && age >= 0 && age < dayMs);
       const snapshot = project(saved.snapshot, dayId);
       const pending = allowed(saved.pending, snapshot);
-      check(JSON.stringify({ savedAt, dayId, snapshot, pending }) === raw);
-      return { savedAt, dayId, snapshot, pending, ageMinutes: Math.floor(age / 60000) };
+      const value = { savedAt, dayId, snapshot, pending };
+      check(!snapshot.trip.completed && JSON.stringify(value) === raw);
+      addTiming(storage, value, storageKey);
+      return { ...value, ageMinutes: Math.floor(age / 60000) };
     } catch {
       clear();
       return null;
@@ -69,7 +85,7 @@ export function offlineStore(storage, clock = Date.now) {
   function save(input, dayId) {
     check(!read()?.pending);
     const snapshot = project(input, dayId);
-    storage.setItem(storageKey, JSON.stringify({ savedAt: clock(), dayId, snapshot, pending: null }));
+    writeSelection(storage, { savedAt: clock(), dayId, snapshot, pending: null }, storageKey);
   }
   return {
     clear, read, save,
@@ -88,7 +104,7 @@ export function offlineStore(storage, clock = Date.now) {
       if (current.pending && current.pending.key !== (input?.key ?? acknowledgedKey)) return;
       const pending = allowed(input, snapshot);
       if (input && !pending) return;
-      storage.setItem(storageKey, JSON.stringify({ savedAt, dayId, snapshot, pending }));
+      writeSelection(storage, { savedAt, dayId, snapshot, pending }, storageKey);
     },
   };
 }
@@ -128,8 +144,89 @@ function batch(snapshot, key, entries) {
   return { key, base: version(trip), operation: { type: 'completeOffline', completions } };
 }
 
+// Older readers reject extra fields in either visit queue. Keep trip
+// completion, durations and inferred clocks in separate storage. A missing,
+// mismatched or full cache cannot invalidate a visit.
+// A previous cached reader may have removed the original record without
+// knowing about timing entries. Clean both formats on the next launch.
+function dropOrphanTiming(storage) {
+  for (const slot of [storageKey, daysKey]) {
+    try {
+      if (storage.getItem(slot + ':approach') !== null && storage.getItem(slot) === null) dropTiming(storage, slot);
+    } catch { /* A blocked store cannot be read or cleaned here. */ }
+  }
+}
+
+function dropTiming(storage, key = daysKey) {
+  try { storage.removeItem(key + ':approach'); } catch { /* Optional display estimates. */ }
+}
+
+function advisoryZone(value) {
+  if (!value || typeof value !== 'string' || value.length > 100 || /^[+-]/.test(value)) return null;
+  try { return new Intl.DateTimeFormat('en', { timeZone: value }).resolvedOptions().timeZone; }
+  catch { return null; }
+}
+
+function canonical(value, estimates) {
+  return JSON.stringify(value, (key, data) => {
+    if (key === 'completed') return undefined;
+    if (key === 'days') return data.map(({ timeZone, ...day }) => day);
+    if (key !== 'visits') return data;
+    // An explicit stop timeZone belongs to the original queue.
+    return data.map(({ lead, zone, ...stop }) => {
+      estimates?.push([lead ?? null, advisoryZone(zone)]);
+      return stop;
+    });
+  });
+}
+
+function writeSelection(storage, value, slot = daysKey, previous) {
+  const estimates = [];
+  const record = canonical(value, estimates);
+  // A timing-only repair must not rewrite the authoritative selection.
+  if (record !== previous) storage.setItem(slot, record);
+  const zones = value.snapshot.trip.days.map(day => day.visits.length ? null : advisoryZone(day.timeZone));
+  const hasZones = zones.some(Boolean);
+  const completed = value.snapshot.trip.completed === true;
+  if (!completed && !hasZones && !estimates.some(([lead, inferred]) => lead !== null || inferred)) return dropTiming(storage, slot);
+  try {
+    storage.setItem(slot + ':approach', JSON.stringify({
+      selection: value.selection ?? value.savedAt, revision: value.snapshot.trip.revision, estimates,
+      ...(hasZones && { zones }), ...(completed && { completed }),
+    }));
+  } catch { dropTiming(storage, slot); }
+}
+
+function addTiming(storage, value, slot = daysKey) {
+  try {
+    const saved = JSON.parse(storage.getItem(slot + ':approach'));
+    if (!saved || saved.selection !== (value.selection ?? value.savedAt)
+        || saved.revision !== value.snapshot.trip.revision) return;
+    const { days } = value.snapshot.trip;
+    const visits = days.flatMap(day => day.visits);
+    const { estimates, zones } = saved;
+    if (!Array.isArray(estimates) || estimates.length !== visits.length || !estimates.every(row =>
+      Array.isArray(row) && row.length === 2 && (row[1] === null || typeof row[1] === 'string')
+      && (row[0] === null || (counter(row[0]) && row[0] <= 1440)))) return;
+    if (saved.completed === true) value.snapshot.trip.completed = true;
+    if (Array.isArray(zones) && zones.length === days.length) {
+      days.forEach((day, i) => {
+        const zone = !day.visits.length && advisoryZone(zones[i]);
+        if (zone) day.timeZone = zone;
+      });
+    }
+    visits.forEach((stop, i) => {
+      const [lead, inferred] = estimates[i];
+      const zone = advisoryZone(inferred);
+      if (zone && !stop.timeZone) stop.zone = zone;
+      if (lead !== null) stop.lead = lead;
+    });
+  } catch { /* An unavailable estimate must never block an existing queue. */ }
+}
+
 export function deviceDays(storage, clock = Date.now) {
-  const write = value => storage.setItem(daysKey, JSON.stringify(value));
+  dropOrphanTiming(storage);
+  const write = value => writeSelection(storage, value);
   // A second pair of timestamps leaves the serialized request and retry
   // key untouched. Never mark a different selection as recently observed.
   const checkKey = daysKey + ':clock';
@@ -145,12 +242,15 @@ export function deviceDays(storage, clock = Date.now) {
       storage.removeItem(daysKey);
       storage.removeItem(checkKey);
     }
-    finally { dropReader(); }
+    finally { dropTiming(storage); dropReader(); }
   }
   let expiry;
   function read() {
     const raw = storage.getItem(daysKey);
-    if (raw == null) return null;
+    if (raw == null) {
+      dropTiming(storage);
+      return null;
+    }
     // A selection written by another tab supersedes any earlier expiry.
     expiry = undefined;
     try {
@@ -170,7 +270,8 @@ export function deviceDays(storage, clock = Date.now) {
       check(typeof sealed === 'boolean' && typeof conflict === 'boolean' && (pending || (!sealed && !conflict)));
       const value = { selection, savedAt, snapshot, pending, sealed, conflict };
       if (['signin', 'different', 'elsewhere', 'permissions'].includes(data.paused)) value.paused = data.paused;
-      check(JSON.stringify(value) === raw);
+      check(!snapshot.trip.completed && JSON.stringify(value) === raw);
+      addTiming(storage, value);
       if (now > last) {
         observed = [savedAt, now];
         // A quota error must not discard a pending visit. Keep the
@@ -190,12 +291,16 @@ export function deviceDays(storage, clock = Date.now) {
       if (!current || current.pending || current.paused) return;
       if (!sameMember(current, input) && !(input.role === 'viewer' && sameGrant(current, input))) return;
       const previous = current.snapshot.trip.revision;
-      // Viewer permissions can change without a new trip revision. Rebuild
-      // even at the same revision to drop lock flags from hidden bookings.
-      if (input.trip.revision < previous || (input.trip.revision === previous && input.role !== 'viewer')) return;
+      // A permission change or an older reader can leave lock flags or
+      // timing out of date even when the trip revision has not advanced.
+      if (input.trip.revision < previous) return;
       const snapshot = refreshed(current.snapshot.trip, input);
-      if (snapshot && JSON.stringify(snapshot) === JSON.stringify(current.snapshot)) return;
+      const before = JSON.stringify(current.snapshot);
+      if (snapshot && JSON.stringify(snapshot) === before) return;
       if (!this.replace(current, snapshot ? { ...current, snapshot } : null)) return 'changed';
+      // A full timing cache can refuse the repair. Retry on a later load,
+      // but only notify the reader if the visible projection changed.
+      if (snapshot && input.trip.revision === previous && JSON.stringify(read()?.snapshot) === before) return;
       return snapshot ? 'ready' : snapshot === null ? 'removed' : 'unavailable';
     },
     discard(current) {
@@ -217,9 +322,12 @@ export function deviceDays(storage, clock = Date.now) {
     // Compare the full queue, not just its key. A second tab can append
     // another visit while the first tab is checking its connection.
     replace(expected, next) {
-      if (JSON.stringify(read()) !== JSON.stringify(expected)) return false;
+      // An advisory entry can disappear between sealing and the receipt.
+      // Compare every authoritative field, including all queued operations.
+      const previous = canonical(expected);
+      if (canonical(read()) !== previous) return false;
       if (!next) clear();
-      else write(next);
+      else writeSelection(storage, next, daysKey, previous);
       return true;
     },
   };
@@ -255,7 +363,11 @@ function reviewable(current, snapshot) {
     const day = current.snapshot.trip.days.find(day => day.visits.some(row => row.visitId === visitId));
     const index = day.visits.findIndex(row => row.visitId === visitId);
     const latest = snapshot.trip.days.find(row => row.dayId === day.dayId);
-    return JSON.stringify(day.visits[index]) === JSON.stringify(latest?.visits[index]);
+    // Route durations and the route's default zone are advisory. A change
+    // to an explicit stop time zone still blocks a fresh confirmation.
+    const same = latest?.visits[index];
+    return same && ['visitId', 'name', 'location', 'time', 'timeZone', 'fixed']
+      .every(field => day.visits[index][field] === same[field]);
   });
 }
 
@@ -402,7 +514,11 @@ export function confirmSavedSignOut(t) {
 }
 
 export function forgetDeviceDays() {
-  try { localStorage.removeItem(daysKey); localStorage.removeItem(daysKey + ':clock'); } catch { /* Sign-out still needs to reach the host. */ }
+  try {
+    localStorage.removeItem(daysKey);
+    dropTiming(localStorage);
+    localStorage.removeItem(daysKey + ':clock');
+  } catch { /* Sign-out still needs to reach the host. */ }
   dropReader();
 }
 

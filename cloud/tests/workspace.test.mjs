@@ -1,4 +1,3 @@
-import { configureRoute } from '../../src/domain/routes.mjs';
 import { owner as ownerMessages } from '../../src/i18n/owner.mjs';
 import assert from 'node:assert/strict';
 import { shared as sharedMessages } from '../../src/i18n/shared.mjs';
@@ -19,11 +18,13 @@ import { test } from 'node:test';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getFirestore, Transaction, DocumentReference } from 'firebase-admin/firestore';
 import { addVisit, addExpense, createTrip, updateTrip } from '../../src/domain/trips.mjs';
-import { editVisit, moveVisit } from '../../src/domain/visits.mjs';
+import { confirmVisit, editVisit, moveVisit } from '../../src/domain/visits.mjs';
 import { makeProposal } from '../../src/domain/proposals.mjs';
+import { configureRoute } from '../../src/domain/routes.mjs';
 import { recordRefund, saveReservation } from '../../src/domain/reservations.mjs';
 import { setForecastSettings } from '../../src/domain/forecast.mjs';
 import { ledgerSummary, recordSettlement } from '../../src/domain/ledger.mjs';
+import { previewCharge, approveCharge } from '../../src/domain/reconciliation.mjs';
 import { baseOf } from '../plans.mjs';
 import { createEmulatorAccess } from '../access.mjs';
 import { createPilotHost } from '../pilot-host.mjs';
@@ -3401,7 +3402,7 @@ async function keepTwo(page, proxy) {
   const keys = await page.evaluate(async () => (await (await caches.open('travel-planner-reader-v2')).keys())
     .map(request => new URL(request.url).pathname));
   assert.ok(keys.includes('/shared/saved.html'));
-  assert.ok(keys.every(path => /^\/shared\/(?:saved[.]html|style[.]css|(?:client|offline|saved|i18n\/(?:language|shared|domain))[.]mjs)$/.test(path)));
+  assert.ok(keys.every(path => /^\/shared\/(?:saved[.]html|style[.]css|(?:client|offline|saved|(?:ui|domain)\/today|i18n\/(?:language|shared|domain))[.]mjs)$/.test(path)));
 }
 
 for (const engine of [chromium, webkit]) test(engine.name() + ' device days reopen offline, queue a visit and recover a lost commit once', async t => {
@@ -3478,7 +3479,16 @@ for (const engine of [chromium, webkit]) test(engine.name() + ' device days reop
   assert.deepEqual((await read()).pending, queued.pending);
   proxy.disconnected = false;
   await page.getByRole('button', { name: 'Sync now' }).tap();
-  await page.getByText('Visits confirmed', { exact: true }).waitFor();
+  // The reader may wait for up to 8 seconds for access and 20 more
+  // for the original write. Keep one tap and the exact receipt checks.
+  try {
+    await page.getByText('Visits confirmed', { exact: true }).waitFor({ timeout: 30000 });
+  } catch (error) {
+    const saved = await read();
+    const status = await page.locator('#message').innerText();
+    throw new Error('Receipt status ' + status + ', sealed ' + Boolean(saved?.sealed)
+      + ', pending ' + Boolean(saved?.pending), { cause: error });
+  }
   assert.equal((await read()).pending, null);
   assert.equal((await read()).sealed, false);
   assert.equal(await page.getByText(waiting, { exact: true }).count(), 0);
@@ -3613,12 +3623,13 @@ test('reader logout closes the other shared tab even if disconnected without a b
   assert.doesNotMatch(await live.locator('body').innerText(), /Coast|Seaside|Pier|Third day secret/);
 });
 
-async function queuedDevice(t) {
+async function queuedDevice(t, now) {
   const proxy = {};
   const fixture = await deviceCase(t, proxy);
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 320, height: 700 } });
+  if (now) await page.clock.setFixedTime(new Date(now));
   await keepTwo(page, proxy);
   proxy.disconnected = true;
   await page.goto(proxy.origin + '/shared/saved.html');
@@ -3968,7 +3979,7 @@ test('device grant explains the sign-in limit and disables completion during a l
 });
 
 for (const cause of ['selection', 'permissions']) test('offline return keeps the verified original days after ' + cause + ' and stops on revocation', async t => {
-  const device = await queuedDevice(t);
+  const device = await queuedDevice(t, '2039-01-11T08:00Z');
   const { page, proxy, editor, owner, guest, read, saved, load, revoke, advance } = device;
   if (cause === 'selection') {
     const other = await guestTrip(owner, 'Other destination');
@@ -3981,6 +3992,19 @@ for (const cause of ['selection', 'permissions']) test('offline return keeps the
   assert.doesNotMatch(await page.locator('body').innerText(), /Seaside|Pier|Other destination/);
   proxy.disconnected = true;
   await page.goto(proxy.origin + '/');
+  const card = page.locator('#mobile-today');
+  const prompt = cause === 'permissions' ? 'Visits queued. Sign in to sync.' : 'Visits queued. Open the saved trip to sync.';
+  await card.getByRole('status').waitFor();
+  await page.getByRole('button', { name: 'Complete Seaside' }).waitFor();
+  assert.equal(await card.getByRole('status').innerText(), prompt);
+  if (cause === 'permissions') {
+    assert.match(await page.locator('#message').innerText(), /Permissions changed. Sign in again/);
+    assert.doesNotMatch(await page.locator('body').innerText(), /select this trip|Open the saved trip to sync/);
+    await page.getByRole('link', { name: 'Sign in to sync' }).waitFor();
+  }
+  await page.locator('#language').selectOption('es');
+  assert.equal(await card.getByRole('status').innerText(), sharedMessages[prompt]);
+  await page.locator('#language').selectOption('en');
   await page.getByRole('button', { name: 'Complete Seaside' }).click();
   await page.getByText('Visit queued on this device', { exact: true }).waitFor();
   const stored = await read();
@@ -4028,6 +4052,296 @@ for (const screen of ['reader', 'login']) test('offline return reports clock rev
   assert.equal(await read(), null);
   assert.doesNotMatch(await page.locator('body').innerText(), /Seaside|Pier/);
   if (screen === 'reader') assert.deepEqual((await load()).visitFacts ?? [], []);
+});
+
+async function todayCase(t, proxy, firstMode = 'walking') {
+  const root = fileURLToPath(new URL('../../', import.meta.url));
+  const { client, ownerUid, guest, outsider, advance } = await setup(t, await buildClient(root, { hosted: true }), proxy);
+  const owner = client(), editor = client(), viewer = client();
+  await owner.login(ownerUid);
+  let trip = createTrip({ title: 'Town break', startDate: '2030-03-01', endDate: '2030-03-02', currency: 'EUR' });
+  const { dayId, date } = trip.days[0];
+  for (const [index, name] of ['Plaza', 'Quay', 'Tower'].entries()) {
+    trip = addVisit(trip, dayId, { name, location: index === 2 ? '' : 'Road ' + index, timeZone: 'Europe/Paris',
+      time: '0' + (7 + index) + ':00', durationMinutes: 10, mode: index === 0 ? firstMode : 'walking', note: 'Owner note' });
+  }
+  const [first, next] = trip.days[0].visits;
+  trip = configureRoute(trip, { days: [{ dayId, origin: 'Private origin' }],
+    stops: [{ visitId: next.visitId, bufferMinutes: 5 }],
+    legs: [{ dayId, fromId: first.visitId, toId: next.visitId, mode: 'walking', minutes: 20, estimateMinor: 8462 }] });
+  trip = saveReservation(trip, { visitId: first.visitId, dayId, date, time: '07:15', timeZone: 'Europe/Paris',
+    attendeeIds: [trip.participants[0].id], status: 'confirmed', deadline: '2030-02-01T11:30',
+    amountMinor: 3900, depositMinor: 0, penaltyMinor: 0, feeMinor: 0, providerReference: 'Private code', paymentIds: [] });
+  trip = addExpense(trip, dayId, { description: 'Breakfast', amountMinor: 715 });
+  trip = addExpense(trip, trip.days[1].dayId, { description: 'Other day', amountMinor: 909 });
+  trip = (await owner.json({ action: 'save', trip, expectedRevision: null })).trip;
+  const { tripId } = trip;
+  const grant = (uid, role, spending) => owner.json({ action: 'invitations', tripId,
+    input: { action: 'invite', role, email: address(uid),
+      permissions: { spending, reservations: false, ...(spending && { spendingVersion: 2 }) } } });
+  await grant(guest, 'editor', false);
+  await grant(outsider, 'viewer', true);
+  advance();
+  for (const [session, uid] of [[editor, guest], [viewer, outsider]]) {
+    await session.login(uid);
+    await session.json({ action: 'select', tripId });
+  }
+  if (proxy) proxy.identity = editor;
+  return { owner, editor, viewer, tripId, load: async () => (await owner.json({ action: 'load', tripId })).trip };
+}
+
+for (const [engine, timezoneId, instant] of [
+  [chromium, 'Pacific/Honolulu', '2030-03-01T08:00Z'],
+  [webkit, 'Pacific/Kiritimati', '2030-03-01T14:00Z'],
+]) test('Today keeps the first visit clock in the shared and saved itinerary on ' + timezoneId, async t => {
+  const proxy = {};
+  const { owner, editor, load } = await todayCase(t, proxy);
+  const original = await load();
+  const [first, second] = original.days[0].visits;
+  let trip = editVisit(original, second.visitId, { timeZone: '' });
+  trip = confirmVisit(trip, first.visitId, { actualDate: trip.startDate });
+  await owner.json({ action: 'save', trip, expectedRevision: original.revision });
+  const view = await (await editor.send('/shared/api', { action: 'load' })).json();
+  assert.equal(view.trip.days[0].visits[1].zone, 'Europe/Paris');
+  assert.doesNotMatch(JSON.stringify(view), /Private origin|Owner note|07:15/);
+  const browser = await engine.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 730 }, timezoneId });
+  page.setDefaultTimeout(6000);
+  await page.clock.setFixedTime(new Date(instant));
+  await page.goto(proxy.origin + '/shared/');
+  const card = page.locator('#mobile-today');
+  const check = async () => {
+    await card.getByRole('heading', { name: 'Quay' }).waitFor();
+    assert.match(await card.innerText(), /Europe\/Paris/);
+    assert.ok(await card.getByRole('button', { name: 'Mark visited' }).isEnabled());
+  };
+  await check();
+  await page.getByText('Keep days on this device', { exact: true }).click();
+  await page.getByRole('checkbox', { name: /^Day 1 ·/ }).check();
+  await page.getByRole('button', { name: 'Save selected days' }).click();
+  await page.getByRole('link', { name: 'Open saved days' }).waitFor();
+  proxy.disconnected = true;
+  await page.goto(proxy.origin + '/');
+  // A dropped socket can leave the browser online. Let the reader finish
+  // its eight-second access check before timing the stop assertions.
+  await page.locator('#reader #mobile-today').waitFor({ timeout: 12000 });
+  await check();
+  assert.equal((await load()).visitFacts.length, 1);
+});
+
+for (const result of ['conflict', 'invalid', 'response lost']) {
+  test('Today handles a hosted planner visit save · ' + result, async t => {
+    const { owner, tripId, load } = await todayCase(t);
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 320, height: 720 }, hasTouch: true });
+    page.setDefaultTimeout(6000);
+    await page.clock.setFixedTime(new Date('2030-03-01T06:40Z'));
+    await routeSession(page, owner, data => data?.action === 'save' && result === 'response lost');
+    await page.goto(origin + '/planner/#trip=' + tripId);
+    const card = page.locator('#mobile-today');
+    await card.getByRole('heading', { name: 'Plaza' }).waitFor();
+    if (result === 'conflict') {
+      const trip = await load();
+      await owner.json({ action: 'save', trip: updateTrip(trip, { title: 'Another title' }), expectedRevision: trip.revision });
+    }
+    if (result === 'invalid') {
+      await page.route(origin + '/planner/api', route => route.request().postDataJSON().action === 'save'
+        ? route.fulfill({ status: 422, json: {} }) : route.fallback(), { times: 1 });
+    }
+    const mark = card.locator('#today-done');
+    await mark.tap();
+    const alert = card.getByRole('alert');
+    await alert.waitFor();
+    assert.equal(await mark.isEnabled(), false);
+    const message = result === 'conflict' ? 'This trip changed elsewhere. Reopen the trip and try again.'
+      : result === 'invalid' ? 'The planner could not accept this change. Check the details and try again.'
+      : 'Visit not confirmed. Reopen the trip to check before trying again.';
+    assert.equal(await alert.innerText(), message);
+    assert.equal((await load()).visitFacts?.length ?? 0, result === 'response lost' ? 1 : 0);
+    const reload = card.getByRole('button', { name: 'Reload trip' });
+    await reload.tap();
+    await reload.waitFor({ state: 'hidden' });
+    if (result !== 'response lost') {
+      await card.getByRole('heading', { name: 'Plaza' }).waitFor();
+      if (result === 'conflict') await page.getByRole('heading', { name: 'Another title', level: 1 }).waitFor();
+      await mark.tap();
+    }
+    await card.getByRole('heading', { name: 'Quay' }).waitFor();
+    assert.equal((await load()).visitFacts.length, 1);
+  });
+}
+
+test('Today respects booking and spending grants while the owner, viewer and editor follow three stops', async t => {
+  const { owner, editor, viewer, tripId, load } = await todayCase(t);
+  const initial = await load();
+  const { dayId, date } = initial.days[0];
+  const payerId = initial.participants[0].id;
+  const { expenseId } = initial.expenses[0];
+  const item = initial.reservations[0];
+  const linked = saveReservation(initial, { ...item, paymentIds: [expenseId] });
+  const refunded = recordRefund(linked, item.reservationId, { expenseId, date, amountMinor: 170 });
+  const pending = previewCharge(refunded, { expenseId: randomUUID(),
+    entry: { entryId: randomUUID(), kind: 'authorization', currency: 'EUR', date,
+      subtotalMinor: 2490, tipMinor: 0, rate: '1', rateDate: '' },
+    payment: { dayId, description: 'Private hold', payerId, budgetOwnerId: payerId } });
+  const held = approveCharge(refunded, pending, { confirmed: true });
+  await owner.json({ action: 'save', trip: held, expectedRevision: initial.revision });
+  const saved = await load();
+  assert.equal(saved.reservations[0].refunds[0].amountMinor, 170);
+  assert.equal(saved.reconciliation[0].pending.description, 'Private hold');
+  assert.deepEqual(saved.expenses, initial.expenses);
+  assert.equal(ledgerSummary(saved).spentMinor, 715 + 909 - 170);
+  const spending = await (await viewer.send('/shared/api', { action: 'load' })).json();
+  assert.deepEqual(spending.trip.expenses.map(row => row.amountMinor), [715, 909]);
+  assert.doesNotMatch(JSON.stringify(spending), /Private hold|reconciliation|refunds|subtotalMinor/);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const errors = [];
+  const open = async (session, path = '/shared/') => {
+    const page = await browser.newPage({ viewport: { width: 320, height: 720 }, hasTouch: true, timezoneId: 'Pacific/Honolulu' });
+    page.setDefaultTimeout(7000);
+    page.on('pageerror', error => errors.push(error.name));
+    await page.clock.setFixedTime(new Date('2030-03-01T06:40Z'));
+    await routeSession(page, session);
+    await page.goto(origin + path);
+    const card = page.getByRole('region', { name: 'Today', exact: true });
+    await card.getByRole('heading', { name: 'Plaza' }).waitFor();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    return { page, card };
+  };
+  const full = await open(owner, '/planner/#trip=' + tripId);
+  const guest = await open(editor), readOnly = await open(viewer);
+  const limited = await (await editor.send('/shared/api', { action: 'load' })).text();
+  assert.doesNotMatch(limited, /Private origin|Owner note|Private code|07:15|:8462\b|Breakfast|amountMinor/);
+  assert.match(await full.card.innerText(), /07:15/);
+  assert.match(await full.card.innerText(), /7\.15/);
+  assert.doesNotMatch(await full.card.innerText(), /9\.09|Private code|Private origin/);
+  assert.match(await readOnly.card.innerText(), /7\.15/);
+  for (const panel of [full.card, readOnly.card]) {
+    assert.doesNotMatch(await panel.innerText(), /5\.45|24\.90|Private hold/);
+  }
+  assert.doesNotMatch(await guest.card.innerText(), /EUR|Day payments|07:15/);
+  assert.match(await guest.card.innerText(), /Itinerary time only/);
+  assert.doesNotMatch(await guest.card.innerText(), /min late|Leave now|Leave by/);
+  assert.doesNotMatch(await readOnly.card.innerText(), /min late|Leave now|Leave by/);
+  const firstStop = JSON.parse(limited).trip.days[0].visits[0];
+  assert.doesNotMatch(JSON.stringify(firstStop), /booking|reserved|timing|protected|appointment/i);
+  assert.equal(await readOnly.card.getByRole('button', { name: 'Mark visited' }).count(), 0);
+  const first = Promise.withResolvers(), release = Promise.withResolvers();
+  await guest.page.route('**/shared/api', async route => {
+    if (route.request().postDataJSON()?.action === 'apply') {
+      first.resolve();
+      await release.promise;
+    }
+    await route.fallback();
+  });
+  const focused = () => guest.card.locator('h2').evaluate(node => node === document.activeElement);
+  for (const next of ['Quay', 'Tower']) {
+    const done = guest.card.getByRole('button', { name: 'Mark visited' });
+    if (next === 'Quay') {
+      await done.press('Enter');
+      await first.promise;
+      try { assert.ok(await focused(), 'Keep focus on Today during confirmation'); }
+      finally { release.resolve(); }
+    } else await done.tap();
+    for (const panel of [guest.card, readOnly.card]) await panel.getByRole('heading', { name: next }).waitFor();
+    assert.ok(await focused(), 'Keep focus on Today after completion');
+    if (next === 'Quay') {
+      // No reservation access. Only the 20 minutes of travel may be inferred.
+      assert.match(await guest.card.innerText(), /Itinerary departure estimate · 07:40/);
+      assert.doesNotMatch(await guest.card.innerText(), /Leave now|Leave by|late/);
+    }
+    else assert.equal(await guest.card.getByRole('button', { name: /Maps/ }).count(), 0);
+  }
+  await guest.page.locator('#language').selectOption('es');
+  const spanish = guest.page.getByRole('region', { name: 'Hoy', exact: true });
+  await spanish.getByRole('button', { name: 'Marcar como visitada' }).tap();
+  await spanish.getByText('Visitas de hoy completadas', { exact: true }).waitFor();
+  await readOnly.card.getByText('Today’s visits complete', { exact: true }).waitFor();
+  assert.equal((await load()).visitFacts.length, 3);
+  assert.equal((await load()).expenses.length, 2);
+  assert.deepEqual(errors, []);
+});
+
+test('Today shows a completed trip with unfinished stops in the planner, shared views and saved reader', async t => {
+  const proxy = {};
+  const { owner, editor, viewer, tripId, load } = await todayCase(t, proxy);
+  const initial = await load();
+  const planning = { stage: 'Completed', notes: 'Private notes', timeWindow: 'Private window', archived: false };
+  const trip = updateTrip(initial, { planning });
+  await owner.json({ action: 'save', trip, expectedRevision: initial.revision });
+  await owner.json({ action: 'select', tripId });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 720 }, hasTouch: true });
+  page.setDefaultTimeout(6500);
+  await page.clock.setFixedTime(new Date('2030-03-01T06:40Z'));
+  const card = page.locator('#mobile-today');
+  async function check() {
+    assert.equal(await card.getByRole('status').innerText(), 'This trip is complete.');
+    assert.equal(await card.getByRole('button').count(), 0);
+  }
+  proxy.identity = owner;
+  await page.goto(proxy.origin + '/planner/#trip=' + tripId);
+  await check();
+  for (const identity of [owner, viewer, editor]) {
+    proxy.identity = identity;
+    const view = await (await identity.send('/shared/api', { action: 'load' })).json();
+    assert.equal(view.trip.revision, initial.revision + 1);
+    assert.doesNotMatch(JSON.stringify(view.trip), /planning|Private notes|Private window/);
+    await page.goto(proxy.origin + '/shared/');
+    await check();
+  }
+  await page.getByText('Keep days on this device', { exact: true }).tap();
+  await page.getByRole('checkbox', { name: /^Day 1 ·/ }).check();
+  await page.getByRole('button', { name: 'Save selected days' }).tap();
+  await page.getByRole('link', { name: 'Open saved days' }).waitFor();
+  proxy.disconnected = true;
+  await page.goto(proxy.origin + '/');
+  await page.locator('#reader #mobile-today').waitFor({ timeout: 12000 });
+  await check();
+  await page.locator('#language').selectOption('es');
+  await card.getByText(sharedMessages['This trip is complete.'], { exact: true }).waitFor();
+  assert.deepEqual((await load()).visitFacts ?? [], []);
+});
+
+test('Today advances an opted-in offline copy and reconnects once without exposing private summaries', async t => {
+  const proxy = {};
+  const { load } = await todayCase(t, proxy);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 720 }, hasTouch: true });
+  page.setDefaultTimeout(7000);
+  await page.clock.setFixedTime(new Date('2030-03-01T06:40Z'));
+  await page.goto(proxy.origin + '/shared/');
+  await page.getByText('Keep days on this device', { exact: true }).tap();
+  await page.getByRole('checkbox', { name: /^Day 1 ·/ }).check();
+  await page.getByRole('button', { name: 'Save selected days' }).tap();
+  await page.getByRole('link', { name: 'Open saved days' }).waitFor();
+  proxy.disconnected = true;
+  await page.goto(proxy.origin + '/');
+  const card = page.getByRole('region', { name: 'Today', exact: true });
+  await card.getByRole('heading', { name: 'Plaza' }).waitFor();
+  assert.doesNotMatch(await card.innerText(), /EUR|Google Maps|Day payments|Private origin|07:15/);
+  await card.getByRole('button', { name: 'Mark visited' }).tap();
+  await card.getByRole('heading', { name: 'Quay' }).waitFor();
+  assert.match(await card.innerText(), /Itinerary departure estimate · 07:40/);
+  assert.equal(await card.getByRole('status').innerText(), 'Next stop · visit queued for Plaza');
+  assert.doesNotMatch(await card.innerText(), /Leave now|Leave by|min late/);
+  assert.equal((await load()).revision, 1);
+  proxy.disconnected = false;
+  await page.getByRole('button', { name: 'Sync now' }).tap();
+  await page.getByText('Visits confirmed', { exact: true }).waitFor();
+  assert.equal((await load()).revision, 2);
+  await card.getByRole('heading', { name: 'Quay' }).waitFor();
+  assert.equal(await page.evaluate(() => navigator.onLine), true);
+  assert.match(await card.innerText(), /Directions are available in the live trip/);
+  assert.doesNotMatch(await card.innerText(), /Reconnect for directions|Google Maps/);
+  assert.equal((await load()).visitFacts.length, 1);
+  const saved = await page.evaluate(key => localStorage.getItem(key), daysKey);
+  assert.doesNotMatch(saved, /Private origin|Owner note|Private code|07:15|:8462\b|Breakfast|amountMinor|Other day/);
 });
 
 for (const entry of ['reader', 'login']) test('reader safeguards preserve an unsent queue when a secondary identity check fails on ' + entry, async t => {
@@ -4091,6 +4405,66 @@ test('reader safeguards preserve the open picker, selected dates and a visible f
   await save.click();
   await page.getByRole('link', { name: 'Open saved days' }).waitFor();
   assert.equal(await page.evaluate(key => JSON.parse(localStorage.getItem(key)).snapshot.trip.days.length, daysKey), 2);
+});
+
+test('Today upgrade keeps a queued visit through a cached v2 reader, refresh and offline restart', async t => {
+  const proxy = {};
+  const { load, owner } = await todayCase(t, proxy);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 720 }, hasTouch: true });
+  page.setDefaultTimeout(7000);
+  await page.clock.setFixedTime(new Date('2030-03-01T06:40Z'));
+  await page.goto(proxy.origin + '/shared/');
+  await page.getByText('Keep days on this device', { exact: true }).tap();
+  await page.getByRole('checkbox', { name: /^Day 1 ·/ }).check();
+  await page.getByRole('button', { name: 'Save selected days' }).tap();
+  await page.getByRole('link', { name: 'Open saved days' }).waitFor();
+  // Reproduce the previous reader's strict stop projection on every offline
+  // launch. Extra fields cause its canonical comparison to drop the copy.
+  await page.evaluate(async key => {
+    const cache = await caches.open('travel-planner-reader-v2');
+    const record = JSON.parse(localStorage.getItem(key));
+    for (const stop of record.snapshot.trip.days[0].visits) {
+      delete stop.lead;
+      delete stop.zone;
+    }
+    localStorage.setItem(key, JSON.stringify(record));
+    const legacy = `
+      const record = JSON.parse(localStorage.getItem('${key}'));
+      const expected = record.snapshot.trip.days[0].visits.map(({ visitId, name, location, time, timeZone, fixed }) =>
+        ({ visitId, name, location, time, timeZone, fixed }));
+      if (JSON.stringify(expected) !== JSON.stringify(record.snapshot.trip.days[0].visits)) localStorage.removeItem('${key}');
+      document.documentElement.dataset.legacy = 'checked';`;
+    const script = await cache.match('/shared/offline.mjs');
+    await cache.put('/shared/offline.mjs', new Response(legacy + '\n' + await script.text(), {
+      headers: { 'Content-Type': 'text/javascript' },
+    }));
+  }, daysKey);
+  const trip = await load();
+  const next = addExpense(trip, trip.days[0].dayId, { description: 'Water', amountMinor: 135 });
+  await owner.json({ action: 'save', trip: next, expectedRevision: trip.revision });
+  await page.waitForFunction(key => JSON.parse(localStorage.getItem(key))?.snapshot.trip.revision === 2, daysKey, { timeout: 20000 });
+  proxy.disconnected = true;
+  await page.goto(proxy.origin + '/');
+  await page.waitForSelector('html[data-legacy=checked]');
+  await page.locator('#mobile-today').getByRole('button', { name: 'Mark visited' }).tap();
+  const read = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)), daysKey);
+  await page.locator('#mobile-today').getByRole('heading', { name: 'Quay' }).waitFor();
+  const { pending } = await read();
+  assert.ok(pending?.key);
+  await page.reload();
+  await page.waitForSelector('html[data-legacy=checked]');
+  assert.deepEqual((await read()).pending, pending);
+  proxy.disconnected = false;
+  await page.getByRole('button', { name: 'Sync now' }).tap();
+  await page.getByText('Visits confirmed', { exact: true }).waitFor();
+  assert.equal((await load()).visitFacts.length, 1);
+  proxy.disconnected = true;
+  await page.reload();
+  await page.waitForSelector('html[data-legacy=checked]');
+  assert.equal((await read()).pending, null);
+  assert.equal((await read()).snapshot.trip.revision, 3);
 });
 
 test('receipt review preserves a read-only selection after permission changes and drops it after reinvitation', async t => {
@@ -4223,6 +4597,63 @@ for (const status of [401, 403]) test('absent selection after a failed first sav
   assert.doesNotMatch(await page.locator('.device-days').innerText(), /dates changed|local copy was removed/);
 });
 
+test('Today recovers a local storage failure without warning of an uncertain server commit', async t => {
+  const proxy = {};
+  const { load } = await todayCase(t, proxy);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 720 }, hasTouch: true });
+  page.setDefaultTimeout(6000);
+  await page.clock.setFixedTime(new Date('2030-03-01T06:40Z'));
+  await page.goto(proxy.origin + '/shared/');
+  await page.getByText('Keep days on this device', { exact: true }).tap();
+  await page.getByRole('checkbox', { name: /^Day 1 ·/ }).check();
+  await page.getByRole('button', { name: 'Save selected days' }).tap();
+  await page.getByRole('link', { name: 'Open saved days' }).waitFor();
+  proxy.disconnected = true;
+  await page.goto(proxy.origin + '/');
+  const card = page.locator('#mobile-today');
+  await card.getByRole('heading', { name: 'Plaza' }).waitFor();
+  await page.evaluate(key => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (name, value) {
+      if (name === key) {
+        Storage.prototype.setItem = set;
+        throw new DOMException('Full', 'QuotaExceededError');
+      }
+      return set.call(this, name, value);
+    };
+  }, daysKey);
+  const mark = card.getByRole('button', { name: 'Mark visited' });
+  await mark.tap();
+  await page.getByText('Visit was not queued. Check storage, the saved days and the 30-visit limit.').waitFor();
+  assert.doesNotMatch(await page.locator('body').innerText(), /Visit not confirmed/);
+  assert.equal(await page.evaluate(key => JSON.parse(localStorage.getItem(key)).pending, daysKey), null);
+  assert.ok(await mark.isEnabled());
+  await mark.tap();
+  await card.getByRole('heading', { name: 'Quay' }).waitFor();
+  assert.equal((await load()).revision, 1);
+  proxy.disconnected = false;
+  await page.getByRole('button', { name: 'Sync now' }).tap();
+  await page.getByText('Visits confirmed', { exact: true }).waitFor();
+  assert.equal((await load()).visitFacts.length, 1);
+});
+
+for (const entry of ['/', '/planner/', '/shared/']) test('Today drops orphan timing entries on ' + entry, async t => {
+  const proxy = {};
+  await deviceCase(t, proxy);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(6500);
+  const keys = [daysKey + ':approach', 'travel-planner:single-day:v1:approach'];
+  await page.addInitScript(keys => {
+    for (const key of keys) localStorage.setItem(key, 'old estimate');
+  }, keys);
+  await page.goto(proxy.origin + entry);
+  await page.waitForFunction(keys => keys.every(key => localStorage.getItem(key) === null), keys);
+});
+
 for (const count of [1, 2]) test('saved count agrees in English and Spanish on both offline surfaces · ' + count, async t => {
   const proxy = {};
   await deviceCase(t, proxy);
@@ -4249,6 +4680,163 @@ for (const count of [1, 2]) test('saved count agrees in English and Spanish on b
   assert.match(await saved.innerText(), spanish);
   await page.locator('#language').selectOption('en');
   assert.match(await saved.innerText(), english);
+});
+
+test('Today omits a cleared origin from the shared and saved departure estimates', async t => {
+  const proxy = {};
+  const { owner, trip, editor } = await deviceCase(t, proxy);
+  const { tripId, days: [{ dayId, visits: [first] }] } = trip;
+  const save = async updated => (await owner.json({ action: 'save', expectedRevision: updated.revision, trip: updated })).trip;
+  const view = async () => (await (await editor.send('/shared/api', { action: 'load' })).json()).trip;
+  const routed = await save(configureRoute(trip, { days: [{ dayId, origin: 'Private point' }],
+    legs: [{ dayId, fromId: null, toId: first.visitId, minutes: 20, mode: 'walking' }] }));
+  assert.equal((await view()).days[0].visits[0].lead, 20);
+  await save(configureRoute(routed, { days: [{ dayId, origin: '' }], legs: routed.routeData.legs }));
+  const shared = await view();
+  assert.equal(shared.days[0].visits[0].lead, undefined);
+  assert.doesNotMatch(JSON.stringify(shared), /Private point|routeData/);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 720 } });
+  await page.clock.setFixedTime(new Date('2039-01-10T08:00Z'));
+  await keepTwo(page, proxy);
+  proxy.disconnected = true;
+  await page.goto(proxy.origin + '/');
+  const card = page.locator('#mobile-today');
+  await card.getByRole('heading', { name: 'Seaside' }).waitFor();
+  assert.doesNotMatch(await card.innerText(), /09:40|Private point|departure estimate/);
+  assert.equal((await owner.json({ action: 'load', tripId })).trip.routeData.legs.length, 1);
+});
+
+test('Today identifies an omitted date in the saved reader in both languages', async t => {
+  const proxy = {};
+  await deviceCase(t, proxy);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 720 }, hasTouch: true });
+  page.setDefaultTimeout(6500);
+  await page.clock.setFixedTime(new Date('2039-01-09T12:00Z'));
+  await page.goto(proxy.origin + '/shared/');
+  const card = page.locator('#mobile-today');
+  const status = card.getByRole('status');
+  await card.getByText('No stops scheduled for today.', { exact: true }).waitFor();
+  await page.clock.setFixedTime(new Date('2039-01-10T12:00Z'));
+  await card.dispatchEvent('minute');
+  await card.getByRole('heading', { name: 'Seaside' }).waitFor();
+  await page.getByText('Keep days on this device', { exact: true }).tap();
+  await page.getByRole('checkbox', { name: /^Day 2 ·/ }).check();
+  await page.getByRole('button', { name: 'Save selected days' }).tap();
+  await page.getByRole('link', { name: 'Open saved days' }).waitFor();
+  proxy.disconnected = true;
+  await page.goto(proxy.origin + '/shared/saved.html');
+  const message = 'This copy doesn’t include today. Open the live trip to check for stops.';
+  assert.equal(await status.innerText(), message);
+  await page.locator('#language').selectOption('es');
+  assert.equal(await status.innerText(), sharedMessages[message]);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Seaside|Third day secret/);
+  assert.equal(await card.getByRole('button').count(), 0);
+  assert.ok(await card.evaluate(node => node.scrollWidth <= node.clientWidth));
+  await page.clock.setFixedTime(new Date('2039-01-11T08:00Z'));
+  await card.dispatchEvent('minute');
+  await card.getByRole('heading', { name: 'Pier' }).waitFor();
+  assert.equal(await status.innerText(), sharedMessages['Next stop']);
+});
+
+test('Today checks pending visits against the displayed saved day when dates differ or the clock advances', async t => {
+  const proxy = {};
+  await deviceCase(t, proxy);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 720 } });
+  await page.clock.setFixedTime(new Date('2039-01-10T23:59Z'));
+  await keepTwo(page, proxy);
+  proxy.disconnected = true;
+  await page.goto(proxy.origin + '/');
+  const card = page.locator('#mobile-today');
+  await card.getByRole('heading', { name: 'Seaside' }).waitFor();
+  await page.getByLabel('Actual date for Pier').fill('2039-01-10');
+  await page.getByRole('button', { name: 'Complete Pier', exact: true }).click();
+  await page.getByText('Visit queued on this device', { exact: true }).waitFor();
+  assert.equal(await card.getByRole('status').innerText(), 'Next stop');
+  assert.doesNotMatch(await card.innerText(), /queued/i);
+  await page.clock.setFixedTime(new Date('2039-01-11T00:01Z'));
+  await card.evaluate(node => node.dispatchEvent(new Event('minute')));
+  assert.match(await card.getByRole('status').innerText(), /Visits queued/);
+});
+
+for (const finished of [false, true]) test('Today ignores day one’s queue on day two when ' +
+  (finished ? 'visits are confirmed' : 'the next stop is pending'), async t => {
+  const proxy = {};
+  const { owner, trip } = await deviceCase(t, proxy);
+  if (finished) {
+    const day = trip.days[1];
+    const updated = confirmVisit(trip, day.visits[0].visitId, { actualDate: day.date });
+    await owner.json({ action: 'save', trip: updated, expectedRevision: trip.revision });
+  }
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 720 } });
+  await page.clock.setFixedTime(new Date('2039-01-10T18:00Z'));
+  await keepTwo(page, proxy);
+  proxy.disconnected = true;
+  await page.goto(proxy.origin + '/');
+  const card = page.locator('#mobile-today');
+  await page.getByRole('button', { name: 'Complete Seaside', exact: true }).click();
+  await page.getByText('Visit queued on this device', { exact: true }).waitFor();
+  assert.match(await card.innerText(), /Visits queued/);
+  await page.clock.setFixedTime(new Date('2039-01-11T08:00Z'));
+  await page.reload();
+  await page.getByText('Waiting to sync', { exact: true }).waitFor();
+  assert.equal(await card.getByRole('status').innerText(), finished ? 'Today’s visits complete' : 'Next stop');
+  if (!finished) await card.getByRole('heading', { name: 'Pier' }).waitFor();
+  assert.doesNotMatch(await card.innerText(), /queued|sync|Seaside/i);
+});
+
+test('Today distinguishes sign-in, a sealed batch and a confirmed day in the saved reader', async t => {
+  const proxy = {};
+  const { load } = await deviceCase(t, proxy);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 720 } });
+  await page.clock.setFixedTime(new Date('2039-01-11T08:00Z'));
+  await keepTwo(page, proxy);
+  proxy.disconnected = true;
+  await page.goto(proxy.origin + '/');
+  const card = page.locator('#mobile-today');
+  await card.getByRole('heading', { name: 'Pier' }).waitFor();
+  await card.getByRole('button', { name: 'Mark visited' }).click();
+  await page.getByText('Visit queued on this device', { exact: true }).waitFor();
+  assert.match(await card.innerText(), /Visits queued/);
+  proxy.disconnected = false;
+  proxy.identityUnavailable = true;
+  const sync = () => page.getByRole('button', { name: 'Sync now' }).click();
+  await sync();
+  await page.getByRole('link', { name: 'Sign in to sync' }).waitFor();
+  assert.match(await card.innerText(), /Sign in to sync/);
+  assert.doesNotMatch(await card.innerText(), /Reconnect|complete/i);
+  await page.locator('#language').selectOption('es');
+  assert.equal(await card.getByRole('status').innerText(), sharedMessages['Visits queued. Sign in to sync.']);
+  await page.locator('#language').selectOption('en');
+  proxy.identityUnavailable = false;
+  await page.evaluate(() => {
+    const request = window.fetch;
+    window.fetch = async (...args) => {
+      if (args[1]?.body && JSON.parse(args[1].body).action === 'apply') {
+        await new Promise(resolve => { window.releaseApply = resolve; });
+      }
+      return request(...args);
+    };
+  });
+  await sync();
+  await page.waitForFunction(() => window.releaseApply);
+  try {
+    assert.equal(await page.evaluate(key => JSON.parse(localStorage.getItem(key)).sealed, daysKey), true);
+    assert.match(await card.innerText(), /Waiting for confirmation/);
+    assert.doesNotMatch(await card.innerText(), /Reconnect|Sign in|complete/i);
+  } finally { await page.evaluate(() => window.releaseApply()); }
+  await page.getByText('Visits confirmed', { exact: true }).waitFor();
+  await card.getByText('Today’s visits complete').waitFor();
+  assert.equal((await load()).visitFacts.length, 1);
 });
 
 test('one planner revision privately groups only the traveler links it actually cleared', async t => {
@@ -4450,6 +5038,79 @@ for (const delayed of [false, true]) {
     assert.deepEqual(restored.expenses, paid.expenses);
   });
 }
+
+test('Today gives guests the empty day clock across local calendar dates and keeps spending out of the saved reader', async t => {
+  const proxy = {};
+  const { owner, editor, viewer, load } = await todayCase(t, proxy);
+  const initial = await load();
+  const [first, second] = initial.days;
+  let trip = configureRoute(initial, { days: [
+    { dayId: first.dayId, timeZone: 'Europe/London' },
+    { dayId: second.dayId, timeZone: 'Europe/Paris', origin: 'Private departure', returnTo: 'Private arrival' },
+  ] });
+  for (const stop of first.visits) trip = confirmVisit(trip, stop.visitId, { actualDate: first.date });
+  await owner.json({ action: 'save', trip, expectedRevision: initial.revision });
+  for (const session of [editor, viewer]) {
+    const { trip: limited } = await (await session.send('/shared/api', { action: 'load' })).json();
+    assert.equal(limited.days[1].timeZone, 'Europe/Paris');
+    assert.equal(limited.days[0].timeZone, undefined);
+    assert.doesNotMatch(JSON.stringify(limited), /Private|routeData|Owner note|07:15/);
+    if (session === editor) assert.equal(limited.expenses, undefined);
+  }
+  proxy.identity = viewer;
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 740 }, hasTouch: true, timezoneId: 'Pacific/Honolulu' });
+  page.setDefaultTimeout(7000);
+  await page.clock.setFixedTime(new Date('2030-03-02T07:00:00Z'));
+  await page.goto(proxy.origin + '/shared/');
+  const card = page.getByRole('region', { name: 'Today', exact: true });
+  const checkClock = async () => {
+    await card.getByText('No stops planned for today.', { exact: true }).waitFor();
+    assert.match(await card.innerText(), /08:00 · Europe\/Paris/);
+    assert.doesNotMatch(await card.innerText(), /7\.15|Private|Google Maps|Mark visited/);
+  };
+  await checkClock();
+  assert.match(await card.innerText(), /9\.09/);
+  await page.getByText('Keep days on this device', { exact: true }).tap();
+  await page.getByRole('checkbox', { name: /^Day 2 ·/ }).check();
+  await page.getByRole('button', { name: 'Save selected days' }).tap();
+  await page.getByRole('link', { name: 'Open saved days' }).waitFor();
+  proxy.disconnected = true;
+  await page.goto(proxy.origin + '/');
+  await checkClock();
+  assert.doesNotMatch(await page.locator('body').innerText(), /Day payments|Plaza|Private|9\.09/);
+  await page.reload();
+  await checkClock();
+});
+
+test('Today opens destination-only transit directions after a guest taps the button', async t => {
+  const proxy = {};
+  await todayCase(t, proxy, 'rail');
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 740 }, hasTouch: true });
+  page.setDefaultTimeout(7000);
+  await page.clock.setFixedTime(new Date('2030-03-01T06:40Z'));
+  await page.addInitScript(() => {
+    window.opened = [];
+    window.open = (...args) => window.opened.push(args);
+  });
+  await page.goto(proxy.origin + '/shared/');
+  const directions = page.getByRole('region', { name: 'Today', exact: true })
+    .getByRole('button', { name: 'Directions in Google Maps' });
+  await directions.waitFor();
+  await directions.evaluate(button => button.click());
+  assert.deepEqual(await page.evaluate(() => window.opened), []);
+  await directions.tap();
+  const opened = await page.evaluate(() => window.opened);
+  assert.equal(opened.length, 1);
+  const [[link, target, protections]] = opened;
+  const url = new URL(link);
+  assert.equal(url.origin + url.pathname, 'https://www.google.com/maps/dir/');
+  assert.deepEqual(Object.fromEntries(url.searchParams), { api: '1', destination: 'Road 0', travelmode: 'transit' });
+  assert.deepEqual([target, protections], ['_blank', 'noopener,noreferrer']);
+});
 
 test('itinerary restore previews a changed day in both languages and saves only after owner approval', async t => {
   const assets = await buildClient(fileURLToPath(new URL('../../', import.meta.url)), { hosted: true });

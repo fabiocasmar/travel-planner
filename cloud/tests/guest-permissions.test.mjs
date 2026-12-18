@@ -111,3 +111,63 @@ test('the planning copy removes a hidden reminder with its booking and remains v
   assert.equal(guestPlanningView(scheduled, { reservations: true }), scheduled);
   assert.equal(scheduled.checklist.length, 1);
 });
+
+test('Today projects one named clock for an empty dated day and normalizes legacy stop modes', () => {
+  const days = [
+    { dayId: 'full', date: '2030-03-01', visits: [
+      { visitId: 'tower', name: 'Tower', mode: ' ON foot ', timeZone: 'Europe/Paris' },
+      { visitId: 'museum', name: 'Museum', mode: 'rail', timeZone: 'Europe/Paris' },
+    ] },
+    { dayId: 'empty', date: '2030-03-02', visits: [] },
+    { dayId: 'relative', visits: [] },
+  ];
+  const routeData = { days: days.map(({ dayId }) => ({
+    dayId, timeZone: 'Europe/London', origin: 'Private origin', returnTo: 'Private destination',
+  })), stops: [], legs: [] };
+  const view = () => sharedView({ days, routeData }, 'viewer', { spending: false, reservations: false });
+  const projected = view();
+  assert.deepEqual(projected.days.map(day => day.timeZone), [undefined, 'Europe/London', undefined]);
+  assert.deepEqual(projected.days[0].visits.map(stop => stop.mode), ['walking', 'train']);
+  assert.doesNotMatch(JSON.stringify(projected), /Private|routeData|origin|returnTo|expenses|reservations/);
+  for (const invalid of ['+09:00', 'Invalid/Place', '', null, {}, 'x'.repeat(101)]) {
+    routeData.days[1].timeZone = invalid;
+    assert.equal(Object.hasOwn(view().days[1], 'timeZone'), false);
+  }
+});
+
+for (const role of ['editor', 'viewer']) test('Today keeps private entry buffers out of every ' + role + ' estimate without booking access', () => {
+  const dayId = 'day';
+  const visits = ['arch', 'garden'].map(visitId => ({ visitId, name: visitId, mode: 'walking' }));
+  const trip = {
+    currency: 'EUR', participants: [{ id: 'payer', name: 'Aster' }], expenses: [],
+    days: [{ dayId, visits }],
+    reservations: [{ dayId, visitId: 'arch', status: 'confirmed', paymentIds: [] }],
+    routeData: {
+      days: [{ dayId, origin: 'Private departure', timeZone: 'Europe/Lisbon' }],
+      legs: visits.map(({ visitId }, i) => ({ dayId, fromId: i ? 'arch' : null, toId: visitId, mode: 'walking', minutes: 20 })),
+      stops: [{ visitId: 'arch', bufferMinutes: 14 }, { visitId: 'garden', bufferMinutes: 8 }],
+    },
+  };
+  const stops = (reservations, access = role) => sharedView(trip, access, { reservations }).days[0].visits;
+  const leads = rows => rows.map(stop => stop.lead);
+  const limited = stops(false);
+  assert.deepEqual(leads(limited), [20, 20]);
+  assert.equal(limited[0].fixed, false);
+  assert.equal(limited[0].zone, 'Europe/Lisbon');
+  assert.deepEqual(leads(stops(true)), [34, 28]);
+  assert.deepEqual(leads(stops(false, 'owner')), [34, 28]);
+  trip.routeData.stops[0].bufferMinutes = 53;
+  assert.deepEqual(stops(false), limited);
+  assert.deepEqual(leads(stops(true)), [73, 28]);
+  trip.reservations = [];
+  assert.deepEqual(stops(false), limited);
+});
+
+test('Today preserves the literal label of an unrecognized shared travel mode', () => {
+  const custom = 'Harbor shuttle';
+  const trip = { days: [{ dayId: 'day', visits: [{ visitId: 'arch', name: 'Arch', mode: custom }] }] };
+  for (const role of ['editor', 'viewer']) {
+    const view = sharedView(trip, role, { spending: false, reservations: false });
+    assert.equal(view.days[0].visits[0].mode, custom);
+  }
+});

@@ -543,8 +543,8 @@ test('opt in to one day, restart without a network, replay one completion and cl
     return (await cache.keys()).map(r => new URL(r.url).pathname);
   });
   assert.deepEqual(shell.sort(), [
-    '/shared/', '/shared/app.mjs', '/shared/client.mjs', '/shared/device-days.mjs', '/shared/i18n/domain.mjs', '/shared/i18n/language.mjs',
-    '/shared/i18n/shared.mjs', '/shared/itinerary.mjs', '/shared/money.mjs', '/shared/offline-ui.mjs', '/shared/offline.mjs', '/shared/payments.mjs', '/shared/start.mjs', '/shared/style.css', '/shared/transport.mjs',
+    '/shared/', '/shared/app.mjs', '/shared/client.mjs', '/shared/device-days.mjs', '/shared/domain/today.mjs', '/shared/i18n/domain.mjs', '/shared/i18n/language.mjs',
+    '/shared/i18n/shared.mjs', '/shared/itinerary.mjs', '/shared/money.mjs', '/shared/offline-ui.mjs', '/shared/offline.mjs', '/shared/payments.mjs', '/shared/start.mjs', '/shared/style.css', '/shared/transport.mjs', '/shared/ui/today.mjs',
   ]);
   assert.ok(!shell.some(file => /api|private|files|activity[.]mjs/.test(file)));
   await a.context.setOffline(true);
@@ -3709,6 +3709,93 @@ test('reader safeguards distinguish an unverified self-hosted identity from expl
   sessions.get('partner').token = 'partner';
   await access.revoke('host', trip.tripId, 'partner');
   assert.equal((await post('partner', { action: 'load' })).status, 403);
+});
+
+test('Today identifies an omitted date in the self-hosted one-day copy in both languages', async t => {
+  const { phone, origin, trip } = await fixture(t);
+  const device = await phone('partner', undefined, 320);
+  await device.page.clock.setFixedTime(new Date('2038-04-01T14:00:00'));
+  await device.page.reload();
+  await device.page.locator('#mobile-today').getByRole('heading', { name: 'Lookout' }).waitFor();
+  await device.page.getByText('Offline access', { exact: true }).click();
+  await device.page.getByLabel('Day to keep offline').selectOption(trip.days[1].dayId);
+  await device.tap('Save day offline');
+  await device.page.getByText(/Saved day · Revision 1/).waitFor();
+  await device.context.setOffline(true);
+  await device.page.close();
+  const page = await device.context.newPage();
+  page.setDefaultTimeout(6500);
+  await page.goto(origin + '/shared/');
+  await page.getByText(/Saved day · Revision 1/).waitFor();
+  const card = page.locator('#mobile-today');
+  const status = card.getByRole('status');
+  const message = 'This copy doesn’t include today. Open the live trip to check for stops.';
+  assert.equal(await status.innerText(), message);
+  await page.locator('#language').selectOption('es');
+  assert.equal(await status.innerText(), shared[message]);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Lookout|Gallery/);
+  assert.equal(await card.getByRole('button').count(), 0);
+  assert.ok(await card.evaluate(node => node.scrollWidth <= node.clientWidth));
+  await page.clock.setFixedTime(new Date('2038-04-02T08:00:00'));
+  await card.dispatchEvent('minute');
+  assert.equal(await status.innerText(), shared['No stops planned for today.']);
+  await page.locator('#language').selectOption('en');
+  assert.equal(await status.innerText(), 'No stops planned for today.');
+});
+
+test('Today advances one self-hosted saved day during a queued visit and confirms it after another restart', async t => {
+  const { phone, origin, trip } = await fixture(t);
+  const device = await phone('host');
+  const moment = new Date('2038-04-01T14:00:00Z');
+  // Retry deadlines must advance while the local calendar stays on the trip.
+  await device.page.clock.install({ time: moment });
+  await device.page.reload();
+  await device.page.getByText('Offline access', { exact: true }).click();
+  await device.tap('Save day offline');
+  await device.page.getByText(/Saved day · Revision 1/).waitFor();
+  await device.context.setOffline(true);
+  await device.page.close();
+  let network;
+  const connection = offline => network.send('Network.overrideNetworkState', {
+    offline, latency: 0, uploadThroughput: -1, downloadThroughput: -1,
+  });
+  async function launch() {
+    const page = await device.context.newPage();
+    page.setDefaultTimeout(6000);
+    await page.goto(origin + '/shared/');
+    await page.getByText(/Saved day · Revision 1/).waitFor();
+    // Keep navigator.onLine consistent with the blocked network when
+    // Chromium loads a fresh document from the service worker.
+    network = await device.context.newCDPSession(page);
+    await connection(true);
+    await page.waitForFunction(() => !navigator.onLine);
+    return page;
+  }
+  let page = await launch();
+  const card = () => page.locator('#mobile-today');
+  await card().getByRole('heading', { name: 'Lookout' }).waitFor();
+  await card().getByRole('button', { name: 'Mark visited' }).tap();
+  await page.getByText('Pending · waiting for confirmation', { exact: true }).waitFor();
+  for (const reopen of [false, true]) {
+    if (reopen) {
+      await page.close();
+      page = await launch();
+    }
+    await card().getByRole('heading', { name: 'Gallery' }).waitFor();
+    assert.match(await card().innerText(), /Next stop · visit queued for Lookout/);
+    assert.doesNotMatch(await card().innerText(), /queued for Gallery/);
+    assert.match(await card().innerText(), /Visits queued. Reconnect to confirm/);
+    assert.equal(await card().getByRole('button', { name: 'Mark visited' }).count(), 0);
+    assert.deepEqual((await plans.load('host', trip.tripId)).trip.visitFacts ?? [], []);
+  }
+  await device.context.setOffline(false);
+  await connection(false);
+  await page.getByText(/Saved day · Revision 2/).waitFor();
+  await network.detach();
+  await card().getByRole('heading', { name: 'Gallery' }).waitFor();
+  await card().getByRole('button', { name: 'Mark visited' }).waitFor();
+  assert.doesNotMatch(await card().innerText(), /visit queued/);
+  assert.equal((await plans.load('host', trip.tripId)).trip.visitFacts.length, 1);
 });
 
 test('open spending details and keyboard focus survive an incoming edit and a language switch', async t => {

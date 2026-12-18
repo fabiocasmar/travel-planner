@@ -1,5 +1,6 @@
 import { syncRequest } from './client.mjs';
 import { confirmSavedSignOut, daysKey, deviceDays, lifetime, reconcileDays, removalControl } from './offline.mjs';
+import { todayCard } from './ui/today.mjs';
 import { shared } from './i18n/shared.mjs';
 import { calendarDate, installLanguage, locale, t } from './i18n/language.mjs';
 
@@ -98,6 +99,18 @@ async function returnToSavedTrip(selection) {
   }
 }
 
+async function queueVisit(visitId, actualDate, selection) {
+  try {
+    await navigator.locks.request(daysKey, () => store.confirm(visitId, actualDate, selection));
+    status = 'Visit queued on this device';
+  } catch {
+    // No request was sent. Render the same stop with a usable retry.
+    status = 'Visit was not queued. Check storage, the saved days and the 30-visit limit.';
+  }
+  render();
+  message.focus();
+}
+
 function render() {
   reader.replaceChildren();
   message.textContent = t(status);
@@ -134,7 +147,17 @@ function render() {
   reader.append(element('h2', trip.title), age,
     element('p', t('Access is rechecked online after a successful sign-in. Otherwise this copy can stay visible for up to 24 hours, even if access changes.')));
   updateAge(saved);
-  if (saved.paused === 'signin') {
+  const queuedVisits = conflict ? [] : pending?.operation.completions ?? [];
+  const signInRequired = ['signin', 'permissions'].includes(saved.paused);
+  reader.append(todayCard({ ...trip, offlineDay: true, visitFacts: [...trip.visitFacts, ...queuedVisits] }, {
+    offline: true,
+    queued: queuedVisits,
+    queueState: syncing ? 'waiting' : signInRequired ? 'signin'
+      : ['different', 'elsewhere'].includes(saved.paused) ? 'select' : sealed ? 'waiting' : 'manual',
+    complete: role !== 'viewer' && !sealed && !conflict && !syncing
+      ? ({ stop, clock }) => queueVisit(stop.visitId, clock.date, saved.selection) : undefined,
+  }));
+  if (signInRequired) {
     const login = element('a', t('Sign in to sync'));
     login.href = hosted ? '/' : '/shared/';
     reader.append(login);
@@ -174,12 +197,7 @@ function render() {
         const confirm = button(t('Complete ') + visit.name, async () => {
           if (!input.reportValidity() || confirm.disabled) return;
           confirm.disabled = true;
-          try {
-            await navigator.locks.request(daysKey, () => store.confirm(visit.visitId, input.value, saved.selection));
-            status = 'Visit queued on this device';
-          } catch { status = 'Visit was not queued. Check storage, the saved days and the 30-visit limit.'; }
-          render();
-          message.focus();
+          await queueVisit(visit.visitId, input.value, saved.selection);
         });
         row.append(label, confirm);
       }
@@ -260,10 +278,10 @@ async function check(focus = false, approved, retry = true) {
   if (result === 'changed' && retry && !approved) return check(focus, undefined, false);
   active = selection;
   if (result === 'offline-saved' && saved.paused === latest.paused) offlinePause = latest.paused;
-  status = offlinePause ? 'Offline · using the verified saved copy. Reconnect and select this trip to sync.'
-    : latest.paused === 'permissions' ? 'Permissions changed. Sign in again to check the saved visits.'
+  status = latest.paused === 'permissions' ? 'Permissions changed. Sign in again to check the saved visits.'
     : latest.paused === 'signin' && !latest.pending ? 'Sign in again to check saved days.'
     : latest.paused === 'signin' ? 'Sign in again to sync saved days. Your queued visits are still on this device.'
+    : offlinePause ? 'Offline · using the verified saved copy. Reconnect and select this trip to sync.'
     : ['different', 'elsewhere'].includes(latest.paused) ? 'Another trip is selected. Open saved days to resume.'
     : result === 'changed' ? 'The queue changed in another tab. Check the saved visits and sync again.'
     : latest.conflict && offer && offer.scope !== latest.snapshot.scope ? 'Permissions changed. Review the saved visits before sending.'

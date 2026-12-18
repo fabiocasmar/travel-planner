@@ -1,14 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { deviceDays, daysKey, offlineStore, reconcileDays } from '../sync/offline.mjs';
+import { sharedView } from '../plans.mjs';
+import { addVisit, createTrip } from '../../src/domain/trips.mjs';
+import { confirmVisit } from '../../src/domain/visits.mjs';
+import { configureRoute } from '../../src/domain/routes.mjs';
+import { todayPlan } from '../../src/domain/today-plan.mjs';
 
 function setup() {
-  let raw = null;
+  const values = new Map();
   const storage = {
-    setItem: (_, value) => { raw = value; },
-    getItem: () => raw,
-    removeItem: () => { raw = null; },
+    setItem: (key, value) => values.set(key, value),
+    getItem: key => values.get(key) ?? null,
+    removeItem: key => values.delete(key),
   };
+  const single = 'travel-planner:single-day:v1';
   let now = Date.parse('2038-03-20T12:00Z');
   const clock = () => now;
   const snapshot = {
@@ -31,8 +37,8 @@ function setup() {
   const base = { revision: 9, routeRevision: 7, factsRevision: 3, currentVersionId: 'current' };
   const pending = { key: 'same-key', base, operation: { type: 'complete', visitId: 'visit0', actualDate: '2038-03-20' } };
   const reopen = () => offlineStore(storage, clock);
-  return { snapshot, pending, cache: reopen(), reopen, value: () => raw,
-    tick: ms => { now += ms; }, corrupt: text => { raw = text; } };
+  return { snapshot, pending, cache: reopen(), reopen, value: () => storage.getItem(single),
+    tick: ms => { now += ms; }, corrupt: text => storage.setItem(single, text) };
 }
 
 test('offline storage keeps one opt-in day, a precise version and only an explicitly allowed change', () => {
@@ -266,6 +272,59 @@ function personalDays() {
   const store = reopen();
   return { snapshot, values, storage, reopen, store, advance: ms => { now += ms; } };
 }
+
+function timedWalk() {
+  const date = '2038-03-20';
+  let trip = createTrip({ title: 'Walk', startDate: date, endDate: date });
+  const [{ dayId }] = trip.days;
+  for (const name of ['Tower', 'Park', 'Pier']) {
+    trip = addVisit(trip, dayId, { name, time: '09:00', mode: 'walking' });
+  }
+  const ids = trip.days[0].visits.map(v => v.visitId);
+  trip = configureRoute(trip, { days: [{ dayId, timeZone: 'UTC', origin: 'Private point' }],
+    legs: ids.map((toId, i) => ({ dayId, fromId: ids[i - 1] ?? null, toId, mode: 'walking', minutes: 10 + i })) });
+  return { trip, dayId, date, ids, now: Date.parse(date + 'T07:00Z') };
+}
+
+test('shared estimates omit the wrong origin and an earlier completed stop while keeping the day clock', () => {
+  const { trip, date, ids: [a, b], now } = timedWalk();
+  const second = confirmVisit(trip, b, { actualDate: date });
+  const both = confirmVisit(second, a, { actualDate: date });
+  for (const role of ['owner', 'editor', 'viewer']) {
+    for (const [source, index] of [[second, 0], [both, 2]]) {
+      const projected = sharedView(source, role);
+      const stop = projected.days[0].visits[index];
+      assert.equal(stop.zone, 'UTC');
+      assert.equal(stop.lead, undefined);
+      const next = todayPlan(projected, now);
+      assert.equal(next.stop.visitId, stop.visitId);
+      assert.equal(next.departure, null);
+    }
+  }
+});
+
+test('saved estimates follow queued completion order after reopening without a server refresh', () => {
+  const { trip, dayId, date, ids: [a, b, c], now } = timedWalk();
+  const initial = { scope: 'a'.repeat(64), role: 'editor', trip: sharedView(trip, 'editor') };
+  for (const order of [[b, a], [a, b]]) {
+    const { store, reopen } = personalDays();
+    store.save(initial, [dayId]);
+    const check = (visitId, departure) => {
+      const { snapshot, pending } = reopen().read();
+      const visitFacts = [...snapshot.trip.visitFacts, ...(pending?.operation.completions ?? [])];
+      const plan = todayPlan({ ...snapshot.trip, offlineDay: true, visitFacts }, now);
+      assert.equal(plan.stop.visitId, visitId);
+      assert.equal(plan.departure?.time ?? null, departure);
+    };
+    check(a, '08:50');
+    store.confirm(order[0], date);
+    if (order[0] === b) check(a, null);
+    else check(b, '08:49');
+    store.confirm(order[1], date);
+    check(c, order[1] === b ? '08:48' : null);
+    assert.deepEqual(reopen().read().pending.operation.completions.map(row => row.visitId), order);
+  }
+});
 
 test('selected days keep only chosen dated visits for 24 hours and reject untrusted or unrelated fields', () => {
   const { store, reopen, snapshot, values, advance } = personalDays();
@@ -584,7 +643,9 @@ test('expiry, revocation and automatic removal all drop the multi-day fallback c
   t.after(() => { if (previous) Object.defineProperty(globalThis, 'caches', previous); else delete globalThis.caches; });
   for (const reason of ['expire', 'revoke', 'dates', 'invalid']) {
     const { store, snapshot, advance, values } = personalDays();
+    snapshot.trip.days[0].visits[0].lead = 24;
     store.save(snapshot, ['day0']);
+    assert.equal(values.size, 2);
     if (reason === 'expire') advance(86400000);
     if (reason === 'invalid') values.set(daysKey, 'broken');
     if (reason === 'revoke') await reconcileDays(store, async () => { throw { status: 403 }; });
@@ -594,6 +655,7 @@ test('expiry, revocation and automatic removal all drop the multi-day fallback c
       store.refresh(snapshot);
     }
     assert.equal(store.read(), null);
+    assert.equal(values.size, 0);
     assert.deepEqual(removed.splice(0), ['travel-planner-reader-v2'], reason);
   }
 });
@@ -691,6 +753,59 @@ test('a fresh editor grant cannot replay a sealed request or bypass role, accoun
   }
 });
 
+for (const multiple of [false, true]) test('Today keeps trip completion outside the strict ' +
+  (multiple ? 'selected-days record' : 'single-day record'), () => {
+  const { storage, values, snapshot } = personalDays();
+  const slot = multiple ? daysKey : 'travel-planner:single-day:v1';
+  const timing = slot + ':approach';
+  const day = multiple ? ['day0'] : 'day0';
+  const now = Date.parse('2038-03-20T06:30Z');
+  const reopen = () => (multiple ? deviceDays : offlineStore)(storage, () => now);
+  const state = () => todayPlan(reopen().read().snapshot.trip, now).state;
+  const cache = reopen();
+  cache.save(snapshot, day);
+  const original = values.get(slot);
+  assert.equal(state(), 'next');
+  snapshot.trip.completed = true;
+  cache.refresh(snapshot);
+  assert.equal(state(), 'completed');
+  assert.equal(values.get(slot), original);
+  const saved = JSON.parse(values.get(timing));
+  assert.equal(saved.completed, true);
+  assert.doesNotMatch(values.get(timing), /hidden|Tower|day0|planning/);
+  for (const patch of [{ completed: 'true' }, { selection: 'other' }, { revision: 0 }]) {
+    values.set(timing, JSON.stringify({ ...saved, ...patch }));
+    assert.equal(state(), 'next');
+    assert.equal(values.get(slot), original);
+  }
+  values.delete(timing);
+  cache.refresh(snapshot);
+  assert.equal(state(), 'completed');
+  delete snapshot.trip.completed;
+  cache.refresh(snapshot);
+  assert.equal(state(), 'next');
+  assert.ok(!values.has(timing));
+  const invalid = JSON.parse(original);
+  invalid.snapshot.trip.completed = true;
+  values.set(slot, JSON.stringify(invalid));
+  assert.equal(reopen().read(), null);
+});
+
+test('saved days preserve bounded transfer durations without importing route details', () => {
+  for (const lead of [0, 25, 1440, -1, 1441, 2.5, '20', null]) {
+    const { snapshot, cache } = setup();
+    Object.assign(snapshot.trip.days[0].visits[0], { lead, origin: 'private origin', price: 45 });
+    const device = personalDays();
+    cache.save(snapshot, 'day0');
+    device.store.save(snapshot, ['day0']);
+    for (const stored of [cache.read(), device.reopen().read()]) {
+      const stop = stored.snapshot.trip.days[0].visits[0];
+      assert.equal(stop.lead, [0, 25, 1440].includes(lead) ? lead : undefined);
+      assert.doesNotMatch(JSON.stringify(stop), /origin|price/);
+    }
+  }
+});
+
 test('a new selection in a different tab clears previous expiry notices before removal or revocation', async () => {
   for (const revoked of [false, true]) {
     const { snapshot, store, reopen, advance } = personalDays();
@@ -707,6 +822,151 @@ test('a new selection in a different tab clears previous expiry notices before r
     } else store.clear();
     assert.equal(store.read(), null);
     assert.equal(store.expiry(), undefined);
+  }
+});
+
+test('a pre-Today reader can reopen an upgraded selection and append to its untouched queue', async () => {
+  const { store, snapshot, reopen, values, advance } = personalDays();
+  store.save(snapshot, ['day0', 'day1']);
+  const original = store.read();
+  snapshot.trip.revision++;
+  Object.assign(snapshot.trip.days[0].visits[0], { lead: 14 });
+  assert.equal(store.refresh(snapshot), 'ready');
+  store.confirm('visit0', '2038-03-20');
+  const expected = store.read().pending;
+  const legacy = JSON.parse(values.get(daysKey));
+  assert.equal(legacy.savedAt, original.savedAt);
+  assert.deepEqual(legacy.snapshot.trip.days, original.snapshot.trip.days);
+  legacy.pending.operation.completions.push({ visitId: 'visit1', actualDate: '2038-03-21' });
+  values.set(daysKey, JSON.stringify(legacy));
+  assert.equal(reopen().read().pending.key, expected.key);
+  assert.equal(reopen().read().snapshot.trip.days[0].visits[0].lead, 14);
+  assert.equal(reopen().read().pending.operation.completions.length, 2);
+  const extra = [...values].find(([key]) => key !== daysKey);
+  assert.doesNotMatch(extra[1], /Tower|Pier|visit0|visit1|Time|hidden|day0|day1|Other day/);
+  values.set(extra[0], 'broken');
+  assert.deepEqual(reopen().read().pending, legacy.pending);
+  advance(86400000);
+  assert.equal(reopen().read(), null);
+  assert.equal(values.size, 0);
+});
+
+test('route changes still require explicit review, while a changed stop zone blocks resubmission', async () => {
+  for (const field of ['lead', 'zone', 'timeZone']) {
+    const { store, snapshot } = personalDays();
+    const stop = snapshot.trip.days[0].visits[0];
+    Object.assign(stop, { zone: 'Europe/Paris', timeZone: '', lead: 10 });
+    store.save(snapshot, ['day0']);
+    store.confirm('visit0', '2038-03-20');
+    const queued = store.read().pending;
+    snapshot.trip.revision++;
+    stop[field] = field === 'lead' ? 20 : 'Europe/London';
+    const review = {};
+    const actions = [];
+    const request = async (action, { input }) => {
+      actions.push(action);
+      if (input) {
+        assert.deepEqual(input.operation, queued.operation);
+        snapshot.trip.visitFacts.push(...input.operation.completions);
+        snapshot.trip.revision++;
+      }
+      return snapshot;
+    };
+    assert.equal(await reconcileDays(store, request, false, false, review), 'conflict');
+    assert.deepEqual(actions, ['load']);
+    assert.deepEqual(store.read().pending, queued);
+    if (field === 'timeZone') {
+      assert.equal(review.offer, undefined);
+      continue;
+    }
+    assert.equal(review.offer.revision, snapshot.trip.revision);
+    assert.equal(await reconcileDays(store, request, false, false, { approved: review.offer }), 'confirmed');
+    assert.deepEqual(actions, ['load', 'load', 'apply']);
+    assert.equal(store.read().snapshot.trip.days[0].visits[0][field], stop[field]);
+  }
+});
+
+test('an unavailable timing cache cannot block an unsent visit or introduce stale advice', async () => {
+  const { snapshot, store, storage, values } = personalDays();
+  const stop = snapshot.trip.days[0].visits[0];
+  Object.assign(stop, { zone: 'Europe/London', timeZone: '', lead: 25 });
+  store.save(snapshot, ['day0']);
+  const key = [...values.keys()].find(k => k !== daysKey);
+  const old = values.get(key);
+  assert.deepEqual(JSON.parse(old).estimates, [[25, 'Europe/London']]);
+  assert.doesNotMatch(old, /Pier|Tower|visit0|day0/);
+  snapshot.trip.revision++;
+  store.refresh(snapshot);
+  values.set(key, old);
+  assert.equal(store.read().snapshot.trip.days[0].visits[0].lead, undefined);
+  const write = storage.setItem;
+  storage.setItem = (id, raw) => {
+    if (id === key) throw new Error('No space');
+    write(id, raw);
+  };
+  store.save(snapshot, ['day0']);
+  store.confirm('visit0', '2038-03-20');
+  values.set(key, old);
+  assert.equal(store.read().snapshot.trip.days[0].visits[0].lead, undefined);
+  assert.equal(store.read().pending.operation.completions.length, 1);
+  store.clear();
+  assert.equal(values.size, 0);
+});
+
+test('a previous self-hosted single-day reader can reopen a refreshed copy and queue one visit', () => {
+  const { snapshot, cache, pending, reopen, value } = setup();
+  cache.save(snapshot, 'day0');
+  const initial = JSON.parse(value());
+  snapshot.trip.days[0].visits[0].lead = 26;
+  cache.refresh(snapshot);
+  assert.deepEqual(JSON.parse(value()), initial);
+  cache.queue(pending, snapshot.scope);
+  assert.deepEqual(JSON.parse(value()).snapshot, initial.snapshot);
+  const current = reopen().read();
+  assert.equal(current.snapshot.trip.days[0].visits[0].lead, 26);
+  assert.deepEqual(current.pending, pending);
+});
+
+test('an inferred zone never becomes explicit when timing data is missing during review', async () => {
+  for (const loss of ['removed', 'full', 'broken']) {
+    const { store, reopen, storage, snapshot, values } = personalDays();
+    const stop = snapshot.trip.days[0].visits[0];
+    Object.assign(stop, { zone: 'Europe/London', timeZone: '', lead: 14 });
+    const key = daysKey + ':approach';
+    if (loss === 'full') {
+      const write = storage.setItem;
+      storage.setItem = (name, raw) => {
+        if (name === key) throw new Error('Full');
+        write(name, raw);
+      };
+    }
+    store.save(snapshot, ['day0']);
+    store.confirm('visit0', '2038-03-20');
+    const expected = store.read().pending;
+    if (loss === 'removed') values.delete(key);
+    if (loss === 'broken') values.set(key, 'corrupt');
+    const copy = reopen();
+    snapshot.trip.revision++;
+    stop.zone = 'Europe/Paris';
+    const review = {};
+    assert.equal(await reconcileDays(copy, async action => {
+      assert.equal(action, 'load');
+      return snapshot;
+    }, false, false, review), 'conflict');
+    assert.equal(review.offer?.revision, snapshot.trip.revision, loss);
+    assert.equal(JSON.parse(values.get(daysKey)).snapshot.trip.days[0].visits[0].timeZone, '');
+    assert.deepEqual(copy.read().pending, expected);
+    const writes = [];
+    assert.equal(await reconcileDays(copy, async (action, { input }) => {
+      if (action === 'apply') {
+        writes.push(input);
+        snapshot.trip.visitFacts.push(...input.operation.completions);
+        snapshot.trip.revision++;
+      }
+      return snapshot;
+    }, false, false, { approved: review.offer }), 'confirmed');
+    assert.equal(writes.length, 1);
+    assert.deepEqual(writes[0].operation, expected.operation);
   }
 });
 
@@ -788,6 +1048,63 @@ test('absent selection after another tab removes a copy does not imply the saved
   snapshot.trip.revision++;
   assert.equal(await reconcileDays(store, async () => snapshot), 'removed');
   assert.equal(await reconcileDays(store, failed), 'absent');
+});
+
+test('starting either reader removes only orphaned estimates left by a previous cached release', () => {
+  const oldKey = 'travel-planner:single-day:v1';
+  for (const active of [oldKey, daysKey]) {
+    const { storage, values, snapshot, reopen } = personalDays();
+    Object.assign(snapshot.trip.days[0].visits[0], { lead: 15, timeZone: '', zone: 'Europe/Paris' });
+    // Use the fixture clock so a later millisecond cannot create an age record.
+    const open = active === oldKey ? () => offlineStore(storage) : reopen;
+    const other = active === oldKey ? daysKey : oldKey;
+    if (active === oldKey) open().save(snapshot, 'day0');
+    else open().save(snapshot, ['day0']);
+    values.set(other + ':approach', 'orphan');
+    const store = open();
+    assert.equal(values.has(other + ':approach'), false);
+    assert.equal(store.read().snapshot.trip.days[0].visits[0].lead, 15);
+    storage.removeItem(active);
+    assert.equal(values.size, 1);
+    open();
+    assert.equal(values.size, 0);
+  }
+});
+
+test('empty day zones survive reload without changing the single-day or queued multi-day payload', () => {
+  const single = setup();
+  Object.assign(single.snapshot.trip.days[1], { visits: [], timeZone: 'America/Bogota' });
+  single.cache.save(single.snapshot, 'day1');
+  assert.equal(single.reopen().read().snapshot.trip.days[0].timeZone, 'America/Bogota');
+  assert.deepEqual(JSON.parse(single.value()).snapshot.trip.days[0], {
+    dayId: 'day1', offset: 1, date: '2038-03-21', visits: [],
+  });
+  const { snapshot, store, reopen, values } = personalDays();
+  snapshot.trip.days[0].timeZone = 'Europe/London';
+  Object.assign(snapshot.trip.days[1], { visits: [], timeZone: 'Europe/Paris', origin: 'Private house' });
+  snapshot.trip.days[2].timeZone = 'Asia/Tokyo';
+  store.save(snapshot, ['day0', 'day1']);
+  store.confirm('visit0', '2038-03-20');
+  const current = reopen().read();
+  assert.equal(current.snapshot.trip.days[0].timeZone, undefined);
+  assert.equal(current.snapshot.trip.days[1].timeZone, 'Europe/Paris');
+  assert.deepEqual(JSON.parse(values.get(daysKey)).snapshot.trip.days[1], {
+    dayId: 'day1', offset: 1, date: '2038-03-21', visits: [],
+  });
+  assert.doesNotMatch([...values.values()].join(''), /London|Private|Tokyo/);
+  const key = daysKey + ':approach';
+  const timing = JSON.parse(values.get(key));
+  assert.deepEqual(timing.zones, [null, 'Europe/Paris']);
+  for (const patch of [{ zones: [null] }, { zones: ['UTC', 'Private house'] }, { zones: [null, '+09:00'] },
+    { selection: 'changed' }, { revision: 999 }]) {
+    values.set(key, JSON.stringify({ ...timing, ...patch }));
+    const copy = reopen().read();
+    assert.ok(copy.snapshot.trip.days.every(day => !day.timeZone));
+    assert.deepEqual(copy.pending, current.pending);
+  }
+  values.delete(key);
+  assert.ok(store.replace(current, { ...current, sealed: true }));
+  assert.deepEqual(reopen().read().pending, current.pending);
 });
 
 test('reader keeps an unsent batch editable after a failed check and locks the exact sent batch through a reload', async () => {
@@ -926,3 +1243,150 @@ for (const condition of ['changed permissions', 'uncertain rejection', 'partial'
     }
   });
 }
+
+for (const role of ['owner', 'editor', 'viewer']) test('same-revision timing is restored without renewing or replacing ' + role + ' days', () => {
+  const { snapshot, store, values, reopen, advance } = personalDays();
+  snapshot.role = role;
+  const first = snapshot.trip.days[0].visits[0];
+  first.timeZone = '';
+  store.save(snapshot, ['day0']);
+  const original = values.get(daysKey);
+  const timing = daysKey + ':approach';
+  assert.equal(values.has(timing), false);
+  Object.assign(first, { lead: 12, zone: 'Europe/Paris' });
+  advance(60000);
+  for (const loss of ['older reader', 'evicted']) {
+    if (loss === 'evicted') values.delete(timing);
+    const reader = reopen();
+    assert.equal(reader.refresh(snapshot), 'ready');
+    assert.equal(values.get(daysKey), original);
+    const refreshed = reopen().read().snapshot.trip.days[0].visits[0];
+    assert.equal(refreshed.zone, first.zone);
+    assert.equal(refreshed.lead, 12);
+    assert.equal(reader.refresh(snapshot), undefined);
+  }
+  if (role === 'viewer') return;
+  store.confirm('visit0', '2038-03-20');
+  const queued = values.get(daysKey);
+  values.delete(timing);
+  store.refresh(snapshot);
+  assert.equal(values.get(daysKey), queued);
+  assert.equal(values.has(timing), false);
+});
+
+function trackSelectionWrites(storage) {
+  const writes = [];
+  for (const method of ['setItem', 'removeItem']) {
+    const original = storage[method];
+    storage[method] = (key, ...args) => {
+      writes.push(key);
+      return original(key, ...args);
+    };
+  }
+  return writes;
+}
+
+for (const role of ['editor', 'owner', 'viewer']) test('an inferred route clock settles after one timing repair for ' + role, () => {
+  const { store, storage, values, reopen } = personalDays();
+  const date = '2038-03-20';
+  let trip = createTrip({ title: 'Local walk', startDate: date, endDate: date });
+  const [{ dayId }] = trip.days;
+  trip = addVisit(trip, dayId, { name: 'Pier', time: '08:00', mode: 'walking' });
+  const [{ visitId }] = trip.days[0].visits;
+  trip = configureRoute(trip, { days: [{ dayId, timeZone: 'europe/paris', origin: 'Private point' }],
+    legs: [{ dayId, fromId: null, toId: visitId, mode: 'walking', minutes: 20 }] });
+  const live = { scope: 'a'.repeat(64), role, trip: sharedView(trip, role) };
+  assert.equal(live.trip.days[0].visits[0].zone, 'europe/paris');
+  store.save(live, [dayId]);
+  const timing = daysKey + ':approach';
+  const raw = values.get(daysKey);
+  assert.doesNotMatch(raw, /paris|Private point|"lead"|"zone"/i);
+  values.delete(timing);
+  assert.equal(reopen().refresh(live), 'ready');
+  assert.equal(values.get(daysKey), raw);
+  const estimates = values.get(timing);
+  assert.deepEqual(JSON.parse(estimates).estimates, [[20, 'Europe/Paris']]);
+  assert.doesNotMatch(estimates, /Private point|Pier/);
+  const writes = trackSelectionWrites(storage);
+  for (const reader of [store, reopen()]) {
+    assert.equal(reader.refresh(live), undefined);
+    const stop = reader.read().snapshot.trip.days[0].visits[0];
+    assert.equal(stop.zone, 'Europe/Paris');
+    assert.equal(stop.timeZone, '');
+    assert.equal(stop.lead, 20);
+  }
+  assert.deepEqual(writes, []);
+  assert.equal(values.get(daysKey), raw);
+  if (role === 'viewer') return;
+  store.confirm(visitId, date);
+  const queued = values.get(daysKey);
+  const pending = store.read().pending;
+  writes.length = 0;
+  live.trip.days[0].visits[0].zone = 'America/Lima';
+  assert.equal(reopen().refresh(live), undefined);
+  assert.deepEqual(writes, []);
+  assert.equal(values.get(daysKey), queued);
+  assert.equal(values.get(timing), estimates);
+  assert.deepEqual(reopen().read().pending, pending);
+});
+
+test('unusable inferred clocks do not cause repeated writes or replace explicit stop clocks', () => {
+  for (const zone of ['Not/AZone', '+09:00', 'x'.repeat(101), 'x'.repeat(301), null, 73, 'us/eastern']) {
+    const { store, snapshot, storage, reopen, values } = personalDays();
+    const [first, second] = snapshot.trip.days;
+    Object.assign(first.visits[0], { timeZone: '', zone, lead: 0 });
+    Object.assign(second.visits[0], { timeZone: 'europe/paris', zone, lead: 1440 });
+    store.save(snapshot, ['day0', 'day1']);
+    const original = values.get(daysKey);
+    const writes = trackSelectionWrites(storage);
+    const expected = zone === 'us/eastern'
+      ? new Intl.DateTimeFormat('en', { timeZone: zone }).resolvedOptions().timeZone : undefined;
+    for (const reader of [store, reopen()]) {
+      assert.equal(reader.refresh(snapshot), undefined, zone);
+      const [inferred, explicit] = reader.read().snapshot.trip.days.map(day => day.visits[0]);
+      assert.equal(inferred.zone, expected);
+      assert.equal(inferred.lead, 0);
+      assert.equal(explicit.timeZone, 'europe/paris');
+      assert.equal(explicit.zone, undefined);
+      assert.equal(explicit.lead, 1440);
+    }
+    assert.equal(values.get(daysKey), original);
+    assert.deepEqual(writes, []);
+  }
+});
+
+test('a full timing store causes no false refresh and recovers without rewriting the selection', () => {
+  const { snapshot, store, storage, reopen, values } = personalDays();
+  const timing = daysKey + ':approach';
+  const save = storage.setItem;
+  let full = true;
+  storage.setItem = (key, value) => {
+    if (full && key === timing) throw new Error('No space for estimates');
+    save(key, value);
+  };
+  const stop = snapshot.trip.days[0].visits[0];
+  Object.assign(stop, { timeZone: '', zone: 'europe/paris', lead: 20 });
+  store.save(snapshot, ['day0']);
+  const original = values.get(daysKey);
+  const writes = trackSelectionWrites(storage);
+  for (const reader of [store, reopen()]) {
+    assert.equal(reader.refresh(snapshot), undefined);
+    assert.equal(reader.read().snapshot.trip.days[0].visits[0].zone, undefined);
+  }
+  assert.equal(values.get(daysKey), original);
+  assert.ok(!writes.includes(daysKey));
+
+  // A real authorization projection change must still reach the saved day.
+  stop.fixed = true;
+  assert.equal(store.refresh(snapshot), 'ready');
+  assert.equal(reopen().read().snapshot.trip.days[0].visits[0].fixed, true);
+  const locked = values.get(daysKey);
+  writes.length = 0;
+  full = false;
+  assert.equal(store.refresh(snapshot), 'ready');
+  assert.deepEqual(writes, [timing]);
+  assert.equal(reopen().refresh(snapshot), undefined);
+  assert.deepEqual(writes, [timing]);
+  assert.equal(values.get(daysKey), locked);
+  assert.equal(reopen().read().snapshot.trip.days[0].visits[0].zone, 'Europe/Paris');
+});

@@ -60,7 +60,7 @@ function offline() {
 
 const reader = '/shared/saved.html';
 const prefix = '/shared/offline-reader/';
-const modules = new Set(['saved', 'offline', 'client', 'i18n/language', 'i18n/shared', 'i18n/domain']
+const modules = new Set(['saved', 'offline', 'client', 'domain/today', 'ui/today', 'i18n/language', 'i18n/shared', 'i18n/domain']
   .map(name => name + '.mjs'));
 const lookup = path => caches.match(path, { cacheName: 'travel-planner-reader-v2' }).catch(() => null);
 

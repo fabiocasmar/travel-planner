@@ -108,7 +108,7 @@ test('a waiting localized worker preserves the previous shell and saved day thro
 });
 
 test('self-hosted saved days and queued visits reopen with their own dependencies after a shell upgrade', async t => {
-  const scripts = ['saved.mjs', 'client.mjs', 'offline.mjs', 'i18n/language.mjs', 'i18n/shared.mjs', 'i18n/domain.mjs'];
+  const scripts = ['saved.mjs', 'client.mjs', 'offline.mjs', 'domain/today.mjs', 'ui/today.mjs', 'i18n/language.mjs', 'i18n/shared.mjs', 'i18n/domain.mjs'];
   const files = ['saved.html', 'style.css', ...scripts];
   let previous = true;
   const { page, origin } = await start(t, (req, res) => {

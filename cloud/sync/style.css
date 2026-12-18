@@ -87,3 +87,15 @@ input[aria-invalid=true], select[aria-invalid=true] { border-color: #872f21; }
 .device-days h3 { margin: 2px 0; }
 .device-days button { margin-bottom: 8px; }
 .device-days #message { font-weight: 650; }
+
+.today-card { padding: 14px 18px; margin-block: 14px; color: #173b36; background: #e7efe9; border-radius: 18px; overflow-wrap: anywhere; }
+.today-card.today-active { border-left: 5px solid #136452; background: #edf4ee; }
+.today-card .today-time { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: 12px; }
+.today-card h2 { font: 700 1rem/1.4 system-ui, sans-serif; margin: 0; }
+.today-card h3 { margin: 2px 0; font: 600 clamp(1.4rem, 4vw, 1.8rem)/1.25 Georgia, serif; }
+.today-card p, .today-card .today-time span { margin: 5px 0; font-size: 1rem; }
+.today-card .today-leave { font-weight: 650; }
+.today-card .today-actions:not([hidden]) { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.today-card .today-actions button { max-width: 100%; min-height: 44px; margin: 0; font-size: 1rem; }
+.today-card [hidden] { display: none; }
+.today-card h2:focus-visible { outline: 3px solid #995117; outline-offset: 3px; }

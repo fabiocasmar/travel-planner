@@ -91,14 +91,45 @@ Clearing site data also removes any unsent changes.
 ## What stays on the device
 
 The copy is unencrypted. It includes the trip title, day positions and
-dates, activity names, locations, times, zones, fixed status, visit dates,
-record identifiers, the revision, opaque trip membership identifiers, local age
-and any pending completion request. It excludes unselected days, notes,
-participant details, payment and booking records, attachments, chat,
-account credentials and access tokens. The worker keeps a fixed set of
-reader interface files after opt-in. It never caches an API response or
-a personalized page. No background service sends visits while the reader
-and planner are closed.
+dates, activity names, locations, times, explicit stop time zones, fixed
+status, visit dates, record identifiers, the revision, opaque trip
+membership identifiers, local age and any pending completion request.
+It excludes unselected days, notes, participant details, payment and
+booking records, attachments, chat, account credentials and access tokens.
+The worker keeps a fixed set of reader interface files after opt-in.
+It never caches an API response or a personalized page. No background
+service sends visits while the reader and planner are closed.
+
+Today uses saved times and travel duration for an itinerary estimate.
+Only owners and guests with permission to see reservations receive
+estimates that include an entry buffer. Check live booking times before
+leaving.
+The copy contains no departure origin, fare or reservation record.
+The browser keeps timing estimates in a separate, unencrypted entry so
+an older reader can still open the original visit queue. The one-day
+reader uses `travel-planner:single-day:v1:approach`. The multi-day
+reader uses `travel-planner:selected-days:v2:approach`. This optional
+entry holds approach durations of up to one day, validated route time
+zones, the revision and a local selection identifier or save time.
+When a trip is complete, the entry also records that fact so Today
+stops suggesting visits. It omits other planning details. Older copies
+or devices that lose the optional entry may still show the next stop
+until the copy refreshes online.
+It contains no trip or stop names, street addresses or coordinates.
+A missing or unreadable estimate never deletes a pending visit or
+blocks review of a route-only edit. Open the live trip for directions.
+
+Removing, revoking or expiring a copy in the current reader also removes
+its estimates. A previous cached reader or an older open tab can remove
+the selection without recognizing those estimates. In that case they
+remain until you open the current sign-in page, planner, shared trip or
+reader. Clear site data before lending the device if you cannot return
+to the updated app.
+
+A late stop remains available for two hours after its scheduled start
+if the local date changes. **Yesterday** identifies the previous date.
+Marking that stop visited uses the current date at the stop. The payment
+summary always uses today's date where the traveler has access.
 
 The expiry window starts with explicit saving. Opening the copy or
 reconciling visits cannot extend it. The browser purges expired records

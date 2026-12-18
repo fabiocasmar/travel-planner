@@ -6,6 +6,8 @@ import { openTaskCount } from '../src/domain/checklist.mjs';
 import { invalidate } from './manifest.mjs';
 import { requireFields, validateId } from '../src/domain/validation.mjs';
 import { addExpense, addVisit, planningOf } from '../src/domain/trips.mjs';
+import { approach } from '../src/domain/today.mjs';
+import { normalizeMode } from '../src/domain/transport.mjs';
 import { legKey } from '../src/domain/route-data.mjs';
 import { confirmVisit, editVisit, moveVisit, undoRoute, visitWarnings } from '../src/domain/visits.mjs';
 import { approveProposal, previewProposal, undoProposal } from '../src/domain/proposals.mjs';
@@ -369,6 +371,16 @@ function spendingView(trip, owner) {
   };
 }
 
+// Only an empty dated day needs a clock independent of its stops.
+// Never send the route rule itself, which can contain private addresses.
+function emptyDayClock(trip, day) {
+  if (!day.date || day.visits.length) return;
+  const zone = trip.routeData?.days.find(rule => rule.dayId === day.dayId)?.timeZone;
+  if (!zone || typeof zone !== 'string' || zone.length > 100 || /^[+-]/.test(zone)) return;
+  try { return { timeZone: new Intl.DateTimeFormat('en', { timeZone: zone }).resolvedOptions().timeZone }; }
+  catch { return; }
+}
+
 // One allowlist for invitation previews, loads, edits and receipt replays.
 // The guest response is deliberately insufficient to reconstruct a backup.
 export function sharedView(trip, role, permissions) {
@@ -379,14 +391,18 @@ export function sharedView(trip, role, permissions) {
     .map(visit => [visit.visitId, visit.name]));
   return {
     tripId, title, ...baseOf(trip),
+    ...(trip.planning?.stage === 'Completed' && { completed: true }),
     undo: trip.proposalUndo ? 'approval' : trip.routeUndo ? 'edit' : null,
     pendingVisits: pendingVisits(trip).map(visit => visit.name),
     days: days.map(day => ({
-      dayId: day.dayId, offset: day.offset, date: day.date,
+      dayId: day.dayId, offset: day.offset, date: day.date, ...emptyDayClock(trip, day),
       ...(role === 'editor' && !canUseReservationTiming(trip, bookings, day) && { scheduleEditable: false }),
       delay: role !== 'viewer' && canUseReservationTiming(trip, bookings, day) ? delaySettings(trip, day) : null,
-      visits: day.visits.map(({ visitId, name, location, city, timeZone, time, durationMinutes, mode, fixed }) =>
-        ({ visitId, name, location, city, timeZone, time, durationMinutes, mode,
+      visits: day.visits.map(({ visitId, name, location, city, timeZone, time, durationMinutes, mode, fixed }, index) =>
+        ({ visitId, name, location, city, timeZone, time, durationMinutes, mode: normalizeMode(mode),
+          // Apply the same rule to every stop. A difference in travel estimates
+          // must never identify which visit has a private booking buffer.
+          ...approach(trip, day, index, { includeBuffer: bookings }),
           fixed: Boolean(fixed || (bookings && activeReservation(trip, visitId))) })),
     })),
     visitFacts: visitFacts.map(({ visitId, actualDate }) => ({ visitId, actualDate })),

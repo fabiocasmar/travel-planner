@@ -24,7 +24,7 @@ self.addEventListener('install', event => {
 const readerCache = 'travel-planner-reader-v2';
 const reader = '/shared/saved.html';
 const readerPrefix = '/shared/offline-reader/';
-const readerScripts = new Set(['saved.mjs', 'offline.mjs', 'client.mjs',
+const readerScripts = new Set(['saved.mjs', 'offline.mjs', 'client.mjs', 'domain/today.mjs', 'ui/today.mjs',
   'i18n/language.mjs', 'i18n/shared.mjs', 'i18n/domain.mjs']);
 
 self.addEventListener('message', event => {

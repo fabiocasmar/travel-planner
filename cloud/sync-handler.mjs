@@ -9,7 +9,10 @@ import { digest } from './records.mjs';
 const workerPath = '/shared/offline-worker.mjs';
 // Public imports needed to open a saved day. Optional routes and private
 // capabilities belong in the per-host available map, outside this shell.
+// Keep the reader's existing module URL and its import-free offline dependency.
 const assets = new Map([
+  ['/shared/domain/today.mjs', ['../../src/domain/today-plan.mjs', 'text/javascript']],
+  ['/shared/ui/today.mjs', ['../../src/ui/today.mjs', 'text/javascript']],
   ['/shared/i18n/language.mjs', ['../../src/i18n/language.mjs', 'text/javascript']],
   ['/shared/i18n/shared.mjs', ['../../src/i18n/shared.mjs', 'text/javascript']],
   ['/shared/i18n/domain.mjs', ['../../src/i18n/domain.mjs', 'text/javascript']],

@@ -10,7 +10,7 @@ function guard(current, expectedRevision) {
     throw new Error('This trip already exists. Restore canceled to protect the saved trip.');
   }
   if ((current?.revision ?? null) !== expectedRevision) {
-    throw new Error('This trip changed elsewhere. Reopen the trip and try again.');
+    throw Object.assign(new Error('This trip changed elsewhere. Reopen the trip and try again.'), { code: 'TRIP_CHANGED' });
   }
 }
 
@@ -114,7 +114,9 @@ export function createTripStorage() {
         }
       };
       tx.oncomplete = () => resolve(result);
-      tx.onabort = () => reject(new Error('Could not save changes to local trip storage.'));
+      tx.onabort = () => reject(Object.assign(new Error('Could not save changes to local trip storage.'), {
+        code: 'TRIP_STORAGE_ABORT',
+      }));
     });
   }
 
