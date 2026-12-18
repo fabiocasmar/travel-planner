@@ -1,5 +1,6 @@
 // Private planner only. Keep these messages out of guest and file builds.
 export const owner = Object.fromEntries([
+  ["I checked the recovered destinations, one per line.", "He revisado los destinos recuperados, uno por línea."],
   ["Chat access is active for this trip.", "El acceso al chat está activo para este viaje."],
   ["Could not verify chat access for this trip. Check access again.", "No se pudo verificar el acceso al chat para este viaje. Vuelve a comprobar el acceso."],
   ["No active chat access for this trip.", "No hay acceso activo al chat para este viaje."],
