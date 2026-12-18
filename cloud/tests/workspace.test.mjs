@@ -4933,7 +4933,8 @@ test('Today respects booking and spending grants while the owner, viewer and edi
     for (const panel of [guest.card, readOnly.card]) await panel.getByRole('heading', { name: next }).waitFor();
     assert.ok(await focused(), 'Keep focus on Today after completion');
     if (next === 'Quay') {
-      assert.match(await guest.card.innerText(), /Itinerary departure estimate · 07:35/);
+      // No reservation access. Only the 20 minutes of travel may be inferred.
+      assert.match(await guest.card.innerText(), /Itinerary departure estimate · 07:40/);
       assert.doesNotMatch(await guest.card.innerText(), /Leave now|Leave by|late/);
     }
     else assert.equal(await guest.card.getByRole('button', { name: /Maps/ }).count(), 0);
@@ -4968,7 +4969,7 @@ test('Today advances an opted-in offline copy and reconnects once without exposi
   assert.doesNotMatch(await card.innerText(), /EUR|Google Maps|Day payments|Private origin|07:15/);
   await card.getByRole('button', { name: 'Mark visited' }).tap();
   await card.getByRole('heading', { name: 'Quay' }).waitFor();
-  assert.match(await card.innerText(), /Itinerary departure estimate · 07:35/);
+  assert.match(await card.innerText(), /Itinerary departure estimate · 07:40/);
   assert.equal(await card.getByRole('status').innerText(), 'Next stop · visit queued for Plaza');
   assert.doesNotMatch(await card.innerText(), /Leave now|Leave by|min late/);
   assert.equal((await load()).revision, 1);
