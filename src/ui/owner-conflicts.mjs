@@ -44,7 +44,7 @@ function currentForm(trip, draft, { day, item }) {
   return form;
 }
 
-function changes(section, draft, latest, blocked, retry) {
+function changes(section, draft, latest, { blocked, confirmInsert }, retry) {
   const review = compareFields(draft.base, draft.fields, latest);
   const selected = new Set(), choices = new Map();
   const table = el('table');
@@ -70,7 +70,19 @@ function changes(section, draft, latest, blocked, retry) {
   }
   if (review.rows.length) section.append(table);
   if (blocked) return section.append(live('p', () => feedback(blocked)));
-  const apply = action(() => t('Reapply reviewed changes'), () => retry(review, new Set(selected)), '');
+  let consent;
+  const apply = action(() => t('Reapply reviewed changes'), () => retry(review, new Set(selected), consent), '');
+  function update() {
+    apply.disabled = (confirmInsert && !consent.checked) || !review.patch(selected).length;
+  }
+  if (confirmInsert) {
+    const control = el('label', null, 'choice');
+    consent = el('input');
+    consent.type = 'checkbox';
+    consent.onchange = update;
+    control.append(consent, live('span', () => t('Add this activity again')));
+    section.append(live('p', () => t('This activity may have been saved and then removed. Check before adding it again.'), 'notice'), control);
+  }
   if (choices.size) {
     section.append(live('p', () => t('Both versions changed. Keep saved values unless you select your own. Linked fields change together.')));
     for (const [key, labels] of choices) {
@@ -80,14 +92,14 @@ function changes(section, draft, latest, blocked, retry) {
       input.onchange = () => {
         if (input.checked) selected.add(key);
         else selected.delete(key);
-        apply.disabled = !review.patch(selected).length;
+        update();
       };
       control.append(input, live('span', () => t('Use mine for ') + labels.map(fieldLabel).join(' · ')));
       section.append(control);
     }
   }
-  apply.disabled = !review.patch(selected).length;
-  if (choices.size || !apply.disabled) {
+  update();
+  if (confirmInsert || choices.size || !apply.disabled) {
     section.append(live('p', () => t('Reopen the form with your changes. Check it before saving.')), apply);
   } else section.append(live('p', () => t('No remaining changes to reapply.')));
 }
@@ -105,7 +117,10 @@ function restrictView(subject) {
     const main = document.querySelector('main');
     main.classList.add('access-restricted');
     restricted = el('div', null, 'access-notice');
-    restricted.append(action(() => t('Reopen planner'), () => location.reload()));
+    // An unverified insert needs this action inside its locked dialog.
+    if (!subject?.form || !subject.read().unconfirmed) {
+      restricted.append(action(() => t('Reopen planner'), () => location.reload()));
+    }
     main.append(restricted);
   }
   if (subject?.form) subject.setTitle(t('Unsaved changes'));
@@ -193,6 +208,11 @@ function checkFailed(subject, message, offline = false) {
     } else if (subject.form) subject.form.querySelector('.fields').hidden = false;
   }
   section.append(action(() => t('Check again'), () => check()));
+  if (subject?.form && subject.read().unconfirmed) {
+    subject.checked();
+    section.append(live('p', () => t('The save may have completed. Check the trip before entering it again. Reopening may lose unsaved changes.')),
+      action(() => t('Reopen planner'), () => location.reload()));
+  }
 }
 
 function review(subject, trip) {
@@ -202,11 +222,12 @@ function review(subject, trip) {
   const target = locateDraft(draft, trip);
   const fields = target.blocked ? [] : snapshot(currentForm(trip, draft, target), trip);
   const section = render(subject, () => t('Trip changed · revision {0} → {1}', draft.revision, trip.revision));
-  changes(section, draft, fields, target.blocked, (plan, selected) => check({ revision: trip.revision, plan, selected }));
-  section.append(action(() => t('Discard draft and reload'), () => check({ reload: true }), 'quiet danger'));
+  changes(section, draft, fields, target, (plan, selected, consent) =>
+    check({ revision: trip.revision, plan, selected, consent }));
+  section.append(action(() => t('Discard draft and reload'), () => check({ discard: true }), 'quiet danger'));
 }
 
-async function check({ reload, revision, plan, selected, denied, passive = false, dateReview } = {}) {
+async function check({ reload, discard, revision, plan, selected, consent, denied, passive = false, dateReview } = {}) {
   if (editor && !editor.form && !editor.section.isConnected) editor = null;
   const subject = editor;
   const available = () => dateReview
@@ -238,8 +259,11 @@ async function check({ reload, revision, plan, selected, denied, passive = false
   }
   view.revision = latest.revision;
   releaseView();
-  if (reload) {
-    subject?.discard();
+  subject?.checked?.(latest);
+  if (discard || (reload && !subject?.form)) {
+    // Reloading the workspace offers the stored draft against the fresh
+    // revision. Only the explicitly destructive action deletes the draft.
+    if (discard) subject.discard();
     return display(latest, view.currentDay());
   }
   if (!subject) {
@@ -264,7 +288,7 @@ async function check({ reload, revision, plan, selected, denied, passive = false
   dateReview?.close();
   if (!plan || revision !== latest.revision) return review(subject, latest);
   const target = locateDraft(draft, latest);
-  if (target.blocked) return review(subject, latest);
+  if (target.blocked || (target.confirmInsert && !consent?.checked)) return review(subject, latest);
   const form = currentForm(latest, draft, target);
   restore(form, plan.patch(selected));
   const fields = snapshot(form, latest);

@@ -69,8 +69,15 @@ export function compareFields(original, edited, latest) {
   };
 }
 
+export function insertionExists({ kind, expenseId, visitId }, trip) {
+  return kind === 'activity'
+    ? trip.days.some(d => d.visits.some(v => v.visitId === visitId))
+      || Boolean(trip.pendingVisits?.some(v => v.visitId === visitId))
+    : trip.expenses.some(e => e.expenseId === expenseId);
+}
+
 export function locateDraft(draft, trip) {
-  const { tripId, kind, itemId, dayId, expenseId, visitId } = draft;
+  const { tripId, kind, itemId, dayId } = draft;
   if (!trip || trip.tripId !== tripId) return { blocked: 'Trip unavailable.' };
   if (kind === 'trip') return {};
   const day = trip.days.find(d => d.dayId === dayId);
@@ -81,18 +88,19 @@ export function locateDraft(draft, trip) {
   if (itemId && (!item || (activity && trip.visitFacts?.some(f => f.visitId === itemId)))) {
     return { blocked: 'This item was moved, removed or completed.' };
   }
-  if (!itemId) {
-    const existing = activity
-      ? trip.days.some(d => d.visits.some(v => v.visitId === visitId))
-        || trip.pendingVisits?.some(v => v.visitId === visitId)
-      : trip.expenses.some(e => e.expenseId === expenseId);
-    if (existing) return { blocked: 'This ' + kind + ' was already saved. Check the saved record before editing again.' };
+  if (!itemId && insertionExists(draft, trip)) {
+    return { blocked: 'This ' + kind + ' was already saved. Check the saved record before editing again.' };
   }
   if (draft.currency != null && draft.currency !== trip.currency) {
     return { blocked: 'The currency changed. Check the amounts in a new form.' };
   }
   if (draft.date != null && day.date !== draft.date) {
     return { blocked: 'The day changed. Check the date in a new form.' };
+  }
+  // Undo can remove all traces of a newly inserted activity. A changed
+  // revision and a missing ID cannot distinguish Undo from a failed save.
+  if (activity && !itemId && draft.unconfirmed && trip.revision > draft.revision) {
+    return { day, confirmInsert: true };
   }
   return { day, item };
 }

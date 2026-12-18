@@ -153,19 +153,23 @@ export function createSyncClient({
     try {
       // Never start with an edit after a hidden interval. The server checks
       // the original scope first, even when an earlier commit lost its reply.
+      let discarded = Boolean(!snapshot && !state.refreshing && state.pending
+        && !canReplay(state.pending, state.scope));
+      if (discarded) {
+        // The stored completion disappeared during backoff. Mask the
+        // outgoing view without detaching its owner panels or inputs.
+        update({ refreshing: true, showSavedDay: false, phase: 'loading' });
+      }
       if (state.refreshing) {
         if (!state.pending && state.phase !== 'loading') update({ phase: 'loading' });
         snapshot = await rpc('load', undefined, signal);
         if (signal.aborted) return;
         if (state.scope && state.scope !== snapshot.scope) return stop('denied');
       }
-      const discarded = Boolean(state.pending && !canReplay(state.pending, state.scope));
+      if (snapshot && state.pending && !discarded) discarded = !canReplay(state.pending, state.scope);
       // Publish an authorized snapshot and retire its discarded edit in
       // one transition. A transient empty trip would detach owner panels.
       if (snapshot) accept(snapshot, discarded);
-      else if (discarded) {
-        update({ phase: 'loading', trip: undefined, pending: null, change: 'Offline copy expired or removed. Review the latest trip.' });
-      }
       if (signal.aborted) return;
       if (!snapshot || state.pending) {
         const result = state.pending ? await rpc('apply', state.pending, signal) : await rpc('load', undefined, signal);

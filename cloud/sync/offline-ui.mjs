@@ -103,6 +103,23 @@ export async function createOfflineDay({ t, locale, calendarDate, bindText }) {
     else client.close();
   }
 
+  function projectionChanged(saved) {
+    const trip = state.trip;
+    if (!trip?.offlineDay) return false;
+    const next = saved.snapshot;
+    return next.scope !== state.scope || next.role !== state.role || next.trip.tripId !== trip.tripId
+      || saved.dayId !== trip.days[0].dayId || next.trip.revision !== trip.revision
+      // Storage can be full. A missing persisted key only means removal
+      // if this tab previously saved that exact completion.
+      || (saved.pending ? saved.pending.key !== state.pending?.key
+        : Boolean(state.pending && savedRequest === state.pending.key));
+  }
+
+  function retireProjection() {
+    if (!live) return client.close();
+    client.hideSavedDay();
+  }
+
   function followAge() {
     clearInterval(timer);
     timer = setInterval(() => {
@@ -110,6 +127,7 @@ export async function createOfflineDay({ t, locale, calendarDate, bindText }) {
       if (!saved) {
         return removeCopy();
       }
+      if (projectionChanged(saved)) return retireProjection();
       if (age) bindText(age, () => describe(saved));
     }, 15000);
   }
@@ -171,17 +189,22 @@ export async function createOfflineDay({ t, locale, calendarDate, bindText }) {
   }
 
   window.addEventListener('storage', event => {
-    if (closed || !state?.scope || !age) return;
+    if (closed || !state?.scope) return;
     safely(() => {
       const stored = store.read();
       if (event.key === null || (stored && stored.snapshot.scope !== state.scope)) return client.close();
-      if (!stored) {
+      if (stored) {
+        // Never keep showing locations or completion actions for a
+        // projection another tab has replaced or edited.
+        if (projectionChanged(stored)) return retireProjection();
+        if (!age) render();
+        else age.textContent = describe(stored);
+      } else if (age) {
         // Expiry and removal affect the saved projection only. Sign-out
         // travels separately, even when this browser has no saved copy.
         clearInterval(timer);
         age = undefined;
-        if (!live) return client.close();
-        client.hideSavedDay();
+        if (state.trip?.offlineDay) return retireProjection();
         render();
       }
     });
