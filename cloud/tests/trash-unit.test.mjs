@@ -31,3 +31,17 @@ test('archive limits cover both expanded and compressed data, even with multibyt
       { code: 'TRASH_SIZE' });
   }
 });
+
+test('Trash preserves a previously accepted journal code and the exact original entry', () => {
+  const entry = { entryId: 'first', date: '2032-06-07', reflection: '  Old text\r\n', favorite: true,
+    country: 'XA', visitId: 'former' };
+  const options = { journal: { tripId: trip.tripId, revision: 'prior', entries: [entry] } };
+  const prior = { ...snapshot, options };
+  const packed = packTrash('owner', 'one', 5, prior);
+  assert.deepEqual(unpackTrash('owner', 'one', packed), prior);
+  for (const country of ['ZZ', 'XX', 'AAA', ' ', 'PT\n']) {
+    assert.throws(() => packTrash('owner', 'one', 5, {
+      ...snapshot, options: { journal: { ...options.journal, entries: [{ ...entry, country }] } },
+    }));
+  }
+});
