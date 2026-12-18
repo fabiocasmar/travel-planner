@@ -108,7 +108,11 @@ function selected(input, ids) {
   const stops = days.flatMap(day => day.visits.map(v => v.visitId));
   check(new Set(stops).size === stops.length && new Set(days.map(d => d.date)).size === days.length);
   const { continuity } = input;
-  if (continuity !== undefined) check(role === 'editor' && typeof continuity === 'string' && /^[a-f0-9]{64}$/.test(continuity));
+  if (continuity !== undefined) check(['editor', 'viewer'].includes(role)
+    && typeof continuity === 'string' && /^[a-f0-9]{64}$/.test(continuity));
+  // Read-only snapshots never authorize writes. Keep the original viewer
+  // scope in the existing field so previous v2 readers can still open them.
+  if (role === 'viewer') return { scope: continuity ?? scope, role, trip: { ...trip, days, visitFacts } };
   return { scope, role, trip: { ...trip, days, visitFacts }, ...(continuity && { continuity }) };
 }
 
@@ -162,8 +166,9 @@ export function deviceDays(storage, clock = Date.now) {
     read, clear: () => { expiry = undefined; clear(); }, expiry: () => expiry,
     refresh(input) {
       const current = read();
-      if (!current || current.pending || current.paused || !sameMember(current, input)
-          || input.trip.revision <= current.snapshot.trip.revision) return;
+      if (!current || current.pending || current.paused) return;
+      if (!sameMember(current, input) && !(input.role === 'viewer' && sameGrant(current, input))) return;
+      if (input.trip.revision <= current.snapshot.trip.revision) return;
       const snapshot = refreshed(current.snapshot.trip, input);
       if (!this.replace(current, snapshot ? { ...current, snapshot } : null)) return 'changed';
       return snapshot ? 'ready' : snapshot === null ? 'removed' : 'unavailable';
@@ -200,8 +205,9 @@ function sameMember({ snapshot }, result) {
     && result.trip?.tripId === snapshot.trip.tripId;
 }
 
-export function sameEditor({ snapshot }, result) {
-  return snapshot.role === 'editor' && result.role === 'editor' && snapshot.trip.tripId === result.trip?.tripId
+export function sameGrant({ snapshot }, result) {
+  return ['editor', 'viewer'].includes(snapshot.role) && result.role === snapshot.role
+    && snapshot.trip.tripId === result.trip?.tripId
     && result.continuity === (snapshot.continuity ?? snapshot.scope);
 }
 
@@ -275,13 +281,13 @@ export async function reconcileDays(store, request, hosted = false, inspectOnly 
     });
   }
   const conflict = async () => await replace({ ...current, conflict: true }) ? 'conflict' : 'changed';
-  let checked = false;
+  let checked = false, applying = false;
   try {
     let result = await request('load', {}, AbortSignal.timeout(8000));
     checked = true;
     if (result.trip?.tripId !== trip.tripId) return pause('different');
     const updated = !sameMember(current, result);
-    if (updated && (!hosted || !sameEditor(current, result))) return revoke();
+    if (updated && (!hosted || !sameGrant(current, result))) return revoke();
     if (current.paused) {
       const resumed = { ...current };
       delete resumed.paused;
@@ -308,7 +314,9 @@ export async function reconcileDays(store, request, hosted = false, inspectOnly 
       }
       if (!await replace(sealed)) return 'changed';
       current = sealed;
+      applying = true;
       result = await request('apply', { scope: current.snapshot.scope, input: current.pending }, AbortSignal.timeout(20000));
+      applying = false;
       if (!sameMember(current, result)) return revoke();
       if (!current.pending.operation.completions.every(entry => result.trip.visitFacts.some(f =>
         f.visitId === entry.visitId && f.actualDate === entry.actualDate))) return conflict();
@@ -328,6 +336,11 @@ export async function reconcileDays(store, request, hosted = false, inspectOnly 
     if (!checked && !error?.status && hosted && ['elsewhere', 'permissions'].includes(current.paused)) return 'offline-saved';
     if (error?.status === 401) return pause('signin');
     if (error?.status === 403) return hosted ? pause('signin') : revoke();
+    if (applying && error?.uncommitted === true && [409, 422].includes(error.status)) {
+      // A status alone is ambiguous. Never unseal a collision, a failed
+      // read or a request that may already have a matching receipt.
+      return await replace({ ...current, sealed: false, conflict: true }) ? 'conflict' : 'changed';
+    }
     if (current.pending && [400, 409, 422].includes(error?.status)) return conflict();
     return current.paused ?? 'waiting';
   }

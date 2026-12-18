@@ -421,12 +421,22 @@ export async function applySharedRequest(scope, input) {
     check(previous.get('hash') === hash, 'Request key already used.');
     return { trip: visible, role, replayed: true };
   }
-  check(digest(request.base) === digest(baseOf(current.value)), 'Shared trip changed. Review the latest plan.');
-  // Timing depends on the current day. A later booking cannot invalidate
-  // a matching receipt or turn a revision conflict into a lost session.
-  if (type === 'approveDelay') checkDelayAccess(current.value, scope.permissions, request.operation.query);
-  check(undoable || request.operation?.type !== 'undo', 'Undo is unavailable.');
-  const next = await applyOperation(current.value, request.operation, scope);
+  let next;
+  try {
+    check(digest(request.base) === digest(baseOf(current.value)), 'Shared trip changed. Review the latest plan.');
+    // Timing depends on the current day. A later booking cannot invalidate
+    // a matching receipt or turn a revision conflict into a lost session.
+    if (type === 'approveDelay') checkDelayAccess(current.value, scope.permissions, request.operation.query);
+    check(undoable || request.operation?.type !== 'undo', 'Undo is unavailable.');
+    next = await applyOperation(current.value, request.operation, scope);
+  } catch (error) {
+    // Only after checking for a receipt and before queuing any writes can
+    // we tell an offline client that this exact batch may be reviewed again.
+    if (type === 'completeOffline' && (error instanceof TypeError || error instanceof RangeError)) {
+      error.code = 'OFFLINE_NOT_COMMITTED';
+    }
+    throw error;
+  }
   if (next === current.value) {
     tx.create(receipt, { hash, revision: next.revision, versionId: next.currentVersionId });
     return { trip: visible, role, replayed: true };

@@ -250,11 +250,11 @@ export function createGoogleRoster({ auth, db, access, ownerUid, tripId, now = D
         // A changed membership timestamp invalidates old watches, sessions,
         // approval receipts and delegated tokens even if the role is unchanged.
         if (member.exists) {
-          // Preserve only the original editor epoch across permission-only
+          // Preserve only the original guest epoch across permission-only
           // updates. A role change, repair or reinvitation breaks continuity.
           const previous = member.get('offlineOrigin');
-          const sameEditor = !row.blocked && row.role === 'editor' && role === 'editor';
-          const offlineOrigin = sameEditor ? previous ?? changedAt(member)
+          const sameRole = !row.blocked && row.role === role;
+          const offlineOrigin = sameRole ? previous ?? changedAt(member)
             : previous ? FieldValue.delete() : null;
           tx.update(member.ref, { ...change, ...(offlineOrigin && { offlineOrigin }) });
         }

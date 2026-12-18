@@ -226,6 +226,9 @@ export function createSyncHandler({ origin, access, plans = createCloudTrips(acc
     } catch (error) {
       if (!res.destroyed) {
         res.statusCode = responseStatus(error);
+        if ([409, 422].includes(res.statusCode) && error.code === 'OFFLINE_NOT_COMMITTED') {
+          return res.end(JSON.stringify({ reason: 'uncommitted' }));
+        }
         res.end(res.statusCode === 422 && error.code === 'protected' ? JSON.stringify({ reason: 'protected' }) : '{}');
       }
     }

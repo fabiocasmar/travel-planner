@@ -1,5 +1,5 @@
 import { syncRequest } from './client.mjs';
-import { daysCache, daysKey, deviceDays, lifetime, reconcileDays, sameEditor } from './offline.mjs';
+import { daysCache, daysKey, deviceDays, lifetime, reconcileDays, sameGrant } from './offline.mjs';
 
 const files = ['saved.html', 'saved.mjs', 'offline.mjs', 'client.mjs', 'style.css',
   'i18n/language.mjs', 'i18n/shared.mjs', 'i18n/domain.mjs'];
@@ -50,7 +50,12 @@ export function dayControls({ t, locale, calendarDate, bindText }, planner = fal
   const label = (tag, read) => bindText(document.createElement(tag), read);
   const panel = document.createElement('div');
   let state, client, notice, loading = false, closed = false, timer;
-  let store, picker, selection, failure;
+  let store, picker, selection, failure, confirmedSelection;
+  function announce(text) {
+    const message = label('p', () => t(text));
+    message.role = 'status';
+    panel.append(message);
+  }
   const alert = document.createElement('p');
   alert.role = 'alert';
   alert.tabIndex = -1;
@@ -92,7 +97,7 @@ export function dayControls({ t, locale, calendarDate, bindText }, planner = fal
         return;
       }
       if (saved && (saved.snapshot.scope !== state.scope || saved.snapshot.role !== state.role)
-          && !(planner && sameEditor(saved, state))) {
+          && !(planner && sameGrant(saved, state))) {
         forget();
         notice = saved.sealed ? 'Access ended. Sent visits may already be saved on the trip.'
           : 'Access ended. Saved days and unsent visits were removed.';
@@ -107,11 +112,8 @@ export function dayControls({ t, locale, calendarDate, bindText }, planner = fal
       if (expired === 'clock') notice = 'The device clock moved back. Saved days and unsent visits were removed. Sent visits may already be saved.';
       if (expired === 'expired-sealed') notice = 'Saved days expired. Sent visits may already be saved. Check the live trip.';
       if (expired === 'expired-pending') notice = 'Unsent visits expired. Check the live trip before recording them again.';
-      if (notice) {
-        const message = label('p', () => t(notice));
-        message.role = 'status';
-        panel.append(message);
-      }
+      confirmedSelection = undefined;
+      if (notice) announce(notice);
     }
     if (saved) {
       notice = undefined;
@@ -129,12 +131,13 @@ export function dayControls({ t, locale, calendarDate, bindText }, planner = fal
         panel.querySelector('summary')?.focus();
       };
       panel.append(stamp, link, remove);
+      if (saved.pending || saved.selection !== confirmedSelection) confirmedSelection = undefined;
+      if (confirmedSelection) announce('Visits confirmed');
       if (saved.pending && saved.snapshot.scope !== state.scope) {
-        panel.append(label('p', () => t('Permissions changed. Review the saved visits before sending.')));
+        announce('Permissions changed. Review the saved visits before sending.');
       } else if (saved.pending) {
-        panel.append(label('p', () => t(saved.conflict
-          ? 'The trip changed. Review your saved visits before removing this copy.'
-          : 'Open saved days to check queued visits. Removing this copy discards them.')));
+        announce(saved.conflict ? 'The trip changed. Review your saved visits before removing this copy.'
+          : 'Open saved days to check queued visits. Removing this copy discards them.');
       }
       timer = setInterval(() => {
         try {
@@ -217,7 +220,9 @@ export function dayControls({ t, locale, calendarDate, bindText }, planner = fal
     else boxes.find(input => input.value === selection?.focus)?.focus({ preventScroll: true });
   }
 
-  function checked(outcome) {
+  function checked(outcome, selectionId) {
+    if (outcome === 'confirmed') confirmedSelection = selectionId;
+    if (outcome === 'confirmed-removed') notice = 'Visits confirmed. The saved dates changed, so the local copy was removed.';
     if (outcome === 'denied-sealed') notice = 'Access ended. Sent visits may already be saved on the trip.';
     if (outcome === 'denied') notice = 'Access ended. Saved days and unsent visits were removed.';
     if (outcome === 'removed') notice = 'The saved dates changed. The local copy was removed.';
@@ -245,14 +250,15 @@ export function dayControls({ t, locale, calendarDate, bindText }, planner = fal
       let saved;
       try { saved = store?.read(); } catch { return; }
       if (!saved) return;
-      if (saved.snapshot.scope !== snapshot.scope) {
+      if (saved.snapshot.scope !== snapshot.scope
+          && !(planner && snapshot.role === 'viewer' && sameGrant(saved, snapshot))) {
         void reconcileDays(store, syncRequest, planner, true).then(checked, render);
         return;
       }
       // Use the application's scoped read only as a trigger. A queued
       // confirmation obtains fresh authorization immediately before replay.
       if (saved.paused || (saved.pending && !saved.conflict)) {
-        void reconcileDays(store, syncRequest, planner).then(checked, render);
+        void reconcileDays(store, syncRequest, planner).then(result => checked(result, saved.selection), render);
       } else if (!saved.pending && navigator.locks) {
         void navigator.locks.request(daysKey, () => {
           if (!closed && store.read()?.selection === saved.selection) return store.refresh(snapshot);

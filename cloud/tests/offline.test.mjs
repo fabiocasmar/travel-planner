@@ -706,3 +706,68 @@ test('a new selection in a different tab clears previous expiry notices before r
     assert.equal(store.expiry(), undefined);
   }
 });
+
+test('receipt review keeps a viewer projection and expiry only with continuous read access', async () => {
+  const { snapshot, store } = personalDays();
+  snapshot.role = 'viewer';
+  store.save(snapshot, ['day0']);
+  const original = store.read();
+  snapshot.continuity = snapshot.scope;
+  for (const token of ['b', 'c']) {
+    snapshot.scope = token.repeat(64);
+    snapshot.trip.revision++;
+    snapshot.trip.days[0].visits[0].name = 'Square ' + token;
+    assert.equal(await reconcileDays(store, async action => {
+      assert.equal(action, 'load');
+      return snapshot;
+    }, true), 'ready');
+    const saved = store.read();
+    assert.equal(saved.savedAt, original.savedAt);
+    assert.equal(saved.selection, original.selection);
+    assert.equal(saved.snapshot.trip.days[0].visits[0].name, 'Square ' + token);
+    assert.equal(saved.snapshot.trip.expenses, undefined);
+    assert.equal(saved.snapshot.continuity, undefined);
+    assert.throws(() => store.confirm('visit0', '2038-03-20'));
+  }
+  delete snapshot.continuity;
+  snapshot.scope = 'd'.repeat(64);
+  assert.equal(await reconcileDays(store, async () => snapshot, true), 'denied');
+  assert.equal(store.read(), null);
+});
+
+test('receipt review reopens only a batch explicitly rejected after a missing receipt', async () => {
+  for (const [where, status, uncommitted, expected] of [
+    ['apply', 409, true, true], ['apply', 422, true, true],
+    ['apply', 409, false, false], ['apply', 422, false, false],
+    ['apply', 503, true, false], ['apply', 408, true, false], ['load', 409, true, false],
+  ]) {
+    const { snapshot, store } = personalDays();
+    store.save(snapshot, ['day0']);
+    store.confirm('visit0', '2038-03-20');
+    const queued = store.read().pending;
+    // A lost response leaves an immutable request, even on the next load.
+    assert.equal(await reconcileDays(store, async action => {
+      if (action === 'load') return snapshot;
+      throw new Error('Lost reply');
+    }), 'waiting');
+    assert.equal(store.read().sealed, true);
+    const request = async action => {
+      if (action === where) throw Object.assign(new Error('Rejected'), { status, uncommitted });
+      return snapshot;
+    };
+    await reconcileDays(store, request);
+    const record = store.read();
+    assert.equal(record.sealed, !expected, where + ' ' + status);
+    assert.deepEqual(record.pending, queued);
+    if (!expected) continue;
+    assert.equal(record.conflict, true);
+    snapshot.trip.revision++;
+    const review = {};
+    assert.equal(await reconcileDays(store, async action => {
+      assert.equal(action, 'load');
+      return snapshot;
+    }, false, false, review), 'conflict');
+    assert.equal(review.offer.revision, snapshot.trip.revision);
+    assert.deepEqual(store.read().pending, queued);
+  }
+});
