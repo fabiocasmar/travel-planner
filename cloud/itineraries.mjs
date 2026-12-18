@@ -4,7 +4,8 @@
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import { approvalScheduleAllowed } from './shared-itinerary.mjs';
 import { advanceRoute } from '../src/domain/trips.mjs';
-import { invalidateVenue } from '../src/domain/route-data.mjs';
+import { dayRules } from '../src/domain/routes.mjs';
+import { invalidateVenue, mergeData } from '../src/domain/route-data.mjs';
 import { canonical, requireFields } from '../src/domain/validation.mjs';
 import { checkTrip, digest } from './records.mjs';
 
@@ -13,13 +14,21 @@ const maxStored = 48 * 1024;
 const maxExpanded = 1024 * 1024;
 const lifetime = 30 * 86400000;
 const clockSkew = 5 * 60000;
-const fields = ['name', 'location', 'city', 'timeZone', 'mode', 'time', 'durationMinutes', 'fixed'];
-const schedule = visit => Object.fromEntries(fields.filter(k => Object.hasOwn(visit, k)).map(k => [k, visit[k]]));
+// Older clients omit these optional fields when the input is empty.
+const schedule = visit => ({
+  name: visit.name, location: visit.location, city: visit.city, timeZone: visit.timeZone,
+  mode: visit.mode, time: visit.time ?? '', durationMinutes: visit.durationMinutes ?? null, fixed: visit.fixed ?? false,
+});
+const dayFields = ['startTime', 'returnBy', 'origin', 'returnTo', 'returnMode', 'timeZone'];
+function daySchedule(trip, day) {
+  const rules = dayRules(trip, day);
+  return Object.fromEntries(dayFields.map(key => [key, key === 'timeZone' ? rules.timeZone || null : rules[key]]));
+}
 const calendar = trip => trip.days.map(({ dayId, date }) => ({ dayId, date }));
 
 function route(trip) {
   const rows = visits => visits.map(v => ({ visitId: v.visitId, placeId: v.placeId, ...schedule(v) }));
-  return { tripId: trip.tripId, calendar: calendar(trip),
+  return { tripId: trip.tripId, calendar: calendar(trip), rules: trip.days.map(day => daySchedule(trip, day)),
     days: trip.days.map(day => rows(day.visits)), pending: rows(trip.pendingVisits ?? []) };
 }
 
@@ -107,9 +116,9 @@ export function compareItinerary(scope, current, id) {
   }
   const recover = old => {
     const { visit } = before.get(old.visitId);
-    const next = { ...visit };
-    for (const key of fields) delete next[key];
-    Object.assign(next, schedule(old));
+    const previous = schedule(old);
+    if (canonical(schedule(visit)) === canonical(previous)) return { ...visit };
+    const next = { ...visit, ...previous };
     invalidateVenue(restored, visit, next);
     return next;
   };
@@ -121,6 +130,30 @@ export function compareItinerary(scope, current, id) {
     ...(current.visitFacts ?? []).map(fact => fact.visitId),
     ...(current.reservations ?? []).filter(row => row.status === 'confirmed').map(row => row.visitId),
   ]);
+  const dayChanges = [];
+  const affected = new Set();
+  // Early snapshots predate day schedules. They can only recover stops.
+  if (Object.hasOwn(saved, 'rules')) {
+    if (!Array.isArray(saved.rules) || saved.rules.length !== current.days.length) changed();
+    const updates = [];
+    for (const day of current.days) {
+      const before = daySchedule(current, day);
+      const after = saved.rules[day.offset];
+      requireFields(after, dayFields);
+      if (canonical(before) === canonical(after)) continue;
+      if (before.timeZone !== after.timeZone && day.visits.some(visit =>
+        !visit.timeZone && (visit.fixed || protectedIds.has(visit.visitId)))) return blocked('protected');
+      dayChanges.push({ day: day.offset + 1, before, after });
+      affected.add(day.dayId);
+      updates.push({ dayId: day.dayId, ...after });
+    }
+    if (updates.length) {
+      // Seed missing rules so mergeData can invalidate stale estimates
+      // even if an old client stored a leg before defining its endpoint.
+      const days = updates.map(({ dayId }) => ({ dayId }));
+      restored.routeData = mergeData(mergeData(restored.routeData, { days }), { days: updates });
+    }
+  }
   const changes = [];
   for (const [visitId, { detail }] of positions(restored)) {
     const previous = before.get(visitId).detail;
@@ -132,10 +165,9 @@ export function compareItinerary(scope, current, id) {
         && canonical({ ...previous, position: detail.position }) !== canonical(detail)) return blocked('protected');
     changes.push({ before: previous, after: detail });
   }
-  if (!changes.length) return blocked('current');
+  if (!changes.length && !dayChanges.length) return blocked('current');
   // A longer approach or a changed time can conflict with a protected
   // appointment, even when its visit has moved away from the booked day.
-  const affected = new Set();
   for (const { before, after } of changes) {
     if (before.day) affected.add(current.days[before.day - 1].dayId);
     if (after.day) affected.add(current.days[after.day - 1].dayId);
@@ -143,10 +175,11 @@ export function compareItinerary(scope, current, id) {
   if (!approvalScheduleAllowed(current, restored, affected, { reservations: true, spending: true })) {
     return blocked('protected');
   }
-  const invalidatesDetails = canonical(current.routeData ?? null) !== canonical(restored.routeData ?? null);
-  const review = digest(['restoreItinerary', scope.uid, scope.membershipVersion, id, current, changes, invalidatesDetails]);
+  const details = trip => canonical([trip.routeData?.legs ?? [], trip.routeData?.stops ?? []]);
+  const invalidatesDetails = details(current) !== details(restored);
+  const review = digest(['restoreItinerary', scope.uid, scope.membershipVersion, id, current, changes, dayChanges, invalidatesDetails]);
   advanceRoute(restored);
   restored.revision++;
   checkTrip(restored);
-  return { preview: { changes, invalidatesDetails, review }, restored };
+  return { preview: { changes, dayChanges, invalidatesDetails, review }, restored };
 }

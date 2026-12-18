@@ -111,3 +111,26 @@ test('the planning copy removes a hidden reminder with its booking and remains v
   assert.equal(guestPlanningView(scheduled, { reservations: true }), scheduled);
   assert.equal(scheduled.checklist.length, 1);
 });
+
+test('Today projects one named clock for an empty dated day and normalizes legacy stop modes', () => {
+  const days = [
+    { dayId: 'full', date: '2030-03-01', visits: [
+      { visitId: 'tower', name: 'Tower', mode: ' ON foot ', timeZone: 'Europe/Paris' },
+      { visitId: 'museum', name: 'Museum', mode: 'rail', timeZone: 'Europe/Paris' },
+    ] },
+    { dayId: 'empty', date: '2030-03-02', visits: [] },
+    { dayId: 'relative', visits: [] },
+  ];
+  const routeData = { days: days.map(({ dayId }) => ({
+    dayId, timeZone: 'Europe/London', origin: 'Private origin', returnTo: 'Private destination',
+  })), stops: [], legs: [] };
+  const view = () => sharedView({ days, routeData }, 'viewer', { spending: false, reservations: false });
+  const projected = view();
+  assert.deepEqual(projected.days.map(day => day.timeZone), [undefined, 'Europe/London', undefined]);
+  assert.deepEqual(projected.days[0].visits.map(stop => stop.mode), ['walking', 'train']);
+  assert.doesNotMatch(JSON.stringify(projected), /Private|routeData|origin|returnTo|expenses|reservations/);
+  for (const invalid of ['+09:00', 'Invalid/Place', '', null, {}, 'x'.repeat(101)]) {
+    routeData.days[1].timeZone = invalid;
+    assert.equal(Object.hasOwn(view().days[1], 'timeZone'), false);
+  }
+});

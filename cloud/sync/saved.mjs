@@ -180,7 +180,9 @@ function render() {
         element('p', [visit.time, visit.timeZone, visit.location].filter(Boolean).join(' · ')));
       if (record) row.append(element('p', t('Completed on {0}', calendarDate(record.actualDate))));
       else if (queued) row.append(element('p', t(conflict ? 'Needs review' : 'Waiting to sync')), element('small', calendarDate(queued.actualDate)));
-      else if (role !== 'viewer' && !sealed && !conflict && !syncing) {
+      else if (role !== 'viewer' && sealed && !conflict && !syncing) {
+        row.append(element('p', t('You can record more visits once the sent visits are confirmed. Reconnect and choose Sync now.')));
+      } else if (role !== 'viewer' && !conflict && !syncing) {
         const label = element('label', t('Actual date for {0}', visit.name));
         const input = element('input');
         input.type = 'date';

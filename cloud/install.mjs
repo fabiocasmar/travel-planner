@@ -6,8 +6,8 @@ const manifest = JSON.stringify({
   id: '/', name: 'Travel Planner', short_name: 'Travel Planner',
   start_url: '/', scope: '/', display: 'standalone',
   background_color: '#f8f7f1', theme_color: brand,
-  icons: [192, 512].map(size => ({
-    src: '/app-' + size + '.png', type: 'image/png', sizes: size + 'x' + size, purpose: 'any',
+  icons: [[192, 'any'], [512, 'any'], [512, 'maskable']].map(([size, purpose]) => ({
+    src: '/app-' + size + '.png', type: 'image/png', sizes: size + 'x' + size, purpose,
   })),
 });
 
@@ -34,7 +34,8 @@ function chunk(type, data) {
 }
 
 // Render the route mark from src/ui/icon.svg on a solid background.
-// The platform supplies its own corner mask. Only three sizes are served.
+// Keep foreground pixels inside the central 80% circle so the 512 px
+// icon also works under Android launcher masks.
 function icon(size) {
   const header = Buffer.alloc(13);
   header.writeUInt32BE(size);
@@ -47,13 +48,13 @@ function icon(size) {
     const y = (j + 0.5) * 40 / size;
     for (let i = 0; i < size; i++) {
       const x = (i + 0.5) * 40 / size;
-      const route = (x >= 10 && x <= 23 && Math.abs(y - 28) <= 1.2)
+      const route = (x >= 11 && x <= 23 && Math.abs(y - 28) <= 1.2)
         || (x >= 17 && x <= 29 && Math.abs(y - 12) <= 1.2)
         || (x >= 17 && x <= 23 && Math.abs(y - 20) <= 1.2)
         || (x >= 23 && Math.abs(Math.hypot(x - 23, y - 24) - 4) <= 1.2)
         || (x <= 17 && Math.abs(Math.hypot(x - 17, y - 16) - 4) <= 1.2);
       const color = Math.hypot(x - 29, y - 12) <= 3.4 ? 0xffbc6f
-        : route || Math.hypot(x - 10, y - 28) <= 3.4 ? 0xffffff : 0x12594e;
+        : route || Math.hypot(x - 11, y - 28) <= 3.4 ? 0xffffff : 0x12594e;
       rows.writeUIntBE(color, j * stride + 1 + i * 3, 3);
     }
   }

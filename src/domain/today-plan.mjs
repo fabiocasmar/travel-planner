@@ -164,7 +164,7 @@ export function directionsForStop(stop) {
   if (!destination) return null;
   const params = new URLSearchParams({ api: '1', destination });
   const mode = { walking: 'walking', cycling: 'bicycling', vehicle: 'driving',
-    bus: 'transit', subway: 'transit', transit: 'transit' };
+    bus: 'transit', subway: 'transit', transit: 'transit', train: 'transit', ferry: 'transit', 'cable-car': 'transit' };
   if (Object.hasOwn(mode, stop.mode)) params.set('travelmode', mode[stop.mode]);
   return 'https://www.google.com/maps/dir/?' + params;
 }
