@@ -306,3 +306,28 @@ test('Today directions keep recognized modes and aliases without sending the ori
     }, String(mode));
   }
 });
+
+test('today keeps an unfinished stop on the first visit clock across device calendar boundaries', async () => {
+  const { approach } = await import('../src/domain/today.mjs');
+  const { todayPlan: readerPlan } = await import('../src/domain/today-plan.mjs');
+  const trip = tour();
+  delete trip.routeData;
+  const [day] = trip.days;
+  day.visits.length = 2;
+  day.visits[1].time = '09:00';
+  day.visits[1].timeZone = '';
+  trip.visitFacts.push({ visitId: 'v0', actualDate: day.date });
+  for (const time of ['2030-03-01T08:00Z', '2030-03-01T14:00Z']) {
+    const now = Date.parse(time);
+    for (const result of [todayPlan(trip, now), readerPlan(trip, now), readerPlan({ ...trip, offlineDay: true }, now)]) {
+      assert.equal(result.state, 'next');
+      assert.equal(result.stop.visitId, 'v1');
+      assert.equal(result.zone, 'Europe/Paris');
+      assert.equal(result.clock.date, day.date);
+    }
+  }
+  assert.deepEqual(approach(trip, day, 1), { zone: 'Europe/Paris' });
+  day.timeZone = 'Asia/Tokyo';
+  assert.equal(todayPlan(trip, Date.parse('2030-03-01T08:00Z')).zone, 'Asia/Tokyo');
+  assert.deepEqual(approach(trip, day, 1), { zone: 'Asia/Tokyo' });
+});

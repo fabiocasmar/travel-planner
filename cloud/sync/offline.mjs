@@ -282,9 +282,9 @@ export function deviceDays(storage, clock = Date.now) {
       if (!current || current.pending || current.paused) return;
       if (!sameMember(current, input) && !(input.role === 'viewer' && sameGrant(current, input))) return;
       const previous = current.snapshot.trip.revision;
-      // Viewer permissions can change without a new trip revision. Rebuild
-      // even at the same revision to drop lock flags from hidden bookings.
-      if (input.trip.revision < previous || (input.trip.revision === previous && input.role !== 'viewer')) return;
+      // A permission change or an older reader can leave lock flags or
+      // timing out of date even when the trip revision has not advanced.
+      if (input.trip.revision < previous) return;
       const snapshot = refreshed(current.snapshot.trip, input);
       if (snapshot && JSON.stringify(snapshot) === JSON.stringify(current.snapshot)) return;
       if (!this.replace(current, snapshot ? { ...current, snapshot } : null)) return 'changed';
@@ -417,9 +417,15 @@ export async function reconcileDays(store, request, hosted = false, inspectOnly 
       if (!await replace(resumed)) return 'changed';
       current = resumed;
     }
-    if (inspectOnly && !updated) return 'ready';
+    // Normal retries use their original receipt. A grant change or prior
+    // ambiguous rejection can prevent replay. In that case a fresh scoped
+    // read proves the outcome only if every visit and date already match.
+    const recorded = live => current.pending.operation.completions.every(entry =>
+      live.trip.visitFacts.some(f => f.visitId === entry.visitId && f.actualDate === entry.actualDate));
+    const settled = current.sealed && (updated || current.conflict) && recorded(result);
+    if (inspectOnly && !updated && !settled) return 'ready';
     if (review.approved && !current.conflict) return 'changed';
-    if (current.pending) {
+    if (current.pending && !settled) {
       let sealed = { ...current, sealed: true };
       if (updated || current.conflict || (!current.sealed && JSON.stringify(version(trip)) !== JSON.stringify(version(result.trip)))) {
         const snapshot = refreshed(trip, result);
@@ -441,8 +447,7 @@ export async function reconcileDays(store, request, hosted = false, inspectOnly 
       result = await request('apply', { scope: current.snapshot.scope, input: current.pending }, AbortSignal.timeout(20000));
       applying = false;
       if (!sameMember(current, result)) return revoke();
-      if (!current.pending.operation.completions.every(entry => result.trip.visitFacts.some(f =>
-        f.visitId === entry.visitId && f.actualDate === entry.actualDate))) return conflict();
+      if (!recorded(result)) return conflict();
     }
     if (result.trip.revision < trip.revision) return 'waiting';
     const snapshot = refreshed(trip, result);
@@ -451,7 +456,7 @@ export async function reconcileDays(store, request, hosted = false, inspectOnly 
       if (snapshot === undefined) return current.pending ? 'confirmed-unavailable' : 'unavailable';
       return current.pending ? 'confirmed-removed' : 'removed';
     }
-    if (!await replace({ ...current, snapshot, pending: null, sealed: false })) return 'changed';
+    if (!await replace({ ...current, snapshot, pending: null, sealed: false, conflict: false })) return 'changed';
     return current.pending ? 'confirmed' : 'ready';
   } catch (error) {
     // Only a verified same-account pause permits a disconnected read.
