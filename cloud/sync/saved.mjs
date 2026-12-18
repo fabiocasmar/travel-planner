@@ -147,7 +147,9 @@ function render() {
   const queuedVisits = conflict ? [] : pending?.operation.completions ?? [];
   reader.append(todayCard({ ...trip, offlineDay: true, visitFacts: [...trip.visitFacts, ...queuedVisits] }, {
     offline: true,
-    queued: Boolean(queuedVisits.length),
+    queued: queuedVisits,
+    queueState: syncing ? 'waiting' : saved.paused === 'signin' ? 'signin'
+      : saved.paused ? 'select' : sealed ? 'waiting' : 'manual',
     complete: role !== 'viewer' && !sealed && !conflict && !syncing
       ? ({ stop, clock }) => queueVisit(stop.visitId, clock.date, saved.selection) : undefined,
   }));

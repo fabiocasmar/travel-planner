@@ -649,12 +649,14 @@ function renderPage() {
   // The same caveat applies to every stop without reservation access.
   // Never identify which stop might have a private booking.
   const pending = state.pending?.operation;
-  const queued = trip.offlineDay && pending?.type === 'complete' && !['conflict', 'rejected'].includes(phase);
+  const queued = pending?.type === 'complete' && !['conflict', 'rejected'].includes(phase)
+    ? [{ visitId: pending.visitId, actualDate: pending.actualDate }] : [];
   // Only Today can advance a saved stop optimistically. Keep the trip,
   // full itinerary and confirmed facts unchanged until the host replies.
-  const facts = queued ? [...trip.visitFacts, { visitId: pending.visitId, actualDate: pending.actualDate }] : trip.visitFacts;
+  const facts = trip.offlineDay ? [...trip.visitFacts, ...queued] : trip.visitFacts;
   summary.append(todayCard({ ...trip, visitFacts: facts, itineraryOnly: !Array.isArray(trip.reservations) }, {
     offline: Boolean(trip.offlineDay || phase === 'offline'), queued,
+    queueState: 'automatic',
     complete: editable && (phase === 'confirmed' || trip.offlineDay)
       ? ({ stop, clock }) => client.apply({ type: 'complete', visitId: stop.visitId, actualDate: clock.date })
       : undefined,

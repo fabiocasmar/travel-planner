@@ -5,8 +5,9 @@ import { requireFields } from '../src/domain/validation.mjs';
 import { sharedView, createCloudTrips, travelerVersion } from './plans.mjs';
 import { digest } from './records.mjs';
 
+// Keep the reader's existing module URL and its import-free offline dependency.
 const assets = new Map([
-  ['/shared/domain/today.mjs', ['../../src/domain/today.mjs', 'text/javascript']],
+  ['/shared/domain/today.mjs', ['../../src/domain/today-plan.mjs', 'text/javascript']],
   ['/shared/ui/today.mjs', ['../../src/ui/today.mjs', 'text/javascript']],
   ['/shared/i18n/language.mjs', ['../../src/i18n/language.mjs', 'text/javascript']],
   ['/shared/i18n/shared.mjs', ['../../src/i18n/shared.mjs', 'text/javascript']],

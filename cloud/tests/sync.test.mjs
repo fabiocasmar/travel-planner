@@ -2230,11 +2230,20 @@ test('Today advances one self-hosted saved day during a queued visit and confirm
   await device.page.getByText(/Saved day · Revision 1/).waitFor();
   await device.context.setOffline(true);
   await device.page.close();
+  let network;
+  const connection = offline => network.send('Network.overrideNetworkState', {
+    offline, latency: 0, uploadThroughput: -1, downloadThroughput: -1,
+  });
   async function launch() {
     const page = await device.context.newPage();
     page.setDefaultTimeout(6000);
     await page.goto(origin + '/shared/');
     await page.getByText(/Saved day · Revision 1/).waitFor();
+    // Keep navigator.onLine consistent with the blocked network when
+    // Chromium loads a fresh document from the service worker.
+    network = await device.context.newCDPSession(page);
+    await connection(true);
+    await page.waitForFunction(() => !navigator.onLine);
     return page;
   }
   let page = await launch();
@@ -2248,12 +2257,16 @@ test('Today advances one self-hosted saved day during a queued visit and confirm
       page = await launch();
     }
     await card().getByRole('heading', { name: 'Gallery' }).waitFor();
-    assert.match(await card().innerText(), /Next stop · visit queued/);
+    assert.match(await card().innerText(), /Next stop · visit queued for Lookout/);
+    assert.doesNotMatch(await card().innerText(), /queued for Gallery/);
+    assert.match(await card().innerText(), /Visits queued. Reconnect to confirm/);
     assert.equal(await card().getByRole('button', { name: 'Mark visited' }).count(), 0);
     assert.deepEqual((await plans.load('host', trip.tripId)).trip.visitFacts ?? [], []);
   }
   await device.context.setOffline(false);
+  await connection(false);
   await page.getByText(/Saved day · Revision 2/).waitFor();
+  await network.detach();
   await card().getByRole('heading', { name: 'Gallery' }).waitFor();
   await card().getByRole('button', { name: 'Mark visited' }).waitFor();
   assert.doesNotMatch(await card().innerText(), /visit queued/);

@@ -37,7 +37,20 @@ function guidance(plan) {
     : t('Leave by {0} · in {1} min', time, leave.remaining);
 }
 
-export function todayCard(trip, { complete, weather, offline = false, queued = false } = {}) {
+function pendingStatus(state) {
+  if (state === 'signin') return t('Visits queued. Sign in to sync.');
+  if (state === 'waiting' || (state === 'automatic' && navigator.onLine)) {
+    return t('Waiting for confirmation of queued visits.');
+  }
+  if (state === 'select') return t('Visits queued. Open the saved trip to sync.');
+  if (state === 'manual' && navigator.onLine) return t('Visits queued. Select Sync now when connected.');
+  return t('Visits queued. Reconnect to confirm.');
+}
+
+export function todayCard(trip, { complete, weather, offline = false, queued = [], queueState } = {}) {
+  // Older cached clients pass a flag for the whole copy. It cannot
+  // identify which scheduled day or stop is waiting for confirmation.
+  const pendingIds = new Set(Array.isArray(queued) ? queued.map(entry => entry.visitId) : []);
   const panel = node('section', '', 'today-card');
   panel.id = 'mobile-today';
   panel.setAttribute('aria-label', t('Today'));
@@ -50,6 +63,7 @@ export function todayCard(trip, { complete, weather, offline = false, queued = f
   header.append(heading, clock);
   const status = node('p');
   status.role = 'status';
+  const pending = node('p');
   const stop = node('h3');
   const place = node('p');
   const leave = node('p', null, 'today-leave');
@@ -69,7 +83,7 @@ export function todayCard(trip, { complete, weather, offline = false, queued = f
   done.setAttribute('aria-describedby', stop.id);
   directions.setAttribute('aria-describedby', stop.id);
   actions.append(done, directions);
-  panel.append(header, status, stop, place, leave, conditions, paid, actions, notice, error);
+  panel.append(header, status, pending, stop, place, leave, conditions, paid, actions, notice, error);
   let shown;
   function update() {
     clearTimeout(timer);
@@ -77,14 +91,25 @@ export function todayCard(trip, { complete, weather, offline = false, queued = f
     const plan = todayPlan(trip, now);
     shown = plan.stop?.visitId;
     const active = Boolean(plan.stop);
+    // Queue dates can be entered manually and differ from the schedule.
+    // Re-evaluate the displayed day at every clock change, not only on load.
+    const day = pendingIds.size && plan.dayId && trip.days.find(item => item.dayId === plan.dayId);
+    const visits = day ? day.visits.filter(visit => pendingIds.has(visit.visitId)) : [];
+    const currentQueued = pendingIds.has(shown);
+    const prompt = visits.length ? pendingStatus(queueState) : '';
+    pending.hidden = !active || !prompt || currentQueued;
+    pending.textContent = pending.hidden ? '' : prompt;
     const message = {
       unknown: 'This device cannot check the local time zone. Review the itinerary.',
       undated: 'Add dates to see today’s route.', outside: 'No stops scheduled for today.',
       completed: 'This trip is complete.', open: 'No stops planned for today.',
-      finished: queued ? 'Visits queued. Reconnect to confirm.' : 'Today’s visits complete',
-      next: queued ? 'Next stop · visit queued' : 'Next stop',
+      finished: 'Today’s visits complete', next: 'Next stop',
     }[plan.state];
-    if (status.textContent !== t(message)) status.textContent = t(message);
+    let label = t(message);
+    if (prompt && (!active || currentQueued)) label = prompt;
+    else if (active && visits.length === 1) label = t('Next stop · visit queued for {0}', visits[0].name);
+    else if (active && visits.length) label = t('Next stop · {0} visits queued for this day', visits.length);
+    if (status.textContent !== label) status.textContent = label;
     panel.classList.toggle('today-active', active);
     clock.textContent = plan.clock ? plan.clock.time + ' · ' + (plan.zone || t('Device time')) : '';
     paid.hidden = plan.paidMinor == null;

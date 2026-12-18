@@ -19,7 +19,7 @@ const files = [
   ...modules('src/i18n', ['language', 'shared', 'domain', 'pilot']),
   'src/ui/today.mjs',
   ...modules('src/domain', [
-    'today', 'brief', 'checklist', 'delay', 'exchange', 'forecast', 'ledger', 'mcp-grant', 'preferences',
+    'today', 'today-plan', 'brief', 'checklist', 'delay', 'exchange', 'forecast', 'ledger', 'mcp-grant', 'preferences',
     'proposals', 'receipts', 'recovery', 'reserved-stops', 'route-data', 'routes', 'transport',
     'trips', 'validation', 'visits',
   ]),

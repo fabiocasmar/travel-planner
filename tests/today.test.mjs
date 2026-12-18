@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { addVisit, createTrip } from '../src/domain/trips.mjs';
+import { configureRoute, routeLegs } from '../src/domain/routes.mjs';
 import { todayPlan, directionsForStop } from '../src/domain/today.mjs';
 
 function tour(date = '2030-03-01') {
@@ -214,4 +216,46 @@ test('a recent unfinished stop remains actionable past midnight in its own zone 
   assert.equal(todayPlan(trip, now).stop.visitId, 'v1');
   trip.visitFacts.push({ visitId: 'v1', actualDate: '2030-03-02' });
   assert.equal(todayPlan(trip, now).stop.visitId, 'v3');
+});
+
+test('Today ignores a saved origin leg after the origin is cleared, retaining the route time zone', () => {
+  const date = '2030-03-01', now = Date.parse(date + 'T05:00Z');
+  let trip = createTrip({ title: 'Outing', startDate: date, endDate: date });
+  const [{ dayId }] = trip.days;
+  trip = addVisit(trip, dayId, { name: 'Pier', time: '08:00', mode: 'walking' });
+  trip = configureRoute(trip, { days: [{ dayId, timeZone: 'UTC', origin: 'Starting point' }],
+    legs: [{ dayId, fromId: null, toId: trip.days[0].visits[0].visitId, minutes: 20, mode: 'walking' }] });
+  assert.equal(todayPlan(trip, now).departure.time, '07:40');
+  // Clearing just the origin drops old legs. A combined update or a
+  // saved route can still include one whose origin no longer exists.
+  const cleared = configureRoute(trip, { days: [{ dayId, origin: '' }] });
+  assert.equal(cleared.routeData.legs.length, 0);
+  assert.equal(todayPlan(cleared, now).departure, null);
+  trip = configureRoute(trip, { days: [{ dayId, origin: '' }], legs: trip.routeData.legs });
+  assert.equal(trip.routeData.legs.length, 1);
+  assert.deepEqual(routeLegs(trip, trip.days[0]), []);
+  assert.equal(todayPlan(trip, now).zone, 'UTC');
+  assert.equal(todayPlan(trip, now).departure, null);
+});
+
+test('Today uses canonical travel modes and refuses unknown or ambiguous saved durations', () => {
+  const trip = tour(), now = Date.parse('2030-03-01T05:00Z');
+  const [visit] = trip.days[0].visits;
+  const [leg] = trip.routeData.legs;
+  visit.mode = ' ON foot ';
+  assert.equal(todayPlan(trip, now).departure.time, '06:50');
+  visit.mode = 'drive';
+  assert.equal(todayPlan(trip, now).departure, null);
+  leg.mode = 'vehicle';
+  assert.equal(todayPlan(trip, now).departure.time, '06:50');
+  leg.mode = visit.mode = 'unknown-mode';
+  assert.equal(todayPlan(trip, now).departure, null);
+  visit.mode = '';
+  assert.equal(todayPlan(trip, now).departure, null);
+  leg.mode = 'walking';
+  assert.equal(todayPlan(trip, now).departure.time, '06:50');
+  trip.routeData.legs.push({ ...leg, mode: 'vehicle', minutes: 35 });
+  assert.equal(todayPlan(trip, now).departure, null);
+  visit.mode = 'car';
+  assert.equal(todayPlan(trip, now).departure.time, '06:25');
 });
