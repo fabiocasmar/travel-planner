@@ -100,8 +100,10 @@ The worker keeps a fixed set of reader interface files after opt-in.
 It never caches an API response or a personalized page. No background
 service sends visits while the reader and planner are closed.
 
-Today uses saved times and the permitted travel and entry duration to
-show an itinerary estimate. Check live booking times before leaving.
+Today uses saved times and travel duration for an itinerary estimate.
+Only owners and guests with permission to see reservations receive
+estimates that include an entry buffer. Check live booking times before
+leaving.
 The copy contains no departure origin, fare or reservation record.
 The browser keeps timing estimates in a separate, unencrypted entry so
 an older reader can still open the original visit queue. The one-day
