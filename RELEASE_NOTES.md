@@ -1,9 +1,10 @@
 # Travel Planner 1.0.0-rc.1 · Private candidate
 
-**Release blocked.** The private release assessment of R12 is open.
-The complete private release, deployed journeys and publication review
-are outstanding. This document records the candidate scope and makes
-no claim that every roadmap item has shipped.
+**Private verification only.** The [accessibility report](docs/validation/r12.md)
+separates the live owner check from TalkBack on the isolated package.
+Verify the exact private build against the evidence
+for all 38 issues before distributing either package to a tester.
+Public distribution remains withheld.
 
 ## Installation and compatibility
 
