@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { chmodSync, cpSync, globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, symlinkSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { verifyEvidence, readEvidence } from '../scripts/release-evidence.mjs';
 import { verify } from '../scripts/verify.mjs';
@@ -160,7 +161,9 @@ test('any tracked issue blocks the release command before it reads private evide
   for (const folder of ['scripts', 'src']) {
     cpSync(new URL('../' + folder, import.meta.url), join(root, folder), { recursive: true });
   }
-  symlinkSync(join(import.meta.dirname, '../node_modules'), join(root, 'node_modules'), 'junction');
+  // The example-free checkout resolves its tools from the parent install.
+  const modules = fileURLToPath(new URL('../', import.meta.resolve('esbuild/package.json')));
+  symlinkSync(modules, join(root, 'node_modules'), 'junction');
   mkdirSync(join(root, 'docs'));
   const unresolved = 'Resolve every tracked issue before release.';
   const invalid = 'Check the tracked release decision and every unresolved gate.';
