@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmodSync, globSync, mkdtempSync, readFileSync, rmSync, writeFileSync, symlinkSync, unlinkSync } from 'node:fs';
+import { chmodSync, cpSync, globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, symlinkSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -151,6 +151,25 @@ test('the private evidence file requires a separate exact digest, strict JSON an
   writeFileSync(join(path, 'other.json'), bytes);
   symlinkSync('other.json', file);
   assert.throws(() => readEvidence(file, hash(bytes)));
+});
+
+test('any tracked issue blocks the release command before it reads private evidence', async t => {
+  const { spawnSync } = await import('node:child_process');
+  const root = mkdtempSync(join(tmpdir(), 'release-blockers-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const folder of ['scripts', 'src']) {
+    cpSync(new URL('../' + folder, import.meta.url), join(root, folder), { recursive: true });
+  }
+  symlinkSync(join(import.meta.dirname, '../node_modules'), join(root, 'node_modules'), 'junction');
+  mkdirSync(join(root, 'docs'));
+  for (const blocked of [['R12'], ['R27'], ['R12', 'R37']]) {
+    writeFileSync(join(root, 'docs/release-status.json'), JSON.stringify({ ...decision, blocked }));
+    const run = spawnSync(process.execPath, ['scripts/release.mjs', 'check'],
+      { cwd: root, input: 'private-test-value', encoding: 'utf8' });
+    assert.equal(run.status, 1);
+    assert.equal(run.stdout, '');
+    assert.equal(run.stderr.trim(), 'BLOCKED. Resolve every tracked issue before release.');
+  }
 });
 
 test('the candidate clears the tracked deferral while keeping publication withheld', () => {

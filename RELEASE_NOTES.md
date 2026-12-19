@@ -1,7 +1,8 @@
 # Travel Planner 1.0.0-rc.1 · Private candidate
 
-**Private verification only.** The [accessibility walkthrough](docs/validation/r12.md)
-has been completed. Verify the exact private build against the evidence
+**Private verification only.** The [accessibility report](docs/validation/r12.md)
+separates the live owner check from TalkBack on the isolated package.
+Verify the exact private build against the evidence
 for all 38 issues before distributing either package to a tester.
 Public distribution remains withheld.
 
