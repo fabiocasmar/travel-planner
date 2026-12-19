@@ -153,7 +153,13 @@ test('the private evidence file requires a separate exact digest, strict JSON an
   assert.throws(() => readEvidence(file, hash(bytes)));
 });
 
-test('the release command keeps the deferred gate closed and never echoes private input', async () => {
+test('the candidate clears the tracked deferral while keeping publication withheld', () => {
+  const status = JSON.parse(readFileSync(new URL('../docs/release-status.json', import.meta.url), 'utf8'));
+  const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.deepEqual(status, { version, blocked: [], publication: 'withheld' });
+});
+
+test('the release command still requires independent evidence and never echoes private input', async () => {
   const { spawnSync } = await import('node:child_process');
   const privateData = 'fixture-message-never-print';
   for (const args of [['check'], ['publish'], ['check', '--approve'], ['package', '--public']]) {
@@ -162,7 +168,7 @@ test('the release command keeps the deferred gate closed and never echoes privat
     assert.equal(run.stdout, '');
     assert.match(run.stderr, /BLOCKED/);
     assert.doesNotMatch(run.stderr, /fixture-message|Error:|stack/);
-    if (args.length === 1 && args[0] === 'check') assert.match(run.stderr, /R12/);
+    if (args.length === 1 && args[0] === 'check') assert.match(run.stderr, /private evidence file and its separately reviewed SHA-256/);
   }
 });
 
