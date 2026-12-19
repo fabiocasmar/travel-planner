@@ -4879,14 +4879,16 @@ test('renaming a stop cannot drop an unpriced leg on a protected day', async t =
   assert.deepEqual((await plans.load('host', trip.tripId)).trip, trip);
 });
 
-for (const finishHidden of [false, true]) {
-  test('a pending invitation keeps its status through an access check · hidden reply ' + finishHidden, async t => {
+for (const reply of ['visible', 'hidden', 'hidden failure']) {
+  const finishHidden = reply !== 'visible';
+  test('a pending invitation keeps its status through an access check · ' + reply, async t => {
     const entered = Promise.withResolvers(), released = Promise.withResolvers();
     const { phone } = await fixture(t, {
       async invitations({ input }) {
         if (input.action === 'invite') {
           entered.resolve();
           await released.promise;
+          if (reply === 'hidden failure') throw new Error('Unavailable');
         }
         return { members: [] };
       },
@@ -4905,20 +4907,37 @@ for (const finishHidden of [false, true]) {
       await focused(address);
       await tap('Invite');
       await entered.promise;
-      const result = page.locator('#extensions .invitations [role=status]');
-      await focused(result);
+      const panel = page.locator('#extensions .invitations');
+      const heading = panel.getByRole('heading', { name: 'Who can open this trip', exact: true });
+      const result = panel.locator('[role=status]');
+      await focused(heading);
+      assert.equal(await result.innerText(), 'Updating access…');
       await visibility(page, true);
       await focused(status);
+      const failed = reply === 'hidden failure';
+      const final = panel.getByText(failed ? /Could not confirm the change/ : /Invitation saved/);
       if (finishHidden) {
         released.resolve();
-        await page.getByText(/Invitation saved/).waitFor({ state: 'attached' });
+        await final.waitFor({ state: 'attached' });
       }
       await visibility(page, false);
       await text('Confirmed');
-      await focused(result);
-      released.resolve();
-      await page.getByText(/Invitation saved/).waitFor();
-      await focused(result);
+      if (failed) {
+        await focused(panel.getByRole('alert'));
+        await tap('Refresh access');
+        await focused(address);
+      } else {
+        await focused(finishHidden ? result : heading);
+        released.resolve();
+        await final.waitFor();
+        await focused(finishHidden ? result : heading);
+        // A later access check must not replay a result that was already visible.
+        await visibility(page, true);
+        await focused(status);
+        await visibility(page, false);
+        await text('Confirmed');
+        await focused(finishHidden ? result : heading);
+      }
       await address.focus();
       await visibility(page, true);
       const language = page.locator('#language');

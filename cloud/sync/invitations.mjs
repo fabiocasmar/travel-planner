@@ -336,19 +336,27 @@ export function mountInvitations(container, { client, state }) {
     message.tabIndex = -1;
     message.role = 'status';
     message.setAttribute('aria-atomic', 'true');
-    const prior = panel.querySelector('[role="status"], [role="alert"]');
-    if (prior) prior.replaceWith(message);
-    else panel.replaceChildren(el('h2', () => t('Who can open this trip')), message);
+    const heading = listing ? el('h2', () => t('Who can open this trip')) : panel.firstElementChild;
+    heading.tabIndex = -1;
+    delete heading.dataset.accessResult;
+    if (listing) panel.replaceChildren(heading, message);
+    else heading.nextElementSibling.replaceWith(message);
     bindText(message, () => listing ? t('Checking access…') : t('Updating access…'));
-    // Focus the pending update before disabling the form. If the person
-    // leaves this panel while waiting, do not take focus back on response.
-    message.focus();
+    // Keep keyboard focus separate from the live write status. Focusing the
+    // status itself can cause TalkBack to announce the same change twice.
+    const anchor = listing ? message : heading;
+    anchor.focus();
+    function replaceControls(...nodes) {
+      while (message.nextSibling) message.nextSibling.remove();
+      panel.append(...nodes);
+      if (!listing) heading.dataset.accessResult = '';
+    }
     for (const control of panel.querySelectorAll('input, button, select')) control.disabled = true;
     try {
       const result = await client.extension('invitations', input);
       if (!section.isConnected || sequence !== current) return;
-      const here = document.activeElement === message;
-      panel.replaceChildren(el('h2', () => t('Who can open this trip')), message, ...render(result));
+      const here = document.activeElement === anchor;
+      replaceControls(...render(result));
       if (input.action === 'update') {
         const saved = result.members.find(member => member.email === input.email);
         if (!saved) throw new Error('Missing guest.');
@@ -357,16 +365,16 @@ export function mountInvitations(container, { client, state }) {
       } else bindText(message, () => listing ? '' :
         input.action === 'link' ? (input.participantId ? t('Traveler linked for this trip.') : t('Traveler link removed.')) :
         input.action === 'invite' ? t('Invitation saved. Share the sign-in link below.') : t('Access removed.'));
-      if (here) (listing ? panel.querySelector('input') : message).focus();
+      if (here && listing) panel.querySelector('input').focus();
     } catch (error) {
       if (!section.isConnected || sequence !== current) return;
-      const here = document.activeElement === message;
+      const here = document.activeElement === anchor;
       message.role = 'alert';
       bindText(message, () => listing ? t('Could not load guests.') :
         input.action === 'link' && error?.status === 409
           ? t('The traveler list or invitation changed. Refresh access and review the travelers before saving.')
           : t('Could not confirm the change. Check access before trying again.'));
-      panel.replaceChildren(message, button(() => t('Refresh access'), () => run({ action: 'list' })));
+      replaceControls(button(() => t('Refresh access'), () => run({ action: 'list' })));
       if (here) message.focus();
     } finally {
       if (sequence === current) toggle.disabled = false;

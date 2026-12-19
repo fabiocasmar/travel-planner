@@ -109,9 +109,10 @@ for (const language of ['en', 'es']) {
     await visibleFocus(page.getByRole('combobox', { name: text('Permission'), exact: true }));
     await page.keyboard.press('End');
     await enter(text('Invite'));
+    const heading = page.getByRole('heading', { name: text('Who can open this trip'), exact: true });
     const message = page.locator('.invitations [role=status]');
-    await page.getByText(text('Invitation saved. Share the sign-in link below.')).waitFor();
-    await focused(message);
+    await message.filter({ hasText: text('Invitation saved. Share the sign-in link below.') }).waitFor();
+    await focused(heading);
     const remove = text('Remove {0}').replace('{0}', email);
     await enter(remove);
     await focused(button(text('Cancel')));
@@ -124,8 +125,8 @@ for (const language of ['en', 'es']) {
     await fits(page);
     await scale(page, 'zoom');
     await button(text('Confirm removal')).click();
-    await page.getByText(text('Access removed.')).waitFor();
-    await focused(message);
+    await message.filter({ hasText: text('Access removed.') }).waitFor();
+    await focused(heading);
     fail = true;
     await emailField.fill(email);
     await button(text('Invite')).click();
