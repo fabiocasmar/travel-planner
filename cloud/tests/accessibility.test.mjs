@@ -130,7 +130,11 @@ for (const language of ['en', 'es']) {
     fail = true;
     await emailField.fill(email);
     await button(text('Invite')).click();
-    await focused(page.locator('.invitations [role=alert]'));
+    const alert = page.locator('.invitations [role=alert]');
+    await alert.filter({ hasText: text('Could not confirm the change. Check access before trying again.') }).waitFor();
+    await focused(heading);
+    await page.keyboard.press('Tab');
+    await focused(button(text('Refresh access')));
     fail = false;
     await enter(text('Refresh access'));
     await focused(emailField);

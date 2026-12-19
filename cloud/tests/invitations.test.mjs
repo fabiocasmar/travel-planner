@@ -328,7 +328,8 @@ for (const action of ['invite', 'revoke']) {
         await page.evaluate(() => window.fail(new Error('Private detail')));
         const error = page.getByRole('alert');
         assert.equal(await error.innerText(), 'Could not confirm the change. Check access before trying again.');
-        assert.ok(await error.evaluate(node => node === document.activeElement));
+        assert.ok(await heading.evaluate(node => node === document.activeElement));
+        assert.deepEqual(await page.evaluate(() => window.interruptions), []);
         assert.ok(await button('Refresh access').isVisible());
       }
       assert.deepEqual((await calls()).map(([, input]) => input.action), ['list', action]);

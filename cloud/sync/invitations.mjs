@@ -368,14 +368,12 @@ export function mountInvitations(container, { client, state }) {
       if (here && listing) panel.querySelector('input').focus();
     } catch (error) {
       if (!section.isConnected || sequence !== current) return;
-      const here = document.activeElement === anchor;
       message.role = 'alert';
       bindText(message, () => listing ? t('Could not load guests.') :
         input.action === 'link' && error?.status === 409
           ? t('The traveler list or invitation changed. Refresh access and review the travelers before saving.')
           : t('Could not confirm the change. Check access before trying again.'));
       replaceControls(button(() => t('Refresh access'), () => run({ action: 'list' })));
-      if (here) message.focus();
     } finally {
       if (sequence === current) toggle.disabled = false;
     }
