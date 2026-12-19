@@ -1,10 +1,13 @@
 # Private candidate checklist
 
-The candidate is **1.0.0-rc.1**. The [tracked decision](release-status.json)
-keeps public distribution withheld. The two packages can be built for
-private inspection before the complete evidence check. A
-successful check would establish only the scope of the evidence provided.
-It cannot grant permission to publish or deploy.
+This is the historical private installation contract. Its evidence files
+stay with the operator. The repository retains the original Git history. For a source release use the
+[public verification steps](versioning.md). A public tag grants no hosted access.
+
+The original private review of **1.0.0-rc.1** recorded a separate
+[decision](release-status.json) for the private installation, its Git
+history and its evidence. That decision granted no publication rights.
+The source release follows its own review and versioning procedure.
 
 ## Prepare and reproduce the private files
 
@@ -196,7 +199,7 @@ npm run check:release < "${trusted_digest_file:?}"
 npm run verify:release < "${trusted_digest_file:?}"
 ```
 
-Keep the [public launch decision](../RELEASE_NOTES.md#public-launch-decision)
+Keep the [source release decision](versioning.md#track-each-future-release)
 separate. No command changes visibility, grants permission, creates a tag,
 publishes a package or releases a hosted service. An error leaves the
 release blocked. Never bypass a gate by editing local results.

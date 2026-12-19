@@ -1,10 +1,11 @@
-# Travel Planner 1.0.0-rc.1 · Private candidate
+# Travel Planner 1.0.0-rc.1
 
-**Private verification only.** The [accessibility report](docs/validation/r12.md)
-separates the live owner check from TalkBack on the isolated package.
-Verify the exact private build against the evidence
-for all 38 issues before distributing either package to a tester.
-Public distribution remains withheld.
+This first release candidate is ready for evaluation. Start with a
+fictional trip. Check that you can export and restore a backup before
+you rely on the planner while traveling.
+
+See the [changelog](CHANGELOG.md) and [versioning guide](docs/versioning.md)
+for the scope of this version and how to reproduce the downloads.
 
 ## Installation and compatibility
 
@@ -20,9 +21,9 @@ Public distribution remains withheld.
   sign-in, a private owner library and permission-checked collaboration.
   Follow the [backup and rollback procedure](docs/private-installation.md#choose-the-recovery-source)
   before replacing a working installation.
-- [Check the exact packages](docs/release-checklist.md) using the pinned
-  tools and the independently recorded SHA-256 values. The two ZIPs
-  and their private manifest are versioned for inspection only.
+- [Verify each download](docs/versioning.md#verify-a-download) against
+  the SHA-256 file and the tagged source. Use a full Git clone for source
+  checks. The automatically generated source archives contain no Git history.
 - Read the [support policy](SECURITY.md#support-policy), [attribution](docs/attribution.md)
   and [privacy checklist](docs/privacy.md). Browser data, exported files
   and private hosting records stay outside the distribution.
@@ -39,19 +40,25 @@ Public distribution remains withheld.
 - The file client runs without a network. The hosted client and external
   integrations require separate setup. Optional example data is fictional.
 
-## Public launch decision
+## Scope and limitations
 
-**Withheld.** The candidate is private. There is no permission to publish
-the repository, its history, a tag, a public release, either archive,
-hosting configuration, screenshots or any user data. A local check, a
-merged pull request or approval for a private deployment cannot authorize
-public distribution. No release action is automated.
+The standard planner starts empty. The example edition adds three optional
+templates. The [guided demo](docs/demo.md) is a separate ZIP that resets
+on reload. Each ZIP includes its own license. The repository includes the optional
+host and installation guides. Deploying that host requires your own
+configuration. Existing hosted accounts, private backups and private
+installation records stay outside the release. The repository retains
+its original commits, issues and pull requests.
 
-Before reconsidering publication, resolve every predecessor, record all
-ten gates per issue, repeat the independent package and deployment checks,
-and complete the [public review](docs/privacy.md). Record a new, explicit
-owner decision for the exact revision, hashes, destination and allowed
-materials. Leave every other scope private. Retain the MIT notice.
+Browser storage can be cleared. Keep a separate private backup. File
+origins can change when you move folders. Export before upgrading and
+restore into a new profile. Inspect the itinerary and the payment total
+before discarding the old copy.
+
+Accessibility checks used real TalkBack on a virtual Android phone in
+English and Spanish. They covered errors, retries, focus and touch
+activation. They do not establish iPhone VoiceOver behavior. See the
+[accessibility report](docs/validation/r12.md) for the environment and limits.
 
 ## Historical preview observations
 

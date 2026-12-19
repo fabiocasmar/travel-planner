@@ -44,32 +44,12 @@ engines run their test cases, including the bundled and imported templates.
 For a local Linux workstation, install both engines and system libraries
 with `npx --no-install playwright-core install --with-deps chromium webkit`.
 
-### Optional private checks
+### Runner boundaries
 
-The default runner is GitHub-hosted. The owner can opt a reviewed pull request
-from the same private repository into one-job Linux ARM64 runners on a Mac.
-For this path, the PR author, event actor and triggering actor must all be
-the personal repository owner. The repository variable
-`PLANNER_PRIVATE_CI_HEADS` is a temporary comma-separated list of exact
-`number:headSHA` pairs. Leave it unset for ordinary use. Record an approved
-pair before the synchronize event. Remove it when verification ends.
-
-Check the queued run, author, head, base, workflow and merge tree before
-starting a runner for the label `planner-<run ID>-<attempt>`. Use an isolated
-environment for each job. Never run an untrusted contribution on it.
-Labels alone do not enforce trust. Reject a mismatched job before checkout.
-Keep the runner unprivileged, without host mounts, a Docker socket, personal
-files, deployment credentials or access to the local network. Use a fresh
-repository-scoped just-in-time registration per job and remove any unused
-registration.
-
-The private environment supplies the Node version in `.nvmrc`, Java 21,
-Poppler, the verified emulator and the ARM64 version of the same Playwright
-Noble image. Set `PLAYWRIGHT_BROWSERS_PATH` to `/ms-playwright` in that
-image. Confirm the matching image digest and both browsers before use.
-Each job installs locked tools. Both paths run the three original test
-commands. The private path does not upload artifacts or caches. Confirm
-the exact run, all three test results and the merge tree before integration.
+Public pull request checks use standard GitHub-hosted Linux workers.
+Keep credentials, self-hosted runners, caches containing private files and
+deployment jobs out of this workflow. Both the planner and Firestore jobs
+require Poppler for the PDF checks. The CI logs are public.
 
 ## Verify an external pull request
 
@@ -81,10 +61,8 @@ the [pull request workflow](../.github/workflows/verify.yml) as evidence.
    its history. **Verify planner** fetches the full history. Stop if it contains
    material outside the approved scope. Never grant access to private history
    just to exercise CI.
-2. Review the [fork workflow policy](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository#enabling-workflows-for-forks-of-private-repositories).
-   Private repositories must allow runs from forks and keep both write tokens
-   and secret forwarding disabled. If the policy is unavailable or unsafe,
-   leave this check pending.
+2. Require review of outside contributions before allowing untrusted
+   workflow changes to run. Keep write tokens and secrets out of fork runs.
 3. Inspect the diff in GitHub before approving a run. Use a small synthetic
    change from an independent contributor's fork. Check the exact revision,
    including any workflow or dependency changes. This check runs on the
@@ -97,7 +75,7 @@ the [pull request workflow](../.github/workflows/verify.yml) as evidence.
 5. Record the run link, tested revision and results for **Verify planner**,
    **Verify Firestore** and **Verify mobile**. Confirm the emulator ran every
    test with zero skips and both mobile engines covered both packages. Keep
-   logs private. A merge, release or deployment is unnecessary for this check.
+   personal information out of logs. A merge, release or deployment is unnecessary for this check.
 
 ## What the product tests check
 

@@ -74,7 +74,7 @@ git status --short
 ```
 
 On a Linux test runner, install the Playwright system dependencies as described
-in [the mobile setup guide](product-tests.md#mobile-runner). The initial install needs
+in [the mobile setup guide](product-tests.md#mobile-and-firestore-runners). The initial install needs
 the npm packages, matching browsers and a checksum-verified Firestore emulator.
 A prepared cache can be reused with `npm ci --offline` for both installs.
 The emulator tests require no project login and reject skipped cases. They use
@@ -91,9 +91,10 @@ separate loopback check simulates an HTTPS edge for remote authorization. This
 rehearsal covers configuration rollback on the same schema. It cannot establish
 that an arbitrary older application reads a newer database.
 
-For any public release use `npm run verify:release` separately. It additionally
-blocks on unreviewed Git identity metadata. A successful private installation
-does not clear that requirement.
+For a public source release, follow the [versioning guide](versioning.md).
+The historical `npm run verify:release` additionally requires original
+private review records and source history. A hosted deployment does
+not grant permission to share its data or access settings.
 
 ### Rehearse a rollback between two commits
 

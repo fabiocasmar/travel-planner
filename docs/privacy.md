@@ -1,6 +1,6 @@
 # Source and package review
 
-Keep this repository private during preparation. Treat the existing product prototype,
+Prepare candidate releases in an isolated workspace. Treat the existing product prototype,
 fictional template and reconstructed development samples as reference material.
 None is a runtime dependency. Keep the separate guide, its deployment and history intact.
 
@@ -27,8 +27,10 @@ planner. No data, assets, configuration, generator, tests or service bindings we
    directories as extra arguments to check **all** their contents, including untracked files.
    For example, run `node scripts/privacy.mjs dist` after a client build.
 4. For publication, require a successful `node scripts/privacy.mjs --metadata dist`.
-   The normal source check also reports how many commits have an author or committer
-   outside the GitHub relay domains. The publication check fails on those records.
+   The owner approved preserving the original author attribution of nine historical
+   merges. The [review list](../scripts/audit-git.mjs) matches complete commit IDs.
+   The audit reports those separately and checks their contents as usual. All other
+   direct author addresses, direct committers and direct taggers block publication.
    A hosted merge can introduce its own author address. Explicitly select a verified
    private relay when merging and check the resulting commit. Never rewrite shared
    history to change old identities without the owner's approval.
@@ -204,9 +206,8 @@ records these exclusions.
 
 Git metadata includes author addresses and tags. Documentation images
 include screenshots. The owner's selected GitHub handle remains in the
-MIT notice. The audit leaves private history in place. A private distribution
-audit may succeed with historical identity advisories. The strict source
-publication check still fails for those identities.
+MIT notice. The audit never rewrites history. The publication check rejects
+unreviewed direct identities even when a standalone package is clean.
 
 ### Review before any visibility change
 

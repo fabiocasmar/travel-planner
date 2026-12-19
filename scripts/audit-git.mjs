@@ -45,3 +45,22 @@ export function auditRepository(root) {
   }
   return { git, findings };
 }
+
+// The author approved retaining these original merge identities. A different
+// author, message, parent or tree produces a different object ID. Never
+// approve an email pattern, a branch or all commits before a date.
+const reviewedMerges = new Set([
+  '72fd920d544c0bc72fcbbf0e93e1ee7368b6fdee',
+  '9107c67ddfd30a2de60c6e327ebb46afd0a63cb8',
+  '13064521ed9812156cb752d96b25712ddd38c9d5',
+  'ac3cc0be4ba70a79a8b92cba9d9983b327af848c',
+  '1fb8b2a404df855b69b7a82a9b5355d5e0c4d168',
+  'de9678b4867f301273ff63048f59d1156d849bf9',
+  '078c74cbaf993cbd7d37672a27ab1f08a9bba8f3',
+  'f2f52269aa43e07ce1ea2769d293453acda9cb49',
+  '4c12cd5a7b297a5aa8c202766dc16be3b7e602ec',
+]);
+
+export function reviewedMergeAuthor(oid) {
+  return reviewedMerges.has(oid);
+}

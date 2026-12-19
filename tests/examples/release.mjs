@@ -257,3 +257,31 @@ test('the local CLI binds a synthetic evidence digest to both packages and rejec
   assert.equal(git('status', '--porcelain'), '');
   assert.equal(parentStatus(), initialStatus);
 });
+
+test('the guided demo ZIP contains exactly the reviewed bytes and rejects drift', async t => {
+  const { root, git, before } = checkout(t);
+  const { buildDemo } = await import('../../scripts/build.mjs');
+  const { demoArchive } = await import('../../scripts/release-packages.mjs');
+  const revision = git('rev-parse', 'HEAD');
+  writeFileSync(join(root, '.git/info/exclude'), 'dist-demo/\n');
+  const files = await buildDemo(root);
+  const archive = await demoArchive(root, revision);
+  assert.deepEqual(archive, await demoArchive(root, revision));
+  let pos = 0;
+  for (const name of ['LICENSE', 'app.js', 'icon.svg', 'index.html', 'landscape.svg', 'styles.css']) {
+    assert.equal(archive.readUInt32LE(pos), 0x04034b50);
+    const size = archive.readUInt32LE(pos + 18);
+    const start = pos + 30 + archive.readUInt16LE(pos + 26);
+    assert.equal(archive.toString('utf8', pos + 30, start), name);
+    assert.deepEqual(archive.subarray(start, start + size), Buffer.from(files.get(name)));
+    pos = start + size;
+  }
+  assert.equal(archive.readUInt32LE(pos), 0x02014b50);
+  assert.equal(archive.readUInt16LE(archive.length - 12), 6);
+  await assert.rejects(demoArchive(root, before));
+  writeFileSync(join(root, 'dist-demo', 'app.js'), 'changed');
+  await assert.rejects(demoArchive(root, revision));
+  await buildDemo(root);
+  writeFileSync(join(root, 'dist-demo', 'extra.txt'), 'unexpected');
+  await assert.rejects(demoArchive(root, revision));
+});

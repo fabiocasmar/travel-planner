@@ -13,33 +13,27 @@ concurrency:
 jobs:
   verify:
     name: Verify planner
-    # A one-element matrix keeps routing and the job container in sync.
-    # A private run needs an explicit, exact head and both owner identities.
-    strategy: &execution
-      matrix:
-        target: >-
-          ${{ fromJSON(
-            github.repository == 'fabiocasmar/travel-planner' &&
-            github.event.repository.private &&
-            github.event.pull_request.head.repo.id == github.event.repository.id &&
-            github.event.pull_request.base.repo.id == github.event.repository.id &&
-            github.event.pull_request.user.login == github.repository_owner &&
-            github.actor == github.repository_owner &&
-            github.triggering_actor == github.repository_owner &&
-            github.event.pull_request.head.sha != '' &&
-            contains(format(',{0},', vars.PLANNER_PRIVATE_CI_HEADS), format(',{0}:{1},', github.event.number, github.event.pull_request.head.sha)) &&
-            format('["planner-{0}-{1}"]', github.run_id, github.run_attempt)
-            || '["ubuntu-24.04"]') }}
-    runs-on: ${{ matrix.target }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
+      # Both the browser and Firestore suites inspect printed PDFs for private data.
+      - &poppler
+        name: Require Poppler for PDF privacy checks
+        run: |
+          if ! command -v pdftotext >/dev/null; then
+            as_root() {
+              if [ "$(id -u)" -eq 0 ]; then "$@"; else sudo "$@"; fi
+            }
+            as_root apt-get update
+            as_root apt-get install -y --no-install-recommends poppler-utils
+          fi
+          pdftotext -v
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
       - &node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: runner.environment == 'github-hosted'
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
@@ -48,9 +42,12 @@ jobs:
         run: |
           test "$(node -p process.versions.node)" = "$(cat .nvmrc)"
           npm ci --no-audit --no-fund
-          if [ "${{ runner.environment }}" = self-hosted ]; then
-            pdftotext -v
-            node --input-type=module <<'NODE'
+      - name: Install Chromium and WebKit for the planner checks
+        run: npx --no-install playwright-core install --with-deps chromium webkit
+      - &check-browsers
+        name: Verify Chromium and WebKit launch
+        run: |
+          node --input-type=module <<'NODE'
           import { chromium, webkit } from 'playwright-core';
           for (const engine of [chromium, webkit]) {
             const browser = await engine.launch();
@@ -58,36 +55,28 @@ jobs:
             await browser.close();
           }
           NODE
-          fi
-      - name: Install Chromium and WebKit for the planner checks
-        if: runner.environment == 'github-hosted'
-        run: npx --no-install playwright-core install --with-deps chromium webkit
       - name: Test local contracts, browser flows and both packages
         run: npm run verify
 
   cloud:
     name: Verify Firestore
-    strategy: *execution
-    runs-on: ${{ matrix.target }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
-    # The isolated runner already includes the matching Playwright browsers.
-    # Keep the pinned Linux amd64 container on GitHub-hosted machines.
     container: &browsers
-      image: >-
-        ${{ matrix.target == 'ubuntu-24.04' &&
-          'mcr.microsoft.com/playwright:v1.62.1-noble@sha256:c091b21d9fae78c76e85cd4356431e9b018402f172a214fc7d7a5e9a7e29d8ac' || '' }}
+      image: mcr.microsoft.com/playwright:v1.62.1-noble@sha256:c091b21d9fae78c76e85cd4356431e9b018402f172a214fc7d7a5e9a7e29d8ac
       options: --shm-size=1g
     steps:
+      - *poppler
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - *node
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        if: runner.environment == 'github-hosted'
         with:
           distribution: temurin
           java-version: '21'
       - *tools
+      - *check-browsers
       - name: Verify Java 21
         run: java -version 2>&1 | grep -E 'version "21([.]|")'
       - name: Install the optional adapter
@@ -99,8 +88,7 @@ jobs:
 
   mobile:
     name: Verify mobile
-    strategy: *execution
-    runs-on: ${{ matrix.target }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 12
     container: *browsers
     steps:
@@ -109,5 +97,6 @@ jobs:
           persist-credentials: false
       - *node
       - *tools
+      - *check-browsers
       - name: Run the bundled Chromium and WebKit engines
         run: npm run test:mobile

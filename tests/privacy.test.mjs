@@ -382,3 +382,12 @@ test('a legacy declaration cannot hide a sensitive pattern also readable as UTF-
   assert.ok(result.stderr.includes('history ' + id + ': credential'));
   assert.ok(!(result.stdout + result.stderr).includes('synthetic-dual-value'));
 });
+
+test('the author decision applies only to the nine immutable historical merges', async () => {
+  const { reviewedMergeAuthor } = await import('../scripts/audit-git.mjs');
+  const first = '72fd920d544c0bc72fcbbf0e93e1ee7368b6fdee';
+  assert.equal(reviewedMergeAuthor(first), true);
+  assert.equal(reviewedMergeAuthor(first.slice(0, 7)), false);
+  assert.equal(reviewedMergeAuthor(first.slice(0, -1) + '0'), false);
+  assert.equal(reviewedMergeAuthor('a5788d8fc64f39bd328112b72ad261853f1d8c1c'), false);
+});
