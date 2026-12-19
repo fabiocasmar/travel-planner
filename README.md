@@ -4,9 +4,8 @@
 a name, add dates when you're ready and rearrange stops as plans change. The
 standard planner works offline without a server, account or AI connection.
 
-**Private candidate 1.0.0-rc.1.** Verify all 38 records against the exact
-private build before handoff. Public distribution remains withheld.
-See the [release notes](RELEASE_NOTES.md),
+**Private candidate 1.0.0-rc.1 · Release blocked.** The R12 review is open. No
+publication is authorized. See the [release notes](RELEASE_NOTES.md),
 [private package checklist](docs/release-checklist.md) and
 [support policy](SECURITY.md#support-policy).
 

@@ -1,8 +1,8 @@
 # Private candidate checklist
 
 The candidate is **1.0.0-rc.1**. The [tracked decision](release-status.json)
-keeps public distribution withheld. The two packages can be built for
-private inspection before the complete evidence check. A
+keeps a release hold on R12 and withholds public distribution. The two packages can
+be built for private inspection while the release check is blocked. A
 successful check would establish only the scope of the evidence provided.
 It cannot grant permission to publish or deploy.
 
@@ -159,11 +159,13 @@ Keep raw evidence privately with the independent reviewer.
 
 ## Release and publication decisions
 
-The [R12 walkthrough](validation/r12.md) cleared the accessibility deferral.
+The release hold on R12 is separate from the completed issue. See the
+[TalkBack results](validation/r12.md) for the observed access status
+repetitions and the scope of the virtual phone test. Resolve the open
+review findings before a reviewed change to the tracked decision and
+its regression test. Rebuild and repeat verification on that revision.
 The blocker list is an additional stop. An empty list cannot substitute
-for any gate or grant public approval. Rebuild the private packages on
-the final reviewed merge. Repeat the owner, guest, offline and recovery
-checks on that build and verify the complete evidence record before handoff.
+for any gate or grant public approval.
 
 After all applicable reviews and deployments, place the independently
 reviewed digest in a separate protected file containing only the hexadecimal
