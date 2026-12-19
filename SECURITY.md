@@ -1,33 +1,28 @@
 # Security and private data reports
 
-The planner is in private preparation. There is no supported public release yet.
 Report suspected data exposure, unauthorized changes, cross-trip access or
-unexpected network activity privately.
+unexpected network activity privately. Never attach trip files or credentials
+to an issue or pull request.
 
 ## Support policy
 
-The private 1.0.0-rc.1 candidate is available for authorized evaluation
-only. Support covers reproducing problems on the exact reviewed candidate
-and checking rollback compatibility with the recorded previous build.
-Older previews have no ongoing maintenance commitment. No public release,
-response deadline or continuous hosted service is promised.
+The current evaluation target is **1.0.0-rc.1**. Include the exact source
+tag and the affected client when reporting a problem. This prerelease may
+change before 1.0.0. Earlier development snapshots have no separate support
+commitment. No hosted account, response deadline or continuous service is
+included with the source.
 
-Verify [the private packages](docs/release-checklist.md) against a trusted
-independent record before opening them. A checksum alone cannot identify
-the sender. A missing or failed check blocks handoff. Keep the earlier
-compatible build, protected backups and access to the original browser
-profile until recovery is verified. Use the [private installation guide](docs/private-installation.md)
-to pause changes, reconcile pending payments, restore access deliberately
-and recover a compatible version. Never publish an incident record or
-downloaded backup as release evidence.
+Keep the previous version and a private backup until you verify a new
+installation. See the [source release guide](docs/versioning.md) and
+[recovery instructions](docs/private-installation.md#choose-the-recovery-source).
 
 ## Report a problem
 
-Use **Report a vulnerability** in the repository's Security tab if available.
-If private reporting is unavailable, use the private contact channel through
-which the maintainer granted you access. Ask for a secure reporting channel
-before sending sensitive details. Keep the report out of ordinary issues,
-pull requests and shared discussions.
+In GitHub, open **Security → Advisories → Report a vulnerability** on
+this repository. If that option is unavailable, ask the maintainer to
+enable private reporting without disclosing the suspected problem. Wait
+for a private channel before sharing any details. For a self-hosted
+installation, contact its operator privately as well.
 
 Include the affected revision, operating system, browser or client version,
 whether you opened a file or used the local connector, and the smallest

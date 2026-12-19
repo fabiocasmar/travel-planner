@@ -54,6 +54,6 @@ A read grant allows the selected context only. Preview and submission require pr
 
 Record client name, version, connection type, test date, granted scopes, observed result, and any limitations. Use fictional trips and sanitized logs. Test a denied request, a stale proposal, a duplicate retry, and a revoked grant as well as a successful change. Leave unsupported clients explicitly marked as unverified.
 
-## Related issues
+## Related tasks in the original plan
 
-[T24](https://github.com/fabiocasmar/travel-planner/issues/24), [T26](https://github.com/fabiocasmar/travel-planner/issues/26), [T27](https://github.com/fabiocasmar/travel-planner/issues/27), [T28](https://github.com/fabiocasmar/travel-planner/issues/28), [T29](https://github.com/fabiocasmar/travel-planner/issues/29), [T36](https://github.com/fabiocasmar/travel-planner/issues/36), [T37](https://github.com/fabiocasmar/travel-planner/issues/37), [T38](https://github.com/fabiocasmar/travel-planner/issues/38).
+[T24](../issues/T24.md), [T26](../issues/T26.md), [T27](../issues/T27.md), [T28](../issues/T28.md), [T29](../issues/T29.md), [T36](../issues/T36.md), [T37](../issues/T37.md), [T38](../issues/T38.md).

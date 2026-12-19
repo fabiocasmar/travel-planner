@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { crc32 } from 'node:zlib';
 import { auditRepository } from './audit-git.mjs';
-import { buildClient } from './build.mjs';
-import { auditDistribution } from './distribution.mjs';
+import { buildClient, buildDemo } from './build.mjs';
+import { auditDemo, auditDistribution } from './distribution.mjs';
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const approved = ['LICENSE', 'app.js', 'icon.svg', 'index.html', 'landscape.svg', 'styles.css'];
@@ -49,6 +49,20 @@ function archive(files) {
   end.writeUInt32LE(directory.length, 12);
   end.writeUInt32LE(offset, 16);
   return Buffer.concat([...local, directory, end]);
+}
+
+// Keep the guided demo separate from the two planner packages. Archive
+// only in-memory bytes matching the clean checkout and the staged demo.
+export async function demoArchive(root, revision) {
+  check(typeof revision === 'string' && /^[0-9a-f]{40}$/.test(revision));
+  const files = await buildDemo(root, { write: false });
+  const report = await auditDemo(root, revision);
+  check(report.revision === revision && files.size === approved.length && report.files.length === approved.length);
+  for (const name of approved) {
+    const entry = report.files.find(file => file.name === name);
+    check(files.has(name) && entry?.sha256 === digest(files.get(name)));
+  }
+  return archive(new Map(approved.map(name => [name, files.get(name)])));
 }
 
 function verifyFiles(directory, output) {

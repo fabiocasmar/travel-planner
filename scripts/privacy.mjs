@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { isAscii, isUtf8 } from 'node:buffer';
-import { auditRepository } from './audit-git.mjs';
+import { auditRepository, reviewedMergeAuthor } from './audit-git.mjs';
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { privateCategories } from './privacy-rules.mjs';
@@ -148,10 +148,14 @@ function auditReferences(git, refs, review) {
 
 function auditIdentities(records, strict) {
   // Raw identities matter even if a mailmap hides them in ordinary log views.
-  let count = 0;
+  let count = 0, reviewed = 0;
   for (let i = 1; i + 1 < records.length; i += 3) {
-    if (!relay.test(records[i]) || !relay.test(records[i + 1])) count++;
+    const directAuthor = !relay.test(records[i]);
+    if (!relay.test(records[i + 1])) count++;
+    else if (directAuthor && reviewedMergeAuthor(records[i - 1])) reviewed++;
+    else if (directAuthor) count++;
   }
+  if (reviewed) console.error(`${reviewed} historical merge authors reviewed by the owner.`);
   if (count) {
     console.error(`${count} commits require Git identity review before publication.`);
     if (strict) process.exitCode = 1;

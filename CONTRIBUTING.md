@@ -7,12 +7,12 @@ planner useful with no account, server, destination or example data.
 
 1. Start from a full checkout. Use the Node.js version in `.nvmrc`. With nvm
    installed, run `nvm use` after installing that version.
-2. Run `npm ci` and `npx --no-install playwright-core install chromium webkit`. Installing
+2. Install Poppler for `pdftotext`. Run `npm ci` and `npx --no-install playwright-core install chromium webkit`. Installing
    tools can require network access. Product tests use synthetic fixtures.
 3. Run `npm run build`. Open `dist/index.html` in a fresh browser profile.
    Build output is replaceable. Never store personal files there.
 4. Work on a focused branch and add a regression test for the behavior you
-   change. Keep shared rules in domain modules and UI strings in English.
+   change. Keep shared rules in domain modules. Add UI text in English and Spanish.
    See [architecture](docs/architecture.md) and [product tests](docs/product-tests.md).
 5. Review and stage only intended files, including new tests. Run
    `git diff --cached --check` and `npm run verify`. The test without examples
@@ -30,8 +30,11 @@ history edits, release tags and deployments.
 
 ## Link issues to pull requests
 
-Use the GitHub issue number from the [roadmap](README.md) in the pull
-request description. The T ID can differ from the issue number.
+Use the current repository's GitHub issue number in the pull request
+description. T and R identifiers in the historical roadmap refer to
+earlier work. Use the release milestone for the target version and
+record the actual version in the [changelog](CHANGELOG.md) after it ships.
+See [versioning](docs/versioning.md) for the release procedure.
 
 - For a pull request into `main`, write `Closes #N` for each issue whose
   acceptance criteria have all been verified. Replace `N` with the GitHub

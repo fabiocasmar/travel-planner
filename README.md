@@ -1,14 +1,35 @@
-# Create my trip
+# Travel Planner
 
-**Travel Planner** saves your itinerary and expenses in your browser. Start with
-a name, add dates when you're ready and rearrange stops as plans change. The
-standard planner works offline without a server, account or AI connection.
+Plan a day, rearrange stops and split expenses in English or Spanish.
+The standalone planner saves trips in your browser and works offline.
+It needs no account, server, map key or AI subscription.
 
-**Private candidate 1.0.0-rc.1.** Verify all 38 records against the exact
-private build before handoff. Public distribution remains withheld.
-See the [release notes](RELEASE_NOTES.md),
-[private package checklist](docs/release-checklist.md) and
-[support policy](SECURITY.md#support-policy).
+**v1.0.0-rc.1 · Release candidate** · [What's included](RELEASE_NOTES.md) · [Version history](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+
+## Get the free app
+
+[Download the planner](https://github.com/fabiocasmar/travel-planner/releases/download/v1.0.0-rc.1/travel-planner-1.0.0-rc.1.zip) · [Try the guided demo](https://github.com/fabiocasmar/travel-planner/releases/download/v1.0.0-rc.1/travel-planner-1.0.0-rc.1-demo.zip) · [All downloads and checksums](https://github.com/fabiocasmar/travel-planner/releases/tag/v1.0.0-rc.1)
+
+Extract the ZIP into a new folder and open **index.html** in a Chromium browser.
+The planner saves your trips in that browser. Use **Download backup** before
+moving the folder or clearing browser data. The guided demo uses two fictional
+trips and resets when you reload. Both run offline.
+
+You can use, modify and redistribute the software under the [MIT license](LICENSE).
+Include the copyright and license notices with copies.
+
+## Start here
+
+| If you want to… | Start with |
+| --- | --- |
+| Plan a trip on this device | [Open the local client](#open-the-local-client) and make a backup before switching browsers. |
+| Explore without storing a trip | [Try a fictional trip](#try-a-fictional-trip) in the temporary demo. |
+| Share a trip with family or friends | [Set up your own private server](docs/private-installation.md) and preview each guest's permissions. |
+| Run the tests or contribute | [Verify locally](#verify-locally) with fictional examples. |
+
+The source and downloads do not grant access to any existing planner
+installation. Google sign-in and collaboration belong to an optional,
+separately configured host. Keep your own account settings and trip data private.
 
 ## Try the walkthroughs
 
@@ -23,7 +44,8 @@ reading them creates no records. Use fictional details for a trial.
 
 ## Try a fictional trip
 
-Run `npm run build:demo` and open `dist-demo/index.html`. Follow the
+Open the demo ZIP's `index.html`, or run `npm run build:demo` from source
+and open `dist-demo/index.html`. Follow the
 three-step walkthrough in English or Spanish, then select **Reset demo**
 to start over. Both example trips stay in this tab's memory. The demo
 works offline and leaves your library untouched. See the [demo guide](docs/demo.md)
@@ -105,7 +127,7 @@ deletes trips directly.
 
 ## Open the local client
 
-For a trusted private archive, extract each ZIP into its own new empty
+For a verified release archive, extract each ZIP into its own new empty
 directory. The files have no enclosing folder. Keep the standard and
 example versions separate so that neither overwrites the other. Open
 **`index.html`** in the extracted directory in Chromium.
@@ -322,8 +344,8 @@ Use the [local MCP setup](docs/local-mcp.md) only if you want a trusted chat
 client to see selected fields. Grant one trip at a time and approve changes in
 the planner. Choose **Revoke access**, disable the server in the client and stop
 its process to disconnect. Opening the file directly keeps the connector off.
-The local server uses a different browser storage origin. Live model conversations
-and remote phone access remain unverified.
+The local server uses a different browser storage origin. See the [local chat trials](docs/local-mcp.md#local-evidence) for tested clients.
+Remote access from a physical phone remains unverified.
 
 Check hours, availability, routes, prices and conditions with the relevant
 providers. Map lines indicate visit order. Travel times and offline weather
@@ -333,8 +355,8 @@ The planner records reservations and spending. It cannot book, cancel or pay.
 ## Support
 
 For setup trouble, check the file location, browser profile and storage permission
-first. Use the [issue tracker](https://github.com/fabiocasmar/travel-planner/issues)
-for ordinary bugs and suggestions if you have repository access. Share only
+first. Use the **Issues** tab of this repository
+for ordinary bugs and suggestions. Share only
 fictional examples. Follow [SECURITY.md](SECURITY.md) for a private report and
 [CONTRIBUTING.md](CONTRIBUTING.md) for local development.
 
@@ -406,10 +428,11 @@ the mobile checks, install both engines with
 Use the version pinned in `.nvmrc` (currently Node.js 24.14.0) to reproduce pull
 request checks. After `npm ci` and installing Chromium and WebKit, run `npm run verify`
 from a full checkout. The [read-only workflow](.github/workflows/verify.yml) runs
-without deployment permissions or provider secrets. The separate local
-`npm run verify:release` also checks Git identities and requires the
-[private release evidence](docs/release-checklist.md#input-contract). Neither
-command publishes files.
+without deployment permissions or provider secrets. Install Poppler
+(`pdftotext`) for the PDF privacy checks. Follow the
+[source release guide](docs/versioning.md) to reproduce the release checks.
+The historical private installation has a separate evidence contract.
+Its `npm run verify:release` command needs records absent from this source tree.
 
 For individual checks, use the commands below.
 
@@ -431,13 +454,16 @@ separately. See [product test cases and failure classifications](docs/product-te
 
 ## Try the prototype
 
-Download [product-plan.html](docs/product-plan.html) and open it in your browser. Use fictional data. The prototype runs in memory and clears your changes when you reload or close the tab.
+Open [product-plan.html](docs/product-plan.html) from a local copy of the repository.
+The prototype runs in memory and clears your changes when you reload or close
+the tab. Use fictional data. Keep the original folder layout to follow the
+links to the task specifications.
 
 1. **Save a trip idea** with a name alone, such as “Autumn break”. Add optional places and notes.
 2. Compare two destinations using your own estimates in the same currency. Choose one option and add dates. The original idea stays editable.
 3. If the dates are set, select **Create my trip**. Switch days, add activities, and return to **My trips** to open a different trip.
 4. Try approving, declining, or undoing the scripted chat proposal. This example uses fictional numbers and never contacts a provider.
-5. Filter the roadmap by phase or epic to find a specific task and its GitHub issue.
+5. Filter by phase or epic, then open a task to read its scope, dependencies and acceptance criteria.
 
 ## The trip lifecycle
 
@@ -451,121 +477,129 @@ Download [product-plan.html](docs/product-plan.html) and open it in your browser
 | Completed | Reconcile final costs and review what the group enjoyed or skipped. |
 | Next adventure | Carry selected places and preferences into a separate draft with a fresh ledger. |
 
-## First release requirements
+## Original planning requirements
 
 - Support independent trips, title-only ideas, reusable preferences, relative days, and local backups. Manual planning must work without an AI account or cloud project.
 - Keep the itinerary, map, meals, and spending forecast consistent. Respect fixed stops. Track who paid and whose budget a purchase affects.
 - Find room for a missed visit using saved route data. Explain extra travel, costs and time left before the next commitment. Keep a visit pending when no slot fits.
 - Let travelers connect their own compatible Codex or Claude client through an optional local Model Context Protocol (MCP) server. The planner checks proposed changes and shows the consequences before approval. The assistant cannot book or pay.
-- Test each local client before claiming support. An authenticated remote phone workflow with the computer off is part of v0.2.
+- Test each local client before claiming support. The v0.2 plan included an authenticated remote phone workflow with the computer off.
 
 See [planning in your own chat](docs/assistant-workflow.md) for the permission model, examples, and release checks.
 
 ## DayShift trip recovery
 
-In **v0.1**, a traveler can ask where a missed visit fits. The local planner will show the best verified gap, the change in cost and the time left before a fixed commitment. In **v0.2**, travelers will also compare ways to finish a delayed day, such as walking less or keeping one more stop.
+The original DayShift plan covers finding a gap for a missed visit, checking costs and protecting fixed commitments. It also describes choices for a delayed day, such as walking less or keeping one more stop.
 
-[Review the planned behavior and worked examples](docs/dayshift.md) · [Track the DayShift issues](https://github.com/fabiocasmar/travel-planner/issues?q=is%3Aissue%20label%3A%22E17%20%C2%B7%20DayShift%20Trip%20Recovery%20%26%20Replanning%22)
+[Review the planned behavior and worked examples](docs/dayshift.md) · [See the DayShift tasks under E17](#product-epics)
 
 ## Product epics
 
-Select an epic to filter its GitHub issues. The first phase is the earliest planned delivery for that area. Some epics span multiple phases.
+Each epic groups related specifications from the original plan. The first
+phase is the earliest planned delivery for that area. To filter tasks, open
+the [local prototype](docs/product-plan.html) and choose the corresponding
+epic under **Filter by epic**.
 
 | Epic | First phase | Related work |
 | --- | --- | --- |
-| [Traveler Profiles & Preferences](https://github.com/fabiocasmar/travel-planner/issues?q=is%3Aissue%20label%3A%22E01%20%C2%B7%20Traveler%20Profiles%20%26%20Preferences%22) | P0 | [T26](https://github.com/fabiocasmar/travel-planner/issues/26) |
-| [Multi-Trip Management](https://github.com/fabiocasmar/travel-planner/issues?q=is%3Aissue%20label%3A%22E02%20%C2%B7%20Multi-Trip%20Management%22) | P0 | [T08](https://github.com/fabiocasmar/travel-planner/issues/3) |
-| [Future Trip Planning](https://github.com/fabiocasmar/travel-planner/issues?q=is%3Aissue%20label%3A%22E03%20%C2%B7%20Future%20Trip%20Planning%22) | P0 | [T27](https://github.com/fabiocasmar/travel-planner/issues/27) |
-| [AI-Assisted Trip Creation](https://github.com/fabiocasmar/travel-planner/issues?q=is%3Aissue%20label%3A%22E04%20%C2%B7%20AI-Assisted%20Trip%20Creation%22) | P0 | [T28](https://github.com/fabiocasmar/travel-planner/issues/28) |
-| [Conversational Trip Management](https://github.com/fabiocasmar/travel-planner/issues?q=is%3Aissue%20label%3A%22E05%20%C2%B7%20Conversational%20Trip%20Management%22) | P0 | [T24](https://github.com/fabiocasmar/travel-planner/issues/24) |
-| [MCP Server & External AI Integration](https://github.com/fabiocasmar/travel-planner/issues?q=is%3Aissue%20label%3A%22E06%20%C2%B7%20MCP%20Server%20%26%20External%20AI%20Integration%22) | P0 | [T29](https://github.com/fabiocasmar/travel-planner/issues/29), [T36](https://github.com/fabiocasmar/travel-planner/issues/36) |
-| [Itinerary Generation & Optimization](https://github.com/fabiocasmar/travel-planner/issues?q=is%3Aissue%20label%3A%22E07%20%C2%B7%20Itinerary%20Generation%20%26%20Optimization%22) | P0 | [T09](https://github.com/fabiocasmar/travel-planner/issues/4), [T10](https://github.com/fabiocasmar/travel-planner/issues/7), [T05](https://github.com/fabiocasmar/travel-planner/issues/6) |
-| [Budget Planning & Forecasting](https://github.com/fabiocasmar/travel-planner/issues?q=is%3Aissue%20label%3A%22E08%20%C2%B7%20Budget%20Planning%20%26%20Forecasting%22) | P0 | [T12](https://github.com/fabiocasmar/travel-planner/issues/5), [T13](https://github.com/fabiocasmar/travel-planner/issues/13) |
-| [Destination Discovery](https://github.com/fabiocasmar/travel-planner/issues?q=is%3Aissue%20label%3A%22E09%20%C2%B7%20Destination%20Discovery%22) | P1 | [T30](https://github.com/fabiocasmar/travel-planner/issues/30) |
-| [Trip Scenarios & Comparison](https://github.com/fabiocasmar/travel-planner/issues?q=is%3Aissue%20label%3A%22E10%20%C2%B7%20Trip%20Scenarios%20%26%20Comparison%22) | P1 | [T31](https://github.com/fabiocasmar/travel-planner/issues/31) |
-| [Saved Places & Travel Wishlist](https://github.com/fabiocasmar/travel-planner/issues?q=is%3Aissue%20label%3A%22E11%20%C2%B7%20Saved%20Places%20%26%20Travel%20Wishlist%22) | P1 | [T32](https://github.com/fabiocasmar/travel-planner/issues/32) |
-| [Collaborative Trip Planning](https://github.com/fabiocasmar/travel-planner/issues?q=is%3Aissue%20label%3A%22E12%20%C2%B7%20Collaborative%20Trip%20Planning%22) | P1 | [T17](https://github.com/fabiocasmar/travel-planner/issues/17), [T18](https://github.com/fabiocasmar/travel-planner/issues/18), [T19](https://github.com/fabiocasmar/travel-planner/issues/19), [T20](https://github.com/fabiocasmar/travel-planner/issues/20), [T21](https://github.com/fabiocasmar/travel-planner/issues/21) |
-| [Pre-Travel Checklist](https://github.com/fabiocasmar/travel-planner/issues?q=is%3Aissue%20label%3A%22E13%20%C2%B7%20Pre-Travel%20Checklist%22) | P1 | [T33](https://github.com/fabiocasmar/travel-planner/issues/33), [T11](https://github.com/fabiocasmar/travel-planner/issues/12) |
-| [Travel History & Insights](https://github.com/fabiocasmar/travel-planner/issues?q=is%3Aissue%20label%3A%22E14%20%C2%B7%20Travel%20History%20%26%20Insights%22) | P1 | [T15](https://github.com/fabiocasmar/travel-planner/issues/15) |
-| [Personalized Recommendations from Past Trips](https://github.com/fabiocasmar/travel-planner/issues?q=is%3Aissue%20label%3A%22E15%20%C2%B7%20Personalized%20Recommendations%20from%20Past%20Trips%22) | P2 | [T34](https://github.com/fabiocasmar/travel-planner/issues/34) |
-| [Flight & Accommodation Price Tracking](https://github.com/fabiocasmar/travel-planner/issues?q=is%3Aissue%20label%3A%22E16%20%C2%B7%20Flight%20%26%20Accommodation%20Price%20Tracking%22) | P2 | [T35](https://github.com/fabiocasmar/travel-planner/issues/35) |
-| [DayShift Trip Recovery & Replanning](https://github.com/fabiocasmar/travel-planner/issues?q=is%3Aissue%20label%3A%22E17%20%C2%B7%20DayShift%20Trip%20Recovery%20%26%20Replanning%22) | P0 | [T09](https://github.com/fabiocasmar/travel-planner/issues/4), [T13](https://github.com/fabiocasmar/travel-planner/issues/13), [T10](https://github.com/fabiocasmar/travel-planner/issues/7), [T37](https://github.com/fabiocasmar/travel-planner/issues/37), [T24](https://github.com/fabiocasmar/travel-planner/issues/24), [T29](https://github.com/fabiocasmar/travel-planner/issues/29), [T04](https://github.com/fabiocasmar/travel-planner/issues/9), [T38](https://github.com/fabiocasmar/travel-planner/issues/38), [T18](https://github.com/fabiocasmar/travel-planner/issues/18), [T19](https://github.com/fabiocasmar/travel-planner/issues/19), [T16](https://github.com/fabiocasmar/travel-planner/issues/16) |
+| E01 · Traveler Profiles & Preferences | P0 | [T26](issues/T26.md) |
+| E02 · Multi-Trip Management | P0 | [T08](issues/T08.md) |
+| E03 · Future Trip Planning | P0 | [T27](issues/T27.md) |
+| E04 · AI-Assisted Trip Creation | P0 | [T28](issues/T28.md) |
+| E05 · Conversational Trip Management | P0 | [T24](issues/T24.md) |
+| E06 · MCP Server & External AI Integration | P0 | [T29](issues/T29.md), [T36](issues/T36.md) |
+| E07 · Itinerary Generation & Optimization | P0 | [T09](issues/T09.md), [T10](issues/T10.md), [T05](issues/T05.md) |
+| E08 · Budget Planning & Forecasting | P0 | [T12](issues/T12.md), [T13](issues/T13.md) |
+| E09 · Destination Discovery | P1 | [T30](issues/T30.md) |
+| E10 · Trip Scenarios & Comparison | P1 | [T31](issues/T31.md) |
+| E11 · Saved Places & Travel Wishlist | P1 | [T32](issues/T32.md) |
+| E12 · Collaborative Trip Planning | P1 | [T17](issues/T17.md), [T18](issues/T18.md), [T19](issues/T19.md), [T20](issues/T20.md), [T21](issues/T21.md) |
+| E13 · Pre-Travel Checklist | P1 | [T33](issues/T33.md), [T11](issues/T11.md) |
+| E14 · Travel History & Insights | P1 | [T15](issues/T15.md) |
+| E15 · Personalized Recommendations from Past Trips | P2 | [T34](issues/T34.md) |
+| E16 · Flight & Accommodation Price Tracking | P2 | [T35](issues/T35.md) |
+| E17 · DayShift Trip Recovery & Replanning | P0 | [T09](issues/T09.md), [T13](issues/T13.md), [T10](issues/T10.md), [T37](issues/T37.md), [T24](issues/T24.md), [T29](issues/T29.md), [T04](issues/T04.md), [T38](issues/T38.md), [T18](issues/T18.md), [T19](issues/T19.md), [T16](issues/T16.md) |
 
 ## Roadmap
 
-The **38 issues** appear in dependency order. Task IDs T01–T38 are stable and can differ from GitHub issue numbers. Each row links to the local specification and the live discussion. Track status in [GitHub Issues](https://github.com/fabiocasmar/travel-planner/issues).
+These **38 tasks** (T01–T38) describe the original product plan in
+dependency order. The task names and dependencies link directly to the
+specifications. Original ticket numbers refer to the planning archive.
+The [later implementation plan](docs/superpowers/plans/2026-12-17-travel-planner-v1.md)
+uses a separate series, R01–R38. Version labels in both plans identify
+milestones. See the [release notes](RELEASE_NOTES.md) for shipped versions.
 
-Estimates are preliminary working days for one developer familiar with the project, including verification. They exclude waiting time and operating a hosted service. The first three phases total **95–157 working days**. Later options have no estimate yet.
+Estimates are the original working-day ranges for one developer familiar with the project, including verification. They exclude waiting time and operating a hosted service. The first three phases total **95–157 working days**. Later options have no estimate yet.
 
-### [P0 · v0.1 · Future trip planning with AI](https://github.com/fabiocasmar/travel-planner/milestone/1)
+### P0 · v0.1 · Future trip planning with AI
 
-Start with a rough idea. Build a trip manually or use a compatible chat through local MCP. Review changes to the itinerary, routes, and budget before saving. **18 issues · 49–81 days**
+Start with a rough idea. Build a trip manually or use a compatible chat through local MCP. Review changes to the itinerary, routes, and budget before saving. **18 tasks · 49–81 days**
 
-| Task | GitHub | Dependencies | Effort |
+| Task | Original ticket | Dependencies | Effort |
 | --- | --- | --- | --- |
-| [T01 · Extract a clean copy without traveler data](issues/T01.md) | [#1](https://github.com/fabiocasmar/travel-planner/issues/1) | — | 1–2 days |
-| [T02 · Define a single source of truth and a reproducible public package](issues/T02.md) | [#2](https://github.com/fabiocasmar/travel-planner/issues/2) | [T01](https://github.com/fabiocasmar/travel-planner/issues/1) | 1–2 days |
-| [T26 · Reuse traveler preferences with permission](issues/T26.md) | [#26](https://github.com/fabiocasmar/travel-planner/issues/26) | [T02](https://github.com/fabiocasmar/travel-planner/issues/2) | 2–4 days |
-| [T08 · Create, save, and restore trips to any destination](issues/T08.md) | [#3](https://github.com/fabiocasmar/travel-planner/issues/3) | [T02](https://github.com/fabiocasmar/travel-planner/issues/2) | 4–7 days |
-| [T27 · Save an idea and develop it into a dated trip](issues/T27.md) | [#27](https://github.com/fabiocasmar/travel-planner/issues/27) | [T08](https://github.com/fabiocasmar/travel-planner/issues/3), [T26](https://github.com/fabiocasmar/travel-planner/issues/26) | 3–5 days |
-| [T09 · Edit and move activities directly from a phone](issues/T09.md) | [#4](https://github.com/fabiocasmar/travel-planner/issues/4) | [T08](https://github.com/fabiocasmar/travel-planner/issues/3) | 4–6 days |
-| [T12 · Track payments, budgets, and expense splits without double-counting](issues/T12.md) | [#5](https://github.com/fabiocasmar/travel-planner/issues/5) | [T08](https://github.com/fabiocasmar/travel-planner/issues/3) | 3–5 days |
-| [T13 · Show the current balance, forecast, and final totals separately](issues/T13.md) | [#13](https://github.com/fabiocasmar/travel-planner/issues/13) | [T12](https://github.com/fabiocasmar/travel-planner/issues/5) | 3–5 days |
-| [T05 · Fix vehicle mode and incomplete links](issues/T05.md) | [#6](https://github.com/fabiocasmar/travel-planner/issues/6) | [T02](https://github.com/fabiocasmar/travel-planner/issues/2) | 1 day |
-| [T10 · Build the map, meal plan, and route from the same itinerary](issues/T10.md) | [#7](https://github.com/fabiocasmar/travel-planner/issues/7) | [T05](https://github.com/fabiocasmar/travel-planner/issues/6), [T08](https://github.com/fabiocasmar/travel-planner/issues/3), [T09](https://github.com/fabiocasmar/travel-planner/issues/4), [T12](https://github.com/fabiocasmar/travel-planner/issues/5) | 5–8 days |
-| [T37 · Find a new time for a missed visit across the remaining days](issues/T37.md) | [#37](https://github.com/fabiocasmar/travel-planner/issues/37) | [T09](https://github.com/fabiocasmar/travel-planner/issues/4), [T10](https://github.com/fabiocasmar/travel-planner/issues/7), [T13](https://github.com/fabiocasmar/travel-planner/issues/13), [T26](https://github.com/fabiocasmar/travel-planner/issues/26) | 4–6 days |
-| [T24 · Let users review changes proposed in chat](issues/T24.md) | [#24](https://github.com/fabiocasmar/travel-planner/issues/24) | [T09](https://github.com/fabiocasmar/travel-planner/issues/4), [T10](https://github.com/fabiocasmar/travel-planner/issues/7), [T12](https://github.com/fabiocasmar/travel-planner/issues/5), [T13](https://github.com/fabiocasmar/travel-planner/issues/13), [T27](https://github.com/fabiocasmar/travel-planner/issues/27), [T37](https://github.com/fabiocasmar/travel-planner/issues/37) | 4–7 days |
-| [T28 · Turn an incomplete brief into a first trip plan with AI](issues/T28.md) | [#28](https://github.com/fabiocasmar/travel-planner/issues/28) | [T24](https://github.com/fabiocasmar/travel-planner/issues/24), [T26](https://github.com/fabiocasmar/travel-planner/issues/26), [T27](https://github.com/fabiocasmar/travel-planner/issues/27) | 3–5 days |
-| [T29 · Connect a local MCP server to the traveler’s own chat](issues/T29.md) | [#29](https://github.com/fabiocasmar/travel-planner/issues/29) | [T24](https://github.com/fabiocasmar/travel-planner/issues/24), [T28](https://github.com/fabiocasmar/travel-planner/issues/28), [T37](https://github.com/fabiocasmar/travel-planner/issues/37) | 4–6 days |
-| [T03 · Offer a three-day New York example that users can copy](issues/T03.md) | [#8](https://github.com/fabiocasmar/travel-planner/issues/8) | [T08](https://github.com/fabiocasmar/travel-planner/issues/3), [T09](https://github.com/fabiocasmar/travel-planner/issues/4), [T10](https://github.com/fabiocasmar/travel-planner/issues/7), [T12](https://github.com/fabiocasmar/travel-planner/issues/5) | 2–3 days |
-| [T04 · Separate product tests from tests for the original trip](issues/T04.md) | [#9](https://github.com/fabiocasmar/travel-planner/issues/9) | [T08](https://github.com/fabiocasmar/travel-planner/issues/3), [T09](https://github.com/fabiocasmar/travel-planner/issues/4), [T10](https://github.com/fabiocasmar/travel-planner/issues/7), [T12](https://github.com/fabiocasmar/travel-planner/issues/5), [T27](https://github.com/fabiocasmar/travel-planner/issues/27), [T28](https://github.com/fabiocasmar/travel-planner/issues/28), [T37](https://github.com/fabiocasmar/travel-planner/issues/37) | 3–5 days |
-| [T06 · Automate checks for every pull request](issues/T06.md) | [#10](https://github.com/fabiocasmar/travel-planner/issues/10) | [T03](https://github.com/fabiocasmar/travel-planner/issues/8), [T04](https://github.com/fabiocasmar/travel-planner/issues/9), [T05](https://github.com/fabiocasmar/travel-planner/issues/6), [T29](https://github.com/fabiocasmar/travel-planner/issues/29) | 1–2 days |
-| [T07 · Prepare the project overview, license, and first release](issues/T07.md) | [#11](https://github.com/fabiocasmar/travel-planner/issues/11) | [T01](https://github.com/fabiocasmar/travel-planner/issues/1), [T03](https://github.com/fabiocasmar/travel-planner/issues/8), [T06](https://github.com/fabiocasmar/travel-planner/issues/10), [T13](https://github.com/fabiocasmar/travel-planner/issues/13), [T24](https://github.com/fabiocasmar/travel-planner/issues/24), [T26](https://github.com/fabiocasmar/travel-planner/issues/26), [T27](https://github.com/fabiocasmar/travel-planner/issues/27), [T28](https://github.com/fabiocasmar/travel-planner/issues/28), [T29](https://github.com/fabiocasmar/travel-planner/issues/29) | 1–2 days |
+| [T01 · Extract a clean copy without traveler data](issues/T01.md) | 1 | — | 1–2 days |
+| [T02 · Define a single source of truth and a reproducible public package](issues/T02.md) | 2 | [T01](issues/T01.md) | 1–2 days |
+| [T26 · Reuse traveler preferences with permission](issues/T26.md) | 26 | [T02](issues/T02.md) | 2–4 days |
+| [T08 · Create, save, and restore trips to any destination](issues/T08.md) | 3 | [T02](issues/T02.md) | 4–7 days |
+| [T27 · Save an idea and develop it into a dated trip](issues/T27.md) | 27 | [T08](issues/T08.md), [T26](issues/T26.md) | 3–5 days |
+| [T09 · Edit and move activities directly from a phone](issues/T09.md) | 4 | [T08](issues/T08.md) | 4–6 days |
+| [T12 · Track payments, budgets, and expense splits without double-counting](issues/T12.md) | 5 | [T08](issues/T08.md) | 3–5 days |
+| [T13 · Show the current balance, forecast, and final totals separately](issues/T13.md) | 13 | [T12](issues/T12.md) | 3–5 days |
+| [T05 · Fix vehicle mode and incomplete links](issues/T05.md) | 6 | [T02](issues/T02.md) | 1 day |
+| [T10 · Build the map, meal plan, and route from the same itinerary](issues/T10.md) | 7 | [T05](issues/T05.md), [T08](issues/T08.md), [T09](issues/T09.md), [T12](issues/T12.md) | 5–8 days |
+| [T37 · Find a new time for a missed visit across the remaining days](issues/T37.md) | 37 | [T09](issues/T09.md), [T10](issues/T10.md), [T13](issues/T13.md), [T26](issues/T26.md) | 4–6 days |
+| [T24 · Let users review changes proposed in chat](issues/T24.md) | 24 | [T09](issues/T09.md), [T10](issues/T10.md), [T12](issues/T12.md), [T13](issues/T13.md), [T27](issues/T27.md), [T37](issues/T37.md) | 4–7 days |
+| [T28 · Turn an incomplete brief into a first trip plan with AI](issues/T28.md) | 28 | [T24](issues/T24.md), [T26](issues/T26.md), [T27](issues/T27.md) | 3–5 days |
+| [T29 · Connect a local MCP server to the traveler’s own chat](issues/T29.md) | 29 | [T24](issues/T24.md), [T28](issues/T28.md), [T37](issues/T37.md) | 4–6 days |
+| [T03 · Offer a three-day New York example that users can copy](issues/T03.md) | 8 | [T08](issues/T08.md), [T09](issues/T09.md), [T10](issues/T10.md), [T12](issues/T12.md) | 2–3 days |
+| [T04 · Separate product tests from tests for the original trip](issues/T04.md) | 9 | [T08](issues/T08.md), [T09](issues/T09.md), [T10](issues/T10.md), [T12](issues/T12.md), [T27](issues/T27.md), [T28](issues/T28.md), [T37](issues/T37.md) | 3–5 days |
+| [T06 · Automate checks for every pull request](issues/T06.md) | 10 | [T03](issues/T03.md), [T04](issues/T04.md), [T05](issues/T05.md), [T29](issues/T29.md) | 1–2 days |
+| [T07 · Prepare the project overview, license, and first release](issues/T07.md) | 11 | [T01](issues/T01.md), [T03](issues/T03.md), [T06](issues/T06.md), [T13](issues/T13.md), [T24](issues/T24.md), [T26](issues/T26.md), [T27](issues/T27.md), [T28](issues/T28.md), [T29](issues/T29.md) | 1–2 days |
 
-### [P1 · v0.2 · Shared planning and travel](https://github.com/fabiocasmar/travel-planner/milestone/2)
+### P1 · v0.2 · Shared planning and travel
 
-Compare destinations and costs, prepare for departure, collaborate privately, and use an authorized remote connection while traveling. Save ideas for next time. **14 issues · 37–61 days**
+Compare destinations and costs, prepare for departure, collaborate privately, and use an authorized remote connection while traveling. Save ideas for next time. **14 tasks · 37–61 days**
 
-| Task | GitHub | Dependencies | Effort |
+| Task | Original ticket | Dependencies | Effort |
 | --- | --- | --- | --- |
-| [T30 · Explore destinations that fit a flexible brief](issues/T30.md) | [#30](https://github.com/fabiocasmar/travel-planner/issues/30) | [T27](https://github.com/fabiocasmar/travel-planner/issues/27), [T28](https://github.com/fabiocasmar/travel-planner/issues/28) | 3–5 days |
-| [T31 · Compare trip scenarios and choose a plan](issues/T31.md) | [#31](https://github.com/fabiocasmar/travel-planner/issues/31) | [T13](https://github.com/fabiocasmar/travel-planner/issues/13), [T27](https://github.com/fabiocasmar/travel-planner/issues/27), [T30](https://github.com/fabiocasmar/travel-planner/issues/30) | 3–5 days |
-| [T32 · Collect places in a wishlist across trips](issues/T32.md) | [#32](https://github.com/fabiocasmar/travel-planner/issues/32) | [T09](https://github.com/fabiocasmar/travel-planner/issues/4), [T27](https://github.com/fabiocasmar/travel-planner/issues/27) | 2–3 days |
-| [T11 · Link reservations, cancellation policies, and payments](issues/T11.md) | [#12](https://github.com/fabiocasmar/travel-planner/issues/12) | [T08](https://github.com/fabiocasmar/travel-planner/issues/3), [T09](https://github.com/fabiocasmar/travel-planner/issues/4), [T13](https://github.com/fabiocasmar/travel-planner/issues/13), [T24](https://github.com/fabiocasmar/travel-planner/issues/24) | 2–3 days |
-| [T33 · Build a pre-travel checklist from the plan](issues/T33.md) | [#33](https://github.com/fabiocasmar/travel-planner/issues/33) | [T11](https://github.com/fabiocasmar/travel-planner/issues/12), [T27](https://github.com/fabiocasmar/travel-planner/issues/27) | 2–3 days |
-| [T14 · Tailor weather information, clothing advice, and pacing to each destination](issues/T14.md) | [#14](https://github.com/fabiocasmar/travel-planner/issues/14) | [T08](https://github.com/fabiocasmar/travel-planner/issues/3), [T10](https://github.com/fabiocasmar/travel-planner/issues/7) | 2–3 days |
-| [T38 · Compare ways to recover the day after a delay](issues/T38.md) | [#38](https://github.com/fabiocasmar/travel-planner/issues/38) | [T11](https://github.com/fabiocasmar/travel-planner/issues/12), [T14](https://github.com/fabiocasmar/travel-planner/issues/14), [T24](https://github.com/fabiocasmar/travel-planner/issues/24), [T37](https://github.com/fabiocasmar/travel-planner/issues/37) | 3–5 days |
-| [T15 · Wrap up a trip and save unvisited places for later](issues/T15.md) | [#15](https://github.com/fabiocasmar/travel-planner/issues/15) | [T09](https://github.com/fabiocasmar/travel-planner/issues/4), [T11](https://github.com/fabiocasmar/travel-planner/issues/12), [T13](https://github.com/fabiocasmar/travel-planner/issues/13), [T32](https://github.com/fabiocasmar/travel-planner/issues/32) | 2–3 days |
-| [T17 · Set up a dedicated Firebase project and trip-level permissions](issues/T17.md) | [#17](https://github.com/fabiocasmar/travel-planner/issues/17) | [T06](https://github.com/fabiocasmar/travel-planner/issues/10), [T08](https://github.com/fabiocasmar/travel-planner/issues/3) | 3–5 days |
-| [T18 · Split the itinerary into documents and validate every write](issues/T18.md) | [#18](https://github.com/fabiocasmar/travel-planner/issues/18) | [T08](https://github.com/fabiocasmar/travel-planner/issues/3), [T12](https://github.com/fabiocasmar/travel-planner/issues/5), [T17](https://github.com/fabiocasmar/travel-planner/issues/17), [T24](https://github.com/fabiocasmar/travel-planner/issues/24) | 3–5 days |
-| [T19 · Keep itineraries in sync across two phones](issues/T19.md) | [#19](https://github.com/fabiocasmar/travel-planner/issues/19) | [T09](https://github.com/fabiocasmar/travel-planner/issues/4), [T17](https://github.com/fabiocasmar/travel-planner/issues/17), [T18](https://github.com/fabiocasmar/travel-planner/issues/18), [T31](https://github.com/fabiocasmar/travel-planner/issues/31) | 3–5 days |
-| [T20 · Isolate documents and test data recovery](issues/T20.md) | [#20](https://github.com/fabiocasmar/travel-planner/issues/20) | [T15](https://github.com/fabiocasmar/travel-planner/issues/15), [T17](https://github.com/fabiocasmar/travel-planner/issues/17), [T18](https://github.com/fabiocasmar/travel-planner/issues/18) | 2–4 days |
-| [T36 · Use authenticated remote MCP from a phone with the Mac off](issues/T36.md) | [#36](https://github.com/fabiocasmar/travel-planner/issues/36) | [T17](https://github.com/fabiocasmar/travel-planner/issues/17), [T18](https://github.com/fabiocasmar/travel-planner/issues/18), [T19](https://github.com/fabiocasmar/travel-planner/issues/19), [T20](https://github.com/fabiocasmar/travel-planner/issues/20), [T29](https://github.com/fabiocasmar/travel-planner/issues/29) | 4–7 days |
-| [T16 · Test the workflow with solo travelers, couples, and groups](issues/T16.md) | [#16](https://github.com/fabiocasmar/travel-planner/issues/16) | [T07](https://github.com/fabiocasmar/travel-planner/issues/11), [T10](https://github.com/fabiocasmar/travel-planner/issues/7), [T11](https://github.com/fabiocasmar/travel-planner/issues/12), [T13](https://github.com/fabiocasmar/travel-planner/issues/13), [T14](https://github.com/fabiocasmar/travel-planner/issues/14), [T15](https://github.com/fabiocasmar/travel-planner/issues/15), [T31](https://github.com/fabiocasmar/travel-planner/issues/31), [T33](https://github.com/fabiocasmar/travel-planner/issues/33), [T36](https://github.com/fabiocasmar/travel-planner/issues/36), [T38](https://github.com/fabiocasmar/travel-planner/issues/38) | 3–5 days |
+| [T30 · Explore destinations that fit a flexible brief](issues/T30.md) | 30 | [T27](issues/T27.md), [T28](issues/T28.md) | 3–5 days |
+| [T31 · Compare trip scenarios and choose a plan](issues/T31.md) | 31 | [T13](issues/T13.md), [T27](issues/T27.md), [T30](issues/T30.md) | 3–5 days |
+| [T32 · Collect places in a wishlist across trips](issues/T32.md) | 32 | [T09](issues/T09.md), [T27](issues/T27.md) | 2–3 days |
+| [T11 · Link reservations, cancellation policies, and payments](issues/T11.md) | 12 | [T08](issues/T08.md), [T09](issues/T09.md), [T13](issues/T13.md), [T24](issues/T24.md) | 2–3 days |
+| [T33 · Build a pre-travel checklist from the plan](issues/T33.md) | 33 | [T11](issues/T11.md), [T27](issues/T27.md) | 2–3 days |
+| [T14 · Tailor weather information, clothing advice, and pacing to each destination](issues/T14.md) | 14 | [T08](issues/T08.md), [T10](issues/T10.md) | 2–3 days |
+| [T38 · Compare ways to recover the day after a delay](issues/T38.md) | 38 | [T11](issues/T11.md), [T14](issues/T14.md), [T24](issues/T24.md), [T37](issues/T37.md) | 3–5 days |
+| [T15 · Wrap up a trip and save unvisited places for later](issues/T15.md) | 15 | [T09](issues/T09.md), [T11](issues/T11.md), [T13](issues/T13.md), [T32](issues/T32.md) | 2–3 days |
+| [T17 · Set up a dedicated Firebase project and trip-level permissions](issues/T17.md) | 17 | [T06](issues/T06.md), [T08](issues/T08.md) | 3–5 days |
+| [T18 · Split the itinerary into documents and validate every write](issues/T18.md) | 18 | [T08](issues/T08.md), [T12](issues/T12.md), [T17](issues/T17.md), [T24](issues/T24.md) | 3–5 days |
+| [T19 · Keep itineraries in sync across two phones](issues/T19.md) | 19 | [T09](issues/T09.md), [T17](issues/T17.md), [T18](issues/T18.md), [T31](issues/T31.md) | 3–5 days |
+| [T20 · Isolate documents and test data recovery](issues/T20.md) | 20 | [T15](issues/T15.md), [T17](issues/T17.md), [T18](issues/T18.md) | 2–4 days |
+| [T36 · Use authenticated remote MCP from a phone with the Mac off](issues/T36.md) | 36 | [T17](issues/T17.md), [T18](issues/T18.md), [T19](issues/T19.md), [T20](issues/T20.md), [T29](issues/T29.md) | 4–7 days |
+| [T16 · Test the workflow with solo travelers, couples, and groups](issues/T16.md) | 16 | [T07](issues/T07.md), [T10](issues/T10.md), [T11](issues/T11.md), [T13](issues/T13.md), [T14](issues/T14.md), [T15](issues/T15.md), [T31](issues/T31.md), [T33](issues/T33.md), [T36](issues/T36.md), [T38](issues/T38.md) | 3–5 days |
 
-### [P2 · v0.3 · Personalization and price tracking](https://github.com/fabiocasmar/travel-planner/milestone/3)
+### P2 · v0.3 · Personalization and price tracking
 
-Use selected past trips to personalize plans, track price changes, and rehearse a private installation from scratch. **3 issues · 9–15 days**
+Use selected past trips to personalize plans, track price changes, and rehearse a private installation from scratch. **3 tasks · 9–15 days**
 
-| Task | GitHub | Dependencies | Effort |
+| Task | Original ticket | Dependencies | Effort |
 | --- | --- | --- | --- |
-| [T34 · Use selected past trips to suggest a better next trip](issues/T34.md) | [#34](https://github.com/fabiocasmar/travel-planner/issues/34) | [T15](https://github.com/fabiocasmar/travel-planner/issues/15), [T26](https://github.com/fabiocasmar/travel-planner/issues/26), [T28](https://github.com/fabiocasmar/travel-planner/issues/28), [T32](https://github.com/fabiocasmar/travel-planner/issues/32) | 3–5 days |
-| [T35 · Track comparable flight and accommodation prices](issues/T35.md) | [#35](https://github.com/fabiocasmar/travel-planner/issues/35) | [T13](https://github.com/fabiocasmar/travel-planner/issues/13), [T31](https://github.com/fabiocasmar/travel-planner/issues/31), [T33](https://github.com/fabiocasmar/travel-planner/issues/33) | 4–7 days |
-| [T21 · Test a private installation from scratch](issues/T21.md) | [#21](https://github.com/fabiocasmar/travel-planner/issues/21) | [T16](https://github.com/fabiocasmar/travel-planner/issues/16), [T17](https://github.com/fabiocasmar/travel-planner/issues/17), [T18](https://github.com/fabiocasmar/travel-planner/issues/18), [T19](https://github.com/fabiocasmar/travel-planner/issues/19), [T20](https://github.com/fabiocasmar/travel-planner/issues/20), [T36](https://github.com/fabiocasmar/travel-planner/issues/36) | 2–3 days |
+| [T34 · Use selected past trips to suggest a better next trip](issues/T34.md) | 34 | [T15](issues/T15.md), [T26](issues/T26.md), [T28](issues/T28.md), [T32](issues/T32.md) | 3–5 days |
+| [T35 · Track comparable flight and accommodation prices](issues/T35.md) | 35 | [T13](issues/T13.md), [T31](issues/T31.md), [T33](issues/T33.md) | 4–7 days |
+| [T21 · Test a private installation from scratch](issues/T21.md) | 21 | [T16](issues/T16.md), [T17](issues/T17.md), [T18](issues/T18.md), [T19](issues/T19.md), [T20](issues/T20.md), [T36](issues/T36.md) | 2–3 days |
 
-### [P3 · Later · Optional enhancements](https://github.com/fabiocasmar/travel-planner/milestone/4)
+### P3 · Later · Optional enhancements
 
-Explore extended offline access, receipt reconciliation, multiple currencies, reservation imports, and reminders. **3 issues · To be assessed**
+Explore extended offline access, receipt reconciliation, multiple currencies, reservation imports, and reminders. **3 tasks · To be assessed**
 
-| Task | GitHub | Dependencies | Effort |
+| Task | Original ticket | Dependencies | Effort |
 | --- | --- | --- | --- |
-| [T22 · Keep essential trip details available offline](issues/T22.md) | [#22](https://github.com/fabiocasmar/travel-planner/issues/22) | [T19](https://github.com/fabiocasmar/travel-planner/issues/19), [T20](https://github.com/fabiocasmar/travel-planner/issues/20) | To be assessed |
-| [T23 · Reconcile receipts, tips, and charges in different currencies](issues/T23.md) | [#23](https://github.com/fabiocasmar/travel-planner/issues/23) | [T12](https://github.com/fabiocasmar/travel-planner/issues/5), [T13](https://github.com/fabiocasmar/travel-planner/issues/13), [T20](https://github.com/fabiocasmar/travel-planner/issues/20) | To be assessed |
-| [T25 · Explore reservation imports and reminders from travel providers](issues/T25.md) | [#25](https://github.com/fabiocasmar/travel-planner/issues/25) | [T11](https://github.com/fabiocasmar/travel-planner/issues/12), [T19](https://github.com/fabiocasmar/travel-planner/issues/19), [T20](https://github.com/fabiocasmar/travel-planner/issues/20) | To be assessed |
+| [T22 · Keep essential trip details available offline](issues/T22.md) | 22 | [T19](issues/T19.md), [T20](issues/T20.md) | To be assessed |
+| [T23 · Reconcile receipts, tips, and charges in different currencies](issues/T23.md) | 23 | [T12](issues/T12.md), [T13](issues/T13.md), [T20](issues/T20.md) | To be assessed |
+| [T25 · Explore reservation imports and reminders from travel providers](issues/T25.md) | 25 | [T11](issues/T11.md), [T19](issues/T19.md), [T20](issues/T20.md) | To be assessed |
 
 ## Check the roadmap
 
-Run `node --test tests/roadmap.test.mjs` from the repository root with Node.js 22 or later. The checks compare dependencies, phase estimates, issue links, epic filters and the prototype against the Markdown files. They also verify the local dependency boundary for missed visits. They do not require network access.
+Run `node --test tests/roadmap.test.mjs` from the repository root with Node.js 22 or later. The checks compare dependencies, phase estimates, local task links, epic filters and the prototype against the Markdown files. They also verify the local dependency boundary for missed visits. They do not require network access.
 
 ## Privacy
 
