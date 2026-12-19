@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { chmodSync, globSync, mkdtempSync, readFileSync, rmSync, writeFileSync, symlinkSync, unlinkSync } from 'node:fs';
+import { chmodSync, cpSync, globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, symlinkSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { verifyEvidence, readEvidence } from '../scripts/release-evidence.mjs';
 import { verify } from '../scripts/verify.mjs';
@@ -153,7 +154,45 @@ test('the private evidence file requires a separate exact digest, strict JSON an
   assert.throws(() => readEvidence(file, hash(bytes)));
 });
 
-test('the release command keeps the deferred gate closed and never echoes private input', async () => {
+test('any tracked issue blocks the release command before it reads private evidence', async t => {
+  const { spawnSync } = await import('node:child_process');
+  const root = mkdtempSync(join(tmpdir(), 'release-blockers-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const folder of ['scripts', 'src']) {
+    cpSync(new URL('../' + folder, import.meta.url), join(root, folder), { recursive: true });
+  }
+  // The example-free checkout resolves its tools from the parent install.
+  const modules = fileURLToPath(new URL('../', import.meta.resolve('esbuild/package.json')));
+  symlinkSync(modules, join(root, 'node_modules'), 'junction');
+  mkdirSync(join(root, 'docs'));
+  const unresolved = 'Resolve every tracked issue before release.';
+  const invalid = 'Check the tracked release decision and every unresolved gate.';
+  for (const [value, message] of [
+    [{ ...decision, blocked: ['R12'] }, unresolved],
+    [{ ...decision, blocked: ['R27'] }, unresolved],
+    [{ ...decision, blocked: ['R12', 'R37'] }, unresolved],
+    [{ ...decision, blocked: 'R12' }, invalid],
+    [{ ...decision, blocked: null }, invalid],
+    [{ ...decision, publication: 'public' }, invalid],
+    [{ version: decision.version, publication: 'withheld' }, invalid],
+    [{ version: decision.version, blocked: [] }, invalid],
+  ]) {
+    writeFileSync(join(root, 'docs/release-status.json'), JSON.stringify(value));
+    const run = spawnSync(process.execPath, ['scripts/release.mjs', 'check'],
+      { cwd: root, input: 'private-test-value', encoding: 'utf8' });
+    assert.equal(run.status, 1);
+    assert.equal(run.stdout, '');
+    assert.equal(run.stderr.trim(), 'BLOCKED. ' + message);
+  }
+});
+
+test('the candidate clears the tracked deferral while keeping publication withheld', () => {
+  const status = JSON.parse(readFileSync(new URL('../docs/release-status.json', import.meta.url), 'utf8'));
+  const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.deepEqual(status, { version, blocked: [], publication: 'withheld' });
+});
+
+test('the release command still requires independent evidence and never echoes private input', async () => {
   const { spawnSync } = await import('node:child_process');
   const privateData = 'fixture-message-never-print';
   for (const args of [['check'], ['publish'], ['check', '--approve'], ['package', '--public']]) {
@@ -162,7 +201,7 @@ test('the release command keeps the deferred gate closed and never echoes privat
     assert.equal(run.stdout, '');
     assert.match(run.stderr, /BLOCKED/);
     assert.doesNotMatch(run.stderr, /fixture-message|Error:|stack/);
-    if (args.length === 1 && args[0] === 'check') assert.match(run.stderr, /R12/);
+    if (args.length === 1 && args[0] === 'check') assert.match(run.stderr, /private evidence file and its separately reviewed SHA-256/);
   }
 });
 

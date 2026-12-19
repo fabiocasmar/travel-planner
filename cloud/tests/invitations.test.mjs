@@ -296,25 +296,40 @@ for (const action of ['invite', 'revoke']) {
         await button('Confirm removal').press('Enter');
       }
       const progress = page.getByRole('status');
+      const heading = page.getByRole('heading', { name: 'Who can open this trip', exact: true });
       assert.equal(await progress.innerText(), 'Updating access…');
-      assert.ok(await progress.evaluate(node => node === document.activeElement));
+      // A second focus event or reattachment can repeat the live result.
+      await progress.evaluate(node => {
+        window.interruptions = [];
+        const activeHeading = document.activeElement;
+        const observer = new MutationObserver(records => {
+          for (const record of records) for (const child of record.removedNodes) {
+            if (child === node || child === activeHeading) window.interruptions.push('detached');
+          }
+        });
+        observer.observe(node.parentElement, { childList: true });
+        document.activeElement.addEventListener('blur', () => window.interruptions.push('blurred'));
+      });
+      assert.ok(await heading.evaluate(node => node === document.activeElement));
       await page.keyboard.press('Escape');
       assert.ok(await progress.isVisible());
       assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
       assert.ok(await toggle.isDisabled());
       await toggle.evaluate(node => node.click());
-      assert.ok(await progress.evaluate(node => node === document.activeElement));
+      assert.ok(await heading.evaluate(node => node === document.activeElement));
 
       if (outcome === 'confirmed') {
         await reply(action === 'invite' ? [member] : []);
         assert.equal(await progress.innerText(), action === 'invite'
           ? 'Invitation saved. Share the sign-in link below.' : 'Access removed.');
-        assert.ok(await progress.evaluate(node => node === document.activeElement));
+        assert.ok(await heading.evaluate(node => node === document.activeElement));
+        assert.deepEqual(await page.evaluate(() => window.interruptions), []);
       } else {
         await page.evaluate(() => window.fail(new Error('Private detail')));
         const error = page.getByRole('alert');
         assert.equal(await error.innerText(), 'Could not confirm the change. Check access before trying again.');
-        assert.ok(await error.evaluate(node => node === document.activeElement));
+        assert.ok(await heading.evaluate(node => node === document.activeElement));
+        assert.deepEqual(await page.evaluate(() => window.interruptions), []);
         assert.ok(await button('Refresh access').isVisible());
       }
       assert.deepEqual((await calls()).map(([, input]) => input.action), ['list', action]);

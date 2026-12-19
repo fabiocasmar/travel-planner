@@ -960,7 +960,8 @@ export function mountSharedTrip({
       if (checking && extensions.contains(document.activeElement)) {
         // Keep the mounted node so pending replies can change its label
         // or role while the panel is temporarily outside the focus order.
-        extensionFocus = { control: document.activeElement, scope: state.scope };
+        const control = document.activeElement;
+        extensionFocus = { control, scope: state.scope, hadResult: control.hasAttribute('data-access-result') };
         status.focus({ preventScroll: true });
       } else if (document.activeElement !== status) extensionFocus = null;
       extensions.hidden = Boolean(checking);
@@ -976,12 +977,16 @@ export function mountSharedTrip({
         extensions.replaceChildren();
       }
       if (extensionFocus && (!checking || !state.trip)) {
-        const { control, scope } = extensionFocus;
+        const { control, scope, hadResult } = extensionFocus;
         extensionFocus = null;
         if (state.trip && state.scope === scope && document.activeElement === status) {
           const available = extensions.contains(control) && !control.disabled && !control.closest('[hidden],[inert]');
           const loaded = available && control.matches('[role=status]') && !control.textContent;
-          const target = loaded ? control.parentElement.querySelector('input:not(:disabled)') : control;
+          // A result delivered while hidden could not announce itself.
+          // On resume, read it once instead of returning to the heading.
+          const settled = available && !hadResult && control.hasAttribute('data-access-result');
+          const target = loaded ? control.parentElement.querySelector('input:not(:disabled)')
+            : settled ? control.nextElementSibling : control;
           if (available && target) target.focus({ preventScroll: true });
           else byId('shared-title')?.focus({ preventScroll: true });
         }

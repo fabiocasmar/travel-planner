@@ -22,11 +22,11 @@ async function expectedDigest() {
 async function checkRelease(checking) {
   checking('Check the tracked release decision and every unresolved gate.');
   const status = JSON.parse(readFileSync(join(root, 'docs/release-status.json')));
-  if (status.blocked.includes('R12')) {
-    checking('R12 remains deferred. Complete the accessibility gate before release.');
+  if (!Array.isArray(status.blocked) || status.publication !== 'withheld') throw new Error();
+  if (status.blocked.length) {
+    checking('Resolve every tracked issue before release.');
     throw new Error();
   }
-  if (!Array.isArray(status.blocked) || status.blocked.length || status.publication !== 'withheld') throw new Error();
   checking('Check the private evidence file and its separately reviewed SHA-256 on standard input.');
   if (!lstatSync(join(root, '.private')).isDirectory()) throw new Error();
   const path = join(root, '.private', 'release-evidence.json');
